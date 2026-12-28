@@ -24,6 +24,12 @@ To move a row, draw it by the handle at its left end. Click the handle for more:
 
 Esc unticks them.
 
+## Start rows from a template
+
+Press the arrow beside **New row** and choose **New template**. Give it a name, fill in the cells every such row starts with, and write what its page begins with. It is then in that list: click it for a new row like it.
+
+**Change templates** opens one again, deletes it, or uses it for every new row.
+
 ## Change the columns
 
 Click a column's name for what can be done with it. **Change** has its name, its kind's settings and a **Description**, which shows when you point at the name.

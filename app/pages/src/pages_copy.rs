@@ -87,7 +87,7 @@ impl Pages {
     }
 
     // `row`: the page is a row's, and its copy is the page of this name
-    fn copy_of(&mut self, page: &str, row: Option<&str>) -> Result<Value, String> {
+    pub(super) fn copy_of(&mut self, page: &str, row: Option<&str>) -> Result<Value, String> {
         let (section, node, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).ok_or("no such page")?;
         let over = parent.as_ref().and_then(|p| self.find(p)).map(|(_, n)| n);
         let beside = match &over { Some(n) => n.children.clone(), None => self.sidebar(&section)?.pages() };
@@ -128,11 +128,13 @@ impl Pages {
                 None if row.is_some() => (over.as_ref().map(|o| o.id.clone()), usize::MAX, n.title.clone()),
                 None => (over.as_ref().map(|o| o.id.clone()), at, format!("{} (copy)", n.title).trim().to_string()),
             };
-            let new = sb.add_page(under.as_deref(), place, &hex(id), &title, &n.kind).map_err(err)?;
+            let new = sb.add_page(under.as_deref(), place, &hex(id), &title, if up.is_none() && row.is_some() { rows::ROW } else { &n.kind }).map_err(err)?;
             if !n.icon.is_empty() { sb.set_page(&new, "icon", &n.icon).map_err(err)?; }
             if !n.own.is_empty() { sb.set_page(&new, "own", &n.own).map_err(err)?; }
             // (a copy is to be written in)
             for (k, v) in n.look.iter().filter(|(k, _)| *k != "lock") { sb.set_page(&new, k, v).map_err(err)?; }
+            // (a row made of a template is none)
+            if row.is_none() || up.is_some() { for (k, v) in &n.form { sb.set_page(&new, k, v).map_err(err)?; } }
             made.push(new);
         }
         let sid = sb.id();

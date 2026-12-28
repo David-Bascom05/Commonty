@@ -308,6 +308,13 @@ mod tests {
             if !sort.is_null() { n["name"] = json!("Price"); }
             assert_eq!((of("n"), &of("ze")["as"], &of("zp")["as"]), (n, &json!("email"), &json!("phone")));
             assert_eq!((&r["rows"][0]["cells"]["ze"], &r["rows"][0]["cells"]["zp"]), (&json!("ann@example.org"), &json!("+45 12 34 56 78")));
+            assert_eq!((&of("zu")["back"], &of("zv")["back"], &of("zv")["target"]), (&json!("zv"), &json!("zu"), &json!(db)));
+            let form = &r["forms"][0];
+            assert_eq!((&form["title"], &form["first"]), (&json!("Bug"), &json!(true)));
+            edit(&mut p, &db, json!([{ "do": "add_row", "row": "rf", "form": form["id"] }])).unwrap();
+            let l = p.handle(&json!({ "do": "db_read", "page": db })).unwrap()["rows"].as_array().unwrap().clone();
+            let cells = |row: &str| l.iter().find(|x| x["id"] == row).unwrap()["cells"].clone();
+            assert_eq!((&cells("rf")["name"], &cells("rf")["n"], &cells("r2")["zv"]), (&json!("Bug"), &json!(5.0), &json!(["r1"])));
             edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": { "filter": null } }])).unwrap();
             assert!(names(&view(&mut p, &db, Value::Null)).contains(&"Older"), "the row it added");
         }
@@ -320,6 +327,11 @@ mod tests {
         let db = costs(&mut p);
         edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": drawn() }])).unwrap();
         edit(&mut p, &db, more()).unwrap();
+        // rows linked both ways, and a template
+        edit(&mut p, &db, json!([{ "do": "add_column", "column": "zu", "def": { "name": "Before", "type": "relation", "target": db }, "there": "After", "back": "zv" }, { "do": "set_cell", "row": "r1", "prop": "zu", "value": ["r2"] }])).unwrap();
+        let form = p.handle(&json!({ "do": "form_add", "page": db })).unwrap()["id"].clone();
+        p.handle(&json!({ "do": "edit", "page": form, "edits": [{ "do": "set_title", "title": "Bug" }] })).unwrap();
+        for a in [json!({ "prop": "n", "value": 5 }), json!({ "first": true })] { let mut a = a; a["do"] = json!("form_set"); a["page"] = form.clone(); p.handle(&a).unwrap(); }
         p.push(&mut ma).unwrap();
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("DRAWN").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();

@@ -88,6 +88,10 @@ pub struct PageNode {
     /// How the page looks (`LOOK`), only what is not as usual
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub look: BTreeMap<String, String>,
+    /// A template for the rows of the table it stands in: `FORM`, and under `CELL` and a
+    /// column's id what a new row has there
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub form: BTreeMap<String, String>,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<PageNode>,
@@ -742,7 +746,7 @@ impl Doc {
     /// `own`: the picture for the icon, beside the icon the page has. An app that does
     /// not know it shows that one; once another icon is chosen there, that one holds
     pub fn set_page(&mut self, id: &str, key: &str, value: &str) -> Result<(), Error> {
-        if !["title", "icon", "own"].contains(&key) && !LOOK.contains(&key) {
+        if !["title", "icon", "own"].contains(&key) && !LOOK.contains(&key) && !of_form(key) {
             return Err(Error::Refused(key.into()));
         }
         let m = self.pages_tree().get_meta(tree_id(id)?).map_err(corrupt)?;
@@ -1202,6 +1206,9 @@ fn children_blocks(t: &LoroTree, p: TreeParentId) -> Vec<Block> {
 /// What a page's sidebar entry may hold of its look, each a value of its own, so that two
 /// devices change two of them at once: its cover, its font, and whether its text is small,
 /// its lines go over the whole width and it is locked. An app that knows none keeps them
+pub const FORM: &str = "form";
+pub const CELL: &str = "cell/";
+fn of_form(key: &str) -> bool { key == FORM || key.strip_prefix(CELL).is_some_and(|c| !c.is_empty() && c.len() <= 80) }
 pub const LOOK: [&str; 5] = ["cover", "font", "small", "wide", "lock"];
 const STARRED: &str = "starred";
 
@@ -1223,6 +1230,7 @@ fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
                 icon: meta_str(&m, "icon"),
                 own: own_icon(&m),
                 look: LOOK.iter().map(|k| (k.to_string(), meta_str(&m, k))).filter(|(_, v)| !v.is_empty()).collect(),
+                form: m.keys().filter(|k| of_form(k)).map(|k| (k.to_string(), meta_str(&m, &k))).filter(|(_, v)| !v.is_empty()).collect(),
                 kind: meta_str(&m, "kind"),
                 children: children_pages(t, TreeParentId::Node(k)),
             }

@@ -627,8 +627,12 @@ keeps Owner.
   no recursion; a formula that names another formula is evaluated in
   order with cycles refused; each cell stops after 10,000 steps. The parser
   takes other members' input and is fuzzed.
-- Templates are pages or rows marked as templates in their database or
-  section; using one copies its blocks and properties as a new page.
+- A template for the rows of a table is a page that stands in the table with the
+  mark `form` in the sidebar document, and beside its title a value `cell/<column>`
+  for each cell a new row gets: two devices that fill in two of them keep both. A
+  row made of it has those cells, its name and a copy of its lines. One of them may
+  be for every new row. It is in no list of pages and no row. A version that does
+  not know templates shows it as a page in the table and keeps the mark and cells.
 
 ### Rows as pages
 
@@ -1368,7 +1372,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 159 are the same, 37 differ, 101 are missing. A pull request that closes
+297 lines: 160 are the same, 37 differ, 100 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1665,7 +1669,7 @@ then the rest from the top.
 | Several sources in one database | missing |  |
 | Row is a page: beside, in the middle, full | differs | beside or full, not in the middle |
 | Next and previous row in the row beside | same |  |
-| Templates for new rows | missing |  |
+| Templates for new rows | same |  |
 | Duplicate, with or without the rows | differs | always with the rows |
 | Lock | differs | locks the rows as well |
 | Search in it | same |  |

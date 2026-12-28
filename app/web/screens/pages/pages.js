@@ -377,7 +377,7 @@ function cellInput(page, col, row, state) {
     const go = el("c-iconbutton", { icon: "full", size: "small", label: "Open linked row", onclick: () => {
       const l = there();
       if (l.length === 1) openIt(l[0]);
-      else openMenu(go, { items: l.map((o) => ({ label: o.name || "Untitled", icon: "page", onpick: () => openIt(o) })) });
+      else openMenu(go, l.map((o) => ({ label: o.name || "Untitled", icon: "page", onpick: () => openIt(o) })));
     } });
     const take = (id, on = true) => {
       const v = [...(row.cells[col.id] ?? []).filter((x) => x !== id), ...(on ? [id] : [])];
@@ -716,22 +716,23 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     if (beside?.of === page) setTimeout(() => { beside?.fields?.draw(); takeIn(); });
   });
   // a new row, with the cursor in its name
-  const addRow = async (more = []) => {
+  const addRow = async (more = [], form = firstForm(page)) => {
     const has = [...given(state.filters, state.columns), ...(Array.isArray(more) ? more : [])];
     if (state.mode !== "table") {
       // one in a calendar is on the day that was gone to
       const day = state.mode === "calendar" && !has.some((x) => x.prop === state.dateCol) ? [{ prop: state.dateCol, value: { date: Date.parse(state.day) } }] : [];
-      await newRow(page, draw, [...has, ...day]);
+      await newRow(page, draw, [...has, ...day], form);
       return;
     }
     const row = newId();
-    try { await dbEdit(page, [{ do: "add_row", row }, ...has.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+    try { await dbEdit(page, [{ do: "add_row", row, form }, ...has.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
     state.made.push(row);
     await draw();
     area.querySelector(`tr[data-row="${row}"] .dbname :is(input, textarea)`)?.focus();
   };
   // (a table has its own, under its last row)
   const top = el("button", { type: "button", className: "plain-btn", onclick: () => addRow() }, icon("plus", 14), "New row");
+  const formsAt = el("c-iconbutton", { className: "dbforms", icon: "down", size: "small", label: "Templates", onclick: () => formMenu(formsAt, page, (f) => addRow([], f), draw) });
   // what the view on the screen is now, kept in the table's document
   const now = () => state.views.find((v) => v.id === state.view);
   const keep = async (set, view = state.view) => {
@@ -862,6 +863,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     top.hidden = state.mode === "table" && !state.find;
     state.options = d.options ?? {};
     state.columns = d.columns;
+    forms.set(page, d.forms ?? []);
     const cols = state.laid = d.laid = laid(d.columns, v);
     const on = manyOf(inForce(state.filters, d.columns)), by = (v.sort ?? []).filter((x) => d.columns.some((c) => c.id === x.prop)).length;
     order.label = by ? `Sort: ${by}` : "Sort";
@@ -935,7 +937,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
         oninput: (e) => { state.find = e.target.value; chosen(); } }),
       filter,
       order,
-      top,
+      top, formsAt,
       rowsOn.bar),
     area);
   return { holder, draw, first: async () => { const d = await read(); show(d); return d; }, view: () => state.view, look: (view) => { state.view = view; state.made = []; draw(); } };
@@ -978,6 +980,31 @@ async function openRow(page, r) {
     else if (!roomy.matches) stepInto(id, shown, null, !r.cells.name);
     else await openBeside(id, page, r);
   } catch (e) { fail(e); }
+}
+// ---- templates for the rows of a table ----
+const forms = new Map(); // of each table on the screen
+const firstForm = (page) => forms.get(page)?.find((f) => f.first)?.id;
+async function openForm(id) {
+  hear(await ask({ do: "open" }));
+  go("pages", { page: id });
+}
+const formNote = (db) => el("p", { className: "pformnote" }, "A template for new rows in ",
+  el("button", { type: "button", className: "plain-btn", text: tree.find((n) => n.id === db)?.title || "Untitled", onclick: () => go("pages", { page: db }) }));
+// `add(form)`: a row of it; `redraw`: the table
+function formMenu(anchor, page, add, redraw) {
+  const all = forms.get(page) ?? [], named = (f) => f.title || "Untitled";
+  const did = (a) => ask(a).then(redraw, fail);
+  const change = (f) => openMenu(anchor, [
+    { label: "Change it", icon: "pen", onpick: () => openForm(f.id).catch(fail) },
+    { label: f.first ? "Not for every new row" : "Use for every new row", icon: "check", onpick: () => did({ do: "form_set", page: f.id, first: !f.first }) },
+    { label: "Delete", icon: "trash", danger: true, onpick: () => did({ do: "delete_page", page: f.id }) },
+  ], { label: named(f) });
+  openMenu(anchor, [
+    ...(firstForm(page) ? [{ label: "Empty row", icon: "plus", onpick: () => add(null) }] : []),
+    ...all.map((f) => ({ label: named(f), icon: "page", hint: f.first ? "every new row" : undefined, onpick: () => add(f.id) })),
+    { label: "New template", icon: "plus", onpick: () => ask({ do: "form_add", page }).then((r) => openForm(r.id)).catch(fail) },
+    ...(all.length ? [{ label: "Change templates", icon: "pen", onpick: () => setTimeout(() => (all.length === 1 ? change(all[0]) : openMenu(anchor, all.map((f) => ({ label: named(f), icon: "page", onpick: () => setTimeout(() => change(f)) }))))) }] : []),
+  ], { label: "Templates" });
 }
 // how each table's view on the screen says its rows open
 const openAs = new Map();
@@ -1034,23 +1061,25 @@ function drawTables(db) {
   for (const v of sheets()) for (const x of v.insets.values()) if (x.db === db) x.draw();
 }
 // its fields; `draw` reads them again, not under someone's hands
-function rowFields({ db, id }) {
+function rowFields({ db, id, form }) {
   const box = el("div", { className: "prow", role: "group", ariaLabel: "Fields" });
   let owed = false;
+  // (what is filled in on a template is the template's)
+  const put = (c) => (form ? (value) => ask({ do: "form_set", page: form, prop: c.id, value }) : undefined);
   const busy = () => box.contains(document.activeElement) && document.activeElement.matches("input, select");
   const draw = async () => {
     owed = true;
     await cells.saved;
-    const made = cells.made, d = joined(await ask({ do: "db_read", page: db, row: id, inside: true }));
+    const made = cells.made, d = joined(await ask({ do: "db_read", page: db, ...(form ? { form } : { row: id }), inside: true }));
     if (!d.rows.length) return;
     // what is worked out follows all the same
     if (busy()) {
-      for (const c of d.columns.filter((x) => x.type === "formula" || x.type === "rollup")) box.querySelector(`[data-column="${CSS.escape(c.id)}"] .dbval`)?.replaceWith(cellInput(db, c, d.rows[0], {}));
+      for (const c of d.columns.filter((x) => x.type === "formula" || x.type === "rollup")) box.querySelector(`[data-column="${CSS.escape(c.id)}"] .dbval`)?.replaceWith(cellInput(db, c, d.rows[0], { put: put(c) }));
       return;
     }
     if (made !== cells.made) { setTimeout(draw); return; }
     owed = false;
-    box.replaceChildren(...d.columns.filter((c) => c.id !== "name").map((c) => el("label", { className: "rowfield", dataset: { column: c.id } }, el("span", { text: c.name }), cellInput(db, c, d.rows[0], { options: d.options }))),
+    box.replaceChildren(...d.columns.filter((c) => c.id !== "name").map((c) => el("label", { className: "rowfield", dataset: { column: c.id } }, el("span", { text: c.name }), cellInput(db, c, d.rows[0], { options: d.options, put: put(c) }))),
       el("button", { type: "button", className: "plain-btn", onclick: (e) => { const b = e.currentTarget; columnsOf.add(() => b, db, d.columns, draw); } }, icon("plus", 14), "Column"));
   };
   box.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(() => draw().catch(fail)); });
@@ -1062,9 +1091,9 @@ function rowFields({ db, id }) {
 
 // the list: one line a row, its Name and its other cells beside it
 // a new row where no table has its name to type in: it is opened to be named. `cells`: what it has from the start
-async function newRow(page, redraw, cells) {
+async function newRow(page, redraw, cells, form = firstForm(page)) {
   const row = newId();
-  try { await dbEdit(page, [{ do: "add_row", row }, ...cells.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+  try { await dbEdit(page, [{ do: "add_row", row, form }, ...cells.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
   await redraw();
   openRow(page, { id: row, cells: {} });
 }
@@ -1121,7 +1150,7 @@ let recent = [];
 let open = new Set();
 
 function childrenOf(parent, section) {
-  return tree.filter((n) => !n.row && (n.parent ?? null) === parent && (parent !== null || n.section === section));
+  return tree.filter((n) => !n.row && !n.form && (n.parent ?? null) === parent && (parent !== null || n.section === section));
 }
 
 const STARS = "stars";
@@ -2140,10 +2169,10 @@ function pageView(page, data, aside = false) {
   if (aside) beside = v; else { view = v; talked(v); }
   const from = el("div", { className: "pfrom" });
   linkedFrom(page, from);
-  const fields = data.row ? rowFields(data.row) : null;
+  const fields = data.row ? rowFields(data.row) : data.form ? rowFields({ db: data.form.db, form: page }) : null;
   v.fields = fields;
   v.top = topOn(page, data, { field, v, aside });
-  return v.top.dress(el("article", { className: "pbody" }, field, title, ...(fields ? [fields.box] : []), ed.holder, ed.tail, from));
+  return v.top.dress(el("article", { className: "pbody" }, field, title, ...(data.form ? [formNote(data.form.db)] : []), ...(fields ? [fields.box] : []), ed.holder, ed.tail, from));
 }
 
 const topped = async (page, body) => { const b = await body; return [tops.get(page).cover, b]; };

@@ -59,7 +59,7 @@ impl Pages {
             let new = sb.add_page(up.map(|i| made[i].as_str()), usize::MAX, &n.page, &n.title, &n.kind).map_err(err)?;
             if !n.icon.is_empty() { sb.set_page(&new, "icon", &n.icon).map_err(err)?; }
             if !n.own.is_empty() { sb.set_page(&new, "own", &n.own).map_err(err)?; }
-            for (k, v) in &n.look { sb.set_page(&new, k, v).map_err(err)?; }
+            for (k, v) in n.look.iter().chain(&n.form) { sb.set_page(&new, k, v).map_err(err)?; }
             made.push(new);
         }
         self.pages.extend(docs);

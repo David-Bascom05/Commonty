@@ -232,6 +232,8 @@ impl Pages {
             Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("open_row") => self.open_row(action),
+            Some("form_add") => self.form_add(action),
+            Some("form_set") => self.form_set(action),
             Some("db_read") => self.db_read(action),
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
@@ -274,7 +276,7 @@ impl Pages {
     fn open(&mut self) -> Value {
         let rows = self.row_names();
         let tree: Vec<Value> = self.all_nodes().into_iter()
-            .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "parent": parent, "section": section }))
+            .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "form": n.form.contains_key(commonty_pages_engine::FORM), "parent": parent, "section": section }))
             .collect();
         let stars = self.sidebars.get(PRIVATE).map(|d| d.starred()).unwrap_or_default();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
@@ -497,6 +499,7 @@ impl Pages {
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
         let mut out = json!({ "title": node.title, "icon": node.icon, "own": own_icon(&node.own), "look": look::shown(&node.look), "blocks": blocks });
+        if let Some(db) = self.form_of(page) { out["form"] = json!({ "db": db }); }
         if let Some((db, row)) = self.row_of(page) {
             out["title"] = json!(self.row_names().get(page));
             out["row"] = json!({ "db": db, "id": row });
@@ -1185,6 +1188,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_kinds.rs"]
 mod kinds;
+#[path = "pages_form.rs"]
+mod form;
 #[path = "pages_both.rs"]
 mod both;
 #[path = "pages_shown.rs"]

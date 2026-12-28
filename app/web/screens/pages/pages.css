@@ -469,6 +469,8 @@
 .pages-pop .ppicktile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pages-screen .pghead.over { background: var(--picked, var(--panel)); outline: 2px solid var(--navy); outline-offset: -2px; }
 .pages-screen .punseen { margin: 0 0 12px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: var(--t-sm); color: var(--ink-2); white-space: pre-line; }
+.pages-screen .pformnote { margin: 0 0 12px; font-size: var(--t-sm); color: var(--ink-3); }
+.pages-screen .pformnote .plain-btn { display: inline; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; }
 .pages-screen .psaid { margin: 18px 4px 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: 12px; color: var(--ink-3); }
 .pages-screen .psaid summary { cursor: pointer; color: var(--danger, var(--ink-2)); }
 .pages-screen .psaid p { margin: 6px 0 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }

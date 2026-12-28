@@ -178,6 +178,9 @@ impl Pages {
         // one of its views asked for (null: the first): its sort and the rest are the document's
         let on = a.get("view").map(|id| views.iter().find(|v| v["id"] == *id).unwrap_or(&views[0]).clone());
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
+        // a template is read as if it were a row
+        let mut order = order;
+        if let Some(f) = a["form"].as_str() { order = vec![form::ROW.into()]; values = BTreeMap::from([(form::ROW.to_string(), self.form_cells(&page, f)?)]); }
         // relations: what each points at, for the cells' choices and the rollups
         let mut targets: BTreeMap<String, Related> = BTreeMap::new();
         let mut options = serde_json::Map::new();
@@ -272,12 +275,14 @@ impl Pages {
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
         Ok(json!({ "title": title, "icon": icon, "own": own_icon(&own), "look": look::shown(&look), "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
-            "covers": covers, "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
+            "covers": covers, "forms": self.forms(&page), "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let edits = a["edits"].as_array().ok_or("no edits")?;
+        let (made, with) = self.form_edits(&page, edits)?;
+        let edits = with.as_ref().unwrap_or(edits);
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
         // a relation points at a database that is there
@@ -386,6 +391,7 @@ impl Pages {
             }
         }
         self.touched.push(id);
+        for (row, form) in made { self.form_page(&page, &row, &form)?; }
         self.rows_changed(&page, edits)?;
         Ok(json!({ "ok": true, "lost": lost }))
     }
