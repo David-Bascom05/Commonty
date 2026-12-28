@@ -2,7 +2,8 @@
 //! Browsing): videos and HEIC dated by when their files were copied, read
 //! again for their own date, and given grid pictures from a frame of their
 //! own; camera raw files with no grid picture given one from the preview
-//! they carry, read from storage in two small parts. In the background after an unlock, a few at a time, each read with
+//! they carry, read from storage in two small parts; photos whose grid
+//! picture was lost given it again. In the background after an unlock, a few at a time, each read with
 //! nothing held but a read of the library and each change written alone,
 //! so the window never waits; a lock or a failed read stops it, and the
 //! next unlock goes on from what is left (the entries say what is done).
@@ -45,6 +46,7 @@ impl Drop for Done {
 /// What photos_mend.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosMendExt {
     fn photos_mend(&self);
+    fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool;
     fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool;
 }
 
@@ -75,7 +77,7 @@ impl PhotosMendExt for Device {
             std::thread::sleep(PAUSE);
         }
         if read > 0 { eprintln!("photos: {read} videos and HEIC dated from their own files, {moved} moved"); }
-        if !self.photos_mend_raw(&p, &b) { return; }
+        if !self.photos_mend_undrawn(&p, &b) || !self.photos_mend_raw(&p, &b) { return; }
         if !commonty_storage_ffmpeg::still::available() { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
@@ -103,6 +105,29 @@ impl PhotosMendExt for Device {
             }
         }
         if made > 0 { eprintln!("photos: {made} videos and HEIC given pictures of their own"); }
+    }
+    // Photos whose grid picture was lost, given it again from their screen
+    // picture; whether the pass went to its end
+    fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool {
+        let ids = match p.read().undrawn(b) { Ok(ids) => ids, Err(e) => { eprintln!("photos: grid pictures not looked at: {e}"); return false; } };
+        let mut made = 0usize;
+        for (n, id) in ids.into_iter().enumerate() {
+            if self.photos_unlocked().is_err() { return false; }
+            if n > 0 && n % BATCH == 0 { std::thread::sleep(PAUSE); }
+            let screen = match p.read().image(b, commonty_photos_core::pack::Size::Screen, &id, true) {
+                Ok(s) => s,
+                Err(e) => { eprintln!("photos: grid pictures stopped, {made} made: {e}"); return false; }
+            };
+            // one that does not draw stays as it is
+            let Ok(r) = commonty_photos_render::picture(&screen, 1) else { continue };
+            let _one = crate::photos::writer();
+            match p.write().draw_again(b, &id, &r) {
+                Ok(()) => made += 1,
+                Err(e) => { eprintln!("photos: grid pictures stopped, {made} made: {e}"); return false; }
+            }
+        }
+        if made > 0 { eprintln!("photos: {made} photos given their grid pictures again"); }
+        true
     }
     // Raw files with no grid picture, given one from their own preview;
     // whether the pass went to its end (not stopped by a lock or a failed
