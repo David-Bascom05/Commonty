@@ -475,6 +475,7 @@ crate::retention: pub fn may_purge(deleted_at: u64, now: u64) -> bool
 crate::retention: pub fn plan(policy: &Policy, items: &[Item]) -> Outcome
 crate::running: impl Direct
 crate::running: impl Drop for Trace
+crate::running: impl Heard
 crate::running: impl Linux
 crate::running: impl Linux :: pub fn limits(&self) -> Limits
 crate::running: impl Linux :: pub fn new(disks: &[(&Path, &str, &str)]) -> Result<Self>
