@@ -312,7 +312,7 @@ class Folders(unittest.TestCase):
         text = (WORKFLOWS / "app.yml").read_text()
         whole = 'python3 -B "$GITHUB_WORKSPACE/.github/test-run.py"'
         self.assertIn(whole, text)
-        self.assertEqual(self.lost(text.replace(whole, "python3 -B .github/test-run.py")), ["linux"])
+        self.assertEqual(self.lost(text.replace(whole, "python3 -B .github/test-run.py")), ["linux", "platforms"])
 
 
 if __name__ == "__main__":
