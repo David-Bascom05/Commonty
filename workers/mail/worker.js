@@ -1150,11 +1150,11 @@ export class Hold {
     if (!m) return;
     await this.storage.delete(`h:${id}`);
     for (let i = 0; i < m.pieces; i += 1) await this.storage.delete(`p:${id}:${i}`);
-    await this.storage.delete(`m:${id}`);
-    if (!m.by) return;
-    const others = ((await this.storage.get(`from:${m.by}`)) ?? 1) - 1;
-    if (others > 0) await this.storage.put(`from:${m.by}`, others);
-    else await this.storage.delete(`from:${m.by}`);
+    const others = m.by ? ((await this.storage.get(`from:${m.by}`)) ?? 1) - 1 : 0;
+    // together, as they came
+    const gone = [this.storage.delete(`m:${id}`)];
+    if (m.by) gone.push(others > 0 ? this.storage.put(`from:${m.by}`, others) : this.storage.delete(`from:${m.by}`));
+    await Promise.all(gone);
   }
 
   // A message streaming in from Email Routing, sealed piece by piece. It is
@@ -1271,12 +1271,13 @@ export class Hold {
     if (await this.storage.get(`m:${id}`)) return text(409, 'already here');
     const others = await waiting();
     if (others >= MOST_FROM_ONE) return full();
-    await this.keep(`from:${account.member}`, others + 1);
     await this.keep(`h:${id}`, s.head);
     for (let i = 0; i < s.pieces.length; i += 1) await this.keep(`p:${id}:${i}`, s.pieces[i]);
-    await this.keep(`m:${id}`, {
+    const meta = {
       id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member', by: account.member,
-    });
+    };
+    // together, with no await between: a message and its place in the count
+    await Promise.all([this.keep(`m:${id}`, meta), this.keep(`from:${account.member}`, others + 1)]);
     await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
     return json({ id });
