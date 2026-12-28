@@ -90,6 +90,9 @@ crate::door: pub struct Door
 crate::door: pub struct Door :: pub inbox: Inbox
 crate::door: pub trait Worker: Send + Sync
 crate::door: pub trait Worker: Send + Sync :: fn orders(&self, accounts: &[Key]) -> Option<(Vec<Option<Order>>, u64)>
+crate::inbox: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waits
+crate::inbox: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waits :: pub files: Vec<Waiting>
+crate::inbox: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waits :: pub more: bool
 crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting
 crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting :: pub id: String
 crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting :: pub link: String
@@ -109,7 +112,7 @@ crate::inbox: impl Inbox :: pub fn read(&self, account: &Key, link: &Key, id: &K
 crate::inbox: impl Inbox :: pub fn room(&self, account: &Key, link: &Key) -> bool
 crate::inbox: impl Inbox :: pub fn take(&self, account: &Key, link: &Key, id: &Key, (at, of): (u64, u64), bytes: &[u8], now: u64) -> Took
 crate::inbox: impl Inbox :: pub fn tidy(&self, now: u64)
-crate::inbox: impl Inbox :: pub fn waiting(&self, account: &Key, by: &Key, now: u64) -> Vec<Waiting>
+crate::inbox: impl Inbox :: pub fn waiting(&self, account: &Key, by: &Key, now: u64) -> Waits
 crate::inbox: impl One
 crate::inbox: pub const ACCOUNT_FILES: usize
 crate::inbox: pub const ACCOUNT_WAITS: u64

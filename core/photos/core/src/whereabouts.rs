@@ -4,9 +4,9 @@
 //!
 //! What carries it: the GPS part of an EXIF block, wherever the file has one
 //! (JPEG, HEIC, AVIF, PNG, WebP and raw files alike, also of a preview inside);
-//! the same said again in XMP; and an ISO 6709 text or a `loci` box in a
+//! the same said again in XMP, by a camera or a drone; and an ISO 6709 text or a `loci` box in a
 //! video's index. Not covered: the track an action camera writes along with
-//! the film, and what a person typed into a title.
+//! the film, XMP outside a film's index, and what a person typed into a title.
 
 /// A TIFF's directories hold at most so many entries a camera writes.
 const MOST_ENTRIES: usize = 512;
@@ -63,19 +63,40 @@ fn exif(b: &mut [u8], at: usize) {
     }
 }
 
-/// `45,30.5N`, wherever XMP says GPS something: its digits.
-fn xmp(b: &mut [u8], at: usize) {
-    let end = b.len().min(at + 200);
-    let Some(from) = b[at..end].iter().position(|c| matches!(c, b'=' | b'>')) else { return };
-    let mut n = at + from + 1;
-    if matches!(b.get(n), Some(b'"' | b'\'')) {
-        n += 1;
+/// Words of a name in XMP that says a place: `exif:GPSLatitude`, and what
+/// drones write, `drone-dji:GpsLongtitude` or `Camera:AboveGroundAltitude`.
+const PLACE: [&[u8]; 5] = [b"gps", b"latitude", b"longitude", b"longtitude", b"altitude"];
+
+/// The value that XMP says such a name has, if one's `:` is at `at`. Strict: in
+/// a picture's own bytes the letters may come by chance.
+fn xmp(b: &[u8], at: usize) -> Option<std::ops::Range<usize>> {
+    let skip = |from: usize, most: usize, of: &dyn Fn(u8) -> bool| from + b[from..].iter().take(most).take_while(|c| of(**c)).count();
+    let word = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.');
+    let space = |c: u8| c.is_ascii_whitespace();
+    if at == 0 || !word(b[at - 1]) {
+        return None;
     }
-    while n < end && !matches!(b[n], b'"' | b'\'' | b'<') {
-        if b[n].is_ascii_digit() {
-            b[n] = b'0';
+    let name = at + 1..skip(at + 1, 64, &word);
+    let says = |w: &[u8]| b[name.clone()].windows(w.len()).any(|x| x.eq_ignore_ascii_case(w));
+    if !PLACE.into_iter().any(says) {
+        return None;
+    }
+    let is = skip(name.end, 8, &space);
+    let (from, end) = match b.get(is)? {
+        b'>' => (is + 1, b'<'),
+        b'=' => {
+            let quote = skip(is + 1, 8, &space);
+            (quote + 1, *b.get(quote).filter(|c| matches!(c, b'"' | b'\''))?)
         }
-        n += 1;
+        _ => return None,
+    };
+    let to = skip(from.min(b.len()), 200, &|c| c != end && (c >= b' ' || space(c)));
+    (b.get(to) == Some(&end)).then_some(from..to)
+}
+
+fn unsay(b: &mut [u8], at: usize) {
+    if let Some(value) = xmp(b, at) {
+        b[value].iter_mut().filter(|c| c.is_ascii_digit()).for_each(|c| *c = b'0');
     }
 }
 
@@ -103,8 +124,7 @@ pub fn blank(b: &mut [u8]) {
     while at + 8 <= b.len() {
         match &b[at..at + 4] {
             b"II*\0" | b"MM\0*" => exif(b, at),
-            // `exif:GPSLatitude`, by whatever name the space has
-            [b':', b'G', b'P', b'S'] => xmp(b, at),
+            [b':', ..] => unsay(b, at),
             _ => {}
         }
         at += 1;
@@ -119,6 +139,12 @@ fn find(b: &[u8], what: &[u8]) -> Option<usize> {
     b.windows(what.len()).position(|w| w == what)
 }
 
+/// Whether it still says where it was taken.
+pub fn says_where(b: &[u8]) -> bool {
+    let said = crate::exif::read(b);
+    said.lat.is_some() || said.lon.is_some() || (0..b.len()).filter(|at| b[*at] == b':').filter_map(|at| xmp(b, at)).any(|v| b[v].iter().any(|c| matches!(c, b'1'..=b'9')))
+}
+
 /// A video's index (`moov`), or more of the file.
 pub fn index(b: &mut [u8]) {
     let mut at = 0;
@@ -127,6 +153,9 @@ pub fn index(b: &mut [u8]) {
             b[at..at + len].iter_mut().filter(|c| c.is_ascii_digit()).for_each(|c| *c = b'0');
             at += len;
             continue;
+        }
+        if b[at] == b':' {
+            unsay(b, at);
         }
         if &b[at..at + 4] == b"loci" && at >= 4 {
             let len = u32::from_be_bytes([b[at - 4], b[at - 3], b[at - 2], b[at - 1]]) as usize;
@@ -166,6 +195,34 @@ mod tests {
         let mut b = br#"<x exif:GPSLatitude="45,30.512N" exif:GPSLongitude='9,11.2E' exif:Date="2026"/><exif:GPSAltitude>120/1</exif:GPSAltitude>"#.to_vec();
         blank(&mut b);
         assert_eq!(String::from_utf8(b).unwrap(), r#"<x exif:GPSLatitude="00,00.000N" exif:GPSLongitude='0,00.0E' exif:Date="2026"/><exif:GPSAltitude>000/0</exif:GPSAltitude>"#);
+    }
+
+    #[test]
+    fn nor_in_what_a_drone_writes() {
+        // as DJI's write it, its misspelling too
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description tiff:Make="DJI" drone-dji:GpsStatus="RTK" drone-dji:GpsLatitude="+46.5196535" drone-dji:GpsLongitude="+6.6322734" drone-dji:GpsLongtitude = '+6.6322734' drone-dji:Latitude="46.5" drone-dji:RelativeAltitude="+30.20" drone-dji:FlightYawDegree="+11.70" xmp:CreateDate="2027-03-14"><drone-dji:GpsLatitude>46.5196535</drone-dji:GpsLatitude></rdf:Description></x:xmpmeta>"#;
+        let mut b = packet.as_bytes().to_vec();
+        assert!(says_where(&b));
+        blank(&mut b);
+        assert!(!says_where(&b));
+        let after = String::from_utf8(b).unwrap();
+        for gone in ["46.5", "6.63", "30.20"] {
+            assert!(!after.contains(gone), "{after}");
+        }
+        for kept in ["FlightYawDegree=\"+11.70\"", "CreateDate=\"2027-03-14\"", "GpsStatus=\"RTK\""] {
+            assert!(after.contains(kept), "{after}");
+        }
+        assert_eq!(after.len(), packet.len());
+    }
+
+    #[test]
+    fn what_only_looks_like_such_words_is_left() {
+        // in a picture's own bytes the letters may come by chance
+        for b in [&b"\x01:GPS\x02\x03=\x04123456789\"12"[..], b"a:gps>\xff\x00123<", b"a:GPSx 123=\"456\"", b" :gps=\"5\""] {
+            let mut now = b.to_vec();
+            blank(&mut now);
+            assert_eq!(now, b);
+        }
     }
 
     #[test]

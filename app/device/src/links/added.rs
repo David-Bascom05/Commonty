@@ -9,7 +9,7 @@ use super::*;
 use crate::files::{free, names_taken};
 use commonty_links::added::{safe_name, size_of, Opening, Owner, HEAD};
 use commonty_links::door::MOST_BYTES;
-use commonty_links::inbox::{Waiting, FETCHING, TOLD};
+use commonty_links::inbox::{Waiting, Waits, FETCHING, TOLD};
 use commonty_links_boxes::waiting;
 use zeroize::Zeroizing;
 
@@ -181,7 +181,7 @@ impl Device {
         Ok(json!({ "count": t.count, "broken": t.broken, "folder": t.folder.trim_end_matches('/'), "full": t.bytes >= MOST_ADDED, "most": MOST_ADDED, "failed": stuck }))
     }
 
-    fn link_waits(&self, method: &str, account: &[u8; 32], what: &str, at: &str) -> Result<(u16, Vec<u8>), String> {
+    pub(crate) fn link_waits(&self, method: &str, account: &[u8; 32], what: &str, at: &str) -> Result<(u16, Vec<u8>), String> {
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let way = Speak(key.as_ref());
         let signature = hex::encode(sign(&*self.users()?, account, &way, &waiting(what)));
@@ -226,7 +226,7 @@ impl Device {
         if status != 200 {
             return Err(format!("the links site answered {status}"));
         }
-        let waits: Vec<Waiting> = serde_json::from_slice(&told).map_err(|e| e.to_string())?;
+        let Waits { files: waits, more } = serde_json::from_slice(&told).map_err(|e| e.to_string())?;
         let (mut wrong, mut fetched) = (None, false);
         for one in waits.iter().filter(|w| ids.contains(&w.link)) {
             let got = self.link_fetch(s, &account, one, &waits);
@@ -242,14 +242,15 @@ impl Device {
         }
         wrong = self.link_drops(s, &account, &waits).err().or(wrong);
         // the key of a link that ended goes a while after the last file came:
-        // one may have been on its way as it ended
+        // one may have been on its way as it ended. Not while the box has more
+        // than it names, which may be this link's
         let seen = self.links_seen()?;
         ids.retain(|id| !waits.iter().any(|w| w.link == *id));
         for id in ids {
             let over = self.link_record(&seen, &id)?.is_none_or(|r| r.gone);
             let name = format!("{id}/adding");
             let since = s.memory(|l: &mut Looking| if over { l.since.entry(name.clone()).or_insert_with(Instant::now).elapsed() } else { l.since.remove(&name); Duration::ZERO });
-            if since.is_some_and(|t| t > GRACE) {
+            if !more && since.is_some_and(|t| t > GRACE) {
                 self.forget_links(&|p| p == path(&id, "adding"))?;
             }
         }
