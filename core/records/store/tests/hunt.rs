@@ -1801,7 +1801,7 @@ fn removed_unread(bad: &str, how: &str) -> Result<(), String> {
         _ => {
             let mut since: Vec<String> = place.list(&dir).unwrap().into_iter().filter(|n| !before.contains(n)).collect();
             since.sort();
-            Some(since.swap_remove(0))
+            Some(if bad == "the last batch" { since.swap_remove(2) } else { since.swap_remove(0) })
         }
     };
     if let Some(name) = name {
@@ -1847,19 +1847,19 @@ fn removed_unread(bad: &str, how: &str) -> Result<(), String> {
 
 #[test]
 fn a_writer_removed_by_a_device_that_has_not_read_all() {
-    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, "pressed").err()).collect();
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone", "the last batch"].iter().filter_map(|bad| removed_unread(bad, "pressed").err()).collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
 fn a_writer_off_the_account_cut_by_a_device_that_has_not_read_all() {
-    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, "off the account").err()).collect();
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone", "the last batch"].iter().filter_map(|bad| removed_unread(bad, "off the account").err()).collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
 fn a_silent_writer_cut_by_a_device_that_has_not_read_all() {
-    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, "silent").err()).collect();
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone", "the last batch"].iter().filter_map(|bad| removed_unread(bad, "silent").err()).collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
@@ -2080,4 +2080,65 @@ fn written_on_while_the_boxes_disk_fails() {
         }
     }
     assert!(wrong.is_empty(), "{} histories\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// One who left says of a phone that is gone for good that nothing of it
+/// counts, in a link that follows the list as it is, or that stands there as if
+/// left over from a list the box lost. What is wrong with what is shown then
+fn said_by_one_who_left(change: impl Fn([u8; 16]) -> commonty_records_store::chain::Change, left_over: bool) -> Option<String> {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let of_c = SigningKey::from_bytes(&[13; 32]).verifying_key().to_bytes();
+    let member = |name: &str, who: u8| {
+        let left = left.clone();
+        let accepts = move |s: &[u8; 32]| if *s == of_c && left.load(std::sync::atomic::Ordering::SeqCst) { Standing::Before } else { Standing::Now };
+        Db::open(&d.path().join(name), keys(who), Box::new(accepts), Indexes::default()).unwrap()
+    };
+    let (mut a, mut phone, mut c) = (member("a", 11), member("phone", 12), member("c", 13));
+    add(&mut phone, "written on the phone");
+    for _ in 0..2 {
+        for db in [&mut a, &mut phone, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    let log = phone.store().unwrap().log();
+    drop(phone);
+    left.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (number, head) = {
+        let store = a.store().unwrap();
+        (store.chain().length, store.chain().head)
+    };
+    // it follows the list as it is, or stands there as if left over
+    let prev = if left_over { [9; 32] } else { head };
+    let name = keys(13).link_name(number);
+    let plain = commonty_records_store::chain::Link { number, prev, change: change(log) }.encode();
+    place.put(&name, &keys(13).seal_as(&name, &plain).unwrap()).unwrap();
+    for day in 2..5 {
+        sync(&mut a, &boxes, days(day));
+    }
+    // the list goes on: a new device joins
+    let mut new = member("new", 14);
+    for day in 5..8 {
+        sync(&mut new, &boxes, days(day));
+        sync(&mut a, &boxes, days(day));
+    }
+    let shown = [&a, &new].map(|db| db.list(&T, 10).len());
+    let cut = a.store().unwrap().chain().access.cut(&log).map(|x| x.0);
+    (shown != [1, 1]).then(|| format!("left over {left_over}: of 1 note a shows {}, a new device {}; the phone's log ends at {cut:?}", shown[0], shown[1]))
+}
+
+#[test]
+fn one_who_left_sets_nobodys_log_aside() {
+    use commonty_records_store::chain::Change;
+    let wrong: Vec<String> = [false, true].into_iter().filter_map(|over| said_by_one_who_left(|log| Change::SetAside { log, count: 0, last: [0; 32] }, over)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same with a removal, which is not said again for one who left
+#[test]
+fn a_removal_left_over_from_one_who_left_is_not_said_again() {
+    use commonty_records_store::chain::Change;
+    assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, true), None);
 }
