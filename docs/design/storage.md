@@ -610,8 +610,13 @@ for readers. It names no private record, and not that there are any.
 
 **Who signs it.** A device the account lists, under the label "commonty left
 v1". Usually that is the device that took the other off. When a device that
-signed lines leaves in turn, whoever takes it off signs the hashes of its
-lines again in one of their own: a reader needs lines by listed devices only.
+signed lines leaves in turn, its lines count no more, and nothing is confirmed
+on its word: not what it said of others, and not what it may have said of its
+own records before it left. Each app looks again at the devices its lines were
+about and says in a line of its own what it finds there. Of a public record,
+the old line helps only where the boxes named that record when the line's
+signer was taken off. A line that cannot be read keeps that look open: the
+work is not done until it was read.
 
 **When it is made.** What the list holds of the device's records, its last
 catalog taken in (Revoking), is read before the link is made. The removal
