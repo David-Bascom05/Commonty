@@ -12,7 +12,8 @@
 //! engine.unload();                       // the memory is given back
 //! ```
 //!
-//! - `engine`: the whole interface
+//! - `engine`: the whole interface; `Engine::write` is for typed text, a piece
+//!   (`pieces`) at a time
 //! - `pack`: the models' files, their hashes and licences
 //! - `standin` (feature `stand-in`): scripted words, for screens and tests
 
@@ -31,6 +32,7 @@ mod talk;
 mod text;
 
 pub use engine::{Engine, Error, Event, Talk};
+pub use text::{detect, pieces};
 
 use serde::{Deserialize, Serialize};
 

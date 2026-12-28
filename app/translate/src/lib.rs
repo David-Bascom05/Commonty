@@ -9,6 +9,7 @@ mod mic;
 mod selftest;
 pub mod models;
 pub mod talk;
+mod typed;
 mod unsaid;
 pub mod voice;
 
@@ -116,6 +117,10 @@ pub struct Translate {
     starting: Mutex<()>,
     talk: Mutex<talk::Talk>,
     speech: Mutex<voice::Queue>,
+    typed: Mutex<typed::Typed>,
+    /// the screen was left while typed text was being translated: the engine
+    /// is given back when that ends
+    left: AtomicBool,
     running: AtomicBool,
     /// moved on by every stop: a start overtaken by one gives up
     epoch: AtomicU64,
@@ -146,6 +151,8 @@ impl Translate {
             starting: Mutex::default(),
             talk: Mutex::default(),
             speech: Mutex::default(),
+            typed: Mutex::default(),
+            left: AtomicBool::new(false),
             running: AtomicBool::new(false),
             used: Mutex::new(None),
             epoch: AtomicU64::new(0),
@@ -234,13 +241,91 @@ impl Translate {
         }
     }
 
-    pub fn start(self: &Arc<Self>) -> Result<(), String> {
+    // the phone and the files there to translate with
+    fn able(&self) -> Result<(), String> {
         if !self.enough_memory() {
             return Err("This phone has too little memory to translate.".into());
         }
         if !self.manifest.ready(&self.models()) {
             return Err("Download the translation files first.".into());
         }
+        Ok(())
+    }
+
+    /// The typed text as it now stands, translated behind the window
+    fn write(self: &Arc<Self>, text: &str) -> Result<(), String> {
+        if text.chars().count() > typed::MOST {
+            return Err(format!("At most {} characters at a time.", typed::MOST));
+        }
+        self.able()?;
+        if self.running() {
+            return Err("Stop first.".into());
+        }
+        let begin = {
+            // under its lock: a lock of the device after this wipes it
+            let mut typed = lock(&self.typed);
+            if self.over.load(Ordering::SeqCst) {
+                return Err("locked".into());
+            }
+            typed.set(text)
+        };
+        self.left.store(false, Ordering::SeqCst);
+        if begin && !self.aside(|me| me.write_all()) {
+            let mut typed = lock(&self.typed);
+            typed.clear();
+            typed.working = false;
+            return Err("locked".into());
+        }
+        Ok(())
+    }
+
+    // the typed text's pieces, one after another, until none is left
+    fn write_all(&self) {
+        loop {
+            let Some(next) = lock(&self.typed).next() else { break };
+            let made = self.write_engine().and_then(|engine| {
+                engine.write(next.from, other(next.from), &next.text, &mut |made| lock(&self.typed).drafted(next.of, made)).map_err(|e| {
+                    // the next one reads the models again; a talk that began has them
+                    if e != Error::Busy {
+                        self.unload();
+                    }
+                    e.to_string()
+                })
+            });
+            match made {
+                Ok(made) => lock(&self.typed).made(&next, made),
+                Err(e) => lock(&self.typed).failed(next.of, e),
+            }
+        }
+        if self.left.swap(false, Ordering::SeqCst) && !self.running() {
+            self.unload();
+        }
+    }
+
+    // one load at a time, and none kept past a lock
+    fn write_engine(&self) -> Result<Arc<Engine>, String> {
+        let _one = lock(&self.starting);
+        if self.over.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
+        let engine = self.loaded()?;
+        if self.over.load(Ordering::SeqCst) {
+            self.unload();
+            return Err("locked".into());
+        }
+        Ok(engine)
+    }
+
+    // the engine given back, now or when the typed text in work is done
+    fn rest(&self) {
+        self.left.store(true, Ordering::SeqCst);
+        if !lock(&self.typed).working && self.left.swap(false, Ordering::SeqCst) {
+            self.unload();
+        }
+    }
+
+    pub fn start(self: &Arc<Self>) -> Result<(), String> {
+        self.able()?;
         let _one = lock(&self.starting);
         if self.over.load(Ordering::SeqCst) {
             return Err("locked".into());
@@ -436,6 +521,7 @@ impl Translate {
         }
         self.hush();
         lock(&self.talk).clear(None);
+        lock(&self.typed).clear();
         self.unload();
     }
 
@@ -562,12 +648,18 @@ impl Translate {
         let voice = self.host.voice();
         let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(l)).collect() } else { Vec::new() };
         let late = lock(&self.speech).late(Instant::now());
+        let typed = {
+            let t = lock(&self.typed);
+            let (said, draft) = t.said();
+            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to(), "working": t.working, "error": t.error })
+        };
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };
         json!({
             "choices": c,
             "models": models,
             "running": self.running(),
+            "typed": typed,
             "talk": talk.id,
             "rev": talk.rev,
             "lines": talk.since(from),
@@ -626,12 +718,14 @@ impl Translate {
             // the screen closed on a finished talk: its words go
             "clear" if !self.running() => {
                 lock(&self.talk).clear(None);
-                self.unload();
+                lock(&self.typed).clear();
+                self.rest();
             }
+            "write" => self.write(action["text"].as_str().ok_or("no text")?)?,
             // the screen was left: a talk goes on, an idle engine does not
             "leave" => {
                 if !self.running() {
-                    self.unload();
+                    self.rest();
                 }
             }
             "voiceSettings" => self.host.voice().settings(),

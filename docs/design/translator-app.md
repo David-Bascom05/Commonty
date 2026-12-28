@@ -20,6 +20,12 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   solid, what is still being heard or drafted is grey, a tap shows the
   original. Listen only has one pane. Stop, text size, Speak; once stopped,
   Save and Close.
+- **Type text.** Text typed or pasted, up to 5,000 characters, in either of
+  the two languages; the app tells which. It is translated when nothing was
+  typed for 0.4 s, whole sentences at a time and its lines kept, and a change
+  translates again only the piece it is in. Copy takes the translation. The
+  text is in memory until Close or a lock. The microphone is not used, and
+  what is written here is not spoken.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.
   It waits for no sync: while one has the storage, the text is kept sealed on
@@ -92,6 +98,7 @@ our own voice can take its place. Off until the person turns Speak on.
 | --- | --- | --- |
 | Sound or words written to the phone | One sound buffer, wiped after use; words only in memory until Save | `contract::a_talk_shows_both_sides_and_nothing_is_written`; the emulator walk searches the app's folder |
 | Words outlive a lock | The translator is kept in the device's memory of the sitting (`Sitting::memory`): a lock drops it, which stops the microphone and wipes the talk. The engine's two threads, and all other work, are the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
+| Typed words outlive a lock, or are taken by one that has begun | They are wiped with the talk, under the lock that takes new ones | `contract::a_lock_wipes_typed_text_in_work_and_none_is_taken_after_it` |
 | Work of an old unlock ending late wipes a new talk, or writes into it | Each sitting has a translator of its own; an old one starts nothing any more | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
 | A swapped or damaged model file, downloaded or picked | HTTPS only; size and sha256 before the file takes its name | `models` tests; `contract::files_picked_from_a_folder_are_checked_before_they_count` |
 | A locked app is asked to translate or save | The command refuses | `doortest` |

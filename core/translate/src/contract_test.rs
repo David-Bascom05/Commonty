@@ -370,3 +370,28 @@ fn solid_words_are_sent_while_the_rest_is_still_made() {
     go.send(()).unwrap();
     engine.abandon();
 }
+
+#[test]
+fn written_text_is_translated_between_talks() {
+    let engine = engine();
+    let (said, translation) = SCRIPT[0];
+    let mut told = String::new();
+    assert_eq!(engine.write(Lang::Zh, Lang::En, said, &mut |made| told = made.into()).as_deref(), Ok(translation));
+    assert_eq!(told, translation);
+    assert_eq!(engine.write(Lang::En, Lang::En, said, &mut |_| ()), Err(Error::Languages));
+    let events = engine.start(TALK, &thread).unwrap();
+    assert_eq!(engine.write(Lang::Zh, Lang::En, said, &mut |_| ()), Err(Error::Busy));
+    engine.stop();
+    drop(events);
+    assert!(engine.write(Lang::Zh, Lang::En, said, &mut |_| ()).is_ok());
+}
+
+#[test]
+fn a_model_that_breaks_at_written_text_is_let_go() {
+    for told_panics in [false, true] {
+        let engine = Engine::stand_in(Plan { break_after: (!told_panics).then_some(0), ..Plan::default() }).unwrap();
+        let broke = engine.write(Lang::Zh, Lang::En, SCRIPT[0].0, &mut |_| assert!(!told_panics));
+        assert!(matches!(broke, Err(Error::Broke { .. })));
+        assert_eq!(engine.write(Lang::Zh, Lang::En, SCRIPT[0].0, &mut |_| ()), Err(Error::NotLoaded));
+    }
+}

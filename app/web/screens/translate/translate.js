@@ -17,6 +17,8 @@ let lines = new Map(); // the talk's, by number
 let opened = new Set(); // lines showing what was said
 let timer = 0;
 let drawn = "";
+let typing = null; // the typed text's box and what it means, while they show
+let late = 0;
 
 async function call(action) {
   const s = await ask({ talk: seen?.talk ?? 0, rev: seen?.rev ?? 0, ...action });
@@ -39,7 +41,7 @@ async function act(action = { do: "state" }) {
   }
   if (at !== page || !at) return;
   draw();
-  if (seen?.running || seen?.models.downloading || seen?.models.adding) timer = setTimeout(act, EVERY);
+  if (seen?.running || seen?.models.downloading || seen?.models.adding || seen?.typed.working) timer = setTimeout(act, EVERY);
 }
 
 const button = (label, onclick, props = {}) => el("c-button", { label, onclick, ...props });
@@ -106,7 +108,35 @@ function setup() {
     ...voice(c),
     c.told ? null : el("p", { className: "tr-said", text: "Tell the person you are talking to." }),
     start,
+    button("Type text", () => { typing = typed(); drawn = ""; draw(); typing.box.focus(); }, { variant: "secondary", full: true, className: "tr-type" }),
   ];
+}
+
+// how long nothing is typed before it is translated
+const PAUSE = 400;
+
+// text typed or pasted, in either language, and what it means in the other.
+// The box stays the same while the rest is drawn: what is typed is not lost
+function typed() {
+  const box = el("c-field", { label: "Text", bare: true, lines: 6, maxlength: 5000, placeholder: "Type or paste text" });
+  box.value = seen.typed.text;
+  const send = () => act({ do: "write", text: box.value });
+  box.addEventListener("input", () => { clearTimeout(late); late = setTimeout(send, PAUSE); });
+  const means = el("div", { className: "tr-means" });
+  const copy = button("Copy", async () => {
+    try { await navigator.clipboard.writeText(seen.typed.said); toast("Copied"); } catch { fail("Could not copy"); }
+  }, { full: true, className: "tr-copy" });
+  const close = button("Close", () => { clearTimeout(late); typing = null; act({ do: "clear" }); }, { variant: "secondary", full: true });
+  return { box, all: [box, means, copy, close], draw() {
+    const t = seen.typed;
+    const none = !t.said && !t.draft;
+    means.replaceChildren(...[
+      el("span", { className: "solid", text: t.said }),
+      el("span", { className: "grey", text: none && t.working ? "Translating…" : t.draft }),
+      t.error ? el("c-notice", { tone: "warn", text: t.error }) : null].filter(Boolean));
+    means.lang = none ? "" : t.lang;
+    copy.disabled = !t.said || t.working;
+  } };
 }
 
 // one line: what it means to the one reading, solid then grey; before any
@@ -164,11 +194,20 @@ function draw() {
   if (!page || !seen) return;
   const talking = seen.running || lines.size > 0;
   // drawn again only when what shows has changed: a tap is not lost
-  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.behind, seen.lost, seen.voice, lines.size]);
+  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
   if (now === drawn) return;
   drawn = now;
+  const able = seen.models.ready && seen.models.enoughMemory;
+  if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
+  if (talking || !able) typing = null;
+  if (typing) {
+    page.className = `tr-screen typing size-${seen.choices.textSize}`;
+    if (!page.contains(typing.box)) page.replaceChildren(...typing.all);
+    typing.draw();
+    return;
+  }
   page.className = `tr-screen${talking ? " talking" : ""}${seen.running ? " running" : ""} size-${seen.choices.textSize}`;
-  page.replaceChildren(...(talking ? talk() : seen.models.ready && seen.models.enoughMemory ? setup() : download(seen.models)).filter(Boolean));
+  page.replaceChildren(...(talking ? talk() : able ? setup() : download(seen.models)).filter(Boolean));
   // the newest line in view, in both panes
   for (const p of page.querySelectorAll(".tr-pane")) p.scrollTop = p.scrollHeight;
 }
@@ -186,7 +225,9 @@ const translate = {
   },
   leave() {
     clearTimeout(timer);
+    clearTimeout(late);
     page = null;
+    typing = null;
     // an idle engine gives its memory back; a running talk goes on
     ask({ do: "leave" }).catch(() => {}); // the screen is gone, and a lock gives the engine back too
     // the words stay in the app, not in the page

@@ -200,7 +200,7 @@ impl Running {
 
 /// A panic is an error like any other: the other thread must not wait for
 /// this one, and the person must be told
-fn caught<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+pub(crate) fn caught<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|p| {
         let detail = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(ToString::to_string));
         Err(Error::Broke { detail: detail.unwrap_or_default() })

@@ -571,3 +571,70 @@ fn the_apps_licence_page_names_every_model_and_keeps_its_notice() {
         }
     }
 }
+
+// the typed text's translation, once nobody works on it any more
+fn written(t: &Arc<Translate>, text: &str) -> Value {
+    ask(t, json!({ "do": "write", "text": text }));
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let typed = state(t)["typed"].clone();
+        if typed["working"] == false {
+            return typed;
+        }
+        assert!(Instant::now() < end, "never translated");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+const TYPED: &str = "你好，请问附近有没有地铁站？\n\n太好了，谢谢你！";
+
+#[test]
+fn typed_text_is_translated_line_by_line_with_no_microphone_and_written_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let before = files(dir.path());
+    let typed = written(&t, TYPED);
+    assert_eq!(typed["said"], "Hello, is there a subway station nearby?\n\nGreat, thank you!");
+    assert_eq!((&typed["lang"], &typed["draft"], &typed["error"]), (&json!("en"), &json!(""), &Value::Null));
+    assert_eq!(written(&t, "Ten minutes, you have enough time.")["said"], "十分钟，你的时间够。");
+    assert!(!p.mic.load(Ordering::SeqCst) && p.said.lock().unwrap().is_empty());
+    // the screen left and come back to: still there, until it is closed
+    ask(&t, json!({ "do": "leave" }));
+    assert_eq!(state(&t)["typed"]["said"], "十分钟，你的时间够。");
+    let closed = ask(&t, json!({ "do": "clear" }))["typed"].clone();
+    assert_eq!((&closed["text"], &closed["said"]), (&json!(""), &json!("")));
+    assert_eq!(files(dir.path()), before);
+    assert!(t.handle(&json!({ "do": "write", "text": "x".repeat(5001) })).is_err());
+}
+
+#[test]
+fn a_lock_wipes_typed_text_in_work_and_none_is_taken_after_it() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    with_files(dir.path());
+    commonty_app_translate::register();
+    let device = alone(home.path());
+    device.unlock(Some(PIN)).unwrap();
+    let (t, _) = of_device(&device, dir.path(), Plan { slow: Duration::from_millis(500), ..Plan::default() });
+    ask(&t, json!({ "do": "write", "text": TYPED }));
+    assert_eq!(state(&t)["typed"]["working"], true);
+    device.lock(Why::Asked);
+    assert!(t.handle(&json!({ "do": "write", "text": TYPED })).is_err());
+    std::thread::sleep(Duration::from_millis(800));
+    let typed = state(&t)["typed"].clone();
+    assert_eq!((&typed["text"], &typed["said"], &typed["draft"], &typed["working"]), (&json!(""), &json!(""), &json!(""), &json!(false)));
+}
+
+#[test]
+fn typed_text_the_translator_breaks_at_says_why_and_a_talk_refuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan { break_after: Some(1), ..Plan::default() }, phone());
+    let typed = written(&t, TYPED);
+    assert_eq!(typed["error"], "The translator stopped working. Start it again.");
+    // the next text reads the models again
+    assert_eq!(written(&t, "太好了，谢谢你！")["said"], "Great, thank you!");
+    ask(&t, json!({ "do": "start" }));
+    assert!(t.handle(&json!({ "do": "write", "text": TYPED })).is_err());
+    assert!(t.running() && p.mic.load(Ordering::SeqCst));
+}

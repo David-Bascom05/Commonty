@@ -59,6 +59,61 @@ pub fn ends_clause(s: &str) -> bool {
     ends_sentence(s) || s.trim_end().ends_with([',', ';', ':', '，', '、', '；', '：'])
 }
 
+/// The most bytes of a piece: with the longest answer to it, what the
+/// translator's memory holds
+const BYTES: usize = 600;
+/// The most units of a piece, as of a spoken line
+const UNITS: usize = 48;
+/// A sentence's end after so many ends the piece: a change while typing waits
+/// for the piece in work, and shorter ones ("Dr.") are kept with the next
+const FEW: usize = 12;
+
+/// Written text in the pieces it is translated in: whole sentences, where they
+/// fit, of one line of it. Each with the white space before it
+pub fn pieces(s: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    loop {
+        let text = rest.trim_start();
+        if text.is_empty() {
+            return out;
+        }
+        let gap = &rest[..rest.len() - text.len()];
+        let line = text.lines().next().unwrap_or_default().trim_end();
+        let end = piece(line);
+        out.push((gap, &text[..end]));
+        rest = &text[end..];
+    }
+}
+
+/// How much of a line, which begins with a word, is its first piece
+fn piece(line: &str) -> usize {
+    let (mut at, mut sentence, mut clause) = (0, 0, 0);
+    for (i, unit) in units(line).iter().take(UNITS).enumerate() {
+        if at + unit.len() > BYTES {
+            break;
+        }
+        at += unit.len();
+        if ends_sentence(unit) {
+            sentence = at;
+            if i + 1 >= FEW {
+                return at;
+            }
+        }
+        if ends_clause(unit) {
+            clause = at;
+        }
+    }
+    if at == line.len() {
+        return at;
+    }
+    match [sentence, clause, at].into_iter().find(|&n| n > 0) {
+        Some(n) => n,
+        // one word longer than any
+        None => (0..=BYTES).rev().find(|&n| line.is_char_boundary(n)).unwrap_or(line.len()),
+    }
+}
+
 /// The language of a piece of text, between the two of step one
 pub fn detect(s: &str) -> Lang {
     let han = s.chars().filter(|&c| is_han(c)).count();
@@ -84,6 +139,20 @@ mod tests {
     fn units_join_back() {
         for s in ["It's 9 o'clock — fine.", "他说：“好的”。OK?", "a  b\nc", ""] {
             assert_eq!(units(s).concat(), s);
+        }
+    }
+
+    #[test]
+    fn written_text_is_cut_between_sentences_and_nothing_is_left_out() {
+        assert_eq!(pieces("  Hello. How are you?\n\n 你好。 "), [("  ", "Hello. How are you?"), ("\n\n ", "你好。")]);
+        assert_eq!(pieces("Dr. Smith can see your mother on Thursday, at half past ten. Is that good?").len(), 2);
+        let long = "The train leaves at nine, and we have to be there before it does. ".repeat(9);
+        let cut = pieces(&long);
+        assert!(cut.len() > 2 && cut.iter().all(|(_, p)| p.ends_with("does.")), "{cut:?}");
+        for s in [long.as_str(), &"word ".repeat(500), &"字".repeat(3000), &"x".repeat(5000), &"é, 🙂".repeat(700), "\r\na\r\n\r\nb\r", ""] {
+            let cut = pieces(s);
+            assert!(cut.iter().all(|(_, p)| !p.is_empty() && p.len() <= BYTES && units(p).len() <= UNITS));
+            assert_eq!(cut.iter().map(|(gap, p)| format!("{gap}{p}")).collect::<String>(), s.trim_end());
         }
     }
 

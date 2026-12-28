@@ -6,6 +6,7 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate: pub mod engine
 crate: pub mod pack
 crate: pub use engine::
+crate: pub use text::
 crate::audio: #[derive(Debug, Clone, Copy)] pub struct Noise
 crate::audio: impl Default for Noise
 crate::audio: impl Noise
@@ -45,6 +46,7 @@ crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
+crate::engine: impl Engine :: pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error>
 crate::engine: impl Shared
 crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
 crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
@@ -136,4 +138,5 @@ crate::text: pub fn ends_clause(s: &str) -> bool
 crate::text: pub fn ends_sentence(s: &str) -> bool
 crate::text: pub fn is_han(c: char) -> bool
 crate::text: pub fn key(unit: &str) -> String
+crate::text: pub fn pieces(s: &str) -> Vec<(&str, &str)>
 crate::text: pub fn units(s: &str) -> Vec<String>

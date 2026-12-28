@@ -10,6 +10,10 @@
 .tr-who b { font-size: var(--t-lg); }
 .tr-switch { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: var(--t); }
 
+/* what the typed text means: its lines as typed */
+.tr-means { min-height: 44px; font-size: var(--tr-text); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.tr-means .grey { color: var(--ink-3); }
+
 .tr-screen.talking { max-width: none; padding: 0; gap: 0; }
 /* the other person reads there: nothing floats over their words */
 body:has(.tr-screen.talking) #monty { display: none; }

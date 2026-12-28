@@ -3,7 +3,7 @@
 //! any thread, and nothing here writes sound or words anywhere.
 
 use crate::listen::Recogniser;
-use crate::talk::Running;
+use crate::talk::{caught, Running};
 use crate::{pack, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -216,6 +216,28 @@ impl Engine {
             return Err(Error::Broke { detail: "no thread to run on".into() });
         }
         Ok(events)
+    }
+
+    /// Translates one of the `pieces` of a written text, on this thread, while
+    /// no talk is on. `made` is told beginnings of it while the rest is made.
+    /// Waits for a talk that is ending, and the next `start` for this.
+    pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+        if from == to {
+            return Err(Error::Languages);
+        }
+        let mut state = self.shared.ended(self.state());
+        match &*state {
+            State::Talking(_) | State::Stopping => return Err(Error::Busy),
+            State::Unloaded => return Err(Error::NotLoaded),
+            State::Idle(_) => fits(self.free_mb, 0)?,
+        }
+        let State::Idle(mut models) = std::mem::replace(&mut *state, State::Stopping) else { return Err(Error::NotLoaded) };
+        drop(state);
+        let written = caught(|| models.translator.translate(from, to, piece, "", true, made));
+        // a model that broke is not worth keeping
+        *self.state() = if written.is_ok() { State::Idle(models) } else { State::Unloaded };
+        self.shared.stopped.notify_all();
+        written
     }
 
     /// The next sound: 16 kHz, one channel, any amount. Returns at once, and
