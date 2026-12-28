@@ -256,8 +256,8 @@ pub struct Parts {
     pub locking: std::sync::atomic::AtomicUsize,
     // shared changes made whose copy this device did not keep (`shared_unkept`)
     pub(crate) unkept: std::sync::atomic::AtomicU64,
-    // how far the uploads were that a lock ended (uploads.rs): numbers alone
-    pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
+    // one at a time reads or writes the list of uploads on the disk (uploads.rs)
+    pub(crate) uploads_list: Mutex<()>,
     // whether Files may write what earlier versions never stored (files.rs, ARRANGES)
     pub(crate) arranges: std::sync::atomic::AtomicBool,
     // run inside each step of `take_file`, with the client held
@@ -673,7 +673,7 @@ impl Device {
             online: Default::default(),
             locking: Default::default(),
             unkept: Default::default(),
-            uploads_cut: Default::default(),
+            uploads_list: Default::default(),
             arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
             #[cfg(test)]
             in_step: Mutex::new(None),
@@ -945,6 +945,7 @@ impl Device {
         let _ = self.session();
         // Photos' and Movies' (hooks.rs)
         crate::hooks::keep_keys(self);
+        self.uploads_go_on();
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
         drop(transport_secret);
