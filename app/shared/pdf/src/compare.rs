@@ -296,12 +296,14 @@ fn paired(a: &Viewer, wa: &[Word], b: &Viewer, wb: &[Word], pairs: &[(usize, usi
     for &(i, j) in pairs {
         *votes[wa[i].page].entry(wb[j].page).or_default() += 1;
     }
-    let mut out: Vec<Option<usize>> = votes.iter().map(|v| v.iter().max_by_key(|(p, n)| (**n, std::cmp::Reverse(**p))).map(|(p, _)| *p)).collect();
+    let mut out: Vec<Option<usize>> = vec![None; a.pages.len()];
     let mut taken = vec![false; b.pages.len()];
-    for p in &mut out {
-        match *p {
-            Some(q) if !taken[q] => taken[q] = true,
-            _ => *p = None,
+    // the surest first
+    let mut all: Vec<(usize, usize, usize)> = votes.iter().enumerate().flat_map(|(n, v)| v.iter().map(move |(q, many)| (*many, n, *q))).collect();
+    all.sort_by_key(|(many, n, q)| (std::cmp::Reverse(*many), *n, *q));
+    for (_, n, q) in all {
+        if out[n].is_none() && !taken[q] {
+            (out[n], taken[q]) = (Some(q), true);
         }
     }
     let mut bare = vec![true; b.pages.len()];
@@ -330,6 +332,12 @@ pub(crate) fn words(was: &Viewer, now: &Viewer, cancel: &Cancel) -> Result<Value
         let mut more = false;
         let mut all = changes(&pairs, a.len(), b.len());
         settled(&mut all, &a, &b);
+        // the same words, as they stand between the changes now
+        let (mut pairs, mut at) = (vec![], (0, 0));
+        for (p, q) in all.iter().chain([&(a.len()..a.len(), b.len()..b.len())]) {
+            pairs.extend((at.0..p.start).zip(at.1..q.start));
+            at = (p.end, q.end);
+        }
         for (p, q) in all {
             let (ps, qs) = (by_page(&a, p.clone()), by_page(&b, q.clone()));
             for i in 0..ps.len().max(qs.len()) {

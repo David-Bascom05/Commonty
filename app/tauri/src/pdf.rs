@@ -620,13 +620,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (d, _) = device(tmp.path());
         let id = json!(open_file(&d, N.into()).unwrap());
-        let new = handle(&d, &json!({ "do": "save", "session": id, "details": ["The lease", "Ann", "", ""] })).unwrap()["session"].clone();
+        let new = handle(&d, &json!({ "do": "save", "session": id, "details": ["The lease", "Ann Lee", "", ""] })).unwrap()["session"].clone();
         let of = |id: &Value| handle(&d, &json!({ "do": "details", "session": id })).unwrap()["said"].clone();
-        assert_eq!(of(&new), json!(["The lease", "Ann", "", ""]));
+        assert_eq!(of(&new), json!(["The lease", "Ann Lee", "", ""]));
         let got = handle(&d, &json!({ "do": "bared", "session": new })).unwrap();
         assert_eq!(got, json!({ "name": "lease (no hidden information).pdf", "signed": false }));
         let copy = d.get_file("Taxes/lease (no hidden information).pdf").unwrap();
-        assert!(!says(&copy, "The lease") && !says(&copy, "Ann"));
+        assert!(!says(&copy, "The lease") && !says(&copy, "Ann Lee"));
         assert_eq!(of(&json!(open_file(&d, "Taxes/lease (no hidden information).pdf".into()).unwrap())), json!(["", "", "", ""]));
         assert!(says(&d.get_file(N).unwrap(), "The lease"));
         for bad in [json!(["a"]), json!("a"), json!([1, 2, 3, 4])] {
