@@ -194,6 +194,7 @@
 .mu-table tr.held { background: var(--mu-lift); }
 .mu-table tr.held .mu-qmove { cursor: grabbing; }
 .mu-table .mu-qmove { margin: -8px -8px -8px 0; vertical-align: middle; }
+.mu-table .mu-more + .mu-qmove { margin-left: 8px; }
 @media (hover: hover) { .mu-table tr:not(:hover):not(:focus-within):not(.held) .mu-qmove { opacity: 0; } }
 .mu-part { margin: 0; padding: 24px 32px 8px; font-size: 22px; font-weight: 800; }
 .mu-when { padding: 16px 32px 0; }

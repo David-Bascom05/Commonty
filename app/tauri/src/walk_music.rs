@@ -359,7 +359,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         // a podcast and another server, each with its own picture
-        "podcasts" => Ok(json!({ "feeds": if UNFOLLOWED.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "feed": FEED, "title": "Field Notes" })] } })),
+        "podcasts" => Ok(json!({ "feeds": if EMPTY.load(Ordering::SeqCst) || UNFOLLOWED.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "feed": FEED, "title": "Field Notes" })] } })),
         "podcastShow" => Ok(json!({ "feed": FEED, "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": !UNFOLLOWED.load(Ordering::SeqCst),
             "episodes": EPISODES.iter().map(|(id, title, at, seconds)| json!({ "id": id, "title": title, "published": at, "seconds": seconds })).collect::<Vec<_>>() })),
         "podcastFollow" | "podcastUnfollow" => { UNFOLLOWED.store(action["do"] == "podcastUnfollow", Ordering::SeqCst); Ok(json!({ "ok": true })) }
@@ -375,7 +375,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if action["album"] == "" { stream(vec![all[at].clone()], 0) } else { stream(all, at) }
         }
         "podcastCover" => Ok(json!({ "name": "pc-field" })),
-        "servers" => Ok(json!({ "servers": if NO_SERVER.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "id": "v1", "name": "Attic", "http": false })] } })),
+        "servers" => Ok(json!({ "servers": if EMPTY.load(Ordering::SeqCst) || NO_SERVER.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "id": "v1", "name": "Attic", "http": false })] } })),
         "serverRemove" => { NO_SERVER.store(true, Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "serverBrowse" => Ok(json!({ "albums": [{ "id": "a", "name": "Low Water", "artist": "The Estuary", "cover": "al-a" }],
             "songs": if action["query"].as_str().unwrap_or("").is_empty() { vec![] } else { served() } })),
