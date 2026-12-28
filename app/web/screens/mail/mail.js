@@ -77,9 +77,21 @@ const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
 const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // kept still, Mail only opens on the draft once more
 
-// the menu's own files are read when Mail is first drawn, after its list's
+// the menu's own files are read when Mail is first drawn, after its list's.
+// Once they are here a button has its menu at once; a press before that opens
+// it as soon as they are
+let menus = null;
 const withMenu = (button, items, more) => {
-  import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, items, more)).catch(fail);
+  if (menus) return menus.menuButton(button, items, more);
+  let pressed = false;
+  const early = () => { pressed = !pressed; };
+  button.addEventListener("click", early);
+  import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => {
+    menus = m;
+    button.removeEventListener("click", early);
+    m.menuButton(button, items, more);
+    if (pressed && button.isConnected) button.click();
+  }).catch(fail);
   return button;
 };
 

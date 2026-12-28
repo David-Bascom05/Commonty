@@ -384,6 +384,16 @@ await look({
       const offered = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
       const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return offered(); };
+      // pressed the moment it is drawn, a button's menu opens all the same
+      if (width < 720) {
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        await p.run(`new MutationObserver((_, o) => { const b = document.querySelector(".phone-acts c-iconbutton button"); if (b) { o.disconnect(); b.click(); } }).observe(document.body, { childList: true, subtree: true })`);
+        await row("1");
+        await see(`document.querySelector(".c-menu")`, "a press as the message is drawn opens no menu");
+        await p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+        await see(`!document.querySelector(".c-menu")`, "Esc leaves the menu open");
+      }
       // several at once: picked by their boxes (a held finger on a phone), one
       // act for all of them, one Undo
       await mail();
