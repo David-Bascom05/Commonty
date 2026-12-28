@@ -17,7 +17,7 @@ import { invoke, go, here, fail, size, status, toast } from "../../app.js";
 import { currentSpace, spaceList } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
-import { sender, unsaved } from "./edits.js";
+import { onlyHere, sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
 import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start as startOf } from "./filter.js";
 import { ticked } from "./ticked.js";
@@ -105,10 +105,10 @@ function sendTo(page, edit, was, apart) {
 }
 
 function heldLine() {
-  const text = unsaved(standing, held);
+  const text = unsaved(standing, held), alone = onlyHere(tree.find((n) => n.id === shown)?.here);
   const { aside } = standing;
-  return el("div", { className: "pheld", role: "status", hidden: !text && !aside.length },
-    ...(text ? [el("p", { text })] : []),
+  return el("div", { className: "pheld", role: "status", hidden: !text && !alone && !aside.length },
+    ...(text ? [el("p", { text })] : []), ...(alone ? [el("p", { className: "phere", text: alone })] : []),
     ...aside.map((a) => el("p", {}, `This could not be saved (${a.why})`, ...(a.text ? [": ", el("q", { text: a.text })] : []))),
     ...(aside.length ? [el("p", { text: "If you lock or close the app, it is gone." })] : []),
     ...(aside.length ? [el("button", { type: "button", className: "plain-btn", onclick: async () => {
@@ -2151,6 +2151,7 @@ export const pages = {
         return;
       }
       shown = page;
+      drawHeld();
       seen.add(page);
       const only = tree.find((n) => n.id === page)?.reads;
       if (only && tree.find((n) => n.id === page).kind === "database") {
