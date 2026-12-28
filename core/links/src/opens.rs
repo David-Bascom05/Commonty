@@ -1,7 +1,7 @@
 //! Links that open so many times and then no more, as this door counts them. An
 //! opening is a browser's: it makes up a number for it, and with that number
 //! what it opened is given to it again for a while, so that an answer cut short
-//! costs nobody the link. It is written down before the first byte is sent, so
+//! costs nobody the link, until the door stops. It is written down before the first byte is sent, so
 //! that a box that stops in between does not give it once more.
 //!
 //! A promise an honest box keeps, not a lock: whoever opened it has it.
@@ -21,8 +21,14 @@ const MOST_HELD: usize = 200_000;
 /// How long a browser gets what it opened again, in seconds.
 pub const LASTS: u64 = 600;
 
-/// By link: the SHA-256 of each opening's number, and when it was.
-type All = BTreeMap<String, Vec<(String, u64)>>;
+/// By link: the SHA-256 of each opening's number, and when it was by the clock
+/// of the door that runs. None: before that door began, so nobody knows how long
+/// ago, and it is given to nobody again.
+type All = BTreeMap<String, Vec<(String, Option<u64>)>>;
+
+fn lasts(at: Option<u64>, now: u64) -> bool {
+    at.is_some_and(|at| now.saturating_sub(at) < LASTS)
+}
 
 pub struct Opens {
     file: PathBuf,
@@ -31,12 +37,13 @@ pub struct Opens {
 
 impl Opens {
     pub(crate) fn new(file: PathBuf) -> io::Result<Opens> {
-        let held = match read(&file, 64 << 20) {
+        let mut held = match read(&file, 64 << 20) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => All::new(),
             // not read is not never opened
             Err(e) => return Err(e),
         };
+        held.values_mut().flatten().for_each(|(_, at)| *at = None);
         Ok(Opens { file, held: Mutex::new(held) })
     }
 
@@ -47,7 +54,7 @@ impl Opens {
     /// Whether it was opened as often as it may be, and nobody who did still
     /// gets it.
     pub fn over(&self, link: &Key, most: u32, now: u64) -> bool {
-        self.all().get(&hex::encode(link)).is_some_and(|o| o.len() >= most.min(MOST_OPENS) as usize && o.iter().all(|(_, at)| now.saturating_sub(*at) >= LASTS))
+        self.all().get(&hex::encode(link)).is_some_and(|o| o.len() >= most.min(MOST_OPENS) as usize && !o.iter().any(|(_, at)| lasts(*at, now)))
     }
 
     /// Whether what it holds is given to the browser of this number: counted
@@ -57,7 +64,7 @@ impl Opens {
         let mut all = self.all();
         let had = all.get(&link).map_or(&[][..], |o| o.as_slice());
         if let Some((_, at)) = had.iter().find(|(n, _)| *n == number) {
-            return Ok(now.saturating_sub(*at) < LASTS);
+            return Ok(lasts(*at, now));
         }
         if had.len() >= most.min(MOST_OPENS) as usize {
             return Ok(false);
@@ -66,16 +73,17 @@ impl Opens {
             return Err(io::Error::other("too many openings are remembered"));
         }
         let mut next = all.clone();
-        next.entry(link).or_default().push((number, now));
+        next.entry(link).or_default().push((number, Some(now)));
         write(&self.file, &serde_json::to_vec(&next)?)?;
         *all = next;
         Ok(true)
     }
 
-    /// When each of these was opened last, of those that were.
+    /// How often each of these was opened, of those that were, and when last by
+    /// this door's clock: 0 for before it began.
     pub fn opened(&self, links: &mut dyn Iterator<Item = &String>) -> BTreeMap<String, (usize, u64)> {
         let all = self.all();
-        links.filter_map(|l| Some((l.clone(), all.get(l).map(|o| (o.len(), o.iter().map(|(_, at)| *at).max().unwrap_or(0)))?))).collect()
+        links.filter_map(|l| Some((l.clone(), all.get(l).map(|o| (o.len(), o.iter().filter_map(|(_, at)| *at).max().unwrap_or(0)))?))).collect()
     }
 
     /// Forgets the links that are named no more.
