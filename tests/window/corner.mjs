@@ -88,7 +88,8 @@ export async function browser(chromium) {
 }
 
 export async function page(b, { width = 1000, height = 700, scale = 1, coarse = false, dark = false, still = false, script = "" } = {}) {
-  const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
+  // in a window of its own: of a window's tabs only the one in front is drawn at full speed
+  const { targetId } = await b.send("Target.createTarget", { url: "about:blank", newWindow: true });
   const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
   const send = (method, params) => b.send(method, params, sessionId);
   await send("Page.enable");
@@ -354,6 +355,10 @@ async function main(web, chromium, pictures) {
       for (const x of e.querySelectorAll("[data-css]")) x.style.cssText = x.dataset.css; document.body.append(e); })()`);
     const FAB = `<div class="mail" data-css="position:absolute;inset:60px 0 0 0;background:#fff"><button class="fab" id="it">+</button></div>`;
     const LIST = `<div data-css="position:fixed;inset:60px 0 0 0;display:flex;background:#fff"><div class="items" id="list"><div data-css="height:2000px;flex:none"></div><button id="it" data-css="flex:none;align-self:flex-end;width:90px;height:40px">Save</button></div></div>`;
+    // a PDF's page thumbnails, the last one at the grid's end
+    const PAGES = `<div data-css="position:fixed;inset:60px 0 0 0;background:#fff"><div class="pdfv"><div class="pdfv-sheet" id="list"><div class="pdfv-grid">${Array.from({ length: 24 }, (_, i) => `<button class="pdfv-small"${i === 23 ? " id='it'" : ""}><span class="pdfv-paper"></span><span>${i + 1}</span></button>`).join("")}</div></div></div></div>`;
+    // Photos' albums, a page longer than the window
+    const ALBUMS = `<div id="list" data-css="position:fixed;inset:60px 0 0 0;display:flex;flex-direction:column;overflow:auto;background:#fff"><div class="ph-page"><nav class="ph-nav"></nav><main class="ph-main"><section class="ph-section"><div class="ph-albums">${Array.from({ length: 24 }, (_, i) => `<button class="ph-album"${i === 23 ? " id='it'" : ""}><span class="ph-cover"></span><span class="name">Album ${i + 1}</span></button>`).join("")}</div></section></main></div></div>`;
     const place = async (q) => { const r = await box(q, "#monty .m-btn"); return await q.run(`innerWidth - ${r.right} === 20 && innerHeight - ${r.bottom} === 20`); };
     const clear = async (q, what) => {
       await q.rest();
@@ -471,6 +476,17 @@ async function main(web, chromium, pictures) {
     hold(await p.run(wide) === outWide, "the page is as wide with him and without");
     await p.run("document.querySelector('#monty .m-arrow').click()");
     await p.rest();
+    await put(p, PAGES);
+    await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
+    hold(await p.run("document.querySelector('#list').scrollTop > 0"), "the pages scroll");
+    await clear(p, "the last page of a PDF");
+    for (const [w, h] of [[1000, 700], [800, 600], [480, 800]]) {
+      await p.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+      await put(p, ALBUMS);
+      await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
+      hold(await p.run("document.querySelector('#list').scrollTop > 0"), "the albums scroll");
+      await clear(p, `the last album at ${w}x${h}`);
+    }
     await p.close();
 
     // a finger
@@ -490,6 +506,10 @@ async function main(web, chromium, pictures) {
         hold(seen > 20 && seen < 1600, `the arrow stays, faint, on a touch screen (${seen} pixels)`);
       }
     }
+    // a short list in Projects fills its box and no more: nothing to scroll
+    await put(p, `<div class="pj-main" id="it" data-css="position:fixed;inset:56px 0 0 0;height:auto"><div class="pj-listwrap"><div>One issue</div></div></div>`);
+    const over = await p.run("(() => { const e = document.querySelector('#it'); return e.scrollHeight - e.clientHeight; })()");
+    hold(over === 0, `a short list in Projects scrolls ${over} px`);
     // a video's bar in Photos, on a phone
     await put(p, `<div class="ph-left" data-css="position:fixed;inset:56px 0 0 0;height:auto;background:#0f1f33"><div data-css="flex:1"></div><div class="ph-controls"><button class="ph-act">p</button><input type="range" class="ph-seek"><span class="ph-time" id="it">0:03 / 0:08</span></div></div>`);
     await clear(p, "the time in a video's bar");

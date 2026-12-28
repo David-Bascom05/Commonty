@@ -1,0 +1,15 @@
+{
+  "colour": {
+    "app/web/screens/git/git.css": 21
+  },
+  "dropped": {
+    "app/web/screens/git/git.js": 15
+  },
+  "made": {
+    "app/web/screens/git/ci.js": 5,
+    "app/web/screens/git/git.js": 63
+  },
+  "size": {
+    "app/web/screens/git/git.css": 99
+  }
+}

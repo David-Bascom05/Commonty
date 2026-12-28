@@ -16,6 +16,8 @@
 /// and `**` at the end everything below. `**` only for a folder no version
 /// ever let a person write in: elsewhere it would take a person's files.
 pub const KEEPS: &[(&str, &[&str])] = &[
+    // (before the line that has all of the folder: a picture in a text is Projects')
+    ("projects", &[".commonty/projects/{hex32}/f/{hex32}"]),
     ("commonty", &[".commonty/**"]),
     ("mail", &["mail/**"]),
     ("git", &["git/**"]),
@@ -77,6 +79,22 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "music/p/pl/{made}",
             "music/p/marks/{id}",
             "music/p/h/{id}/{month}",
+        ],
+    ),
+    // provider keys are among these: no program that may read files reaches them either
+    (
+        "ai",
+        &[
+            "ai/settings",
+            "ai/keys",
+            "ai/apps",
+            "ai/drafts/{made}",
+            "ai/gone/{made}",
+            "ai/salts/{made}",
+            "ai/chats/{made}/meta",
+            "ai/chats/{made}/{made}",
+            "ai/writing/{hex16}",
+            "ai/programs/{hex16}",
         ],
     ),
     ("monty", &["monty/memory.json", "monty/corrections.json"]),

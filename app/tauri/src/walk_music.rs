@@ -26,7 +26,7 @@ static EMPTY: AtomicBool = AtomicBool::new(false);
 // off the network with no row kept (`musicOffline`)
 static OFFLINE: AtomicBool = AtomicBool::new(false);
 // how much of Home has come (`musicComing`): 0 nothing yet, 1 its first row, 2 every row, 3 the songs
-// too and nothing more on its way, 4 with a record played since
+// too and nothing more on its way, 4 with a record played since, 5 with every row in another order
 static COMING: AtomicU64 = AtomicU64::new(3);
 // the searches made before, the newest first
 static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -49,6 +49,12 @@ pub fn set(value: &Value) {
         lists.0.retain(|p| p["id"] != "long");
         lists.0.push(json!({ "id": "long", "name": "Long evening", "tracks": (0..60).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null }));
         *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = vec![0, 1];
+    }
+    // a playlist of as many songs as said, none with 0
+    if let Some(n) = value["musicMany"].as_u64() {
+        let mut lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        lists.0.retain(|p| p["id"] != "many");
+        if n > 0 { lists.0.push(json!({ "id": "many", "name": "Everything", "tracks": (0..n as usize).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null })); }
     }
     // a record saved on another device
     if let Some(i) = value["musicElsewhere"].as_u64() {
@@ -304,9 +310,11 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "catalogueHome" => {
             let row = |key: &str, title: &str, from: usize| json!({ "source": "made", "key": key, "title": title, "items": (0..RECORDS.len()).map(|i| record((i + from) % RECORDS.len())).collect::<Vec<_>>() });
             let come = COMING.load(Ordering::SeqCst);
-            let songs: Vec<Value> = (0..if OFFLINE.load(Ordering::SeqCst) || come < 3 { 0 } else { 6 }).map(|i| { let mut s = record_songs(i).remove(1); s["found"] = record(i); s }).collect();
+            let mut songs: Vec<Value> = (0..if OFFLINE.load(Ordering::SeqCst) || come < 3 { 0 } else { 6 }).map(|i| { let mut s = record_songs(i).remove(1); s["found"] = record(i); s }).collect();
             let mut rows = if OFFLINE.load(Ordering::SeqCst) { vec![] } else { vec![row("popular", "Popular", 0), row("new", "New", 3), row("jazz", "Jazz", 5)] };
+            if come > 4 { for r in &mut rows { if let Some(i) = r["items"].as_array_mut() { i.reverse(); } } }
             if come < 2 { rows.truncate(come as usize); }
+            if come > 4 { songs.reverse(); }
             let played = if come > 3 { vec![record(4)] } else { vec![] };
             Ok(json!({ "played": played, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3 }))
         }

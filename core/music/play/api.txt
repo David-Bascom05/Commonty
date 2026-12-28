@@ -176,6 +176,7 @@ crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn snapshot(&self) -> State
 crate::player: impl Player :: pub fn status(&self) -> Status
 crate::player: impl Player :: pub fn take_out(&self, at: usize, r: &TrackRef) -> Result<(), Refused>
+crate::player: impl Player :: pub fn take_played_out(&self) -> bool
 crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn unlock(&self, _library: &dyn Library)
 crate::player: impl Shared
@@ -231,6 +232,7 @@ crate::resample: pub fn channels(input: &[f32], from: usize, to: usize, out: &mu
 crate::resample: pub struct Resampler
 crate::source: impl Cursor
 crate::source: impl RangeSource for Past
+crate::source: impl RangeSource for Patient
 crate::source: impl Read for Cursor
 crate::source: impl Seek for Cursor
 crate::source: impl symphonia::core::io::MediaSource for Cursor
