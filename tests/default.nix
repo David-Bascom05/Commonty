@@ -807,6 +807,7 @@ in
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -1183,6 +1184,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then

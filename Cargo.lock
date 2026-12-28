@@ -1967,7 +1967,9 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-network",
  "commonty-storage",
+ "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -3083,6 +3085,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-records"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records-rules",
+ "commonty-storage",
+]
+
+[[package]]
+name = "commonty-records-rules"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-records-sim"
+version = "0.1.0"
+dependencies = [
+ "commonty-records",
+]
+
+[[package]]
+name = "commonty-records-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-shapes"
 version = "0.1.0"
 dependencies = [
@@ -3170,6 +3204,8 @@ dependencies = [
  "commonty-feed",
  "commonty-network",
  "commonty-people",
+ "commonty-records",
+ "commonty-records-store",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",
