@@ -387,6 +387,34 @@ mod tests {
         }
     }
 
+    // its key is there until it is the device's, and goes with a try given up
+    #[test]
+    fn an_unlock_during_the_sign_in_leaves_its_key() {
+        let (Kept(tmp, fresh), d) = with_saves();
+        let dir = tmp.path().join("app");
+        let store = FileStore::with_cost(dir.join("keys"), 8 * 1024, 1);
+        let up = d.setting_up.lock().unwrap();
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        unlock(&d, OLD_PIN).unwrap();
+        assert!(store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_some());
+        assert!(d.change_pin(OLD_PIN, "246810").unwrap_err().contains("being set up again"));
+        drop(up);
+        d.lock(Why::Asked);
+        unlock(&d, OLD_PIN).unwrap();
+        assert!(store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_none());
+        // a sign-in that finds its key gone makes no other in its place
+        d.lock(Why::Asked);
+        assert!(take(&d, NEW_PIN).is_err());
+        assert!(!is_taking(&dir) && store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_none());
+        unlock(&d, OLD_PIN).unwrap();
+        // and one that goes through leaves none
+        d.lock(Why::Asked);
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        take(&d, NEW_PIN).unwrap();
+        assert!(store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_none());
+        assert!(unlock(&d, OLD_PIN).is_err());
+    }
+
     struct Kept(tempfile::TempDir, PathBuf);
 
     // a device with two files and a draft saved while locked
