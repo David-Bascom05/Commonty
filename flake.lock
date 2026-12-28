@@ -69,6 +69,23 @@
         "type": "github"
       }
     },
+    "games-made-by": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798220962,
+        "narHash": "sha256-BD1IX+Cw4F77/y8LVlswN2BBt2lCGZU5Tjk5XQQ7cns=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "ref": "v0.48",
+        "repo": "Commonty",
+        "type": "github"
+      }
+    },
     "kernel": {
       "locked": {
         "lastModified": 1797892221,
@@ -168,6 +185,7 @@
       "inputs": {
         "controller": "controller",
         "disko": "disko",
+        "games-made-by": "games-made-by",
         "kernel": "kernel",
         "lanzaboote": "lanzaboote",
         "nixpkgs": "nixpkgs",

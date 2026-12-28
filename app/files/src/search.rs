@@ -342,5 +342,6 @@ fn in_part(shelf: &Shelf, part: usize, list: &Listed, query: &Query, found: &mut
     })
 }
 
-#[cfg(test)]
+// (the device's test helpers are there on Unix only)
+#[cfg(all(test, unix))]
 mod tests;

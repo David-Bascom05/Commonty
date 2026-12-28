@@ -52,6 +52,7 @@
     "allow-file-token",
     "allow-projects",
     "allow-passwords",
+    "allow-people",
     "allow-explain",
     "allow-files"
   ]

@@ -124,6 +124,7 @@ crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core
 crate::commands: pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
@@ -254,6 +255,7 @@ crate::services::prelude: pub use commonty_app_music::prelude::*
 crate::services::prelude: pub use commonty_app_org::prelude::*
 crate::services::prelude: pub use commonty_app_pages::prelude::*
 crate::services::prelude: pub use commonty_app_passwords::prelude::*
+crate::services::prelude: pub use commonty_app_people::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn began()
@@ -317,6 +319,9 @@ crate::walk_pdf: pub fn file(n: usize) -> Vec<u8>
 crate::walk_pdf: pub fn handle(action: &Value) -> Result<Value, String>
 crate::walk_pdf: pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String>
 crate::walk_pdf: pub fn scheme(path: String, responder: tauri::UriSchemeResponder)
+crate::walk_people: pub fn blocked(name: &str) -> bool
+crate::walk_people: pub fn people(action: &Value) -> Result<Value, String>
+crate::walk_people: pub fn set(value: &Value)
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
 crate::walk_save: pub fn next(action: &Value) -> Result<Value, String>

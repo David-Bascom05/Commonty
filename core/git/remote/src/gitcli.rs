@@ -64,6 +64,10 @@ impl Git {
         c
     }
 
+    pub(crate) fn lines(&self, args: &[&str]) -> Result<Vec<String>, String> {
+        Ok(self.out(args)?.lines().map(str::to_string).collect())
+    }
+
     fn out(&self, args: &[&str]) -> Result<String, String> {
         let o = self
             .cmd()
@@ -178,7 +182,7 @@ impl Git {
     }
 
     // what git answers to `input`, written while it is read
-    fn fed(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, String> {
+    pub(crate) fn fed(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, String> {
         let mut child = self.cmd().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("git: {e}"))?;
         let mut to = child.stdin.take().ok_or("git: no input")?;
         let o = std::thread::scope(|s| {
