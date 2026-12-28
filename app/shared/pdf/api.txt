@@ -29,6 +29,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Form(usize, &'
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Letter(char)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: NotPdf
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Page(usize, &'static str)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Sheet(usize, &'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Stopped
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooMany
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooSlow
@@ -70,6 +71,7 @@ crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<V
 crate: impl Viewer :: pub fn made_bare(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn made_flat(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn made_lighter(&self, low: bool, cancel: &Cancel) -> Result<Vec<u8>, Failure>
+crate: impl Viewer :: pub fn made_sheets(&self, how: Sheets, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
@@ -103,3 +105,4 @@ crate: pub type Boxes = Vec<(usize, Bounds)>
 crate: pub type Guests = HashMap<u64, Arc<Viewer>>
 crate: pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE
 crate: pub use commonty_pdf_edit::SEAL_RANDOM
+crate: pub use commonty_pdf_edit::Sheets

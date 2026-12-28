@@ -35,6 +35,7 @@ crate: pub use redact::
 crate: pub use retype::
 crate: pub use rewrite::may_delete
 crate: pub use running::
+crate: pub use sheets::
 crate: pub use totals::
 crate::album: pub const MOST_ALBUM: usize
 crate::album: pub fn album(photos: &[Photo], cancel: &Cancel) -> Result<Document, Refused>
@@ -142,7 +143,7 @@ crate::details: pub const MOST_SAID: usize
 crate::details: pub fn bared(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
 crate::details: pub fn details(doc: &Document, cancel: &Cancel) -> Result<Details, Refused>
 crate::details: pub fn tell(doc: &Document, to: &[String; 4], cancel: &Cancel) -> Result<Document, Refused>
-crate::flat: impl Flat<'_>
+crate::flat: impl<'a> Flat<'a>
 crate::flat: pub fn flat(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Choice { options: Vec<(String, String)>, typed: bool, list: bool }
@@ -321,6 +322,13 @@ crate::running: impl Runs
 crate::running: pub const MOST_RUNNING: usize
 crate::running: pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel) -> Result<Document, Refused>
 crate::running: pub fn running(doc: &Document, pages: &[Page], which: Runs) -> bool
+crate::sheets: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sheets
+crate::sheets: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sheets :: Booklet
+crate::sheets: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sheets :: Of(usize)
+crate::sheets: impl Paper
+crate::sheets: impl Sheets
+crate::sheets: impl Sheets :: pub fn each(n: u64) -> Option<Sheets>
+crate::sheets: pub fn sheets(doc: &Document, how: Sheets, cancel: &Cancel) -> Result<Document, Refused>
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Average
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Least
