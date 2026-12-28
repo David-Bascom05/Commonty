@@ -131,7 +131,7 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
     assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
     // the bytes a copy is made of are the locked file's, and it cannot be changed yet
     assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
-    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("encrypted"));
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save without the password"));
     // locked ones count to the most that are open, and a lock drops them
     let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
     assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));
@@ -307,6 +307,22 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     }
     let drew = put(json!({ "gone": [], "new": [drawn] })).unwrap();
     assert!(drew.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&drew) != bare);
+    let shape = json!({ "page": 0, "kind": "shape", "figure": "arrow", "color": "#c81e1e", "text": "", "width": 2.0, "from": [10.0, 20.0], "to": [60.0, 40.0] });
+    for figure in ["line", "arrow", "rect", "ellipse"] {
+        let mut m = shape.clone();
+        m["figure"] = json!(figure);
+        let shaped = put(json!({ "gone": [], "new": [m] })).unwrap();
+        let got = shaped.marks(0).unwrap();
+        for k in ["kind", "figure", "from", "to", "width", "color"] {
+            assert_eq!(got[0][k], m[k], "{figure} {k}");
+        }
+        assert!(shaped.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&shaped) != bare);
+    }
+    for (k, bad) in [("figure", json!("star")), ("from", json!([1])), ("to", json!([1, "2"])), ("to", json!([10, 20])), ("width", json!(0)), ("width", json!("2"))] {
+        let mut m = shape.clone();
+        m[k] = bad;
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
     let typed = json!({ "page": 0, "kind": "text", "color": "#1a1a1a", "text": "Paid\n850", "spot": [10, 20], "size": 12, "wide": 40 });
     let got = put(json!({ "gone": [], "new": [typed] })).unwrap().marks(0).unwrap();
     assert_eq!((&got[0]["kind"], &got[0]["text"], got[0]["rows"].as_array().unwrap().len(), &got[0]["rows"][1][0]), (&json!("text"), &typed["text"], 2, &json!("850")));
@@ -322,6 +338,29 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     let lay = |text: &str| s.handle(&json!({ "session": id, "do": "lay", "page": 0, "text": text, "size": 12, "x": 10 }));
     assert_eq!(lay("Paid\n850").unwrap()["rows"][1], json!(["850", 20.016]));
     assert!(lay("да").unwrap_err().contains('д'));
+    // a picture chosen, put on the page, saved, and shown from the file
+    let mut dots = commonty_pdf::raster::Bitmap::new(30, 20, 1000).unwrap();
+    dots.data.chunks_exact_mut(4).for_each(|d| d[1] = 0);
+    let held = v.hold(&dots.to_png().unwrap(), &Cancel::new()).unwrap();
+    assert_eq!(held, json!({ "picture": 0, "w": 30, "h": 20 }));
+    assert!(v.hold(b"GIF89a", &Cancel::new()).unwrap_err().to_string().contains("Only JPEG and PNG"));
+    let shown = v.picture(Which::Photo(0), &Cancel::new()).unwrap();
+    assert!(shown.starts_with(b"\x89PNG") && v.picture(Which::Photo(1), &Cancel::new()).is_err());
+    let pictured = json!({ "page": 0, "kind": "picture", "color": "#000000", "text": "", "picture": 0, "from": [10.0, 20.0], "to": [40.0, 40.0] });
+    let with = put(json!({ "gone": [], "new": [pictured] })).unwrap();
+    let got = with.marks(0).unwrap();
+    assert_eq!((&got[0]["kind"], &got[0]["from"], &got[0]["to"]), (&json!("picture"), &pictured["from"], &pictured["to"]));
+    assert!(with.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&with) != bare);
+    assert!(with.picture(Which::Mark(0, 0), &Cancel::new()).unwrap() == shown);
+    assert!(with.picture(Which::Mark(0, 1), &Cancel::new()).is_err() && with.picture(Which::Mark(9, 0), &Cancel::new()).is_err());
+    let elsewhere = json!({ "page": 0, "kind": "picture", "color": "#000000", "text": "", "was": 0, "from": [20.0, 20.0], "to": [80.0, 60.0] });
+    let moved = with.changed(&json!({ "marks": { "gone": [], "new": [elsewhere] } }), &Default::default(), &Cancel::new()).unwrap();
+    assert_eq!(moved.marks(0).unwrap()[0]["to"], json!([80.0, 60.0]));
+    for (k, bad) in [("picture", json!(1)), ("picture", json!("0")), ("picture", json!(null)), ("from", json!([1])), ("to", json!(null))] {
+        let mut m = pictured.clone();
+        m[k] = bad;
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
     let mut nowhere = note.clone();
     nowhere["spot"] = json!([10]);
     assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());
@@ -339,6 +378,45 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
         assert!(matches!(put(json!({ "gone": [], "new": [m] })), Err(Failure::Fixed(_))), "{m}");
     }
     assert!(put(json!({ "new": [mark] })).is_err() && put(json!({ "gone": [[0]], "new": [] })).is_err());
+}
+
+#[test]
+fn a_cropped_page_says_that_there_is_more_of_it() {
+    let v = Viewer::open(file(), &Cancel::new()).unwrap();
+    let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
+    let all = v.info().sizes();
+    let new = crop(&v, json!([[0, [10, 20, 110, 80]]])).unwrap();
+    assert_eq!(new.info().sizes()[0], json!({ "w": 100.0, "h": 60.0, "cut": true }));
+    assert_eq!(crop(&new, json!([[0, null]])).unwrap().info().sizes(), all);
+    assert!(crop(&v, json!([[0, [10, 20, 12, 80]]])).err().unwrap().to_string().contains("too small"));
+    for bad in [json!([[0]]), json!([["0", null]]), json!({}), json!([[0, [1, 2, 3]]]), json!([[7, null]]), json!([])] {
+        assert!(crop(&v, bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_form_is_made_and_adds_up() {
+    let v = Viewer::open(file(), &Cancel::new()).unwrap();
+    let save = |v: &Viewer, action: Value| v.changed(&action, &Default::default(), &Cancel::new());
+    let one = |name: &str, top: i64, more: Value| {
+        let mut f = json!({ "page": 0, "box": [20, top, 120, top + 20], "name": name, "required": false, "kind": "text" });
+        f.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        f
+    };
+    let make = json!([one("A", 20, json!({})), one("B", 50, json!({})), one("C", 80, json!({ "kind": "total", "sum": [{ "new": 0 }, { "new": 1 }] })), one("D", 110, json!({ "kind": "choice", "options": ["x"] }))]);
+    let new = save(&v, json!({ "make": make, "off": [] })).unwrap();
+    let read = new.fields().unwrap();
+    let list = read["pages"][0].as_array().unwrap();
+    assert_eq!((list.len(), &read["sums"], &list[2]["total"], &list[0]["total"]), (4, &json!(false), &json!(true), &json!(false)));
+    let of = |i: usize| list[i]["of"].clone();
+    assert_eq!(new.totals(&json!({ "fields": [[of(0), "2"], [of(1), "3.5"]] })).unwrap(), json!([[of(2), "5.5"]]));
+    let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
+    assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
+    for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),
+        json!({ "make": [one("A", 20, json!({ "kind": "total", "sum": [{}] }))], "off": [] }), json!({ "make": [one("A", 20, json!({ "box": [1] }))], "off": [] }), json!({ "make": [], "off": [999] })] {
+        assert!(save(&new, bad.clone()).is_err(), "{bad}");
+    }
+    assert!(new.totals(&json!({})).is_err());
 }
 
 #[test]
@@ -361,8 +439,9 @@ fn pages_that_are_not_the_files_are_refused() {
 fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     assert_eq!(asked("/3/begun"), Some((3, Which::Begun)));
     assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
+    assert_eq!((asked("/3/2/mark5"), asked("/3/photo/1")), (Some((3, Which::Mark(2, 5))), Some((3, Which::Photo(1)))));
     assert_eq!(asked("/3/0/1.5/whole"), Some((3, Which::Whole(0, 1.5))));
-    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole"] {
+    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole", "/3/0/mark", "/3/0/mark-1", "/3/photo/x", "/3/photo"] {
         assert_eq!(asked(bad), None, "{bad}");
     }
     let s = Sessions::new();

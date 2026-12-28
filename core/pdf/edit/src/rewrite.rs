@@ -4,7 +4,7 @@
 use crate::append::{may_append, Clean, MOST_NUMBER, OF_ITS_SECTION};
 use crate::arrange::{turned, whole_tree, Placed};
 use crate::{write, Refused};
-use commonty_pdf::crypt::md5;
+use commonty_pdf::crypt::{md5, Sealer};
 use commonty_pdf::lexer::{is_delim, is_space};
 use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page, PdfString, RevisionKind, Stream, StreamData};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,6 +32,8 @@ pub struct Plan {
     pub objects: Vec<(u32, Object)>,
     pub trailer: Dict,
     pub pages: Vec<u32>,
+    /// small objects packed together, whatever the old file does
+    pub tight: bool,
 }
 
 pub struct Rewrite<'a> {
@@ -66,7 +68,7 @@ pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused> {
 /// `doc` with `to` alone of its pages and without the objects in `dead`, read back and compared
 pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
     let plan = plan(doc, root, pages, to, dead, cancel)?;
-    let new = Document::open(file(doc, &plan, cancel)?, doc.limits().clone(), cancel)?;
+    let new = Document::open(file(doc, &plan, None, cancel)?, doc.limits().clone(), cancel)?;
     let wrong = Refused::ReadBack("an object is not as it should be");
     may_append(&new).map_err(|_| Refused::ReadBack("its cross-reference data"))?;
     for (i, (was, o)) in plan.objects.iter().enumerate() {
@@ -93,7 +95,7 @@ fn id(num: u32) -> ObjId {
     ObjId::new(num, 0)
 }
 
-fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: HashSet<u32>, cancel: &Cancel) -> Result<Plan, Refused> {
+pub fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: HashSet<u32>, cancel: &Cancel) -> Result<Plan, Refused> {
     let kept: HashSet<usize> = to.iter().map(|p| p.page).collect();
     let gone: HashSet<u32> = pages.iter().enumerate().filter(|(i, _)| !kept.contains(i)).map(|(_, p)| p.id.num).collect();
     dead.extend(&gone);
@@ -591,7 +593,7 @@ impl<'a> Rewrite<'a> {
     fn collect(self, pages: Vec<u32>) -> Result<Plan, Refused> {
         let mut to = Numbers { of: HashMap::new(), order: vec![] };
         let mut trailer = Dict::new();
-        for (k, v) in self.doc.trailer().iter().filter(|(k, _)| !OF_ITS_SECTION.iter().any(|s| **k == **s)) {
+        for (k, v) in self.doc.trailer().iter().filter(|(k, _)| **k != *"Encrypt" && !OF_ITS_SECTION.iter().any(|s| **k == **s)) {
             trailer.insert(k.clone(), self.moved(v, &mut to));
         }
         let mut clean = Clean::new(self.doc, self.cancel);
@@ -613,7 +615,7 @@ impl<'a> Rewrite<'a> {
             objects.push((num, new));
         }
         let pages = pages.iter().map(|p| to.of.get(p).copied().ok_or(Refused::Damaged("its page tree has a hole"))).collect::<Result<_, _>>()?;
-        Ok(Plan { objects, trailer, pages })
+        Ok(Plan { objects, trailer, pages, tight: false })
     }
 
     // `o` with its references to the new numbers, and none to what is gone
@@ -676,10 +678,14 @@ pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused> {
     z.write_all(b).and_then(|()| z.finish()).map_err(|_| Refused::ReadBack("a part could not be made smaller"))
 }
 
-/// The plan as a file, in the kind of cross-reference the old one has
-pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
-    let packed = doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
-    let mut out = format!("%PDF-{}.{}\n", doc.header().major, doc.header().minor).into_bytes();
+/// The plan as a file, in the kind of cross-reference the old one has, locked by `seal`
+pub fn file(doc: &Document, plan: &Plan, seal: Option<&Sealer>, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
+    let packed = plan.tight || doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
+    let sealed = |b: &[u8]| -> Result<Option<Vec<u8>>, Refused> { seal.map(|s| s.data(b).ok_or(Refused::ReadBack("its lock"))).transpose() };
+    let strings = |o: &Object| -> Result<Option<Object>, Refused> { seal.map(|s| s.strings(o).ok_or(Refused::ReadBack("its lock"))).transpose() };
+    let (major, minor) = (doc.header().major, doc.header().minor);
+    let minor = if major >= 2 { minor } else if seal.is_some() { 7 } else if packed { minor.max(5) } else { minor };
+    let mut out = format!("%PDF-{major}.{minor}\n").into_bytes();
     out.extend_from_slice(b"%\xe2\xe3\xcf\xd3\n");
     // by number, from 1: kind, offset or object stream, generation or place in it
     let mut rows = vec![(0u8, 0usize, 65535u16); plan.objects.len() + 1];
@@ -701,13 +707,19 @@ pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Ref
                     StreamData::Owned(b) => b,
                     StreamData::InFile(_) => doc.stream_raw(o).ok_or(Refused::Damaged("a stream was not read whole"))?,
                 };
-                stream(&mut out, num, &s.dict, data);
+                match (sealed(data)?, strings(&Object::Dict(s.dict.clone()))?) {
+                    (Some(data), Some(Object::Dict(mut d))) => {
+                        d.insert(key("Length"), Object::Int(data.len() as i64));
+                        stream(&mut out, num, &d, &data);
+                    }
+                    _ => stream(&mut out, num, &s.dict, data),
+                }
             }
             _ if packed => small.push((num, o)),
             o => {
                 rows[num] = (1, out.len(), 0);
                 out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
-                write::object(&mut out, o);
+                write::object(&mut out, strings(o)?.as_ref().unwrap_or(o));
                 out.extend_from_slice(b"\nendobj\n");
             }
         }
@@ -724,13 +736,27 @@ pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Ref
             body.push(b'\n');
         }
         let first = head.len();
+        // what is in it is locked with it
         let data = deflated(&[head.into_bytes(), body].concat())?;
+        let data = sealed(&data)?.unwrap_or(data);
         let d = Dict::from([kind("ObjStm"), (key("N"), int(some.len())), (key("First"), int(first)), (key("Filter"), Object::Name(key("FlateDecode"))), (key("Length"), int(data.len()))]);
         rows.push((1, out.len(), 0));
         stream(&mut out, rows.len() - 1, &d, &data);
     }
 
     let mut trailer = plan.trailer.clone();
+    if let Some(seal) = seal {
+        rows.push((1, out.len(), 0));
+        out.extend_from_slice(format!("{} 0 obj\n", rows.len() - 1).as_bytes());
+        write::dict(&mut out, seal.dict());
+        out.extend_from_slice(b"\nendobj\n");
+        trailer.insert(key("Encrypt"), Object::Ref(id(rows.len() as u32 - 1)));
+        // a locked file has to be told from others
+        trailer.entry(key("ID")).or_insert_with(|| {
+            let of = Object::String(PdfString { bytes: md5(&out).to_vec(), hex: true });
+            Object::Array(vec![of.clone(), of])
+        });
+    }
     if let Some(Object::Array(ids)) = trailer.get_mut(&key("ID")) {
         if let [Object::String(_), Object::String(second)] = &mut ids[..] {
             *second = PdfString { bytes: md5(&out).to_vec(), hex: true };

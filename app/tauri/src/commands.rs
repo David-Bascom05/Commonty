@@ -866,8 +866,8 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// come by the `pdf:` scheme (lib.rs), not through here
 #[tauri::command(async)]
 pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    // a password is wiped once it was tried
-    if action["do"] == "unlock" {
+    // a password is wiped once it was used
+    if action["do"] == "unlock" || action["do"] == "lock" {
         let mut action = action;
         let out = crate::pdf::handle(&device, &action);
         if let serde_json::Value::String(p) = &mut action["password"] { zeroize::Zeroize::zeroize(p); }
@@ -882,12 +882,41 @@ pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         let (name, bytes) = crate::pdf::copy(&device, &action)?;
         return save_copy(&app, &name, &bytes);
     }
+    if action["do"] == "pickPicture" {
+        crate::pdf::takes_pictures(&device, &action)?;
+        return Ok(match pick_picture(&app)? {
+            Some(bytes) => crate::pdf::picture(&device, &action, &bytes)?,
+            None => serde_json::Value::Null,
+        });
+    }
     let out = crate::pdf::handle(&device, &action)?;
     if ["save", "redacted", "extract"].iter().any(|a| action["do"] == *a) {
         sync_soon(&app);
     }
     Ok(out)
 })}
+
+/// A picture the person picks in the system's dialog: its bytes. None: they picked none
+#[cfg(not(target_os = "android"))]
+fn pick_picture(app: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    // (a camera writes its endings in capitals, and some systems tell the two apart)
+    let both: Vec<String> = crate::pdf::PICTURES.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
+    let picked = app.dialog().file().set_title("Add a picture").add_filter("Pictures", &both.iter().map(String::as_str).collect::<Vec<_>>()).blocking_pick_file();
+    let Some(path) = picked else { return Ok(None) };
+    let file = std::fs::File::open(path.into_path().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // no more than is taken: one byte over, and it is refused for its size
+    let mut bytes = vec![];
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, commonty_shared_pdf::MOST_PICTURE as u64 + 1), &mut bytes).map_err(|e| e.to_string())?;
+    Ok(Some(bytes))
+}
+
+#[cfg(target_os = "android")]
+fn pick_picture(_: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
+    let picked = commonty_app_device::android::pick_files(commonty_shared_pdf::MOST_PICTURE)
+        .map_err(|e| if e.starts_with("too large") { "This picture is larger than 50 MB.".to_string() } else { e })?;
+    Ok(picked.into_iter().next().map(|(_, bytes)| bytes))
+}
 
 /// Saved where the person picks, in the system's dialog
 #[cfg(not(target_os = "android"))]

@@ -10,6 +10,7 @@ use crate::lexer::{Lexer, Token, TokenKind};
 use crate::object::{Name, StreamData};
 use crate::parse::{find, Parser};
 use crate::xref::{self, Entry, Revision, RevisionKind};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -498,6 +499,20 @@ impl Document {
         }
     }
 
+    /// The same as the file has them behind its lock, if it has one
+    pub fn stream_opened<'a>(&'a self, o: &'a Object) -> Option<Cow<'a, [u8]>> {
+        let Object::Stream(s) = o else { return None };
+        let span = match &s.data {
+            StreamData::Owned(v) => return Some(Cow::Borrowed(v)),
+            StreamData::InFile(span) => span,
+        };
+        let raw = span.of(&self.data)?;
+        Some(match (&self.crypt, self.owners.get(&span.start)) {
+            (Some(c), Some(id)) if self.stream_is_encrypted(&s.dict) => Cow::Owned(c.stream(*id, raw)),
+            _ => Cow::Borrowed(raw),
+        })
+    }
+
     /// The data of a stream, its filters undone (up to a picture filter: see `filters::decode`)
     pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>> {
         Ok(self.stream_decoded(o, cancel)?.data)
@@ -505,21 +520,7 @@ impl Document {
 
     pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded> {
         let Object::Stream(s) = o else { return Err(Error::Syntax { at: 0, what: "not a stream" }) };
-        let raw: &[u8] = match &s.data {
-            StreamData::InFile(span) => span.of(&self.data).ok_or(Error::Syntax { at: span.start, what: "a stream past the end of the file" })?,
-            StreamData::Owned(v) => v,
-        };
-        let opened;
-        let raw = match (&self.crypt, &s.data) {
-            (Some(c), StreamData::InFile(span)) => match self.owners.get(&span.start) {
-                Some(id) if self.stream_is_encrypted(&s.dict) => {
-                    opened = c.stream(*id, raw);
-                    &opened[..]
-                }
-                _ => raw,
-            },
-            _ => raw,
-        };
+        let raw = self.stream_opened(o).ok_or(Error::Syntax { at: 0, what: "a stream past the end of the file" })?;
         // the entries of /Filter and /DecodeParms may be references
         let mut dict = Dict::new();
         for k in ["Filter", "F", "DecodeParms", "DP"] {
@@ -532,7 +533,7 @@ impl Document {
                 dict.insert(Name::new(k), v);
             }
         }
-        filters::decode(raw, &filters::chain(&dict), &self.limits, cancel)
+        filters::decode(&raw, &filters::chain(&dict), &self.limits, cancel)
     }
 
     /// The file's bytes, as they were read: every `Span` here is an offset into them

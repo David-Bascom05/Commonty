@@ -161,8 +161,10 @@ knows the bytes and the name (without folders, always ending in `.pdf`), and the
 dialog. The window names neither.
 
 Print puts the pages as pictures, drawn as they show with their marks and answers, into the window and calls its own
-print dialog, so nothing is written to a file on the way. 50 pages at a time at most, at 200 dots to the inch for up
-to about 25 A4 pages and never under 140 for A4. WebKit's `print()` comes back before the person has answered the dialog, so the
+print dialog, so nothing is written to a file on the way. WebKit holds every page of a
+print as an open picture until the next one (300 A4 pages at 150 dots to the inch took 3.3 GB), so a long PDF goes in parts of up to
+200 pages (`parts.js`), one after another: about 1.8 GB at most. Up to about 25 A4 pages have 200 dots to the inch, more have 150. A part has an even number of pages, so
+that both sides of a sheet are in one. Taking a part's pages away does not harm the print under way. WebKit's `print()` comes back before the person has answered the dialog, so the
 pictures stay until the next print, ten seconds after the PDF is left, or a lock. A page that cannot be drawn stops it
 and is named. A page is made as large as the sheet has room for, by heights in percent: WebKit's `100vh` is the window's height
 on paper too. Android's web view has no printing, so Print is not offered there.

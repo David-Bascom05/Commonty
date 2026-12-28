@@ -19,7 +19,7 @@
 // - arrange: true where the app can save the PDF changed (the shell's `save`
 //   action knows the file); the bar then has the groups Mark up and Fill and
 //   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
-//   (arrange.js), Edit text (retype.js) and Redact (redact.js)
+//   (arrange.js), Edit text (retype.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
 // - saves: false where the app has a Save of its own over the viewer; it calls save()
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
@@ -37,6 +37,10 @@ import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
 import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
+import { pdfCrop } from "./crop.js";
+import { pdfMake } from "./make.js";
+import { lockCopy } from "./password.js";
+import { lightCopy } from "./lighter.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
@@ -47,7 +51,7 @@ const STEP = 0.25;       // pictures are asked for at steps of this scale, so a 
 const MOST = 16e6;       // pixels of one page's picture, at most
 // how wide the viewer is for a symbol of each thing, where the PDF can be changed and where it is only read; below
 // which the two lists are under More, and the search is a symbol too
-const ROW = 1160, ROW_READ = 800, LISTS = 800, SMALL = 720;
+const ROW = 1280, ROW_READ = 800, LISTS = 800, SMALL = 720;
 const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
 const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -87,11 +91,12 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const onPage = (keys) => TOOLS.filter((t) => keys.includes(t.key)).map(putOn);
   const fills = { key: "fill", label: "Fill in", icon: "fill", open: openForm, none: true };
   const groups = !arrange ? [] : [
-    { label: "Mark up", icon: "highlight", things: onPage(["highlight", "underline", "strike", "note", "draw", "stamp"]) },
-    { label: "Fill and sign", icon: "sign", things: [fills, ...onPage(["text", "sign"])] },
+    { label: "Mark up", icon: "highlight", things: onPage(["highlight", "underline", "strike", "note", "draw", "shape", "stamp", "picture"]) },
+    { label: "Fill and sign", icon: "sign", things: [fills, ...onPage(["text", "sign"]), { key: "make", label: "Add fields", icon: "form", open: openMake }] },
     { label: "Arrange", icon: "grid", things: [
       { label: "Pages", icon: "grid", open: openPages },
       { key: "retype", label: "Edit text", icon: "retype", open: openRetype },
+      { key: "crop", label: "Crop", icon: "crop", open: openCrop },
       { key: "redact", label: "Redact", icon: "redact", open: openRedact }] },
   ];
   let mode = null;   // the thing under way: { key, by }, `by` what of the viewer does it
@@ -103,12 +108,20 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const copies = tool("Save a copy", "download", () => saveCopy());
   const prints = tool("Print", "print", () => print());
   const also = tool("More", "more");
+  // what is done to the whole file, a copy each: always under More
+  let secret = false;    // whether the PDF has a password
+  const saved = ({ name: as, signed, sizes: went }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${went ? ` ${went}.` : ""}${signed ? " The copy no longer matches the signature." : ""}` }));
+  const wholes = !arrange ? [] : [
+    { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
+    { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
+    { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
       m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
-    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() })), { label: "More", align: "end" });
+    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() }))
+      .concat(wholes.filter((it) => !it.secret || secret).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -156,7 +169,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     unseek.hidden = !only;
     copies.hidden = !wide || copies.none;
     prints.hidden = !wide || prints.none;
-    also.hidden = wide || only;
+    also.hidden = only || (wide && !wholes.length);
   }
   // to another thing to do, once the one under way is left; the one under way again: back to reading
   function choose(it) {
@@ -477,6 +490,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
     redact.load(box, i, sizes[i]);
+    crop.load(box, i, sizes[i]);
+    make.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(i, across);
@@ -558,6 +573,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     marks.unload(i);
     form.unload(i);
     redact.unload(i);
+    crop.unload(i);
+    make.unload(i);
     retype.unload(i);
     waits.delete(i);
     const st = state.get(i);
@@ -724,6 +741,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   const marks = pdfMarks(root, pages, {
     ask,
+    // a picture on a page: one chosen now, or one the file has
+    picture: (m) => m.picture === undefined ? tileUrl(session, m.page, `mark${m.at ?? m.was.at}`) : tileUrl(session, "photo", m.picture),
     onSaved: (id) => {
       session = id;
       // a picture asked of the session before is asked for again
@@ -746,6 +765,16 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const redact = pdfRedact(root, pages, {
     ask,
     onReplaced: (id, now) => { session = id; sizes = now; lists.none = fills.none = true; listTo(null); fit(); lay(); },
+    onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+  });
+  const crop = pdfCrop(root, pages, {
+    ask, sizes: () => sizes,
+    onSaved: (id, now) => { const at = spot(0); session = id; sizes = now; lay(); putBack(at); },
+    onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+  });
+  const make = pdfMake(root, pages, {
+    ask,
+    onSaved: (id, form) => { session = id; fills.none = !form; fit(); again(); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
   // the pages as they are with text changed and not saved yet
@@ -772,6 +801,17 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   function openRedact() {
     begin(() => { reading("redact", redact); redact.open(); state.forEach((_, i) => redact.load(pages.children[i], i, sizes[i])); });
+  }
+  function openCrop() {
+    begin(() => { reading("crop", crop); crop.open(); state.forEach((_, i) => crop.load(pages.children[i], i, sizes[i])); });
+  }
+  function openMake() {
+    begin(async () => {
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its form would break the signature." })); return; }
+      await make.open();
+      reading("make", make);
+      state.forEach((_, i) => make.load(pages.children[i], i, sizes[i]));
+    });
   }
   function openForm() {
     begin(async () => {
@@ -829,7 +869,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   let printing = null;
   function print() {
     printing?.done();
-    printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => marked(session, page, scale.toFixed(3)) });
+    printing = printPages({ sizes, picture: (page, scale) => marked(session, page, scale.toFixed(3)) });
   }
 
   // a file that wants its password says nothing more before it is given. The field is emptied as it is read, and the
@@ -868,6 +908,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
     sizes = info.pages;
     fills.none = !info.form;
+    secret = Boolean(info.password);
     lists.none = !info.contents;
     fit();
     lay(early ? FEW : undefined);
@@ -895,10 +936,12 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     marks.close();
     form.close();
     redact.close();
+    crop.close();
+    make.close();
     retype.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || retype.holds()) };
+  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds()) };
 }

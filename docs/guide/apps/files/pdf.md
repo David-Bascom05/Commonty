@@ -1,6 +1,6 @@
 ---
 title: Mark and change a PDF
-description: Highlight, underline, write notes and text, draw, put PDFs together, split one, and move, turn or delete pages.
+description: Highlight, underline, write notes and text, draw, add arrows, shapes and pictures, put PDFs together, split one, and move, turn or delete pages.
 ---
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
@@ -11,6 +11,24 @@ Open it as any other file. Commonty asks for the password in its place: type it 
 
 Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
 
+## Make a PDF smaller
+
+A PDF with large photos can be too big to send. Choose **More**, then **Save a smaller copy**, and how far to go:
+
+- **For screen and paper** keeps photos sharp enough to print.
+- **As small as possible** is for reading on a screen.
+
+The copy is saved beside the original, and Commonty shows how large each is. Text and lines stay as sharp as they were. A PDF without large photos hardly gets smaller, and Commonty then says so.
+
+## Put a password on a PDF
+
+1. Choose **More**, then **Save with a password**.
+2. Type the password twice, and choose **Save**.
+
+A copy is saved beside the original, and it opens only with that password, here and in other PDF programs. Commonty does not keep the password. If it is forgotten, no one can open the copy, and the original is still there.
+
+To take a password off, open the PDF with it, choose **More** and then **Save without the password**. You need this copy to change the PDF, too.
+
 ## Mark a PDF
 
 1. Open the PDF in Files.
@@ -19,13 +37,15 @@ Commonty does not keep the password. It asks again each time you open the PDF. A
    - **Underline** or **Strike out**: drag over the words, or click one.
    - **Note**: click where it goes and write.
    - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll.
+   - **Shapes**: pick **Arrow**, **Line**, **Rectangle** or **Ellipse** and drag from one end to the other. With Shift a line stays straight, and a shape is as high as it is wide.
    - **Text**: click where it goes and write. Choose its size and colour.
    - **Stamp**: click where it goes. Pick **Approved**, **Paid**, **Draft**, **Confidential** or **Void**, or write your own words. The day can stand under them.
+   - **Picture**: click where it goes, and choose **Add** beside one of your pictures, or **From this device**. JPEG and PNG pictures of up to 50 MB can be added. Where and when a photo was taken is left out.
    - **Signature**: click where it goes and draw it.
 3. Choose **Save**. You stay in the marks, and can choose another symbol.
 4. Choose **Done**, or the pressed symbol again, to go back to reading.
 
-To change a mark, click it. A highlight, an underline or a drawn line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
+To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours, and a picture the first two. Drag a shape or a picture to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
@@ -41,13 +61,24 @@ To answer it, choose **Answer** there, write, and choose **Change** and then **S
 2. Type in the fields. **Next** goes to the next one that is empty.
 3. Choose **Save**, then **Done**.
 
+A total adds itself up while you type. Some forms work a box out in a way Commonty does not know. They say so when you open them, and you fill that box in yourself.
+
+## Make a form
+
+1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **List** or **Total**.
+2. Drag where it is to be, and say what it asks. For a **Total**, tick what it adds up.
+3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
+4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.
+
+**Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
+
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.
-2. Click a line, change its words and choose **Change**. The page shows the line as it will be.
+2. Click a line or a paragraph, change its words and choose **Change**. The page shows the text as it will be.
 3. Choose **Save**. Until then, **Undo** takes the last change back.
 
-A line stays one line: the words after your change move along, and a line that would run off the page is refused. New letters are in the PDF's own font where it has them, else in one that looks like it. Letters of Western Europe can be typed.
+The lines of a paragraph are broken anew, as wide as they were. Nothing else on the page moves, so a paragraph can only get longer where the page is free below it. A line that stands alone stays one line, and one that would run off the page is refused. Underlines and highlights stay where they were. New letters are in the PDF's own font where it has them, else in one that looks like it. Letters of Western Europe can be typed.
 
 Some text cannot be changed: a scan is a picture of its words, and text that is aslant, in a drawing or written from right to left is not offered yet. A signed PDF is left alone, as new words would break its signature.
 
@@ -57,6 +88,15 @@ Some text cannot be changed: a scan is a picture of its words, and text that is 
 2. Drag a page to its new place. With a finger, hold it first.
 3. To turn or delete pages, click them, then **Turn left**, **Turn right** or **Delete**. Shift and a click picks all pages in between, **Pick all** or Ctrl+A picks every page. Drag one of the picked pages, and the others move with it.
 4. Choose **Save**, then **Done**.
+
+## Crop pages
+
+1. Choose **Crop** in the bar.
+2. Drag a frame around what is to show. Drag its corners to change it.
+3. Pick **Every page** to crop them all as far from their edges, or leave it at **This page**.
+4. Choose **Save**.
+
+What lies outside is hidden, not taken out: anyone can bring it back. To take something out for good, use Redact. To see all of the pages again, choose **Crop**, **Show whole pages** and **Save**.
 
 ## Put PDFs together
 
@@ -94,13 +134,14 @@ Check the new PDF before you send it. A black box shows how wide the words under
 
 Open the PDF and choose **Print**, or **Save** at the top. In Mail it is **Save a copy**. In a narrow window they are under **More** (the three dots).
 
-Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
+Both use the PDF as you last saved it. For more than 50 pages, Commonty asks which ones to print. A very long PDF goes to the printer in parts, one after another. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
 
 ## What is gone after you save
 
 - A page you deleted. Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.
 - The words you changed with Edit text. They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - A note, a text or a stamp you deleted or changed. Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
+- A picture you deleted. The same holds for it.
 - A highlight, an underline or a line you deleted. It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.

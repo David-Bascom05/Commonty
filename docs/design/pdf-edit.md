@@ -39,6 +39,15 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
   session was read from. A PDF from a mail has none, and is refused.
 - When another device changed the file meanwhile, both versions are kept, and the view says so.
 
+## Crop (`crop.rs`)
+
+`app/web/shared/pdf/crop.js`, under Arrange. The person draws a frame around what is to show, moves it or its corners (from
+the keyboard with the arrows), on one page or as far from the edges on every page. A save writes each page's `/CropBox`
+as an update, so a signature keeps its part. What lies outside is hidden and stays in the file, also in what the search and
+Edit text read. The person is told so after the save, and that Redact takes things out for good. A page may be cropped
+down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
+its size), and a page seen whole again is seen so only after the save.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -79,9 +88,13 @@ with who made it, its comment and the answers to it.
   is not written into the file either.
 - Comments in the viewer's bar lists the marks that hold words, or answers, page after page (`comments`, in portions as
   the search is). One leads to its place. A mark that says nothing is not in it.
-- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
+- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 1, 2 or 4 points
   wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
   a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.
+- A shape is the PDF's own `Line`, with `/LE` for an arrow's head, `Square` or `Circle`: a line 1, 2 or 4 points
+  wide, and nothing in it. A picked one is held by its ends or corners. Enter puts one in the middle of what is seen,
+  and the arrow keys move it, with Shift its end. Another program's that is filled, dashed, clouded, measured or has
+  another head stays in the picture as it looks, and cannot be changed yet.
 - Text on the page is the PDF's own `FreeText` annotation, in Helvetica, which every program has: no font goes
   into the file. It has the letters of Western Europe only, and another letter is refused with which one, before
   it is on the page. `lines.rs` breaks lines, for the window too (`lay`), and is where another font would go.
@@ -92,7 +105,14 @@ with who made it, its comment and the answers to it.
   Helvetica, made bold by a line around the letters. The first line is large, and under it the day it was put
   there, if the person wants. Its size is read back from its height. The words put last are offered for the next
   place while the PDF is open. Other programs' stamps stay in the picture, and cannot be changed yet.
-- A text or a stamp on a page turned after it was put there stays in the picture as it lies, and cannot be
+- A picture is a `Stamp` annotation too, named `CommontyPicture`, whose look paints it (`photo.rs`). A JPEG goes in as
+  it is but for what its camera wrote beside it, such as where it was taken, and is turned as it was held; a PNG is
+  packed again, with what is clear in it. It is one of the person's files, or one they pick in the system's dialog: at most
+  50 MB, and 100 pictures or 200 MB in one save. Moved or made larger, it keeps its shape, and nothing of it is written
+  again. Taken off, it goes from the file as words do. The window asks for it by its place (`/<session>/<page>/mark<n>`), and
+  before the save as one held for the open PDF (`/<session>/photo/<n>`). A look that is not as ours is written stays in the
+  page's picture. JPEGs in the colours of ink, HEIC and WebP are refused.
+- A text, a stamp or a picture on a page turned after it was put there stays in the picture as it lies, and cannot be
   changed until the page is turned back.
 - A signature is a drawing too, of several lines, drawn large in a popup and put on as wide as was chosen, its foot
   where the person clicked. The last one is kept for the next place while the PDF is open, and nowhere after. The
@@ -120,7 +140,17 @@ with who made it, its comment and the answers to it.
   written anew, so the words before are not in an earlier part of it. A signed PDF is refused.
 - The window asks for a draft (`"retype"`): the PDF with all changes so far, open under an id of its own. The pages are
   drawn from it, so the person sees them as they will be. Saving makes it again from the PDF as it is.
-- Lines are not broken anew. A line that would run off the page is refused.
+- Lines are one paragraph (`rewrap.rs`) where they stand under one another, as far apart, as large, and from the second on begin at the
+  same place, and where no line had room for the next one's first word. Short lines with a capital after them stay apart, as
+  they do in an address. Centred text, text set to the right and a table's rows are lines.
+- A paragraph's lines are broken anew from the first change on, at the width they had, and again to one width if they were. Lines before the change
+  stay, and so do those after it once a line begins with the same word as before, only higher or lower.
+- A letter that goes to another line is still written by its own instruction, by a rise (`Ts`), so it keeps its font and
+  colour and nothing after it moves. New words look like those they stand in for, or like the word before.
+- A longer paragraph takes the free ground below it. Where something is drawn there, or the page ends, it is refused: nothing else
+  moves. Lines and marks drawn with the text (an underline, a highlight, a link's place) stay where they are.
+- What the page says is read again after the change and has to be the words before with the new ones in place.
+- A line that stands alone stays one, and is refused if it would run off the page.
 
 ## Forms
 
@@ -133,10 +163,41 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   letters can be typed. A state of a tick box that has its own look uses it.
 - An old value is words taken off: the file is then written anew without it, unless it is signed. A copy of the form
   in XML (XFA) would still say the old values, so it goes too.
-- No script of a form is run. One that works out its own totals (`/CO`) says so on the screen.
+- No script of a form is run. The one line form programs write for a sum, `AFSimple_Calculate`, is read as what it says
+  (sum, product, average, least, most), as is the one for how a number is written (`totals.rs`). The shell works those out while
+  the person types and again at the save, in the form's own order; no one types over them. A form that works something out
+  in any other way says so on the screen.
 - What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
   holds something not saved, or the file has a value and no look for it.
-- Making new fields, and fixing a form's answers into the page, are not built.
+- **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, a list, and a total
+  of others, and takes any field off. The total is that same line, so other programs add it up too. A name is made one of a kind,
+  as a form asks. Fields are in Helvetica with a thin grey edge. Taking off one with an answer writes the file anew without it.
+  A signed PDF is refused.
+- One of several to tick, other fonts and colours for a field, and fixing a form's answers into the page, are not built.
+
+## A password (`lock.rs`)
+
+Under More: Save with a password, and, for a PDF opened with one, Save without the password. Each makes a copy beside the original
+("lease (locked).pdf"), which stays as it is, so a forgotten password takes nothing with it.
+
+- The copy is written anew with what the file still uses, locked with AES-256 (revision 6 of the standard's handler) and
+  read back with the password; without it, it must not open. The whole file is locked, its title too.
+- The one password is the user's and the owner's: whoever has it may do everything. The rights a PDF can deny are for
+  the other program to keep, so they are not offered.
+- The key, the salts and what each string starts from come from the system's random numbers. The password goes to the shell once,
+  is in no error, and is wiped after use, there and in the window's fields.
+- A PDF with a password still cannot be changed itself; the refusal says how to go on.
+
+## A smaller copy (`lighter.rs`)
+
+Under More: Save a smaller copy, beside the original, for screen and paper (150 dots to the inch) or as small as possible (96).
+
+- The pages are gone through once to learn how large each picture is drawn; a photo with more dots than that needs gets fewer,
+  each the mean of those it stands for, and is written as JPEG. A picture that was kept whole stays whole where that is no larger.
+- Only what is surely a plain photo is touched: gray or RGB of 8 bits, no stencil, no `Decode`, no colours that mean "clear". Scans
+  in black and white, drawings, text and fonts are left, and so is a photo that would not lose a fifth.
+- What was not packed is packed, small objects go together, and what nothing uses is left out.
+- A copy that would save less than a twentieth, or less than 10 KB, is not made, and the person is told.
 
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 

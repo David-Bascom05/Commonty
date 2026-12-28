@@ -19,6 +19,7 @@ crate: pub mod links
 crate: pub mod object
 crate: pub mod page
 crate: pub mod parse
+crate: pub mod photo
 crate: pub mod raster
 crate: pub mod render
 crate: pub mod text
@@ -76,12 +77,20 @@ crate::crypt: impl Crypt :: pub fn open(enc: &Dict, id0: &[u8], dict: Option<Obj
 crate::crypt: impl Crypt :: pub fn stream(&self, id: ObjId, data: &[u8]) -> Vec<u8>
 crate::crypt: impl Crypt :: pub fn strings(&self, id: ObjId, o: &Object) -> Object
 crate::crypt: impl Old<'_>
+crate::crypt: impl Sealer
+crate::crypt: impl Sealer :: pub fn data(&self, b: &[u8]) -> Option<Vec<u8>>
+crate::crypt: impl Sealer :: pub fn dict(&self) -> &Dict
+crate::crypt: impl Sealer :: pub fn new(password: &str, random: &[u8; SEAL_RANDOM]) -> Option<Sealer>
+crate::crypt: impl Sealer :: pub fn strings(&self, o: &Object) -> Option<Object>
 crate::crypt: impl std::fmt::Debug for Crypt
+crate::crypt: impl std::fmt::Debug for Sealer
+crate::crypt: pub const SEAL_RANDOM: usize
 crate::crypt: pub fn aes_block_for_tests(key: &[u8], block: &[u8; 16], decrypt: bool) -> Option<[u8; 16]>
 crate::crypt: pub fn aes_cbc_decrypt(key: &[u8], data: &[u8]) -> Option<Vec<u8>>
 crate::crypt: pub fn aes_cbc_encrypt(key: &[u8], iv: [u8; 16], data: &[u8]) -> Option<Vec<u8>>
 crate::crypt: pub fn md5(data: &[u8]) -> [u8; 16]
 crate::crypt: pub fn rc4(key: &[u8], data: &[u8]) -> Vec<u8>
+crate::crypt: pub struct Sealer
 crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header
 crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header :: pub at: usize
 crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header :: pub major: u8
@@ -114,6 +123,7 @@ crate::document: impl Document :: pub fn root(&self) -> Option<ObjId>
 crate::document: impl Document :: pub fn size(&self) -> u32
 crate::document: impl Document :: pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>>
 crate::document: impl Document :: pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded>
+crate::document: impl Document :: pub fn stream_opened<'a>(&'a self, o: &'a Object) -> Option<Cow<'a, [u8]>>
 crate::document: impl Document :: pub fn stream_raw(&self, o: &Object) -> Option<&[u8]>
 crate::document: impl Document :: pub fn trailer(&self) -> &Dict
 crate::document: impl Document :: pub fn trailing(&self) -> Span
@@ -222,6 +232,7 @@ crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub rgba:
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub stencil: bool
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub width: usize
 crate::image: impl Space
+crate::image: pub fn jpeg_of(data: &[u8], width: usize, height: usize, colors: usize, quality: u8) -> Option<Vec<u8>>
 crate::image: pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize, most: Option<(f64, f64)>) -> Result<Option<Picture>>
 crate::image: pub fn samples(doc: &Document, obj: &Object, w: usize, h: usize, cancel: &Cancel) -> Result<Samples>
 crate::image: pub struct Samples
@@ -412,6 +423,15 @@ crate::parse: pub fn rfind(data: &[u8], to: usize, needle: &[u8]) -> Option<usiz
 crate::parse: pub struct Parser<'a>
 crate::parse: pub struct Parser<'a> :: pub lex: Lexer<'a>
 crate::parse: pub struct Parser<'a> :: pub warnings: Vec<(usize, &'static str)>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub alpha: Option<Vec<u8>>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub colors: usize
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub data: Vec<u8>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub height: usize
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub width: usize
+crate::photo: pub fn packed(data: &[u8], width: usize, height: usize, colors: usize) -> Result<Vec<u8>>
+crate::photo: pub fn raw(file: &[u8], most: u64) -> Option<Raw>
+crate::photo: pub fn small(raw: &Raw, most: usize, cancel: &Cancel) -> Result<Picture>
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Butt
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Round
@@ -490,10 +510,12 @@ crate::raster: pub type Point = (f64, f64)
 crate::raster: pub type Poly = Vec<Point>
 crate::render: impl Cs
 crate::render: impl Document
+crate::render: impl Document :: pub fn picture_sizes(&self, page: &Page, cancel: &Cancel) -> Result<Sizes>
 crate::render: impl Document :: pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl R<'_>
 crate::render: impl Shading
 crate::render: pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> [u8; 3]
+crate::render: pub type Sizes = HashMap<usize, (f64, f64)>
 crate::text: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Mat(pub[f64; 6])
 crate::text: #[derive(Clone, Debug, Default, PartialEq)] pub struct PageText
 crate::text: #[derive(Clone, Debug, Default, PartialEq)] pub struct PageText :: pub glyphs: Vec<TextGlyph>

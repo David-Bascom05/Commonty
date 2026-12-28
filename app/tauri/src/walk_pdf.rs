@@ -49,6 +49,16 @@ pub fn file(n: usize) -> Vec<u8> {
     written(&objects)
 }
 
+// one page with one paragraph of three lines, and a line under it
+fn paragraph() -> Vec<u8> {
+    let text = "BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET";
+    written(&["<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len())])
+}
+
 fn written(objects: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut rows = String::new();
@@ -58,6 +68,34 @@ fn written(objects: &[String]) -> Vec<u8> {
     }
     let (at, size) = (out.len(), objects.len() + 1);
     out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n{rows}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+// a page with one photo, 900 by 600 dots over 3 by 2 inches, as a program that packs nothing writes it
+pub(crate) fn photo() -> Vec<u8> {
+    let dots: Vec<u8> = (0..900 * 600u32).flat_map(|i| [(i % 900 / 4) as u8, (i / 900 / 3) as u8, 140]).collect();
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let content = b"q 216 0 0 144 42 128 cm /P Do Q";
+    let parts: [(&str, &[u8]); 5] = [
+        ("<< /Type /Catalog /Pages 2 0 R >>", b""),
+        ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>", b""),
+        ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /XObject << /P 5 0 R >> >> >>", b""),
+        ("<< /Length 31 >>", content),
+        ("<< /Type /XObject /Subtype /Image /Width 900 /Height 600 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Length 1620000 >>", &dots),
+    ];
+    let mut at = vec![];
+    for (i, (head, data)) in parts.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n{head}", i + 1).bytes());
+        if !data.is_empty() {
+            out.extend([b"\nstream\n", *data, b"\nendstream"].concat());
+        }
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend(b"xref\n0 6\n0000000000 65535 f \n");
+    at.iter().for_each(|a| out.extend(format!("{a:010} 00000 n \n").bytes()));
+    out.extend(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
     out
 }
 
@@ -88,12 +126,25 @@ fn scans() -> Vec<u8> {
 /// A page that says Secret, locked by qpdf with AES-256 and the password “open sesame”
 const LOCKED: &str = "255044462d312e370a25bff7a2fe0a312030206f626a0a3c3c202f457874656e73696f6e73203c3c202f41444245203c3c202f4261736556657273696f6e202f312e37202f457874656e73696f6e4c6576656c2038203e3e203e3e202f5061676573203320302052202f54797065202f436174616c6f67203e3e0a656e646f626a0a322030206f626a0a3c3c202f5469746c65203c633131366235333436343664623665633833343564386661613663313462303436626438626339353036653130623662386261633662376462656431373535303e203e3e0a656e646f626a0a332030206f626a0a3c3c202f436f756e742031202f4b696473205b203420302052205d202f54797065202f5061676573203e3e0a656e646f626a0a342030206f626a0a3c3c202f436f6e74656e7473203520302052202f4d65646961426f78205b203020302033303020323030205d202f506172656e74203320302052202f5265736f7572636573203c3c202f466f6e74203c3c202f4631203620302052203e3e203e3e202f54797065202f50616765203e3e0a656e646f626a0a352030206f626a0a3c3c202f4c656e677468203634202f46696c746572202f466c6174654465636f6465203e3e0a73747265616d0ac20cc2168b4300109ac69a3d9df4d5aace2c8ecb557e3ca793e662dc74528732254246d0ec2bdc68a600bf0f3efe2b1abe8f37974aabb2ba71ee9e1505a95b48656e6473747265616d0a656e646f626a0a362030206f626a0a3c3c202f42617365466f6e74202f48656c766574696361202f53756274797065202f5479706531202f54797065202f466f6e74203e3e0a656e646f626a0a372030206f626a0a3c3c202f4346203c3c202f5374644346203c3c202f417574684576656e74202f446f634f70656e202f43464d202f4145535633202f4c656e677468203332203e3e203e3e202f46696c746572202f5374616e64617264202f4c656e67746820323536202f4f203c6233646435333839396530663431326236333739646138623866346238313963613865346434343137346261663634633634636361306534613934343361353265616565356234393333393934383238666666303463633166636466316631313e202f4f45203c366339616636303535663262623732383463316632313836663038376439656537386663373762323864366232323538616563313131613865613038666536383e202f50202d34202f5065726d73203c30643165393038323338633164333931623765366335396632653336303463393e202f522036202f53746d46202f5374644346202f53747246202f5374644346202f55203c3664336433326632343632663536363833653062353235663631613662636664353339666539366637363966393036376537653264323637333033316134383235636163383061653633323064323864353262336230376666353831353833313e202f5545203c643263343365646165356135396135386361363536393634386437653166316365353334623461663437343135623663626131626336306535633361323662663e202f562035203e3e0a656e646f626a0a787265660a3020380a303030303030303030302036353533352066200a30303030303030303135203030303030206e200a30303030303030313330203030303030206e200a30303030303030323235203030303030206e200a30303030303030323834203030303030206e200a30303030303030343132203030303030206e200a30303030303030353436203030303030206e200a30303030303030363136203030303030206e200a747261696c6572203c3c202f496e666f203220302052202f526f6f74203120302052202f53697a652038202f4944205b3c33313431353932363533353839373933323338343632363433333833323739353e3c33313431353932363533353839373933323338343632363433333833323739353e5d202f456e6372797074203720302052203e3e0a7374617274787265660a313136330a2525454f460a";
 
+// a picture, 300 by 200: a sky, a sun and the sand
+fn beach() -> Result<Vec<u8>, String> {
+    let mut b = commonty_pdf::raster::Bitmap::new(300, 200, 1 << 20).map_err(|e| e.to_string())?;
+    for (i, dot) in b.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % 300) as i32, (i / 300) as i32);
+        let sun = (x - 220).pow(2) + (y - 50).pow(2) < 900;
+        dot[..3].copy_from_slice(&if sun { [250, 210, 60] } else if y > 140 { [225, 195, 140] } else { [90, 160 + (y / 4) as u8, 230] });
+    }
+    b.to_png().map_err(|e| e.to_string())
+}
+
 /// How many pages were drawn since the walk began
 static DRAWN: AtomicUsize = AtomicUsize::new(0);
 
 pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
     let bytes = match name.rsplit('/').next() {
         Some("scans.pdf") => scans(),
+        Some("photo.pdf") => photo(),
+        Some("text.pdf") => paragraph(),
         Some("long.pdf") => file(300),
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
@@ -145,8 +196,32 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
+    if action["do"] == "lock" || action["do"] == "unlocked" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let cancel = commonty_pdf::Cancel::new();
+        let (made, what) = match action["password"].as_str() {
+            Some(p) if action["do"] == "lock" => (viewer.with_password(p, &[7; commonty_shared_pdf::SEAL_RANDOM], &cancel), "locked"),
+            _ => (viewer.without_password(&cancel), "unlocked"),
+        };
+        made.map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": format!("lease ({what}).pdf"), "signed": false }));
+    }
+    if action["do"] == "lighter" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let made = viewer.made_lighter(action["low"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "photo (smaller).pdf", "was": photo().len(), "now": made.len(), "signed": false }));
+    }
     if action["do"] == "addable" {
         return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));
+    }
+    if action["do"] == "pictures" {
+        return Ok(json!(["Holiday/beach.png", "Holiday/lake.JPG", "film.png"]));
+    }
+    // the system's dialog is not here either: it gives the same one
+    if action["do"] == "picture" || action["do"] == "pickPicture" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let bytes = if action["name"] == "film.png" { b"no picture".to_vec() } else { beach()? };
+        return viewer.hold(&bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string());
     }
     if action["do"] == "add" {
         if action["name"] == "torn.pdf" {

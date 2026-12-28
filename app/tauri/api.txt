@@ -220,6 +220,7 @@ crate::page_export: impl commonty_app_device::sitting::OfSitting for Export
 crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String>
 crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open
+crate::pdf: pub const PICTURES: [&str; 3]
 crate::pdf: pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
@@ -227,7 +228,9 @@ crate::pdf: pub fn link(device: &Device, action: &Value) -> Result<String, Strin
 crate::pdf: pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_file(device: &Device, name: String) -> Result<u64, String>
+crate::pdf: pub fn picture(device: &Device, action: &Value, file: &[u8]) -> Result<Value, String>
 crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder)
+crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>

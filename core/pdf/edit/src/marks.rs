@@ -4,11 +4,13 @@
 use crate::append::{append, check, may_append, Clean, MOST_NUMBER};
 use crate::arrange::{dict_of, whole_tree, Placed};
 use crate::lines::{code, lines, width, PAD, PITCH, RISE};
+use crate::photo::{is_ours, sized, Photo};
 use crate::rewrite::{may_delete, rewrite};
 use crate::Refused;
 use commonty_pdf::layers::Layers;
 use commonty_pdf::{text_string, Cancel, Dict, Document, Name, ObjId, Object, Page, PageText, PdfString, Stream, StreamData};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 /// The most marks one save takes and one page is read for, and the most boxes in one
 pub const MOST: usize = 10_000;
@@ -77,15 +79,40 @@ pub enum Shape {
     Note([f64; 2]),
     /// lines drawn by hand, each through its points, and how wide
     Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 },
+    /// a line, or a figure between two corners, and how wide its line is
+    Figure { figure: Figure, from: [f64; 2], to: [f64; 2], width: f64 },
     /// the mark's words on the page itself: the left and top of their box, how
     /// large the letters are, and how wide the box is
     Text { at: [f64; 2], size: f64, wide: f64 },
     /// the mark's words in a frame: its left and top, and how large the letters of the first line are
     Stamp { at: [f64; 2], size: f64 },
+    /// a picture, its left top and its right bottom. One the file has comes without its `photo` (`pictured` shows it),
+    /// and keeps it where `Change::To` has none
+    Picture { from: [f64; 2], to: [f64; 2], photo: Option<Arc<Photo>> },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    Line,
+    /// its head is at the second place
+    Arrow,
+    Rect,
+    Ellipse,
+}
+
+/// How long each side of an arrow's head is, for a line this wide, and how far it leans from the line, as (along, aside)
+pub fn head(width: f64) -> f64 {
+    3.0 * width + 4.0
+}
+const LEAN: (f64, f64) = (0.88, 0.475);
+
+// how wide a figure's line may be
+const WIDTHS: std::ops::RangeInclusive<f64> = 0.1..=100.0;
 // the name our stamps go by, among those of other programs, which are left to the page's picture
 const STAMP: &str = "CommontyWords";
+const PICTURE: &str = "CommontyPicture";
+// how small a picture's side may be
+const LEAST: f64 = 4.0;
 const STAMP_LINES: usize = 3;
 const STAMP_LETTERS: usize = 60;
 /// Of a stamp, for letters of size 1: the frame's line, and what makes the letters bold
@@ -294,6 +321,11 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
     };
     if kind.as_name()? == "Stamp" {
         let words = text(doc, d, "Contents");
+        if doc.dict_get(d, "Name")?.as_name()? == PICTURE {
+            let dressed = DRESS.iter().any(|k| d.contains_key(&key(k))) || d.contains_key(&key("CA"));
+            let [l, t, r, b] = rect().filter(|_| upright() && !dressed && is_ours(doc, d))?.map(|v| (v * 100.0).round() / 100.0);
+            return Some(Mark { color: [0; 3], shape: Shape::Picture { from: [l, t], to: [r, b], photo: None }, text: words });
+        }
         if doc.dict_get(d, "Name")?.as_name()?.as_str()? != STAMP || !upright() || DRESS.iter().any(|k| *k != "C" && d.contains_key(&key(k))) {
             return None;
         }
@@ -326,6 +358,10 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         let width = style.or(numbers(doc, d, "Border").get(2).copied()).filter(|w| w.is_finite()).unwrap_or(1.0).clamp(0.0, 100.0);
         return if lines.is_empty() { None } else { made(Shape::Draw { lines, width }) };
     }
+    if ["Line", "Square", "Circle"].iter().any(|k| kind.as_name().is_some_and(|n| n == *k)) {
+        let (figure, from, to, width) = figured(doc, d, page, kind.as_name()?.as_str()?)?;
+        return made(Shape::Figure { figure, from, to, width });
+    }
     let line = match kind.as_name()?.as_str()? {
         "Underline" => Some(false),
         "StrikeOut" => Some(true),
@@ -356,6 +392,46 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         Some(through) => Shape::Line { boxes, through },
         None => Shape::Highlight(boxes),
     })
+}
+
+// a line, a rectangle or an ellipse (12.5.6.7, 12.5.6.8), where it is no more
+// than that: one filled, dashed, clouded or measured is left to the page's picture
+fn figured(doc: &Document, d: &Dict, page: &Page, kind: &str) -> Option<(Figure, [f64; 2], [f64; 2], f64)> {
+    let has = |k: &str| doc.dict_get(d, k).is_some_and(|o| !matches!(&*o, Object::Null) && o.as_array().is_none_or(|a| !a.is_empty()));
+    let intent = doc.dict_get(d, "IT").is_none_or(|i| i.as_name().is_some_and(|i| i == "LineArrow"));
+    let measured = doc.dict_get(d, "LL").and_then(|l| l.as_f64()).is_some_and(|l| l != 0.0) || matches!(doc.dict_get(d, "Cap").as_deref(), Some(Object::Bool(true)));
+    if !has("C") || ["IC", "BE", "RD"].iter().any(|k| has(k)) || !intent || measured {
+        return None;
+    }
+    let style = doc.dict_get(d, "BS").and_then(|s| s.as_dict().cloned());
+    if style.as_ref().and_then(|s| doc.dict_get(s, "S")).is_some_and(|s| s.as_name().is_none_or(|s| s != "S")) || doc.dict_get(d, "Border").is_some_and(|b| b.as_array().is_some_and(|b| b.len() > 3)) {
+        return None;
+    }
+    let width = style.and_then(|s| doc.dict_get(&s, "W")?.as_f64()).or(numbers(doc, d, "Border").get(2).copied()).unwrap_or(1.0);
+    if !WIDTHS.contains(&width) {
+        return None;
+    }
+    // as finely as it is written
+    let seen = |x: f64, y: f64| { let (x, y) = page.to_view(x, y); [x, y].map(|v| (v * 100.0).round() / 100.0) };
+    if kind == "Line" {
+        let [a, b, c, e] = numbers(doc, d, "L")[..] else { return None };
+        let ends = doc.dict_get(d, "LE");
+        let ends: Vec<Name> = ends.as_deref().and_then(Object::as_array).unwrap_or_default().iter().filter_map(|n| doc.resolve(n).as_name().cloned()).collect();
+        let (from, to) = (seen(a, b), seen(c, e));
+        return match ends.iter().map(|n| n.as_str().unwrap_or_default()).collect::<Vec<_>>()[..] {
+            [] | ["None", "None"] => Some((Figure::Line, from, to, width)),
+            ["None", "OpenArrow"] => Some((Figure::Arrow, from, to, width)),
+            ["OpenArrow", "None"] => Some((Figure::Arrow, to, from, width)),
+            _ => None,
+        };
+    }
+    let [a, b, c, e] = numbers(doc, d, "Rect")[..] else { return None };
+    let ([l, b, r, t], half) = (bounds((a, b), (c, e)), width / 2.0);
+    if r - l < width - 0.01 || t - b < width - 0.01 {
+        return None;
+    }
+    let [l, t, r, b] = to_view(page, [l + half, b + half, r - half, t - half]).map(|v| (v * 100.0).round() / 100.0);
+    Some((if kind == "Square" { Figure::Rect } else { Figure::Ellipse }, [l, t], [r, b], width))
 }
 
 // a mark's colour on white paper: grey, RGB or CMYK, made lighter by its opacity
@@ -446,7 +522,8 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
         if changes.iter().any(|c| matches!(c, Change::Answer(at, _) if gone.contains(at))) {
             return Err(Refused::OtherFile);
         }
-        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty());
+        // so does a picture
+        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty() || there.get(g).is_some_and(|f| matches!(f.mark.shape, Shape::Picture { .. })));
         let mut new = vec![];
         for c in &changes {
             let (was, m) = match c {
@@ -457,7 +534,16 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
             if m.text.chars().count() > MOST_TEXT {
                 return Err(Refused::TooMuch);
             }
-            let (made, look) = written(m, page)?;
+            let was_picture = was.is_some_and(|at| matches!(there[&at].mark.shape, Shape::Picture { .. }));
+            let (made, look) = if let Shape::Picture { from, to, photo } = &m.shape {
+                if photo.is_none() && !was_picture {
+                    return Err(Refused::OtherFile);
+                }
+                pictured_on(*from, *to, photo.as_deref(), page, &mut out)?
+            } else {
+                let (made, look) = written(m, page)?;
+                (made, Some(look))
+            };
             let mut d = was.and_then(|at| doc.resolve(&list[at]).as_dict().cloned()).unwrap_or_default();
             // its strength was made part of its colour
             d.remove(&key("CA"));
@@ -478,7 +564,10 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
                 }
             }
             d.extend(made);
-            d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
+            // a picture moved or made larger keeps the look it has
+            if let Some(look) = look {
+                d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
+            }
             match was.map(|at| (at, list[at].as_ref())) {
                 Some((_, Some(r))) if !clean.is(r.num) => return Err(Refused::Damaged("an object to change was not read whole")),
                 Some((_, Some(r))) => { out.changed.insert(r.num, Object::Dict(d)); }
@@ -574,8 +663,11 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
         Shape::Line { boxes, through } => lined(m.color, boxes, *through, page),
         Shape::Note(at) => note(m.color, *at, page),
         Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
+        Shape::Figure { figure, from, to, width } => figure_on(m.color, *figure, *from, *to, *width, page),
         Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
         Shape::Stamp { at, size } => stamp(m, *at, *size, page),
+        // `mark` has the objects it goes into
+        Shape::Picture { .. } => Err(Refused::OtherFile),
     }
 }
 
@@ -713,6 +805,29 @@ fn stamp(m: &Mark, [x, y]: [f64; 2], size: f64, page: &Page) -> Result<(Dict, St
     Ok((d, form(look, &[0.0, 0.0, laid.wide, laid.tall], more)))
 }
 
+fn pictured_on([l, t]: [f64; 2], [r, b]: [f64; 2], photo: Option<&Photo>, page: &Page, out: &mut Out) -> Result<(Dict, Option<Stream>), Refused> {
+    let (w, h) = page.size();
+    if [l, t, r, b].iter().any(|v| !v.is_finite()) || r - l > 1e6 || b - t > 1e6 {
+        return Err(Refused::TooMuch);
+    }
+    if r - l < LEAST || b - t < LEAST || l >= w || t >= h || r <= 0.0 || b <= 0.0 {
+        return Err(Refused::OffPage);
+    }
+    let mut d = annotation("Stamp", &bounds(from_view(page, l, t), from_view(page, r, b)), [0.0; 3], page);
+    d.remove(&key("C"));
+    d.insert(key("Name"), name(PICTURE));
+    let Some(photo) = photo else { return Ok((d, None)) };
+    let (mut picture, through) = photo.objects();
+    if let Some(through) = through {
+        picture.dict.insert(key("SMask"), out.add(Object::Stream(through))?);
+    }
+    let im = Dict::from([(key("Im"), out.add(Object::Stream(picture))?)]);
+    let all = Dict::from([(key("XObject"), Object::Dict(im))]);
+    let (box_, wide, high) = sized(r - l, b - t);
+    let more = Dict::from([(key("BBox"), box_), (key("Resources"), Object::Dict(all)), (key("Matrix"), reals(&UPRIGHT[page.rotate.rem_euclid(360) as usize / 90]))]);
+    Ok((d, Some(form(photo.look(wide, high), &[0.0; 4], more))))
+}
+
 fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
     let (w, h) = page.size();
     if lines.iter().map(Vec::len).sum::<usize>() > MOST_POINTS || !(0.0..=100.0).contains(&width) || lines.iter().flatten().flatten().any(|x| !x.is_finite()) {
@@ -735,6 +850,59 @@ fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> 
     let mut d = annotation("Ink", &rect, rgb, page);
     d.insert(key("InkList"), Object::Array(lines.iter().map(|l| reals(&l.iter().flat_map(|(x, y)| [*x, *y]).collect::<Vec<_>>())).collect()));
     d.insert(key("BS"), Object::Dict(Dict::from([(key("W"), Object::Real(width))])));
+    Ok((d, form(look, &rect, Dict::new())))
+}
+
+fn figure_on(color: [u8; 3], figure: Figure, from: [f64; 2], to: [f64; 2], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if !WIDTHS.contains(&width) || from.iter().chain(&to).any(|x| !x.is_finite()) {
+        return Err(Refused::TooMuch);
+    }
+    // an end off the page is on its edge
+    let on = |[x, y]: [f64; 2]| from_view(page, x.clamp(0.0, w), y.clamp(0.0, h));
+    let (a, b) = (on(from), on(to));
+    let long = (b.0 - a.0).hypot(b.1 - a.1);
+    if long < 0.1 {
+        return Err(Refused::OffPage);
+    }
+    let rgb = rgb(color);
+    let mut look = format!("{:.3} {:.3} {:.3} RG {width:.2} w 1 J 1 j\n", rgb[0], rgb[1], rgb[2]);
+    let (mut most, kind) = (bounds(a, b), match figure { Figure::Line | Figure::Arrow => "Line", Figure::Rect => "Square", Figure::Ellipse => "Circle" });
+    let [l, low, r, t] = most;
+    match figure {
+        Figure::Line | Figure::Arrow => {
+            look += &format!("{:.2} {:.2} m {:.2} {:.2} l S\n", a.0, a.1, b.0, b.1);
+            if figure == Figure::Arrow {
+                let by = head(width).min(long) / long;
+                let back = ((a.0 - b.0) * by, (a.1 - b.1) * by);
+                let [p, q] = [1.0, -1.0].map(|s| (b.0 + back.0 * LEAN.0 - s * back.1 * LEAN.1, b.1 + back.1 * LEAN.0 + s * back.0 * LEAN.1));
+                look += &format!("{:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} l S\n", p.0, p.1, b.0, b.1, q.0, q.1);
+                for (x, y) in [p, q] {
+                    most = [most[0].min(x), most[1].min(y), most[2].max(x), most[3].max(y)];
+                }
+            }
+        }
+        // its corners are sharp
+        Figure::Rect => look += &format!("0 j {l:.2} {low:.2} {:.2} {:.2} re S\n", r - l, t - low),
+        Figure::Ellipse => {
+            let (x, y, rx, ry) = ((l + r) / 2.0, (low + t) / 2.0, (r - l) / 2.0, (t - low) / 2.0);
+            // a quarter of a circle as one curve
+            const K: f64 = 0.552_284_75;
+            look += &format!("{r:.2} {y:.2} m\n");
+            for [(ax, ay), (bx, by), (cx, cy)] in [[(1.0, K), (K, 1.0), (0.0, 1.0)], [(-K, 1.0), (-1.0, K), (-1.0, 0.0)], [(-1.0, -K), (-K, -1.0), (0.0, -1.0)], [(K, -1.0), (1.0, -K), (1.0, 0.0)]] {
+                look += &format!("{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c\n", x + ax * rx, y + ay * ry, x + bx * rx, y + by * ry, x + cx * rx, y + cy * ry);
+            }
+            look += "s\n";
+        }
+    }
+    let half = width / 2.0;
+    let rect = [most[0] - half, most[1] - half, most[2] + half, most[3] + half];
+    let mut d = annotation(kind, &rect, rgb, page);
+    d.insert(key("BS"), Object::Dict(Dict::from([(key("W"), Object::Real(width))])));
+    if kind == "Line" {
+        d.insert(key("L"), reals(&[a.0, a.1, b.0, b.1]));
+        d.insert(key("LE"), Object::Array(vec![name("None"), name(if figure == Figure::Arrow { "OpenArrow" } else { "None" })]));
+    }
     Ok((d, form(look, &rect, Dict::new())))
 }
 

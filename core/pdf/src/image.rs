@@ -318,7 +318,7 @@ fn plain(doc: &Document, d: &Dict, dec: &Samples, (w, h): (usize, usize), stenci
 
 // a picture of `w` by `h`, no larger than `most`: each sample is the mean of all it stands for, with those on
 // its edge by the part of them that is its own. `rows` makes what gives the rows, once for each core at work
-fn smaller<R: FnMut(usize, &mut [u8])>(w: usize, h: usize, most: Option<(f64, f64)>, stencil: bool, cancel: &Cancel, rows: impl Fn() -> R + Sync) -> Result<Picture> {
+pub(crate) fn smaller<R: FnMut(usize, &mut [u8])>(w: usize, h: usize, most: Option<(f64, f64)>, stencil: bool, cancel: &Cancel, rows: impl Fn() -> R + Sync) -> Result<Picture> {
     let side = |n: usize, to: f64| if to.is_finite() && to < n as f64 { (to.ceil() as usize).clamp(1, n) } else { n };
     let (nw, nh) = most.map_or((w, h), |(a, b)| (side(w, a), side(h, b)));
     let mut rgba = vec![0u8; nw * nh * 4];
@@ -414,7 +414,7 @@ fn masked(p: Picture, m: &Picture, soft: bool) -> Picture {
 }
 
 // a photo's samples, how many to a dot (1, gray, or 3), and its size
-fn jpeg(data: &[u8], max_pixels: u64) -> Option<(Vec<u8>, usize, usize, usize)> {
+pub(crate) fn jpeg(data: &[u8], max_pixels: u64) -> Option<(Vec<u8>, usize, usize, usize)> {
     use image::ImageDecoder;
     let dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(data)).ok()?;
     let (w, h) = dec.dimensions();
@@ -426,4 +426,13 @@ fn jpeg(data: &[u8], max_pixels: u64) -> Option<(Vec<u8>, usize, usize, usize)> 
         image::DynamicImage::ImageLuma8(p) => (p.into_raw(), 1, w, h),
         p => (p.into_rgb8().into_raw(), 3, w, h),
     })
+}
+
+/// Samples of 8 bits, gray (1) or RGB (3), as a JPEG that keeps `quality` of 100
+pub fn jpeg_of(data: &[u8], width: usize, height: usize, colors: usize, quality: u8) -> Option<Vec<u8>> {
+    let kind = if colors == 1 { ::image::ExtendedColorType::L8 } else { ::image::ExtendedColorType::Rgb8 };
+    let mut out = vec![];
+    let mut e = ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+    e.encode(data, u32::try_from(width).ok()?, u32::try_from(height).ok()?, kind).ok()?;
+    Some(out)
 }
