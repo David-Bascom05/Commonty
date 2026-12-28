@@ -252,17 +252,18 @@ pub struct Syncing {
 
 /// One compaction of a document by this device, in a shared content: the numbers of its
 /// snapshot objects, whether that is the whole document, the last of the device's update objects
-/// whose changes are in it, and which of its changes: from this count to that
+/// whose changes are in it, and which of its changes: from this count to that. `all`: how far the
+/// whole document was, of every device
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Cover { snaps: Vec<u64>, whole: bool, upto: u64, from: i32, to: i32 }
+pub struct Cover { snaps: Vec<u64>, whole: bool, upto: u64, from: i32, to: i32, all: String }
 
 /// Objects of this device's that may go from a shared content once `proof`, as read back from
 /// the boxes, has all that was in them (`proves`)
 pub struct Covered { id: DocId, cover: Cover, pub proof: Vec<String>, pub gone: Vec<String> }
 
 impl Covered {
-    /// Whether these are the objects this device wrote, whole, and hold every change of its own
-    /// that they are to hold. `read`: what `proof` names, in its order
+    /// Whether these are the objects this device wrote, whole, and hold every change that they are
+    /// to hold: of its own, and a snapshot of the whole everybody's that was here. `read`: what `proof` names, in its order
     pub fn proves(&self, me: &DeviceKey, read: &[Vec<u8>]) -> bool {
         let mut at = self.cover.from;
         if read.len() != self.cover.snaps.len() || read.is_empty() { return false; }
@@ -270,7 +271,7 @@ impl Covered {
             let Some(body) = update::unpack(bytes).ok().filter(|(s, b)| s.header.device == *me && s.header.seq == *n && update::is_signed(s, &self.id, b)).map(|x| x.1) else { return false };
             if self.cover.whole {
                 // as a device that has nothing yet reads it
-                return read.len() == 1 && Doc::new(self.id, me).is_ok_and(|mut d| d.import(body).is_ok() && !d.waiting() && d.own_counter() >= self.cover.to);
+                return read.len() == 1 && Doc::new(self.id, me).is_ok_and(|mut d| d.import(body).is_ok() && !d.waiting() && d.own_counter() >= self.cover.to && unb64(&self.cover.all).is_ok_and(|v| d.reaches(&v)));
             }
             match commonty_pages_engine::span_of(body, &self.id, me) { Ok((from, to)) if from <= at => at = at.max(to), _ => return false }
         }
@@ -558,7 +559,8 @@ impl Pages {
             }
             if let (Some(_), false, Some(upto)) = (crowd, mine.is_empty(), self.sync.own_seq.get(&id).copied()) {
                 let (from, to) = (if whole { 0 } else { before }, self.sync.snapped_to.get(&(id, me)).copied().unwrap_or(0));
-                self.sync.covers.entry(id).or_default().push(Cover { snaps: mine, whole, upto, from, to });
+                let all = self.doc_ref(&id).map(|d| b64(&d.version())).unwrap_or_default();
+                self.sync.covers.entry(id).or_default().push(Cover { snaps: mine, whole, upto, from, to, all });
             }
             if let Some(n) = last.filter(|_| of.contains(&me)) { self.sync.snaps.entry(id).or_default().push((n, self.sync.own_seq.get(&id).copied().unwrap_or(0))); }
             self.sync.since.insert(id, (0, 0));
