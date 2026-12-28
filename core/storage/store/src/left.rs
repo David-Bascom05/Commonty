@@ -215,9 +215,9 @@ impl Client {
     pub(crate) fn note_leaving(&self, device: &Key) -> Result<(), Error> {
         let mut named: BTreeSet<Hash> = BTreeSet::new();
         for s in self.boxes_reached() {
-            for n in s.list("git/pub/").unwrap_or_default() {
-                let id = n.rsplit('/').next().and_then(crate::left::unhex);
-                named.extend(id);
+            // its own repositories, and what it wrote to other people's
+            for dir in ["git/pub/", "git/talk/"] {
+                named.extend(s.list(dir).unwrap_or_default().iter().filter_map(|n| unhex(n.rsplit('/').next()?)));
             }
         }
         let dir = self.dir().join(WAITING);

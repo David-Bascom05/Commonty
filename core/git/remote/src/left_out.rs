@@ -411,19 +411,18 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
     // public: named by their hashes, and each box's own bytes looked at
     let mut at: BTreeMap<String, Vec<(String, std::sync::Arc<dyn commonty_storage::boxes::PieceStore>)>> = BTreeMap::new();
     for b in c.boxes().iter().filter(|b| !c.removed(b.place)) {
-        let Some((s, names)) = c.store(b.place).and_then(|s| Some((s, s.list("git/pub/").ok()?))) else {
+        let Some((s, names)) = c.store(b.place).and_then(|s| Some((s, [s.list("git/pub/").ok()?, s.list("git/talk/").ok()?].concat()))) else {
             whole = false;
             continue;
         };
         for n in names {
-            if n.split('/').nth(3).is_some_and(|d| DIRS.contains(&d)) {
+            if in_the_clear(&n).is_some() {
                 at.entry(n).or_default().push((b.home.clone(), s.clone()));
             }
         }
     }
     for (n, held) in at {
-        let mut parts = n.split('/').skip(2);
-        let (Some(repo), Some(dir), Some(id)) = (parts.next(), parts.next(), parts.next().and_then(unhex32)) else { continue };
+        let Some((repo, dir, id)) = in_the_clear(&n) else { continue };
         let mut homes = BTreeSet::new();
         let mut bytes = None;
         for (home, s) in held {
@@ -460,6 +459,18 @@ pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -
         }
     }
     Ok(())
+}
+
+// A record's file on a box: its repository, its kind and its hash. This
+// account's own, or a comment or star of its members on someone else's
+fn in_the_clear(name: &str) -> Option<(&str, &str, Id)> {
+    let parts: Vec<&str> = name.split('/').collect();
+    let (repo, dir, id) = match parts[..] {
+        ["git", "pub", repo, dir, id] if DIRS.contains(&dir) => (repo, dir, id),
+        ["git", "talk", _, repo, crate::talk::DIR, id] => (repo, crate::talk::DIR, id),
+        _ => return None,
+    };
+    Some((repo, dir, unhex32(id)?))
 }
 
 fn what(dir: &str, b: &[u8]) -> String {

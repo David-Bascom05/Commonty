@@ -2,6 +2,7 @@
 // not count here, nothing is moved or deleted that it may name (git.md, Public
 // and private). In this process, two devices of one owner and two boxes.
 use commonty_git::{caches, ci, environments, left_out, packages, record, releases, repo, secrets};
+use commonty_git_core::collab::{Body, Field, Set};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
@@ -397,6 +398,10 @@ fn what_is_moved_is_what_was_read() {
     releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
 }
 
+// someone else, and the id of their repository
+const THEM: [u8; 32] = [5; 32];
+const RID: [u8; 16] = [6; 16];
+
 struct Numbers(Arc<dyn commonty_storage::keys::DeviceKey>);
 impl commonty_git::talk::Counter for Numbers {
     fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
@@ -415,6 +420,10 @@ impl World {
         secrets::set(&mut c, "garden", "TOKEN", "value", &[], &[], 1).unwrap();
         environments::set(&mut c, "garden", environments::Environment { name: "live".into(), branches: vec![], approve: false }, &f).unwrap();
         self.does(&mut c, serde_json::json!({ "do": "newIssue", "repo": "garden", "title": "Which beans", "body": "" }));
+        // and to someone else's repository
+        let star = [Body::Set(Set { thread: 0, field: Field::Star, key: vec![], seq: 1, value: vec![1] })];
+        let b = commonty_git::talk::seal(&RID, &c.owner(), false, c.device_key().as_ref(), 1, None, &star).unwrap();
+        commonty_git::talk::store(&mut c, "orchard", &commonty_git::talk::Place::Theirs { owner: THEM }, &b).unwrap();
         c.sync().unwrap();
     }
     // what the app does
@@ -440,6 +449,12 @@ impl World {
             ("cache", caches::list(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
             ("run", ci::runs(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
             ("secret", secrets::list(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
+            ("star elsewhere", {
+                let stores = commonty_git::area::Public::of(&c, "orchard").stores;
+                let (me, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+                let theirs = commonty_git::talk::batches(&mut commonty_git::area::Public::at(stores, &commonty_git::talk::theirs(&THEM, "orchard")));
+                theirs.len() == 1 && commonty_git::talk::open(&theirs[0].1, &RID, &me, &|_| signers.clone()).is_ok()
+            }),
             ("environment", environments::get(&mut c, "garden", "live").is_ok_and(|e| e.is_some())),
         ]
         .into_iter()
@@ -534,7 +549,7 @@ fn all_stays(public: bool) {
             w.makes("phone", "b", Some("run"));
         }
         let before = w.counts("laptop");
-        assert_eq!(before.len(), 9, "{before:?}");
+        assert_eq!(before.len(), 10, "{before:?}");
         let after = w.counts(w.removed(way));
         if after != before {
             lost.push(format!("{way}: {:?}", before.iter().filter(|k| !after.contains(k)).collect::<Vec<_>>()));
