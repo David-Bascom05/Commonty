@@ -424,3 +424,38 @@ fn a_sync_that_finds_its_own_log_closed_does_not_end_there() {
     sync(&mut b, &boxes, days(1));
     assert_eq!(b.list(&T, 10).len(), 3);
 }
+
+/// A folder comes back as it was before its first sync, after the others
+/// closed its log: what is written then is not taken for what they counted
+#[test]
+fn written_on_a_folder_put_back_after_its_log_was_closed() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let home = d.path().join("a");
+    drop(open(&home, 11));
+    let before: Vec<_> = fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).map(|p| (p.clone(), fs::read(p).unwrap())).collect();
+    let (mut a, mut b) = (open(&home, 11), open(&d.path().join("b"), 12));
+    add(&mut a, "first");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    drop(a);
+    sync(&mut b, &boxes, days(200));
+    // what a clean-up drops once all have agreed
+    for name in place.list("").unwrap().into_iter().filter(|n| n.contains("/l/")) {
+        place.held.delete(&name).unwrap();
+    }
+    fs::remove_dir_all(&home).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    for (path, bytes) in before {
+        fs::write(path, bytes).unwrap();
+    }
+    let mut a = open(&home, 11);
+    add(&mut a, "second");
+    sync(&mut a, &boxes, days(200));
+    sync(&mut b, &boxes, days(200));
+    let all: Vec<_> = b.list(&T, 10).into_iter().filter_map(|id| b.text(&T, id, A)).collect();
+    assert!(all.contains(&"second".to_string()), "{all:?}");
+}

@@ -689,6 +689,13 @@ impl Syncing<'_> {
                 self.settled_apart(*b)?;
             }
         }
+        // closed on batches this folder does not hold: it was put back from an
+        // older copy, and what is here under their numbers counts nowhere yet
+        if let Some((count, last)) = self.chain.access.cut(&self.replica.log) {
+            if self.replica.own_ends_otherwise(count, &last, self.sent()) {
+                self.parted()?;
+            }
+        }
         let listed = self.listed();
         let links;
         let mut moved = false;
@@ -978,16 +985,20 @@ impl Syncing<'_> {
     /// Whether a box's settled checkpoint counted other batches of this
     /// device's log than those here: noted, to be made again in a new one
     fn apart(&mut self, head: &[u8]) -> Result<bool, Error> {
-        let sent = self.sent();
-        if !self.replica.own_differs(head, sent) {
-            return Ok(false);
+        let differs = self.replica.own_differs(head, self.sent());
+        if differs {
+            self.parted()?;
         }
+        Ok(differs)
+    }
+
+    /// Others count other batches of this device's log than those here
+    fn parted(&mut self) -> Result<(), Error> {
         let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
         // what of it was counted cannot be told: the person says for those
         // that would add up twice
         self.keep_local("uncounted", &[1])?;
-        self.note_fork(sent.min(agreed))?;
-        Ok(true)
+        self.note_fork(self.sent().min(agreed))
     }
 
     /// The same, asked of the latest checkpoint on `b` a listed writer put there

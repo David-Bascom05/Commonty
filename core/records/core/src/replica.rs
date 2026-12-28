@@ -275,11 +275,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// to be on a box, the rest were never sent
     pub fn own_differs(&self, head: &[u8], sent: u64) -> bool {
         let Some(cp) = read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)) else { return false };
-        let Some(theirs) = cp.frontier.get(&self.log).filter(|h| h.count > 0) else { return false };
-        match self.held.get(&(self.log, theirs.count - 1)) {
-            Some(mine) => mine.iter().all(|h| h.hash != theirs.last),
+        cp.frontier.get(&self.log).is_some_and(|h| self.own_ends_otherwise(h.count, &h.last, sent))
+    }
+
+    /// The same, of anything that says how many batches of this log count and
+    /// what the last of them is: the link that closed it does
+    pub fn own_ends_otherwise(&self, count: u64, last: &Hash, sent: u64) -> bool {
+        let Some(at) = count.checked_sub(1) else { return false };
+        match self.held.get(&(self.log, at)) {
+            Some(mine) => mine.iter().all(|h| h.hash != *last),
             // it counts past the end of what is here, over numbers not yet sent
-            None => sent < theirs.count && self.held.range((self.log, sent)..(self.log, theirs.count)).next().is_some(),
+            None => sent < count && self.held.range((self.log, sent)..(self.log, count)).next().is_some(),
         }
     }
 
