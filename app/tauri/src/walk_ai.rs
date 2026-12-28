@@ -82,6 +82,7 @@ fn tell(detail: Value) {
     }
 }
 
+static GO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
 
 fn next() -> String {
@@ -161,6 +162,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             tell(json!({ "local": true }));
             Ok(json!({ "ok": true }))
         }
+        // the walk's own: the provider that is waited for goes on, to thinking and then to being full
+        Some("walkGo") => {
+            GO.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        }
         Some(what @ ("boxOn" | "boxOff")) => {
             w.box_on = what == "boxOn";
             Ok(json!({ "ok": true }))
@@ -200,7 +206,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
-            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
+            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": commonty_ai::provider::has_levels(p) })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unknown": (w.chatgpt == "odd").then(|| json!({ "line": "OpenAI refused the sign-in", "details": "Commonty, Continue with ChatGPT\nStep: code for tokens\nStatus: 400" })), "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
@@ -259,7 +265,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let p = commonty_ai::provider::provider(action["provider"].as_str().unwrap_or("")).ok_or("not a provider")?;
             // the first is the one the made-up chats were asked with
             let id = if w.keys.is_empty() { hex(9) } else { next() };
-            let k = json!({ "id": id, "provider": p.id, "providerName": p.name, "name": p.name, "last4": "abcd", "base": action["base"], "added": 1_797_300_000 });
+            let k = json!({ "id": id, "provider": p.id, "providerName": p.name, "name": action["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(p.name), "last4": "abcd", "base": action["base"], "added": 1_797_300_000 });
             w.keys.push(k.clone());
             Ok(json!({ "key": k, "models": ["model-a", "model-b"] }))
         }
@@ -313,7 +319,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 w.records.push((chat.clone(), json!({ "id": q, "parent": action["parent"], "role": "user", "parts": [{ "type": "text", "text": action["text"] }], "at": 1_797_300_000 })));
             }
             let pin = action.get("pin").filter(|p| !p.is_null()).cloned().unwrap_or(json!({}));
-            let meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {
+            let mut meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {
                 Some(m) => m.clone(),
                 None => {
                     let m = json!({ "id": chat, "title": action["text"].as_str().unwrap_or("New chat").chars().take(60).collect::<String>(), "folder": "", "at": 1_797_300_000, "pin": pin });
@@ -321,6 +327,8 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     m
                 }
             };
+            meta["thorough"] = action["thorough"].clone();
+            let busy = action["text"] == "Is it busy?";
             w.drafts.remove(&draft);
             let a = next();
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
@@ -328,6 +336,20 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let own = meta["pin"]["routes"][0] == "own";
             let (chat2, a2, q2) = (chat.clone(), a.clone(), q.clone());
             std::thread::spawn(move || {
+                if busy {
+                    let until = |n| while GO.load(std::sync::atomic::Ordering::SeqCst) < n {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    };
+                    until(1);
+                    tell(json!({ "chat": chat2, "id": a2, "thinking": true }));
+                    until(2);
+                    let r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [], "error": "Anthropic is overloaded right now", "at": 1_797_300_001 });
+                    if let Some(w) = WORLD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                        w.writing.retain(|(_, r)| r["id"] != a2.as_str());
+                        w.records.push((chat2.clone(), r.clone()));
+                    }
+                    return tell(json!({ "chat": chat2, "id": a2, "done": r }));
+                }
                 let text = "Measure the shelf twice, then mark the wall with a level. Drill into the studs, not the plaster between them: a stud sounds dull when you knock. Put the first screw in loosely, hang the shelf, and check the level again before you tighten both.";
                 let mut said = String::new();
                 for word in text.split_inclusive(' ') {

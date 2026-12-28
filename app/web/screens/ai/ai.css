@@ -34,6 +34,10 @@
 .ai-answer { margin-left: -6px; padding-left: 6px; } /* its buttons' signs stand under its text */
 .ai-answer c-notice { margin-top: var(--s2); }
 .ai-wait { width: 10px; height: 10px; margin: 8px 0; border-radius: 5px; background: var(--green); animation: ai-wait 1.2s ease-in-out infinite; }
+.ai-waits { display: flex; align-items: center; gap: var(--s2); color: var(--ink-4); font-size: var(--t-sm); }
+.ai-secs { font-variant-numeric: tabular-nums; }
+.ai-failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2); }
+.ai-failed c-notice { margin-top: 0; }
 @keyframes ai-wait { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .ai-wait { animation: none; } }
 /* an earlier message's own buttons come with the pointer or the focus */
@@ -57,6 +61,7 @@
 .ai-composer textarea { border: 0; outline: 0; resize: none; font: var(--t-md)/1.5 var(--sans); background: none; color: var(--ink); max-height: 260px; }
 .ai-bar { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .ai-pick { min-width: 0; max-width: 300px; }
+.ai-pace[hidden] { display: none; }
 .ai-plan { display: flex; align-items: center; gap: var(--s2); color: var(--ink-4); font-size: var(--t-sm); }
 .ai-plan[hidden] { display: none; }
 .ai-pick select { border-color: transparent; }

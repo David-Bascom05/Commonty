@@ -187,6 +187,7 @@ function keyForm(added, size) {
   const { providers } = ai.state;
   const sel = el("c-select", { label: "Provider", value: providers[0].id, options: providers.map((p) => ({ value: p.id, label: p.name })) });
   const secret = el("c-field", { label: "Key", type: "password" });
+  const name = el("c-field", { label: "Name", placeholder: "Optional" });
   const base = el("c-field", { label: "Address", type: "url", placeholder: "https://…/v1" });
   const where = el("p", { className: "c-popup-text ai-keysat" });
   const show = () => {
@@ -203,12 +204,12 @@ function keyForm(added, size) {
     const typed = secret.value;
     secret.value = "";
     try {
-      await ask({ do: "addKey", provider: sel.value, secret: typed, base: base.hidden ? null : base.value });
+      await ask({ do: "addKey", provider: sel.value, secret: typed, name: name.value, base: base.hidden ? null : base.value });
       toast("Key added");
       await added();
     } catch (e) { fail(e); } finally { save.disabled = false; }
   } });
-  return { el: el("div", { className: "ai-form" }, sel, base, secret, where), save, secret };
+  return { el: el("div", { className: "ai-form" }, sel, base, secret, name, where), save, secret };
 }
 
 // the first one turns AI on
