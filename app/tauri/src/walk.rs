@@ -310,7 +310,11 @@ fn entries() -> Vec<Value> {
         if i == 2 {
             e["conversation"] = json!(["t1", "m3"]);
         }
-        if labelled().iter().any(|id| e["id"] == id.as_str()) {
+        if trashed().iter().any(|id| e["id"] == id.as_str()) {
+            e["labels"] = json!([" trash"]);
+        } else if let Some(to) = filed().get(e["id"].as_str().unwrap_or_default()) {
+            e["labels"] = json!([" archived", to]);
+        } else if labelled().iter().any(|id| e["id"] == id.as_str()) {
             e["labels"] = json!(["boxes"]);
         }
         e
@@ -329,11 +333,20 @@ fn shop_mail() -> String {
         .into()
 }
 
+// an own emoji of the walk's people
+const SUN: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAZ0lEQVR42u3XyxEAEAxFUZUoW506oAKfRCJveJmxvmdFpMQRTi25zU5I1BWjjZsgTuNHCKu4CmEdFyG84lsI7/gS8TfgVnyIIIAAAsIBvAkhAOHPMcRCArGSQSylEGs5xMcE4mv29HTJ9G2rDqsvfAAAAABJRU5ErkJggg==";
+
+fn sent_outside() -> Value {
+    let mut e = entry("s1", "david", "david@commonty.org", "dan@post.example", "The spare key", 2 * 3600, true, true, 0);
+    e["sent"] = json!(true);
+    e
+}
+
 fn opened(id: &str) -> Result<Value, String> {
-    let e = entries().into_iter().find(|e| e["id"] == id).ok_or("no such message")?;
+    let e = entries().into_iter().chain([sent_outside()]).find(|e| e["id"] == id).ok_or("no such message")?;
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
-            "Hi!\n\nI put the whole album in Files, the lake ones came out really well.\n\nWant to pick the best few for the frame?".to_string(),
+            "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
             None,
             vec![],
             0,
@@ -357,13 +370,17 @@ fn opened(id: &str) -> Result<Value, String> {
         first["sent"] = json!(true);
         earlier.push(json!({ "entry": first, "start": "Did the box arrive?" }));
     }
-    // text mail as the inbox splits it: the page draws only these
+    // text mail as the inbox splits it: the page draws only these. The sender's
+    // own emoji are in the message
     let mut parts = vec![];
     if html.is_none() {
-        (parts, links) = message::text_parts(&text);
+        (parts, links) = message::with_emoji(&text, &["sun"]);
     }
+    let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "blocked": blocked, "conversation": earlier,
+        "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
+        "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }
@@ -780,6 +797,20 @@ fn manage(action: Value) -> Result<Value, String> {
     }
 }
 
+// the filters
+fn ruled() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    static RULED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+    RULED.lock().unwrap()
+}
+
+// which folder each message was moved to
+fn filed() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, String>> {
+    static FILED: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    FILED.lock().unwrap()
+}
+
+// the opened messages were cleared in Mail's settings
+static OPENED_CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn mail(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
         // slowed like anything from the network; dead when the walk says so
@@ -789,13 +820,52 @@ fn mail(action: Value) -> Result<Value, String> {
             }
             Ok(json!({ "changed": false, "warning": null }))
         }
+        "people" => Ok(json!(["bob"])),
+        // a mail to somebody outside that came back, and one that waits its turn
+        "outside" => Ok(json!({ "on": true, "stopped": null, "most": 5, "known": false, "mails": [{ "entry": "s1", "at": now(), "to": "dan@post.example", "state": "bounced", "why": "550 no such user", "when": null }] })),
+        "rules" => Ok(json!(*ruled())),
+        "ruleSave" => {
+            let mut rule = action["rule"].clone();
+            rule["id"] = json!("r1");
+            *ruled() = vec![rule];
+            Ok(json!({ "id": "r1" }))
+        }
+        "ruleRemove" => {
+            ruled().clear();
+            Ok(json!({ "ok": true }))
+        }
+        "ruleLook" => {
+            let from = action["rule"]["from"].as_str().unwrap_or_default().to_lowercase();
+            let found: Vec<Value> = entries().into_iter().filter(|e| e["from"].as_str().unwrap_or_default().to_lowercase() == from).collect();
+            Ok(json!({ "count": found.len(), "unsure": 0, "entries": found }))
+        }
+        // (half read, and then done)
+        "bringOld" | "oldState" | "stopOld" => {
+            static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            if action["do"] == "bringOld" {
+                ASKED.store(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let n = ASKED.fetch_add(u64::from(ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0), std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({ "running": n == 1 || n == 2, "noRoom": false, "percent": if n > 2 { 100 } else { n * 50 }, "new": n.min(3) * 400, "had": 0, "leftOut": 0, "notRead": 0, "stopped": false, "error": null }))
+        }
+        "ruleRun" => Ok(json!({ "count": 1 })),
+        "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
+        "clearOpened" => {
+            OPENED_CLEARED.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        }
         "list" => {
             let f = &action["filter"];
             let text = f["text"].as_str().unwrap_or_default().to_lowercase();
+            if f["sent"] == true && !world().empty {
+                return Ok(json!({ "next": null, "entries": [sent_outside()], "unread": 0, "labels": ["boxes"], "addresses": ["david"] }));
+            }
             let list: Vec<Value> = entries()
                 .into_iter()
                 .filter(|_| f["sent"] != true && f["spam"] != true)
-                .filter(|e| archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
+                .filter(|e| trashed().iter().any(|id| e["id"] == id.as_str()) == (f["trash"] == true))
+                .filter(|e| f["trash"] == true || filed().get(e["id"].as_str().unwrap_or_default()).map(String::as_str) == f["folder"].as_str())
+                .filter(|e| f["trash"] == true || archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
@@ -807,15 +877,29 @@ fn mail(action: Value) -> Result<Value, String> {
                 "older" => (entries().into_iter().take(1).collect(), None),
                 _ => (list, None),
             };
-            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
+            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
+        }
+        "move" => {
+            let mut was = vec![];
+            for m in action["moves"].as_array().into_iter().flatten() {
+                for id in m["ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let to = m["to"].as_str().filter(|t| t.starts_with("House"));
+                    let from = match to {
+                        Some(to) => filed().insert(id.into(), to.into()),
+                        None => filed().remove(id),
+                    };
+                    was.push(json!({ "ids": [id], "to": from.unwrap_or_default() }));
+                }
+            }
+            Ok(json!({ "was": was }))
         }
         "markAll" => {
             let ids: Vec<String> = action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect();
-            if let Some(on) = action["archived"].as_bool() {
-                let mut all = archived();
+            for (what, mut all) in [("archived", archived()), ("trashed", trashed())] {
+                let Some(on) = action[what].as_bool() else { continue };
                 all.retain(|id| !ids.contains(id));
                 if on {
-                    all.extend(ids);
+                    all.extend(ids.iter().cloned());
                 }
             }
             Ok(json!({ "ok": true }))
@@ -824,7 +908,7 @@ fn mail(action: Value) -> Result<Value, String> {
         // the picture of m1: one dot
         "look" => Ok(json!({ "size": 68, "id": "m1 0", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
-        "attach" | "attachDropped" => Ok(json!([])),
+        "attach" | "attachDropped" | "forward" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
             let mut v = text.clone();
@@ -864,6 +948,11 @@ fn mail(action: Value) -> Result<Value, String> {
 // Mail's drafts, kept while the walk runs
 static DRAFTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 static ARCHIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// what is in the Trash
+fn trashed() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static TRASHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    TRASHED.lock().unwrap_or_else(|e| e.into_inner())
+}
 fn archived() -> std::sync::MutexGuard<'static, Vec<String>> {
     ARCHIVED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1678,7 +1767,7 @@ fn desktop() -> Vec<Step> {
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
-        s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
+        s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body .ownemoji')?.naturalWidth === 32 && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
         s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && [...document.querySelectorAll('.pdfv-acts button')].some((b) => b.textContent === 'Close')"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
@@ -1690,6 +1779,7 @@ fn desktop() -> Vec<Step> {
         // answered under it, with its text quoted, and sent: the message stays
         s("MailReply", "__w.click('.cmdbar .cmd', 'Reply')", "=document.querySelector('.reader .reply textarea')?.checkVisibility() && document.querySelector('.reader .text-body')?.checkVisibility()"),
         s("MailQuote", "__w.click('.reply button', 'Quote')", "=((t) => t.includes('sam wrote:') && t.includes('> It') && t.includes('in the closet now'))(document.querySelector('.reply textarea')?.value ?? '')"),
+        // it waits for its Undo, then it goes
         s("MailReplySent", "__w.click('.reply .send button')", "=!document.querySelector('.reply') && document.querySelector('.reader .text-body') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.trim().startsWith('Sent'))"),
         s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.looked c-preview')?.dataset.state === 'done'"),
         // J, and ? for the list of keys
@@ -1701,13 +1791,43 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast:last-child button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        // two dragged into a folder, seen there, and moved back by its menu
+        s("MailDragged", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => { const at = (e) => { const r = e.getBoundingClientRect(); return { clientX: r.x + 30, clientY: r.y + 12, button: 0, pointerType: 'mouse', bubbles: true }; }, to = document.querySelector('.folder[data-to=\"House/Orders\"]'), row = document.querySelector('.msg.picked .subj'); row.dispatchEvent(new PointerEvent('pointerdown', at(row))); window.dispatchEvent(new PointerEvent('pointermove', at(to))); window.dispatchEvent(new PointerEvent('pointerup', at(to))); }, 300)", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && !document.querySelector('.mail-drag') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 moved to Orders'))"),
+        s("MailFolder", "document.querySelector('.folder[data-to=\"House/Orders\"]').click()", "=document.querySelector('.list-head h1').textContent === 'Orders' && document.querySelectorAll('.mail .msg').length === 2"),
+        // (the menu in one step: it closes when the window is left)
+        s("MailMovedBack", "[...document.querySelectorAll('.mail .msg .pick')].forEach((p) => p.click()); setTimeout(() => { __w.click('.pick-bar button[aria-label=Move]'); setTimeout(() => { window.__menu = [...document.querySelectorAll('.c-menu .words')].map((w) => w.textContent).join(); __w.click('.c-menu button', 'Inbox'); setTimeout(() => __w.click('.folder', 'Inbox'), 500); }, 300); }, 300)", "=window.__menu === 'Inbox,Archive,House,New folder' && document.querySelector('.list-head h1').textContent === 'Inbox' && document.querySelectorAll('.mail .msg').length === window.__n"),
+        // into the Trash, and put back from there
+        s("MailDeleted", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => __w.click('.pick-bar button[aria-label=Delete]'), 300)", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 moved to Trash'))"),
+        s("MailTrash", "__w.click('.folder', 'Trash')", "=document.querySelector('.list-head h1').textContent === 'Trash' && document.querySelectorAll('.mail .msg').length === 2"),
+        s("MailPutBack", "[...document.querySelectorAll('.mail .msg .pick')].forEach((p) => p.click()); setTimeout(() => __w.click('.pick-bar button[aria-label=\"Put back\"]'), 300)", "=!document.querySelector('.mail .msg') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 put back'))"),
+        s("MailBackInInbox", "__w.click('.folder', 'Inbox')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        s("MailReplyAll", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.cmdbar button', 'Reply all'), 600)", "=/^[a-z]+, bob/.test(document.querySelector('.reply-to')?.textContent)"),
+        s("MailForward", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.cmdbar button', 'Forward'), 600)", "=document.activeElement?.id === 'compose-to' && document.querySelector('.compose textarea')?.value.includes('Forwarded message')"),
+        s("MailSeveral", "(async () => { for (const [f, v] of [['to', 'bob, sam'], ['cc', 'ann']]) { if (f === 'cc') __w.click('.compose .ccs button'); const i = document.querySelector('#compose-' + f); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } __w.click('.compose-bar .send button'); })()", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Sending')) && document.querySelector('.mail .msg')"),
+        // searched as it is typed, and the cursor stays where it is
+        s("MailTyped", "(() => { const i = document.querySelector('c-header input'); i.focus(); i.value = 'weekend '; i.dispatchEvent(new Event('input', { bubbles: true })); window.__typed = i; })()", "=document.querySelector('.mail .list-head').innerText.includes('Results') && document.querySelector('.mail .msg') && window.__typed.isConnected && window.__typed.value === 'weekend '"),
+        s("MailTypedEnd", "window.__typed.value = ''; window.__typed.dispatchEvent(new Event('input', { bubbles: true }))", "=document.querySelector('.mail .list-head').innerText.includes('Inbox') && document.querySelector('.mail .msg')"),
+        // Sent says that one did not reach somebody outside
+        s("MailCameBack", "__w.click('.folder', 'Sent'); setTimeout(() => __w.click('.mail .msg', 'The spare key'), 600)", "=document.querySelector('.reader')?.innerText.includes('Not delivered to dan@post.example: 550 no such user') && document.querySelector('.mail .msg .versions')"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
+        // to somebody outside: said once that such mail can be read on its way
+        s("MailOutside", "(() => { const t = document.querySelector('#compose-to'); t.value = 'dan@post.example'; t.dispatchEvent(new Event('input', { bubbles: true })); __w.click('.compose-bar .send button'); })()", "=document.querySelector('.compose').innerText.includes('can be read on its way') && document.querySelector('.compose .confirm button')"),
+        // a name's first letter offers it (the pick in one step: a list closes when the window is left)
+        s("MailTo", "(async () => { const t = document.querySelector('#compose-to'); t.focus(); t.value = 'b'; t.dispatchEvent(new Event('input', { bubbles: true })); for (let i = 0; i < 40 && !document.querySelector('.mail-names .name'); i++) await new Promise((r) => setTimeout(r, 50)); document.querySelector('.mail-names .name')?.click(); })()", "=document.querySelector('#compose-to')?.value === 'bob' && !document.querySelector('.mail-names')"),
+        // the person's own emoji: offered first, put at the cursor, drawn under the text
+        // (in one step: the picker closes when the window loses the focus)
+        s("MailEmoji", "(async () => { const p = document.createElement('canvas'); p.width = p.height = 64; const c = p.getContext('2d'); c.fillStyle = '#c33'; c.beginPath(); c.arc(32, 32, 26, 0, 7); c.fill(); await window.__TAURI__.core.invoke('emoji', { action: { do: 'add', name: 'mail_ball', base64: p.toDataURL('image/png').split(',')[1] } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); __w.click('.compose .foot button', 'Emoji'); const go = (n) => { const b = document.querySelector('.icopick section[aria-label=Yours] .ico[title=mail_ball]'); if (b?.querySelector('img')) b.click(); else if (n) setTimeout(() => go(n - 1), 60); }; go(60); })()", "=!document.querySelector('.icopick') && document.querySelector('.compose textarea').value === ':mail_ball:' && document.querySelector('.pictured .ownemoji')?.naturalWidth === 64"),
         // typed, left for Home, and Mail brings it back where it was
         s("MailDraftKept", "{ const t = document.querySelector('.compose textarea'); t.value = 'half a sentence'; t.dispatchEvent(new Event('input')); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600) }", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
         // discarded, and taken back
         s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast:last-child button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailAddresses", "setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
+        s("MailSettings", "__w.menu('Mail settings')", "=document.querySelector('.aset[data-app=mail] .aset-head h1')?.textContent === 'Mail settings' && [...document.querySelectorAll('.aset c-row .meta')].at(-1)?.textContent.startsWith('48.3 MB')"),
+        s("MailFilter", "__w.click('.aset c-row button', 'New filter'); setTimeout(() => { const f = document.querySelector('.filter-form input'); f.value = 'Maria'; f.dispatchEvent(new Event('input', { bubbles: true })); const w = [...document.querySelectorAll('.filter-form select')].at(-1); w.value = 'f:House'; w.dispatchEvent(new Event('change', { bubbles: true })); }, 500)", "=/match/.test(document.querySelector('.filter-count')?.textContent ?? '') && [...document.querySelectorAll('.filter-form select')].at(-1).value === 'f:House'"),
+        s("MailFilterSaved", "__w.click('.c-popup-foot button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.aset c-row .meta')?.textContent === 'Move to House'"),
+        s("MailOld", "__w.click('.aset c-row button', 'Choose files')", "=[...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'Done: 1,200 added')"),
+        s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=[...document.querySelectorAll('.aset c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('.aset c-row button')].at(-1).disabled"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),

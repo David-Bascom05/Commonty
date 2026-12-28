@@ -26,7 +26,7 @@ impl Service for Passwords {
     fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         passwords::left();
     }
     // after a sync: the files of attachments no entry names any more

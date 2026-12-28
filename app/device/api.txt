@@ -488,7 +488,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
-crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
+crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>
@@ -690,7 +690,9 @@ crate::reads: impl Views :: pub fn wrote(&self, name: &str, bytes: Vec<u8>)
 crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
+crate::reads: pub const MAIL_FOLDERS: &str
 crate::reads: pub const MAIL_INDEX: &str
+crate::reads: pub const MAIL_RULES: &str
 crate::reads: pub const MAIL_WORDS: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize

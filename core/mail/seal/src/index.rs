@@ -7,7 +7,7 @@ use crate::member::hex;
 use crate::open::{Opened, Origin};
 use crate::summary::Checks;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 // one field: the side that changed it from `base`; joined when both did, or
 // when there is no base
@@ -26,6 +26,10 @@ fn pick<T: Copy + PartialEq>(base: Option<T>, a: T, b: T, join: impl Fn(T, T) ->
 /// know it shows the message in the inbox still. The space before it sets it
 /// apart from a label a person calls "archived": what they type is trimmed
 pub const ARCHIVED: &str = " archived";
+/// The same for a message in the Trash. What else is known of it stands (its
+/// archive, its spam mark, its labels), so that taking this off puts it back
+/// where it was. A version that does not know it shows the message there still
+pub const TRASHED: &str = " trash";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -79,8 +83,14 @@ pub struct Filter {
     pub sent: bool,
     // what was archived (or the inbox without it, when not set)
     pub archived: bool,
+    // the Trash, whatever is in it, instead of all other mail
+    pub trash: bool,
     // a search: the inbox, the archive and the sent mail at once, not spam
     pub everywhere: bool,
+    /// one of the person's folders
+    pub folder: Option<String>,
+    /// all of them: what is filed in one is not in the archive
+    pub folders: BTreeSet<String>,
     pub text: Option<String>,
 }
 
@@ -150,6 +160,20 @@ impl Entry {
         self.labels.iter().any(|l| l == ARCHIVED)
     }
 
+    pub fn trashed(&self) -> bool {
+        self.labels.iter().any(|l| l == TRASHED)
+    }
+
+    /// Which of the person's `folders` it is filed in: archived, under the
+    /// folder's name as a label, which an older app shows it as. One at most:
+    /// two devices filing it at once leave it in the first by name
+    pub fn folder<'a>(&self, folders: &'a BTreeSet<String>) -> Option<&'a str> {
+        if !self.archived() || self.sent {
+            return None;
+        }
+        self.labels.iter().filter_map(|l| folders.get(l)).min().map(String::as_str)
+    }
+
     /// Whether a list with this filter shows it
     pub fn matches(&self, f: &Filter) -> bool {
         let text = |t: &str| {
@@ -162,12 +186,21 @@ impl Entry {
             && (!f.members_only || self.member)
             && f.label.as_ref().is_none_or(|l| self.labels.contains(l))
             && f.to.as_ref().is_none_or(|a| &self.to == a)
-            // what the member sent is no spam, whatever was marked of it
-            && (self.spam == Some(true) && !self.sent) == f.spam
+            && self.trashed() == f.trash
+            && (f.trash || self.stands_in(f))
+            && f.text.as_deref().is_none_or(text)
+    }
+
+    // the folder asked for, of what is not in the Trash
+    fn stands_in(&self, f: &Filter) -> bool {
+        if f.folder.is_some() {
+            return self.spam != Some(true) && self.folder(&f.folders) == f.folder.as_deref();
+        }
+        // what the member sent is no spam, whatever was marked of it
+        (self.spam == Some(true) && !self.sent) == f.spam
             && (f.everywhere || self.sent == f.sent)
             // one label's or one address's mail is all of it
-            && (f.everywhere || f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || self.archived() == f.archived)
-            && f.text.as_deref().is_none_or(text)
+            && (f.everywhere || f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || (self.archived() == f.archived && !(f.archived && self.folder(&f.folders).is_some())))
     }
 }
 
@@ -197,7 +230,7 @@ impl Index {
     pub fn unread(&self) -> usize {
         self.entries
             .iter()
-            .filter(|e| !e.read && e.spam != Some(true) && !e.archived())
+            .filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !e.trashed())
             .count()
     }
 

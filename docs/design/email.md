@@ -118,7 +118,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
 - Several selected messages are labelled at once, and a label is a whole
   conversation's.
 - A search looks through the inbox, the archive and the sent mail at once, and
-  through spam from there.
+  through spam from there. Each word typed has to be said somewhere in a
+  message, in any order: by its subject, its sender (of sent mail, its recipient)
+  or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
+  `label:`, `has:attachment`, `is:unread` and `is:read` mean what they do in other
+  mail programs.
 - The list works from the keyboard; `?` shows the keys. Several messages are
   archived, marked spam or marked read as one change of the list.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
@@ -127,6 +131,13 @@ appears. Replies to outside addresses are not built yet; the message says so.
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- Delete puts a message into the Trash, with Undo; Put back brings it to where
+  it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
+  age. It is the label `" trash"`, kept as `" archived"` is, and all else known
+  of the message stands beside it (its archive, its spam mark, its labels), so
+  it goes back by taking the label off. What is in the Trash is in no other
+  folder, count, conversation or search. A version that does not know it shows
+  the message where it was, with `trash` as a label on it.
 - Attachments are listed with name, type and size, and saved where the
   person picks; no other program is ever started with one. A file that has a
   viewer ([previews.md](previews.md)) can be looked at in its message: only
@@ -137,6 +148,46 @@ appears. Replies to outside addresses are not built yet; the message says so.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
+
+**Folders.** A person makes folders of their own, up to three deep. A message is
+in one place: the inbox, the archive or one folder. In a folder it is archived
+and has the folder's whole name ("Work/Clients") as a label, so an older app
+shows it in the archive under that label. Which labels are folders is in
+`mail/folders.json`, sealed and synced beside the list, with what became of
+those renamed or deleted: mail another device filed there meanwhile follows the
+new name, or goes back to the inbox. Deleting a folder deletes no mail. Sent
+mail stays in Sent; a message in Spam or the Trash is in its folder again when
+it comes back.
+
+**Filters.** What a person has done with mail as it comes in: for mail from
+somebody, to one of their addresses, with words in it or with a file, into a
+folder, the archive or the Trash, a label, marked read, never in Spam. A filter
+takes what is all of what it asks for. They are in `mail/rules.json`, sealed
+and synced beside the list, joined by filter when two devices changed them.
+Each is done where a message is taken in, before it is in the list, so once,
+whichever device takes it in; what the person does with the message afterwards
+stands. Where two name a folder, one of them does, the same on every device.
+"Never in Spam" is for mail whose sender is proved: a forged one stays there.
+Mail that is here already is left alone unless the person asks; then a message
+whose text is not on the device is counted and not fetched. An older app leaves
+the file alone and does nothing by it.
+
+**Old mail.** Brought in from an mbox file, or the zip Google Takeout makes
+with one in it, chosen in Mail's settings on a computer. It is read on the
+device, piece by piece behind the window, and sent nowhere but, sealed, to the
+person's own boxes.
+
+- Takeout writes Gmail's labels in each message (`X-Gmail-Labels`): Inbox, Sent
+  and Unread stay what they were, the person's labels become their folders, and
+  Spam, Trash, drafts and chats are left out, and said to be. Of a message with
+  several labels, the first by name is its folder; the others are shown on it.
+  In a file without such labels (Thunderbird) the file's name is the folder.
+- A message's id is made from its bytes, so the same file chosen again, or one
+  that holds some of the same mail, adds only what is missing. That is also how
+  one stopped half way goes on. What the person did with a message stands.
+- Nobody vouches for it: it is unverified whatever its headers say, and never a
+  member's. Filters and the spam filter are not asked, and no phone is told.
+- With less than 1 GB free it waits until the boxes have some of it.
 
 ## A large mailbox
 
@@ -152,8 +203,21 @@ where the list's one file allows:
   synced. They are taken when a message is read anyway, and behind the window
   from those still on this device; none is fetched for it. A deleted
   message's text goes with it, and the file lost or damaged is made again.
+  The key is random, made on the device and sealed to its device key. A
+  device that learns it was removed from the account deletes both; one signed
+  in again, under another device key, begins anew.
   Messages it does not have are read themselves, at most 300 a page, newest
   first.
+- A message the person opened stays readable with no box in reach: its bytes,
+  attachments with them, are kept on this device, each in a file of its own in
+  the app's `mail-opened-<account>`, under a name that says nothing, sealed to a
+  key made and removed as the search's is. It is a cache alone: what is in it is
+  in storage too, nothing is fetched for it or synced from it, and it holds no
+  draft and nothing that waits to be sent. At most 500 MB and a tenth of the
+  disk's free space, none over 50 MB; the one opened longest ago goes first.
+  Spam is not kept, and a message marked as spam or deleted goes from it. It is
+  written behind the window; one that cannot be written or read is as one never
+  kept. Mail's settings say how much it takes and clear it.
 - New mail is shown and opens before it is saved, from the sitting's memory.
   Its copies on the boxes stay until it is saved, so an app that closes
   meanwhile takes it in again. Of a great many at once the first twenty are.
@@ -224,11 +288,23 @@ never deleted, and said.
 
 ## Sending
 
-A draft's message has one id, made from the draft's own random id (which
-only the sender's devices know) and everything the message says. Sent again
-unchanged, from this device or another, it is the same message: the hold
-answers that it has it, or takes it and the recipient, who has that id, drops
-it. Changed words make another message. The keys are new each time.
+To offers names as they are typed: only those the person has written with, from
+their own mail, the latest first. Other members are not named there. A name is
+taken only when it is pressed or gone to with the arrows.
+
+Send first asks whether the mail could go (`checkSend`: whom it reaches, its
+size), and says at once what is wrong. Then the mail waits six seconds, with Undo;
+Undo opens it again as it was. It goes at once when the person locks, closes or
+leaves the app. Until it has gone it is a draft: an app that ends before that, or
+a lock by itself, leaves it under Drafts, and Mail opens on it. A mail that is
+refused then is told, with a way to its draft.
+
+Each person's message has one id, made from the draft's own random id (which
+only the sender's devices know) and that person, and from nothing it says. It is
+the same from every device, and the same whether the mail goes to them alone or
+with others. Sent again it is the same message: the hold answers that it has it,
+or takes it and the recipient, who has that id, drops it. So once it began to go
+its words stand; other words are another mail. The keys are new each time.
 
 | The app stops | What is left | Sending again |
 |---|---|---|
@@ -236,6 +312,45 @@ it. Changed words make another message. The keys are new each time.
 | after, the answer unheard | the same | one message arrives |
 | after the Sent copy is kept | the draft | adds nothing |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
+
+To several people (To, Cc and Bcc, at most 50 together), each person's copy is
+sealed to them and handed over on its own, so the mail service needs nothing
+new. It sees who sends to whom and when, as for any mail, and so can tell that
+the copies belong together, Bcc included. Every name is looked up before
+anything goes, and all the wrong ones are told at once. An alias is written as
+it was typed, never whose it is.
+
+- Every copy names To and Cc. Someone in Bcc is named in their own copy and in
+  the sender's Sent, nowhere else. Reply all goes to the sender, To and Cc.
+- That it began, and who has it, is kept in the draft: before the first copy
+  and after each. From then on its words stand; "Edit as new email" makes a new
+  draft for the rest. A device that has not heard of it can still change the
+  words: those who have the mail keep the first ones, the others get the new.
+- One that is refused does not stop the rest. With no answer from the service
+  the rest wait too. The draft then says who has it, and Send goes to the others.
+- Sent has one copy, naming all who have it. When more have, one that names them
+  too takes its place.
+- An app from before this shows a received one as sent to that person alone, and
+  Sent with all the names. It opens such a draft with its words and To, and cannot
+  send it; saved there, the draft loses Cc, Bcc and who has it. The ids hold all
+  the same: sent again from here, nobody gets it twice.
+
+Forward is a new mail: the words under a short head, the files attached.
+The files come while it is written; until they are in, the draft names the message
+they are of (`filesOf`). It does not go without them: opened again it asks for them
+once more, and where they cannot be had it says so, and they can be left out.
+
+With no answer from the services, or none from the hold, the mail waits: the
+draft stays, said to wait, and `mail-waiting/<id>` in the app's folder on this
+device holds a hash of just what Send was pressed for (names, subject, text and
+files), and whether it is held back. It is written before the first try, so an
+app that ends meanwhile goes on. Only that goes: the draft is read again right
+before each copy, and one that says anything else, or is gone, stops there. A
+discard holds it back at once, before its Undo has passed; Undo lets it wait
+again. A draft changed while it goes stays, with its new words. The window tries again after an unlock,
+when the app is online again, and from 30 seconds to 5 minutes apart while one
+waits. A draft changed since, here or on another device, waits for the person
+again, and so does one that is refused. The one the window has open is left out.
 
 The Sent copy is kept before the draft is let go. A send with no draft (a
 program on this computer) has a random id: asked again, it sends again.

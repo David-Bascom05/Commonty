@@ -4,6 +4,7 @@
 //! One file, added to at its end: parts of about a megabyte, compressed and
 //! sealed to a key of this device's. Never synced, and no message is fetched
 //! for it; what is lost or damaged is read from the messages again.
+use crate::asked::Asked;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_storage::crypto;
@@ -23,6 +24,9 @@ const LONGEST: usize = 64 << 10;
 /// parts there may be beyond what the texts fill, one for each time mail
 /// came in, before they are put together
 const LOOSE: usize = 64;
+
+/// in the app's folder, with the account after it
+const FOLDER: &str = "mail-search-";
 
 const IDS: &[u8] = b"commonty mail search 1: ids";
 const TEXTS: &[u8] = b"commonty mail search 1: texts";
@@ -60,15 +64,35 @@ fn with<R>(d: &Device, f: impl FnOnce(&mut Shelf) -> R) -> Option<R> {
     let key = d.with_client(|c| Ok(c.device_key())).ok()?;
     d.this_sitting()?.memory(|o: &mut Opened| {
         o.0.get_or_insert_with(|| {
-            let dir = d.dir.join(format!("mail-search-{}", hex::encode(account)));
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| e.to_string())
-                .and_then(|()| key_in(&dir, key.as_ref()).map_err(|e| e.to_string()))
+            let dir = d.dir.join(format!("{FOLDER}{}", hex::encode(account)));
+            let key = || {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                key_in(&dir, key.as_ref()).map_err(|e| e.to_string())
+            };
+            // signed in again, this device has another key and never opens
+            // what is under the one before
+            key().or_else(|_| std::fs::remove_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| key()))
                 .and_then(|k| Shelf::open(dir.join("texts"), k).map_err(|e| e.to_string()))
                 .inspect_err(|e| eprintln!("mail: a search reads the messages themselves: {e}"))
                 .ok()
         }).as_mut().map(f)
     })?
+}
+
+/// This device is no longer the account's: the texts go, and their key
+pub(crate) fn remove(d: &Device) {
+    let all = || -> std::io::Result<()> {
+        for e in std::fs::read_dir(&d.dir)? {
+            let e = e?;
+            if e.file_name().to_string_lossy().starts_with(FOLDER) {
+                std::fs::remove_dir_all(e.path())?;
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = all() {
+        eprintln!("mail: the search's texts not removed: {e}");
+    }
 }
 
 impl Shelf {
@@ -246,13 +270,14 @@ impl Shelf {
     }
 }
 
-/// A search for one text, from the newest message on: a part is read when a
+/// A search for some words, from the newest message on: a part is read when a
 /// message in it is asked for, and what was found is kept for the next page
 #[derive(Clone, Default)]
 pub(crate) struct Search {
-    text: String,
+    asked: Asked,
     shelf: Option<Shelf>,
-    hits: HashSet<Arc<str>>,
+    // the words each message says, a bit each
+    hits: HashMap<Arc<str>, u32>,
     // by part: looked through, and whether it could be read
     done: Vec<Option<bool>>,
 }
@@ -265,19 +290,19 @@ impl OfSitting for Last {
 }
 
 impl Search {
-    /// `text` in small letters
-    pub(crate) fn of(d: &Device, text: &str) -> Search {
+    pub(crate) fn of(d: &Device, asked: &Asked) -> Search {
         let shelf = with(d, |s| s.clone());
         let last = d.this_sitting().and_then(|s| s.memory(|l: &mut Last| std::mem::take(&mut l.0))).unwrap_or_default();
         let turn = |s: &Option<Shelf>| s.as_ref().map(|s| s.turn);
-        let mut now = if last.text == text && turn(&last.shelf) == turn(&shelf) { last } else { Search { text: text.into(), ..Default::default() } };
+        let mut now = if last.asked == *asked && turn(&last.shelf) == turn(&shelf) { last } else { Search { asked: asked.clone(), ..Default::default() } };
         now.done.resize(shelf.as_ref().map_or(0, |s| s.parts.len()), None);
         now.shelf = shelf;
         now
     }
 
-    /// Whether the message says it; None when only the message can tell
-    pub(crate) fn says(&mut self, id: &str) -> Option<bool> {
+    /// Whether the message says these words, a bit each; None when only the
+    /// message can tell
+    pub(crate) fn says(&mut self, id: &str, words: u32) -> Option<bool> {
         let shelf = self.shelf.as_ref()?;
         let (n, whole) = *shelf.ids.get(id)?;
         let done = self.done.get_mut(n as usize)?;
@@ -286,10 +311,10 @@ impl Search {
             let texts = File::open(&shelf.file).ok().and_then(|mut f| shelf.read(&mut f, part));
             *done = Some(texts.is_some());
             if let Some(texts) = texts {
-                self.hits.extend(each(part, &texts).filter(|(_, t)| t.contains(&self.text)).map(|(id, _)| id.clone()));
+                self.hits.extend(each(part, &texts).map(|(id, t)| (id.clone(), self.asked.bits(|w| t.contains(w)))).filter(|(_, said)| *said != 0));
             }
         }
-        if self.hits.contains(id) { Some(true) } else { (*done == Some(true) && whole).then_some(false) }
+        if self.hits.get(id).is_some_and(|said| said & words == words) { Some(true) } else { (*done == Some(true) && whole).then_some(false) }
     }
 
     pub(crate) fn keep(self, d: &Device) {

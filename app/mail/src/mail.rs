@@ -22,25 +22,26 @@ use commonty_app_device::device::Device;
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
-use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn};
+use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::arrived::{self, One};
-use crate::lists::{self, filter_of, BEHIND};
+use crate::lists::{self, filter_of};
+use crate::asked::Asked;
+use crate::{old, opened};
 use crate::texts::{self, Search};
+use crate::send::{self, Letter, Sent};
 use crate::words;
 use commonty_accounts_worker::service::State;
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::keys::{mail_public, secret_for};
-use commonty_mail::member::seal_for_member_as;
 use commonty_mail::open::{open_mail, Me, Opened, Origin};
-use commonty_mail::sealed::{Id, Sealed};
-use commonty_mail::summary::{Summary, NO_REPLY};
-use commonty_mail_box::{signed, Answer, Hold, HttpHold};
+use commonty_mail::sealed::Sealed;
+use commonty_mail::summary::NO_REPLY;
+use commonty_mail_box::{Answer, Hold, HttpHold};
 use commonty_storage::client::Client;
 use commonty_storage::keys::{DeviceKey, KeySigner};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 #[cfg(not(target_os = "android"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,13 +50,6 @@ pub const INDEX: &str = commonty_app_device::reads::MAIL_INDEX;
 pub const FILTER: &str = commonty_app_device::reads::MAIL_FILTER;
 pub use crate::words::WORDS;
 
-pub enum Sent {
-    // delivered; why the sender's copy was not kept, if it was not
-    Done(Option<String>),
-    // an alias: whose the mail service says it is, for the sender to confirm
-    AliasOf(String),
-}
-
 // where a message is kept: named by its id and the hash of what was opened,
 // so nothing reusing an id ever stands in for a message already taken in
 pub(crate) fn message_file(e: &Entry) -> String {
@@ -63,7 +57,7 @@ pub(crate) fn message_file(e: &Entry) -> String {
 }
 
 /// what the mail Worker's signed requests are signed with: this device's key
-pub struct Signer(Arc<dyn DeviceKey>);
+pub struct Signer(pub(crate) Arc<dyn DeviceKey>);
 
 impl KeySigner for Signer {
     fn public(&self) -> Key {
@@ -80,44 +74,23 @@ pub(crate) fn spam_text(e: &Entry, raw: &[u8]) -> String {
 }
 
 // the devices the checked users log lists for an account
-fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
+pub(crate) fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
     st.and_then(|st| rules::find(&st.signin, a).map(|i| (st, i)))
         .map(|(st, i)| st.signin.accounts[i].ways.iter().filter(|w| w.kind == DEVICE).map(|w| w.key).collect())
         .unwrap_or_default()
 }
 
-// The id of a draft's message: from the draft's own random id, which no one
-// else learns, and everything the message says
-fn send_id(what: &str, draft: &DraftRef, to: &Key, address: &str, subject: &str, body: &str, files: &[Attached]) -> Id {
-    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-24 the id of a draft's message");
-    let mut part = |p: &[u8]| {
-        h.update(&(p.len() as u64).to_le_bytes());
-        h.update(p);
-    };
-    for p in [what, &draft.id, address, subject, body] {
-        part(p.as_bytes());
-    }
-    part(to);
-    for f in files {
-        part(f.name.as_bytes());
-        part(&f.bytes);
-    }
-    let mut id = Id::default();
-    let n = id.len();
-    id.copy_from_slice(&h.finalize().as_bytes()[..n]);
-    id
-}
-
 // An opened message kept as a file of the account's own with its entry:
 // a copy this account sealed to itself of what it sent is kept as sent
-fn keep(c: &mut Client, index: &mut Index, filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
-    let entry = entry_of(filter, opened, username, mine);
+fn keep(c: &mut Client, index: &mut Index, (filter, rules): (&spam::Filter, &crate::rules::Now), opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
+    let mut entry = entry_of(filter, opened, username, mine);
+    rules.act(&mut entry, &opened.raw);
     c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
     index.add(entry);
     Ok(())
 }
 
-fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Entry {
+pub(crate) fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Entry {
     let mut entry = Entry::new(opened, username);
     if opened.origin == Origin::Member(*mine) && !opened.summary.sent_to.is_empty() {
         entry.sent = true;
@@ -133,13 +106,20 @@ fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine
 }
 
 // a message as taken in, checked against the hash its entry holds
-fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
+pub(crate) fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
     if let Some(one) = arrived::one(d, &e.id) {
         return Ok(Arc::unwrap_or_clone(one.raw));
     }
-    let raw = d.get_file(&message_file(e)).map_err(|err| {
+    let file = message_file(e);
+    // not on this device any more, and not deleted: as it was opened here
+    if d.read_copy().is_ok_and(|c| !c.is_here(&file) && !lists::gone(&c, e)) {
+        if let Some(raw) = opened::get(d, e) {
+            return Ok(raw);
+        }
+    }
+    let raw = d.get_file(&file).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
-        BEHIND.to_string()
+        NOT_HERE.to_string()
     })?;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
@@ -152,6 +132,8 @@ fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
 const AT_ONCE: usize = 20;
 const HELD: usize = 8 << 20;
 
+const NOT_HERE: &str = "This email is not on this device and cannot be fetched now.";
+
 const PENDING: &str = "Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.";
 
 fn aliases_file(d: &Device, account: &Key) -> std::path::PathBuf {
@@ -159,7 +141,7 @@ fn aliases_file(d: &Device, account: &Key) -> std::path::PathBuf {
 }
 
 // this device's own copy of the account's list (lists.rs)
-fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
+pub(crate) fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
     d.dir.join(format!("mail-list-{}.sealed", hex::encode(account)))
 }
 
@@ -170,8 +152,10 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let all = index.all();
     let words = words::here(d);
     let (mut missing, mut deleted, mut found) = (Vec::new(), Vec::new(), std::collections::BTreeMap::new());
-    let mut search = f.text.as_deref().filter(|t| !t.is_empty()).map(|t| Search::of(d, &t.to_lowercase())).unwrap_or_default();
+    let asked = f.text.as_deref().filter(|t| !t.is_empty()).map(Asked::of);
+    let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
     let mut read = std::collections::BTreeMap::new();
+    let folders = crate::folders::here(d).names();
     let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
@@ -181,12 +165,15 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             spam: f.spam,
             sent: f.sent,
             archived: f.archived,
-            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived),
+            trash: f.trash,
+            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived || f.trash || f.folder.is_some()),
+            folder: f.folder.clone(),
+            folders: folders.clone(),
             text: None,
         };
         // a search shows each message it finds
-        let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all));
-        let page = lists::page(c, &all, threads.as_ref(), &filter, f.text.as_deref(), &mut search, f.after.as_deref(), f.limit);
+        let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all, f.trash));
+        let page = lists::page(c, &all, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
         read = page.texts;
         if let Some(words) = &words {
             let not_known = page.entries.iter().take(LOOKED).filter(|e| !words.words.contains_key(&e.id));
@@ -202,7 +189,8 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             }).collect(),
             unread: lists::unread(c, &all),
             addresses: Vec::new(),
-            labels: lists::labels(c, &all),
+            labels: lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect(),
+            folders: crate::folders::shown(&folders, &all),
             next: page.next,
         };
         Ok((list, behind))
@@ -254,7 +242,7 @@ fn start_of(raw: &[u8]) -> String {
     words.take(30).collect::<Vec<_>>().join(" ").chars().take(160).collect()
 }
 
-fn view(e: &Entry) -> MailEntry {
+pub(crate) fn view(e: &Entry) -> MailEntry {
     // outside mail: the From header's display name, decoded, and whether it
     // dresses itself as another address
     let (from, spoofed) = if e.member {
@@ -294,33 +282,30 @@ fn view(e: &Entry) -> MailEntry {
     }
 }
 
+/// What the person marks of messages; none: left as it is
+#[derive(Default)]
+pub struct Marks {
+    pub read: Option<bool>,
+    pub spam: Option<bool>,
+    pub archived: Option<bool>,
+    pub trashed: Option<bool>,
+}
+
 /// What mail.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MailExt {
     fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>;
     #[cfg(target_os = "android")]
     fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>;
     fn addresses(&self, account: &Key) -> Vec<String>;
+    /// Old mail from these files (old.rs), behind the window: how far it is
+    fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
-    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String>;
+    fn mark(&self, ids: &[String], marks: &Marks) -> Result<Vec<String>, String>;
     fn mail(&self, op: &Mail) -> Result<Value, String>;
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>;
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>;
-    #[allow(clippy::too_many_arguments)]
-    fn send_member_mail(
-        &self,
-        account: &Key,
-        key: Arc<dyn DeviceKey>,
-        to: &str,
-        subject: &str,
-        body: &str,
-        confirm: Option<&str>,
-        files: &[Attached],
-        draft: Option<&DraftRef>,
-    ) -> Result<Sent, String>;
-    #[allow(clippy::too_many_arguments)]
-    fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
@@ -370,6 +355,10 @@ impl MailExt for Device {
             Answer::Bytes(_) => return Err("the mail service answered something else".into()),
         }
         std::fs::write(&file, serde_json::to_vec(&want).unwrap_or_default()).map_err(|e| e.to_string())
+    }
+
+    fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String> {
+        old::start(self, files).map(|s| json!(s))
     }
 
     fn addresses(&self, account: &Key) -> Vec<String> {
@@ -443,6 +432,7 @@ impl MailExt for Device {
         let known = lists::here(self, &last).ok();
         let known = known.as_ref().map(|k| k.0.all());
         let filter = lists::filter_here(self);
+        let rules = crate::rules::now(self);
         let (waiting, mut fetched, first) = self.with_client(|c| {
             let mut waiting = Vec::new();
             for b in c.cat.boxes.clone() {
@@ -462,7 +452,9 @@ impl MailExt for Device {
                         let new = !known.iter().any(|e| e.id == id) && !first.iter().any(|o| o.entry.id == id);
                         if let Some((opened, username)) = new.then(|| open(c, &sealed)).flatten() {
                             let start = words::of_text(&message::text_of(&opened.raw));
-                            first.push(One { entry: entry_of(&filter, &opened, username.as_deref(), &account), raw: Arc::new(opened.raw), start });
+                            let mut entry = entry_of(&filter, &opened, username.as_deref(), &account);
+                            rules.act(&mut entry, &opened.raw);
+                            first.push(One { entry, raw: Arc::new(opened.raw), start });
                         }
                     }
                     held += bytes.len();
@@ -513,7 +505,7 @@ impl MailExt for Device {
                     continue;
                 }
                 let Some((opened, username)) = open(c, &sealed) else { continue };
-                keep(c, &mut index, &filter, &opened, username.as_deref(), &account)?;
+                keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account)?;
                 said.insert(id.clone(), message::text_of(&opened.raw));
                 listed.insert(id);
                 new += 1;
@@ -584,7 +576,7 @@ impl MailExt for Device {
     /// What the person marks of messages, as one change of the list. One of
     /// several that is gone meanwhile, or is not for this mark, is passed over.
     /// Answers those it changed
-    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String> {
+    fn mark(&self, ids: &[String], &Marks { read, spam, archived, trashed }: &Marks) -> Result<Vec<String>, String> {
         arrived::settled(self, ids);
         let mut changed = Vec::new();
         // the messages' words for the filter, read before the mark
@@ -610,6 +602,12 @@ impl MailExt for Device {
                 e.labels.retain(|l| l != ARCHIVED);
                 if a {
                     e.labels.push(ARCHIVED.into());
+                }
+            }
+            if let Some(t) = trashed {
+                e.labels.retain(|l| l != TRASHED);
+                if t {
+                    e.labels.push(TRASHED.into());
                 }
             }
             // the filter's own guess is not the member's mark
@@ -669,12 +667,10 @@ impl MailExt for Device {
         let v = match op {
             // nothing here waits for the network or the recovery step
             Mail::List { filter } => {
-                let (mut list, behind) = listed(self, filter)?;
+                let (mut list, _) = listed(self, filter)?;
                 // the status is a walk of every file: asked for only when it
                 // is said
-                list.protection_warning = if behind {
-                    Some("Showing your mail as this device last had it.".into())
-                } else if !commonty_storage::protection::ON {
+                list.protection_warning = if !commonty_storage::protection::ON {
                     None
                 } else {
                     let protection = self.with_client(|c| Ok(c.protection_status()))?;
@@ -695,8 +691,12 @@ impl MailExt for Device {
                 if let Err(e) = &taken {
                     eprintln!("mail protection pending: {e}");
                 }
-                let changed = *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
-                json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
+                let filed = crate::folders::settle(self).unwrap_or_else(|e| {
+                    eprintln!("mail: the folders are looked at later: {e}");
+                    false
+                });
+                let changed = filed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
                 // a message opens from this device's copy when the list
@@ -714,7 +714,7 @@ impl MailExt for Device {
                     }
                 }
                 e.read |= !quietly;
-                let threads = lists::Threads::new(&all);
+                let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
                 let entry = MailEntry { conversation: ids_of(whole), ..view(&e) };
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
@@ -728,6 +728,7 @@ impl MailExt for Device {
                 }).collect();
                 words::seen(self, said);
                 let shown = message::show(&raw);
+                let (people, answer, answer_all) = send::people_of(self, &account, &entry, &raw);
                 let m = MailMessage {
                     no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
                     entry,
@@ -736,24 +737,34 @@ impl MailExt for Device {
                     html: shown.html,
                     links: shown.links,
                     parts: shown.parts,
+                    emoji: shown.emoji,
                     attachments: shown.attachments,
                     blocked: shown.blocked,
                     note: shown.note,
+                    people,
+                    answer,
+                    answer_all,
                 };
+                opened::keep(self, &e, raw);
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
-                self.mark(std::slice::from_ref(id), *read, *spam, None)?;
+                self.mark(std::slice::from_ref(id), &Marks { read: *read, spam: *spam, ..Marks::default() })?;
+                opened::marked(self, *spam);
                 json!({ "ok": true })
             }
-            Mail::MarkAll { ids, read, spam, archived } => {
-                let changed = self.mark(ids, *read, *spam, *archived)?;
+            Mail::MarkAll { ids, read, spam, archived, trashed } => {
+                let changed = self.mark(ids, &Marks { read: *read, spam: *spam, archived: *archived, trashed: *trashed })?;
+                opened::marked(self, *spam);
                 json!({ "ok": true, "ids": changed })
             }
             Mail::Label { ids, label, on } => {
                 let label = label.trim();
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
+                }
+                if *on {
+                    crate::folders::labelled(self, label)?;
                 }
                 arrived::settled(self, ids);
                 lists::change(self, |index| {
@@ -771,17 +782,57 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
-            Mail::Send { to, subject, body, confirm, files, draft } => {
+            Mail::Send { to, cc, bcc, subject, body, confirm, files, draft } | Mail::CheckSend { to, cc, bcc, subject, body, confirm, files, draft } => {
                 let attached = crate::drafts::attached(self, files)?;
-                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached, draft.as_ref())?;
-                match sent {
+                let letter = Letter { to, cc, bcc, subject, body, confirm, files: &attached };
+                match send::send(self, &letter, draft.as_ref(), matches!(op, Mail::CheckSend { .. }))? {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
-                    Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
+                    Sent::Aliases(whose) => json!({ "ok": false, "aliases": whose }),
+                    Sent::Later => json!({ "ok": true, "waits": true }),
+                    Sent::Stopped => return Err("This was changed meanwhile: not sent".into()),
                 }
             }
+            Mail::Forward { id } => {
+                let files = self.with_message(id, |raw| {
+                    Ok(message::show(raw).attachments.iter().filter_map(|p| message::attachment(raw, p.index)).map(|(name, _, bytes)| (name, bytes)).collect::<Vec<_>>())
+                })?;
+                self.attach_files(&[], files)?
+            }
+            Mail::OpenedSize => json!({ "size": opened::size(self)? }),
+            Mail::ClearOpened => {
+                opened::clear(self)?;
+                json!({ "ok": true })
+            }
+            Mail::BringOld => return Err("choosing files is not built on this system".into()),
+            Mail::OldState => json!(old::state(self)),
+            Mail::StopOld => {
+                old::stop(self);
+                json!({ "ok": true })
+            }
+            Mail::SendWaiting { but } => send::send_waiting(self, but)?,
+            Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
+            Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),
+            Mail::FolderRename { folder, name } => json!({ "folder": crate::folders::rename(self, folder, name)? }),
+            Mail::Rules => json!(crate::rules::all(self)?),
+            Mail::RuleSave { id, rule } => json!({ "id": crate::rules::save(self, id.as_deref(), rule.clone())? }),
+            Mail::RuleRemove { id } => {
+                crate::rules::remove(self, id)?;
+                json!({ "ok": true })
+            }
+            Mail::RuleLook { rule } => json!(crate::rules::look(self, rule.clone())?),
+            Mail::RuleRun { rule } => json!({ "count": crate::rules::run(self, rule.clone())? }),
+            Mail::FolderRemove { folder } => {
+                let (folders, was) = crate::folders::remove(self, folder)?;
+                json!({ "folders": folders, "was": was })
+            }
+            Mail::Outside => json!(crate::outside::standing(self, &account)?),
             Mail::Drafts => json!(crate::drafts::list(self)?),
             Mail::DraftOpen { id } => crate::drafts::open(self, id)?,
+            Mail::DraftHold { id, held } => {
+                crate::drafts::hold(self, id, *held)?;
+                json!({ "ok": true })
+            }
             Mail::DraftRemove { draft } => {
                 crate::drafts::remove(self, &draft.id, &draft.stamp)?;
                 json!({ "ok": true })
@@ -791,6 +842,10 @@ impl MailExt for Device {
             Mail::Look { id, index, from } => self.look(id, *index, *from)?,
             Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
+            }
+            Mail::People => {
+                let (list, _) = lists::here(self, &last_list(self, &account))?;
+                json!(lists::people(&list.all()))
             }
             Mail::Aliases => json!(self.aliases(&account, &key)?),
             Mail::MakeAlias { name } => self.alias_call(key, "alias-make", json!({ "account": hex::encode(account), "name": name }))?,
@@ -804,12 +859,13 @@ impl MailExt for Device {
     /// Member mail from a program on this computer (docs/design/agent.md):
     /// the text alone, never the window's drafts or their files
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String> {
-        let account = self.account_key()?;
-        let key = self.with_client(|c| Ok(c.device_key()))?;
-        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[], None)? {
+        let confirm = confirm.map(|who| (send::address(self, to), who.to_string())).into_iter().collect();
+        let letter = Letter { to, cc: "", bcc: "", subject, body, confirm: &confirm, files: &[] };
+        Ok(match send::send(self, &letter, None, false)? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
-            Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
+            Sent::Later | Sent::Stopped => return Err("The mail service did not answer: not sent".into()),
+            Sent::Aliases(whose) => json!({ "ok": false, "aliasOf": whose.into_values().next() }),
         })
     }
 
@@ -834,189 +890,6 @@ impl MailExt for Device {
 
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String> {
         listed(self, f).map(|(list, _)| (list.entries, list.unread))
-    }
-
-    // Mail to a member: their mail key looked up, the message sealed to it
-    // here and signed by this device, handed to their hold
-    #[allow(clippy::too_many_arguments)]
-    fn send_member_mail(
-        &self,
-        account: &Key,
-        key: Arc<dyn DeviceKey>,
-        to: &str,
-        subject: &str,
-        body: &str,
-        confirm: Option<&str>,
-        files: &[Attached],
-        draft: Option<&DraftRef>,
-    ) -> Result<Sent, String> {
-        let to = to.trim().to_lowercase();
-        let domain = format!("@{}", self.cfg.domain);
-        let address = to.strip_suffix(&domain).unwrap_or(&to).to_string();
-        if subject.chars().any(char::is_control) || subject.len() > 300 {
-            return Err("the subject is one line".into());
-        }
-        // The recipient's account from this device's own checked users log
-        // (an alias, which only the mail Worker knows, must name an account
-        // the log has), and its mail key as one of its devices signed it.
-        // The mail Worker's lookup only routes; it never picks the key.
-        let hold = self.mail_hold(key.clone())?;
-        let found = match hold.call("lookup", json!({ "address": address }), 1 << 16)? {
-            Answer::Json(v) => v,
-            Answer::Bytes(_) => return Err("the mail service answered something else".into()),
-        };
-        let users = self.users()?;
-        let st = self.fresh_state()?;
-        let routed = commonty_accounts::users::hex32(found["account"].as_str().unwrap_or_default()).ok();
-        let to_account = if address.contains('.') {
-            routed.filter(|a| commonty_accounts_core::log::is_member(&st.names, a))
-        } else {
-            let named = st.member_named(&address);
-            if routed.is_some() && routed != named {
-                return Err("the mail service routes that name to another account: not sent".into());
-            }
-            named
-        }
-        .ok_or_else(|| format!("{to} is not a member"))?;
-        // An alias's owner only the mail service knows: the person confirms
-        // the username it reaches before anything is sealed
-        if address.contains('.') {
-            let who = st.username(&to_account).unwrap_or_default();
-            if confirm != Some(who.as_str()) {
-                return Ok(Sent::AliasOf(who));
-            }
-        }
-        self.load_seen_keys(&users)?;
-        let verified = users.verified_mail_key(&st, &to_account);
-        self.save_seen_keys(&users)?;
-        let (gen, recipient) = verified?;
-        if !found["mail"].is_null() && found["mail"]["key"].as_str() != Some(hex::encode(recipient).as_str()) {
-            return Err("the mail service holds another key for that member: not sent".into());
-        }
-        let me = self
-            .bound()
-            .map(|b| b.username)
-            .unwrap_or_default();
-        let date = commonty_app_device::device::now();
-        // the same draft with the same words to the same member: the same
-        // message, however often it is sent (docs/design/email.md, Sending).
-        // Without a draft each send is its own
-        let mut random = [0u8; 16];
-        getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
-        let of = |what: &str| match draft {
-            Some(draft) => send_id(what, draft, &to_account, &address, subject, body, files),
-            None => random,
-        };
-        let id = of("message-id");
-        let raw = message::compose(
-            &format!("{me}{domain}"),
-            &format!("{address}{domain}"),
-            subject,
-            date,
-            body,
-            files,
-            &hex::encode(id),
-        )?;
-        let summary = Summary {
-            to: address.clone(),
-            subject: subject.to_string(),
-            date: date.to_string(),
-            received: date,
-            ..Summary::default()
-        };
-        let signer = Signer(key.clone());
-        let sealed = seal_for_member_as(of("message"), &recipient, gen, account, &signer, summary.clone(), &raw)
-            .map_err(|e| format!("{e:?}"))?;
-        let bytes = sealed.encode();
-        let request = signed(
-            &signer,
-            "deliver",
-            json!({ "to": address, "sha256": hex::encode(Sha256::digest(&bytes)) }),
-        )?;
-        let url = self.cfg.mail_url.as_deref().unwrap_or_default();
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-        if let Some(draft) = draft {
-            crate::drafts::sending(self, draft)?;
-        }
-        let mut a = agent
-            .post(&format!("{}/mail/deliver", url.trim_end_matches('/')))
-            .header("x-commonty-signed", &request)
-            .header("content-type", "application/octet-stream")
-            .send(&bytes[..])
-            .map_err(|e| format!("the mail service: {e}"))?;
-        let status = a.status().as_u16();
-        let answer = if status == 200 { String::new() } else { a.body_mut().read_to_string().unwrap_or_default() };
-        // the hold has this very message: an earlier try arrived
-        let taken = status == 200 || (draft.is_some() && status == 409 && answer == "already here");
-        if !taken {
-            // refused: it did not arrive. A server's own failure may be
-            // after it took the message
-            if let Some(draft) = draft.filter(|_| a.status().is_client_error()) {
-                crate::drafts::not_sent(self, &draft.id);
-            }
-            return Err(format!("the mail service refused it: {answer}"));
-        }
-        // the sender's copy: sent is sent, so a copy not kept is told, not an error
-        let copy_id = of("copy");
-        let copy = Summary { to: me.clone(), sent_to: address, ..summary };
-        // Before the draft is let go: a stop in between leaves the draft, and
-        // sending it again adds nothing and keeps the copy
-        let kept = self.keep_sent(copy_id, account, &signer, &me, &st, copy, &raw).err();
-        if let Some(e) = &kept {
-            eprintln!("sent mail, the copy not kept: {e}");
-        }
-        if let Some(draft) = draft {
-            crate::drafts::delivered(self, draft);
-        }
-        Ok(Sent::Done(kept))
-    }
-
-    // A copy of member mail this device sent: sealed to the account's own
-    // mail key of its current generation, signed by this device as the
-    // recipient's copy is, then opened and kept as any message is, as sent.
-    // Kept in the account's own files, so every device of it has it
-    #[allow(clippy::too_many_arguments)]
-    fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
-        let devices_of = |a: &Key| devices_in(Some(st), a);
-        let opened = self.with_client(|c| {
-            let (gen, keys) = c.ring().current();
-            let public = mail_public(keys);
-            let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
-            let sealed = seal_for_member_as(id, &public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
-            let addresses = [me.to_string()];
-            let mine = Me { public, addresses: &addresses, hold_keys: &[] };
-            let opened = open_mail(&secret, &sealed, &mine, devices_of).map_err(|e| format!("{e:?}"))?;
-            if opened.origin != Origin::Member(*account) {
-                return Err("the copy did not open as this account's own".into());
-            }
-            Ok(opened)
-        })?;
-        let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
-        let said = [(entry.id.clone(), message::text_of(&opened.raw))].into();
-        // a send tried again: the copy is there
-        if lists::here(self, &last_list(self, account)).is_ok_and(|(index, _)| index.all().iter().any(|e| e.id == entry.id)) {
-            return Ok(());
-        }
-        // or it is there and the app stopped before it was listed: under this
-        // message's own id, the same but for its date, so that one is listed
-        let of = format!("mail/{}.", entry.id);
-        let there = self.with_client(|c| Ok(c.list().into_iter().find_map(|l| Some(l.name.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()))))?;
-        match there {
-            Some(hash) => entry.hash = hash,
-            None => self.by("mail").with_client_mut(|c| c.put(&message_file(&entry), &opened.raw).map(drop).map_err(|e| e.to_string()))?,
-        }
-        words::seen(self, said);
-        lists::change(self, |index| {
-            index.add(entry.clone());
-            Ok(())
-        }).or_else(|e| {
-            // the list cannot be read yet: held here until it can
-            eprintln!("mail: the sent message is listed later: {e}");
-            match self.with_client(|c| Ok(lists::hold_here(self, c, &last_list(self, account), [entry])))? {
-                true => Ok(()),
-                false => Err("this device could not list it under Sent".into()),
-            }
-        })
     }
 
     /// A draft's files and those the person picked, each kept on this device

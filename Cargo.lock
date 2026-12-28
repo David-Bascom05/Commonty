@@ -1889,6 +1889,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
+ "zip",
  "zstd",
 ]
 
