@@ -655,20 +655,21 @@ fn a_visitor_adds_a_file_and_only_its_owner_has_it() {
     let file: Vec<u8> = (0..LEAST + 50).map(|i| i as u8).collect();
     let of = file.len() as u64;
     assert_eq!(add(&door, [5; 32], 0, of, &file[..40], now), Took::Have(40));
-    assert!(door.inbox.waiting(&ANN, &me, now).is_empty(), "not whole yet");
+    assert!(door.inbox.waiting(&ANN, &me, now).files.is_empty(), "not whole yet");
     // an answer that was lost, a piece that is missing, another file's length
     assert_eq!(add(&door, [5; 32], 0, of, &file[..40], now), Took::Have(40));
     assert_eq!(add(&door, [5; 32], 60, of, &file[60..], now), Took::From(40));
     assert_eq!(add(&door, [5; 32], 40, of + 1, &file[40..], now), Took::From(40));
     assert_eq!(add(&door, [5; 32], 40, of, &file[40..], now), Took::Have(of));
     let waits = door.inbox.waiting(&ANN, &me, now);
-    assert_eq!(waits, [Waiting { link: hex::encode(LINK), id: hex::encode([5; 32]), size: of }]);
+    assert!(!waits.more);
+    assert_eq!(waits.files, [Waiting { link: hex::encode(LINK), id: hex::encode([5; 32]), size: of }]);
     // whole, nobody changes it: not even who sent it
     assert_eq!(add(&door, [5; 32], 0, of, &vec![0; of as usize], now), Took::Have(of));
     assert_eq!(add(&door, [5; 32], of, of + 5, &[0; 5], now), Took::From(of));
     assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &me, (0, of), now), Ok(file.clone()));
     // no other member's, nor under another link
-    assert!(door.inbox.waiting(&[3; 32], &me, now).is_empty());
+    assert!(door.inbox.waiting(&[3; 32], &me, now) == Waits::default());
     assert_eq!(door.inbox.read(&[3; 32], &LINK, &[5; 32], &me, (0, of), now), Err(Refused::Unknown));
     assert_eq!(door.inbox.read(&ANN, &[8; 32], &[5; 32], &me, (0, of), now), Err(Refused::Unknown));
     for bad in [(0, of + 1), (5, 5), (9, 3), (0, MOST_BYTES + 1)] {
@@ -676,7 +677,8 @@ fn a_visitor_adds_a_file_and_only_its_owner_has_it() {
     }
     // while one device fetches it, the member's others leave it, and not for ever
     assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &phone, (0, of), now), Err(Refused::Old));
-    assert!(door.inbox.waiting(&ANN, &phone, now).is_empty());
+    // and are told that there is more: the link's key must stay for it
+    assert_eq!(door.inbox.waiting(&ANN, &phone, now), Waits { files: vec![], more: true });
     assert_eq!(door.inbox.waiting(&ANN, &phone, now + FETCHING), waits);
     // a restart loses nothing of it
     drop(door);
@@ -685,7 +687,7 @@ fn a_visitor_adds_a_file_and_only_its_owner_has_it() {
     assert_eq!(door.inbox.waiting(&ANN, &phone, now), waits);
     assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &phone, (0, of), now), Ok(file.clone()));
     door.inbox.collected(&ANN, &LINK, &[5; 32]).unwrap();
-    assert!(door.inbox.waiting(&ANN, &phone, now).is_empty());
+    assert_eq!(door.inbox.waiting(&ANN, &phone, now), Waits::default());
     assert_eq!(add(&door, [5; 32], 0, of, &file[..40], now), Took::Have(of), "sent twice, it is added once");
     assert_eq!(std::fs::read_dir(w.dir.path().join("a/added")).unwrap().count(), 0);
 }
@@ -715,7 +717,7 @@ fn only_a_link_that_says_so_takes_files_and_only_while_it_holds() {
     w.order(ANN, &index(4, &[]));
     let now = w.at(300);
     assert!(matches!(door.adding(&adder(1), now), Err(Answer::Nothing)));
-    assert_eq!(door.inbox.waiting(&ANN, &[1; 32], now).len(), 1);
+    assert_eq!(door.inbox.waiting(&ANN, &[1; 32], now).files.len(), 1);
 }
 
 #[test]
@@ -747,7 +749,17 @@ fn nobody_fills_a_boxs_disk_through_a_link() {
     small.tidy(UNFINISHED);
     assert_eq!(small.take(&id(3), &LINK, &id(3), (0, LEAST), &whole, UNFINISHED), Took::Have(LEAST));
     small.tidy(u64::MAX);
-    assert_eq!(small.waiting(&id(3), &[1; 32], 0).len(), 1, "a whole one waits for its owner, however long");
+    assert_eq!(small.waiting(&id(3), &[1; 32], 0).files.len(), 1, "a whole one waits for its owner, however long");
+
+    // more than a device is told of at once: it is told that there is more
+    let many = Inbox::new(w.dir.path().join("many"), u64::MAX).unwrap();
+    for n in 0..=TOLD as u32 {
+        assert_eq!(many.take(&ANN, &LINK, &id(n), (0, LEAST), &whole, 0), Took::Have(LEAST));
+    }
+    let told = many.waiting(&ANN, &[1; 32], 0);
+    assert_eq!((told.files.len(), told.more), (TOLD, true));
+    many.collected(&ANN, &LINK, &id(0)).unwrap();
+    assert!(!many.waiting(&ANN, &[1; 32], 0).more);
 
     // too large, or not a sealed file at all: nothing of it is kept
     let door = w.takes("a", None);
