@@ -13,7 +13,7 @@ description: Rows with columns, shown as a table, board, list, gallery, calendar
 
 Enter and the arrow keys go from cell to cell. Cells copied from a spreadsheet can be pasted: click the first cell they go in and press Ctrl+V.
 
-A column can hold text, a number, one choice or several, a status, a date, a checkbox, people, files, a web address, an email address, a phone number, a formula, or links to the rows of another table. Files put in a cell are kept with the table. The button in a cell opens the web address, starts an email or copies the phone number.
+A column can hold text, a number, one choice or several, a status, a date, a checkbox, people, files, a web address, an email address, a phone number, a number for each row (**ID**), a button, a formula, or links to the rows of another table. Files put in a cell are kept with the table. The button in a cell opens the web address, starts an email or copies the phone number.
 
 To move a row, draw it by the handle at its left end. Click the handle for more: **Duplicate**, **Change a column**, **Copy link** and **Delete**.
 
