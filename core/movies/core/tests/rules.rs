@@ -35,6 +35,35 @@ fn folders_give_the_show_and_season() {
 }
 
 #[test]
+fn an_episode_whose_name_has_no_show_is_of_its_folders() {
+    // as people keep them
+    assert_eq!(parse_in(&["Bonanza", "Season 1"], "S01E01.mkv"), p("Bonanza", None, Some(1), Some(1), ""));
+    assert_eq!(parse_in(&["Bonanza"], "S01E01.mkv"), p("Bonanza", None, Some(1), Some(1), ""));
+    assert_eq!(parse_in(&["Bonanza (1959)"], "1x01.mkv"), p("Bonanza", Some(1959), Some(1), Some(1), ""));
+    assert_eq!(parse_in(&["Shows", "Bonanza"], "S01E02 A Rose for Lotta.mkv"), p("Bonanza", None, Some(1), Some(2), "A Rose for Lotta"));
+    assert_eq!(parse_in(&["Bonanza"], "s02e10.1080p.mkv"), p("Bonanza", None, Some(2), Some(10), ""));
+    assert_eq!(parse_in(&["Bonanza", "Season 1", "Disc 2"], "S01E05.mkv").title, "Bonanza");
+    assert_eq!(parse_in(&["Bonanza", "Specials"], "S00E01.mkv"), p("Bonanza", None, Some(0), Some(1), ""));
+    assert_eq!(parse_in(&["Bonanza", "Season 1 1080p"], "S01E01.mkv").title, "Bonanza");
+    assert_eq!(parse_in(&["Bonanza.S01.1080p.WEB-DL"], "S01E01.mkv").title, "Bonanza");
+    assert_eq!(parse_in(&["Bonanza (1959) - Season 2"], "S02E01.mkv"), p("Bonanza", Some(1959), Some(2), Some(1), ""));
+    // a name that says its show keeps it, whatever folder it lies in
+    assert_eq!(parse_in(&["Westerns"], "Bonanza S01E01.mkv").title, "Bonanza");
+    // a folder that only holds films and shows names none
+    assert_eq!(parse_in(&["Downloads"], "S01E01.mkv").title, "S01E01");
+    assert_eq!(parse_in(&["TV", "Season 1"], "Bonanza S01E01.mkv").title, "Bonanza");
+}
+
+#[test]
+fn a_shows_folder_of_bare_episodes_is_one_show() {
+    let of = |folders: &[&str], name: &str| Incoming { folders: folders.iter().map(|f| f.to_string()).collect(), name: name.into() };
+    let files = [of(&["Bonanza"], "S01E02 Death on Sun Mountain.mkv"), of(&["Bonanza"], "S01E01 A Rose for Lotta.mkv"), of(&["Bonanza", "Season 2"], "S02E01.mkv"),
+        of(&["Maverick (1957)"], "1x01.mkv")];
+    let pl = plan(&files, false);
+    assert_eq!(pl.iter().map(|t| (t.name.as_str(), t.year, t.files.clone())).collect::<Vec<_>>(), [("Bonanza", None, vec![1, 0, 2]), ("Maverick", Some(1957), vec![3])]);
+}
+
+#[test]
 fn import_groups_films_and_episodes() {
     let files: Vec<Incoming> = [
         (vec!["Slow Horses", "Season 1"], "Slow.Horses.S01E02.mkv"),

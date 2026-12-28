@@ -294,7 +294,7 @@ pub fn plan(files: &[Incoming], forced_show: bool) -> Vec<Planned> {
         let dirs: Vec<&str> = f.folders.iter().map(String::as_str).collect();
         let mut p = name::parse_in(&dirs, &f.name);
         if forced_show && !p.is_episode() {
-            if let Some(show) = dirs.iter().rev().find(|d| name::season_folder(d).is_none()) { p.title = name::parse(show).title; }
+            if let Some(show) = name::show_folder(&dirs) { p.title = show.title; }
             p.season.get_or_insert(1);
         }
         let kind = if p.is_episode() { Kind::Show } else { Kind::Film };

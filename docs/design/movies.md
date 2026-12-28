@@ -120,6 +120,9 @@ Copied from the old system's `shelf.js` (M2), and tested on the same names:
   the first release tag.
 - Folders help: "Show/Season 2/…" gives the show and the season when the
   file's own name does not. A file with no season in a show is season 1.
+  "Show/S01E01.mkv" and "Show (2019)/1x01.mkv" are of the show their folder
+  names, also when the episode is picked alone. A folder that only holds films
+  ("Downloads", "TV") names none.
 - Whatever the parse says, the Import screen shows it and the person can
   change it before adding, and later from the title's ribbon.
 
