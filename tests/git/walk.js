@@ -44,6 +44,7 @@ try {
 
   await click("[role=tab]", "Releases");
   const file = await see(".asset a", "box.img");
+  if (new URL(file.href).pathname !== "/david/commonty/releases/download/v1.0/box.img") throw new Error(`the file is at ${file.href}`);
   if ((await (await fetch(file.href)).text()) !== "the image") throw new Error("the release's file is not there");
 
   for (const [tab, there] of [["Tags", "v1.0"], ["Contributors", "3 commits"], ["Commits", "Accounts design"], ["Branches", "email"]]) {

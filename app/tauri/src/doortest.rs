@@ -423,6 +423,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("runWorkflow", r#","workflow":"ci.yml""#),
         repo("runSave", r#","run":"a1","name":"a""#),
         repo("releaseDelete", r#","tag":"v1""#),
+        repo("releaseAdd", r#","tag":"v1""#),
+        repo("releaseRemove", r#","tag":"v1","name":"a""#),
         repo("releaseSave", r#","tag":"v1","name":"a""#),
         repo("libraryAdd", r#","path":"a","ref":"main","visibility":"me""#),
         repo("packageDelete", r#","kind":"npm","name":"a","version":"1""#),
