@@ -44,6 +44,7 @@ import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
+import { install as installMonty, can } from "./monty/places.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
@@ -145,7 +146,12 @@ let current = null;
 let corner = null;
 function syncMonty() {
   if (isOpen() && !corner) {
-    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: catalog.find((a) => a.screen === current?.name)?.name ?? current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key), () => can(hasScreen),
+      () => current?.screen?.service ?? "", {
+        // who else can answer as him, asked for only when one did not
+        others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
+        use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
+      });
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;
@@ -199,6 +205,8 @@ export function hasScreen(name) { return Boolean(screens[name]); }
 
 // Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
 installMontyW9(go, hasScreen);
+// and to the other apps' places
+installMonty(go, hasScreen);
 
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)
@@ -647,6 +655,7 @@ header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
 // Docs keeps where the person was, for its Back
+document.addEventListener("monty-guide", (e) => go("docs", { page: e.detail, from: current && current.name !== "docs" ? { name: current.name, params: current.params } : null }));
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });

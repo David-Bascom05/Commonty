@@ -89,7 +89,7 @@ crate::commands: pub fn activity(device: State<'_, Device>)
 crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
-crate::commands: pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
@@ -110,7 +110,7 @@ crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<Str
 crate::commands: pub fn lock(device: State<'_, Device>)
 crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
 crate::commands: pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String>
-crate::commands: pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
@@ -187,12 +187,26 @@ crate::livecheck: pub fn run(app: tauri::AppHandle)
 crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
 crate::livecheck: pub fn seen_status()
 crate::livecheck: pub fn start()
+crate::monty: impl Answers for Mine<'_>
 crate::monty: impl Default for Monty
+crate::monty: impl Default for Talk
+crate::monty: impl Generate for Mine<'_>
+crate::monty: impl Generate for OnBox<'_>
+crate::monty: impl OfSitting for Held
 crate::monty: impl Store for DeviceStore<'_>
-crate::monty: pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String>
+crate::monty: impl<'a> Mine<'a>
+crate::monty: impl<'a> Mine<'a> :: pub fn new(sitting: &'a Sitting) -> Self
+crate::monty: pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn Store, backend: &dyn Answers, action: &serde_json::Value, said: &mut dyn FnMut(&str)) -> Result<serde_json::Value, String>
+crate::monty: pub fn open(s: &Sitting, can: &[String], off: &[String])
+crate::monty: pub fn talk(s: &Sitting) -> Result<Arc<Talk>, String>
 crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
-crate::monty: pub struct Inner
-crate::monty: pub struct Monty(Mutex<Inner>)
+crate::monty: pub struct Mine<'a>
+crate::monty: pub struct Monty(Mutex<Face>)
+crate::monty: pub struct Talk
+crate::monty: pub trait Answers: Generate
+crate::monty: pub trait Answers: Generate :: fn small(&self) -> bool
+crate::monty: pub trait Answers: Generate :: fn who(&self) -> By
+crate::monty: pub trait Answers: Generate :: fn why(&self) -> Option<String>
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
@@ -267,6 +281,10 @@ crate::walk: pub fn run(app: tauri::AppHandle)
 crate::walk: pub fn start()
 crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String>
 crate::walk_ai: pub fn ai(action: &Value) -> Result<Value, String>
+crate::walk_ai: pub fn box_answers() -> bool
+crate::walk_ai: pub fn device_answers() -> bool
+crate::walk_ai: pub fn monty_unread() -> bool
+crate::walk_ai: pub fn montys() -> Option<(Value, String)>
 crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
 crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
 crate::walk_crash: pub fn settings() -> (bool, bool)
@@ -285,6 +303,9 @@ crate::walk_games: pub fn network(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
 crate::walk_games: pub struct Stand
 crate::walk_here: pub fn here(action: &Value) -> Result<Value, String>
+crate::walk_monty: impl Answers for Made
+crate::walk_monty: impl Generate for Made
+crate::walk_monty: pub fn monty(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>

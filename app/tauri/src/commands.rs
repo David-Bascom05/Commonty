@@ -193,7 +193,11 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
             return Err("downloading everything is done from a computer".into());
         }
     }
-    device.manage(&action)
+    let mut step = device.manage(&action)?;
+    if matches!(action, Manage::CloseAccount { .. }) {
+        step.pending = commonty_app_ai::chatgpt::end_all(&device);
+    }
+    Ok(step)
 })}
 
 #[tauri::command(async)]
@@ -240,9 +244,18 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 /// Monty, the assistant in the corner: words and button ids in, typed
 /// records out (docs/design/monty.md). Nothing while locked.
 #[tauri::command(async)]
-pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.account_key()?;
-    crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let talk = crate::monty::talk(&sitting)?;
+    // the page's own number for this message goes back with its words
+    let turn = action["turn"].as_u64().unwrap_or(0);
+    crate::monty::command(&monty, &talk, Some(&sitting), &crate::monty::DeviceStore(&device), &crate::monty::Mine::new(&sitting), &action, &mut |words| {
+        if let Some(w) = app.get_webview_window("main") {
+            let detail = serde_json::json!({ "turn": turn, "text": words });
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));
+        }
+    })
 })}
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -599,9 +612,21 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 /// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
 /// its settings. No key ever comes back to the window
 #[tauri::command(async)]
-pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     // words typed are saved even as it locks (`draft`): what was done stays done
-    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+    device.in_one_sitting(|| {
+        let out = commonty_app_ai::handle(&device, &action)?;
+        // ChatGPT's sign-in, pressed for: in the system's browser, and the window never has the address
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "chatgptSignIn") {
+            use tauri_plugin_opener::OpenerExt;
+            if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                let _ = commonty_app_ai::handle(&device, &serde_json::json!({ "do": "chatgptCancel" }));
+                return Err(e.to_string());
+            }
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        Ok(out)
+    })
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that

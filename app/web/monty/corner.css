@@ -65,6 +65,10 @@
 .ai-main:not(.middle) > .ai-foot-bar { --edge-by: var(--s6); --give: clamp(0px, 2 * (var(--corner-w) - var(--edge-by)) - (100% - 760px), var(--corner-w) - var(--edge-by));
   width: calc(100% - var(--give)); margin-right: var(--give); }
 @media (max-width: 720px) { .ai-main:not(.middle) > .ai-foot-bar { --edge-by: var(--s3); } }
+/* a new chat's stands in the middle: as much free over it as under it, until a
+   long text in a low window leaves only his room */
+.ai-main.middle::before, .ai-main.middle::after { content: ""; flex: 1 0 0; }
+.ai-main.middle::after { min-height: calc(var(--corner-h) - var(--s5)); }
 
 /* The way there, once each time he comes out; the whole scene (corner-scene)
    the first time in an app. It is in its place at once: the ::after of each

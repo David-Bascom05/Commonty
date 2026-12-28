@@ -274,6 +274,7 @@ crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::a
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
 crate::device: impl Device :: pub fn lock(&self, why: Why)
 crate::device: impl Device :: pub fn lock_after(&self, sitting: u64, why: Why, handed: impl Fn() -> bool)
+crate::device: impl Device :: pub fn log_line(&self, name: &str, e: &str)
 crate::device: impl Device :: pub fn offer_records(&self)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>

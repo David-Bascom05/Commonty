@@ -9,10 +9,13 @@ use crate::grammar::{self, GrammarError, GrammarOpts};
 use crate::margin::{self, Thresholds, Verdict};
 use crate::prompt::{self, RoutineLine, Turn};
 use crate::route::{route_allowed, Route, RouteSettings};
-use crate::types::{AppState, ItemRef, Registry, StateCaps};
+use crate::short;
+use crate::types::{AppState, Guide, ItemRef, Registry, StateCaps};
 
 pub struct Input<'a> {
     pub registry: &'a Registry,
+    /// for a model that can use them (`Settings::away`)
+    pub guides: &'a [Guide],
     pub state: &'a AppState,
     /// from the index, at most 12
     pub shortlist: &'a [ItemRef],
@@ -37,6 +40,33 @@ pub struct Settings {
     /// apps whose places are always in a cut digest
     pub global_apps: Vec<String>,
     pub max_output_tokens: usize,
+    /// the model that decides is also the one that answers (a box's): there
+    /// is no hand-off, and a longer answer is its `say`
+    pub answers: bool,
+    /// it is a small one, of this device: its own start, and places by name
+    pub small: bool,
+    /// it is a company's, away from the member's devices and boxes. It is told
+    /// the message, this conversation and the title of the page, and nothing
+    /// else there is: not what is on the page, nor what Monty remembers
+    pub away: bool,
+}
+
+impl Settings {
+    /// A box's model decides and answers in one go
+    pub fn on_a_box() -> Settings {
+        Settings { answers: true, max_output_tokens: 700, ..Settings::default() }
+    }
+    /// As a box's, for the small model of a device
+    pub fn on_a_device() -> Settings {
+        Settings { small: true, ..Settings::on_a_box() }
+    }
+    /// As a box's, for a provider's model
+    pub fn at_a_provider() -> Settings {
+        Settings { away: true, max_output_tokens: 4000, ..Settings::on_a_box() }
+    }
+    fn form(&self) -> short::Form {
+        if self.away { short::Form::Free } else if self.small { short::Form::Names } else { short::Form::Codes }
+    }
 }
 
 impl Default for Settings {
@@ -48,6 +78,9 @@ impl Default for Settings {
             route: RouteSettings::default(),
             global_apps: vec!["settings".into(), "home".into(), "help".into()],
             max_output_tokens: 160,
+            answers: false,
+            small: false,
+            away: false,
         }
     }
 }
@@ -56,12 +89,16 @@ impl Default for Settings {
 pub enum Outcome {
     /// run it (after the rules, for an action)
     Decided { decision: Decision, tainted: bool },
+    /// words of a model held to no form, with the places and guides it named
+    Answered { text: String, places: Vec<Decision>, guides: Vec<String>, tainted: bool },
     /// two buttons or three; nothing runs until one is pressed
     Buttons { options: Vec<Decision>, tainted: bool },
     /// an action fits but the margin is low: ask which, run nothing
     AskWhich { actions: Vec<String> },
     /// the model's output could not be used; the panel offers the lists
     Unclear,
+    /// the member said stop
+    Stopped { said: String },
     /// no route can meet the budget: the panel offers what needs no model
     NoRoute,
 }
@@ -86,22 +123,26 @@ pub fn decide(
     extras: &mut Extras,
     reference: &dyn Reference,
     i: &Input,
+    said: &mut dyn FnMut(&str) -> bool,
 ) -> Outcome {
     if let Some(a) = extras.fixed_answer(i.message) {
         return Outcome::Decided { decision: Decision::Say { text: a.into() }, tainted: false };
     }
     if extras.is_topic(i.message) {
         let task = extras.topic_task(i.message, reference);
-        return Outcome::Decided {
-            decision: Decision::Hand { task, size: Size::Mid, tools: vec![] },
-            tainted: false,
-        };
+        if !s.answers {
+            return Outcome::Decided { decision: Decision::Hand { task, size: Size::Mid, tools: vec![] }, tainted: false };
+        }
     }
-    if !route_allowed(route, &s.route) {
+    // one the member named themself, and only in the form that holds everything else back
+    if !route_allowed(route, &s.route) && !(route == Route::Provider && s.away) {
         return Outcome::NoRoute;
     }
 
     let state = i.state.sanitised(&s.caps);
+    if s.answers {
+        return in_short(backend, s, extras, &state, i, said);
+    }
     let items = items_of(i, &state);
     let full = i.registry.without_forbidden();
     let paused = i.routine.is_some_and(|r| r.paused);
@@ -139,16 +180,22 @@ pub fn decide(
         routine: i.routine,
         hint,
         message: i.message,
+        short: None,
+        page: prompt::Page::Told,
+        most: prompt::HISTORY,
     });
 
     let gen = match backend.generate(&GenerateRequest {
         prompt: built.text,
+        start: built.cached_prefix,
         grammar,
+        open: "[p",
         max_tokens: s.max_output_tokens,
         seed: 0,
-    }) {
+    }, &mut |_| said("")) {
         Ok(g) => g,
         Err(GenerateError::Unavailable) => return Outcome::NoRoute,
+        Err(GenerateError::Stopped) => return Outcome::Stopped { said: String::new() },
         Err(GenerateError::Failed(_)) => return Outcome::Unclear,
     };
 
@@ -167,9 +214,106 @@ pub fn decide(
     }
 
     match margin::check(&gen.choices, &s.thresholds) {
+        // the model itself says two things fit
+        Verdict::Clear if matches!(&dec, Decision::Go { alt: Some(_), .. }) => two_fit(dec, "", "", &codes, tainted),
         Verdict::Clear => Outcome::Decided { decision: dec, tainted },
         Verdict::TwoFit { field, second, .. } => two_fit(dec, &field, &second, &codes, tainted),
         Verdict::Unclear { field, top } => unclear(dec, &field, &top, &codes, &reg, tainted),
+    }
+}
+
+/// What a box is asked as the panel opens, so that it holds its model and has
+/// read the start when the first message comes. Nothing of the member is in it
+pub fn warm(reg: &Registry, s: &Settings) -> GenerateRequest {
+    let start = s.form().start(reg, &s.form().codes(reg), &[]);
+    GenerateRequest { start: start.len(), prompt: start + "hi", grammar: String::new(), open: "[p", max_tokens: 1, seed: 0 }
+}
+
+/// Decided and answered in one go, in the short form
+fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &AppState, i: &Input, said: &mut dyn FnMut(&str) -> bool) -> Outcome {
+    let form = s.form();
+    let codes = form.codes(i.registry);
+    // whatever the caller gave: this is where it is held back
+    let named = AppState { title: state.title.clone(), ..AppState::default() };
+    let state = if s.away { &named } else { state };
+    let hint = extras.aside_hint(i.today, i.roll);
+    let built = prompt::build(&prompt::PromptInput {
+        registry: i.registry,
+        codes: &codes,
+        state,
+        memory: if s.away { &[] } else { i.memory },
+        history: i.history,
+        routine: if s.away { None } else { i.routine },
+        hint,
+        message: i.message,
+        short: Some(form.start(i.registry, &codes, i.guides)),
+        page: match form {
+            short::Form::Names => prompt::Page::Untold,
+            short::Form::Free => prompt::Page::Aside,
+            short::Form::Codes => prompt::Page::Told,
+        },
+        most: if s.away { (20, 4000) } else { prompt::HISTORY },
+    });
+    let (mut raw, tainted) = (String::new(), built.tainted);
+    let mut shown = 0;
+    let mut words = |piece: &str| {
+        raw.push_str(piece);
+        if form == short::Form::Free {
+            // names are not told as words
+            let sofar = short::free(&raw, &codes, i.guides, false).words;
+            let new = sofar.get(shown..).unwrap_or("").to_string();
+            shown = shown.max(sofar.len());
+            return said(&new);
+        }
+        if form == short::Form::Names && !raw.starts_with('[') && short::named(&raw, &codes, false).is_some() {
+            return false;
+        }
+        said(if raw.starts_with('[') { "" } else { piece })
+    };
+    let request = GenerateRequest { prompt: built.text, start: built.cached_prefix, grammar: form.grammar(&codes), open: form.open(), max_tokens: s.max_output_tokens, seed: 0 };
+    let done = backend.generate(&request, &mut words);
+    if form == short::Form::Names && !raw.starts_with('[') {
+        if let Some(place) = short::named(&raw, &codes, done.is_ok()) {
+            return Outcome::Decided { decision: Decision::Go { target: crate::decision::Target { place, item: None }, alt: None }, tainted };
+        }
+    }
+    if form == short::Form::Free {
+        let whole = done.is_ok();
+        let f = short::free(&raw, &codes, i.guides, true);
+        if whole && hint.is_some() && !f.words.is_empty() {
+            extras.aside_used(i.today);
+        }
+        let mut places: Vec<Decision> = f.places.into_iter().map(|place| Decision::Go { target: crate::decision::Target { place, item: None }, alt: None }).collect();
+        return match done {
+            Err(GenerateError::Unavailable) => Outcome::NoRoute,
+            Err(GenerateError::Stopped) => Outcome::Stopped { said: f.words },
+            Err(GenerateError::Failed(_)) => Outcome::Unclear,
+            Ok(_) if f.words.is_empty() && f.guides.is_empty() => match places.len() {
+                0 => Outcome::Unclear,
+                1 => Outcome::Decided { decision: places.remove(0), tainted },
+                _ => Outcome::Buttons { options: places, tainted },
+            },
+            Ok(_) => Outcome::Answered { text: f.words, places, guides: f.guides, tainted },
+        };
+    }
+    match done {
+        Ok(g) => match short::parse(&g.text, &codes, &g.choices, &s.thresholds) {
+            short::Written::Words(text) if text.is_empty() => Outcome::Unclear,
+            short::Written::Words(text) => {
+                if hint.is_some() {
+                    extras.aside_used(i.today);
+                }
+                Outcome::Decided { decision: Decision::Say { text }, tainted }
+            }
+            short::Written::Places(mut all) => match all.len() {
+                0 => Outcome::Unclear,
+                1 => Outcome::Decided { decision: all.remove(0), tainted },
+                _ => Outcome::Buttons { options: all, tainted },
+            },
+        },
+        Err(GenerateError::Unavailable) => Outcome::NoRoute,
+        Err(GenerateError::Stopped) => Outcome::Stopped { said: if raw.starts_with('[') { String::new() } else { raw } },
+        Err(GenerateError::Failed(_)) => Outcome::Unclear,
     }
 }
 

@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
@@ -69,7 +70,7 @@ function account() {
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
     section("Devices", rows(...ways),
-      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "settings.add-device-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
@@ -1284,8 +1285,12 @@ export const closeAccount = {
   sub: true,
   render() {
     return flow("Close your account", false, form(async () => {
-      await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
+      const { pending } = await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
       await refresh();
+      if (pending) {
+        const p = popup({ title: "Disconnect Commonty in ChatGPT", className: "small", body: el("p", { className: "c-popup-text", text: pending }),
+          foot: [el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
+      }
     },
     el("p", { text: "For 90 days you can still restore it or download everything in it, from any of your devices. Then everything in it is erased from every box for good: files, photos, mail and their history." }),
     el("p", { text: "Your username stays reserved, so nobody else can take it." }),
