@@ -382,6 +382,10 @@ pub struct Fetched {
     mine: Vec<(String, String, Vec<u8>)>,
 }
 
+/// When a person's word is dated that replaces the one of `was`: later than
+/// that, whatever this device's clock says, or the old one would stand
+fn after(now: i64, was: Option<i64>) -> i64 { was.map_or(now, |was| now.max(was.saturating_add(1))) }
+
 /// Where a refresh starts from: the stamps this device has read, and how
 /// many changes it had made then.
 #[derive(Clone)]
@@ -1629,7 +1633,7 @@ impl Music {
     /// A server no longer used: kept as removed, its password dropped, so no device brings it back.
     pub fn remove_server(&mut self, mine: &Mine, id: &str, now: i64) -> Result<(), String> {
         let mut s = self.local.own.servers.items.get(id).cloned().ok_or("not a server of yours")?;
-        (s.removed, s.at, s.password) = (true, now, String::new());
+        (s.removed, s.at, s.password) = (true, after(now, Some(s.at)), String::new());
         let mut c = Servers::default();
         c.items.insert(id.into(), s);
         self.say_servers(mine, c)
@@ -1638,15 +1642,15 @@ impl Music {
     /// A podcast followed (again, after a removal: the newer word stands).
     pub fn subscribe(&mut self, mine: &Mine, url: &str, title: &str, now: i64) -> Result<(), String> {
         let mut c = Subscriptions::default();
-        let added = self.local.own.subscriptions.feeds.get(url).map_or(now, |s| s.added);
-        c.feeds.insert(url.into(), Sub { title: title.into(), added, at: now, removed: false, played: Default::default() });
+        let was = self.local.own.subscriptions.feeds.get(url);
+        c.feeds.insert(url.into(), Sub { title: title.into(), added: was.map_or(now, |s| s.added), at: after(now, was.map(|s| s.at)), removed: false, played: Default::default() });
         self.say_subscriptions(mine, c)
     }
 
     /// A podcast no longer followed: kept as removed so no device brings it back.
     pub fn unsubscribe(&mut self, mine: &Mine, url: &str, now: i64) -> Result<(), String> {
         let mut s = self.local.own.subscriptions.feeds.get(url).cloned().ok_or("not a podcast of yours")?;
-        (s.removed, s.at) = (true, now);
+        (s.removed, s.at) = (true, after(now, Some(s.at)));
         let mut c = Subscriptions::default();
         c.feeds.insert(url.into(), s);
         self.say_subscriptions(mine, c)
@@ -1656,7 +1660,8 @@ impl Music {
     pub fn listened(&mut self, mine: &Mine, url: &str, episode: &str, ms: u64, done: bool, now: i64) -> Result<(), String> {
         let mut s = self.local.own.subscriptions.feeds.get(url).filter(|s| !s.removed).cloned().ok_or("not a podcast of yours")?;
         // a place is a word on the episode alone: the subscription's own word (title, removal) keeps its date
-        s.played = [(episode.to_string(), Played { ms, done, at: now })].into();
+        let at = after(now, s.played.get(episode).map(|p| p.at));
+        s.played = [(episode.to_string(), Played { ms, done, at })].into();
         let mut c = Subscriptions::default();
         c.feeds.insert(url.into(), s);
         self.say_subscriptions(mine, c)
@@ -1752,7 +1757,8 @@ impl Music {
     /// A star or rating on a track, album or artist of this library.
     pub fn mark(&mut self, mine: &Mine, item: &Item, star: bool, rating: Option<u8>, now: i64) -> Result<(), String> {
         let mut m = Marks::default();
-        m.items.insert(item.key(), Mark { star, rating, at: now });
+        let was = self.local.own.marks.get(&self.space).and_then(|m| m.items.get(&item.key()));
+        m.items.insert(item.key(), Mark { star, rating, at: after(now, was.map(|w| w.at)) });
         if !m.valid() { return Err("not a mark".into()); }
         let n = Personal::marks(&self.space).ok_or("not a space")?;
         let here = self.local.own.marks.get(&self.space).cloned().unwrap_or_default();
