@@ -233,6 +233,8 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
           p=(); keystore=
           for u in $UNITS; do
@@ -496,6 +498,9 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
+          # the tests' own code is not optimised, what they test is (a script
+          # cargo cannot start on Windows)
+          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on
