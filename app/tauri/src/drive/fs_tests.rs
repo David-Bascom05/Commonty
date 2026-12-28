@@ -1731,3 +1731,20 @@ fn a_day_of_saves_leaves_nothing_behind() {
     assert_eq!(std::fs::read_dir(dev.join("drive").join("scratch")).unwrap().count(), 0, "no scratch left");
     assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "no sealed copy left");
 }
+
+// Removed from the account after a restart, before the spaces were read:
+// what was not sent is not put back into the folder
+#[test]
+fn threat_revoked_after_a_restart_brings_nothing_back() {
+    let w = world();
+    w.with_space(Some(Rung::Write));
+    let dev = w.dir.path().join("dev");
+    let item = space_save(&dev, "family.jpg", b"not sent yet");
+    let (own, left) = (Mutex::new(Some(vec![item.clone()])), Mutex::new(vec![(item, false)]));
+    super::linux::forget_leftovers(&own, &left);
+    w.fs.revoked();
+    w.with_space(Some(Rung::Write));
+    super::linux::stage_space_leftovers(&w.fs, &left, &dev, |n| w.c.staged_for_space(n).map_err(|e| e.to_string()));
+    assert!(w.names(w.ino(&["Files", "Acme"])).is_empty());
+    assert_eq!(own.lock().unwrap().as_ref(), None);
+}

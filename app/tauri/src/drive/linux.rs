@@ -1005,11 +1005,18 @@ pub(crate) fn locked() {
     }
 }
 
+/// A revoked device brings nothing back that it had not sent
+pub(crate) fn forget_leftovers(own: &Mutex<Option<Vec<String>>>, spaces: &Mutex<Vec<(String, bool)>>) {
+    *lock(own) = None;
+    lock(spaces).clear();
+}
+
 /// This device was removed from the account: what the drive kept of
 /// its files leaves it (files-drive.md, Threats: a revoked device)
 pub(crate) fn revoked() {
     if let Some(l) = LINUX.get() {
         l.spaces.forget();
+        forget_leftovers(&l.leftovers, &l.space_leftovers);
         l.fs.revoked();
     }
 }
