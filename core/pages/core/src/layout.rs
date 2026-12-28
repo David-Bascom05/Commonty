@@ -84,6 +84,16 @@ pub const COMPACT_OBJECTS: usize = 200;
 pub const COMPACT_BYTES: u64 = 1 << 20;
 pub const KEEP_COVERED_MS: u64 = 30 * 24 * 3600 * 1000;
 
+/// The same in a shared content, whose list of objects has room for a few thousand of
+/// everybody's: `own` objects of this device's that no snapshot covers yet, in a document whose
+/// snapshot would be `whole` bytes, of the `all` in the list. Twenty for a small page, more for a
+/// large one, whose snapshot costs more to send; three once the list is a third full
+pub fn should_compact_shared(own: usize, whole: impl FnOnce() -> usize, all: usize) -> bool {
+    own > if all > SHARED_CROWDED { 2 } else if own <= SHARED_FEW { return false } else { (whole() / 8192).clamp(SHARED_FEW, COMPACT_OBJECTS) }
+}
+pub const SHARED_FEW: usize = 20;
+pub const SHARED_CROWDED: usize = 1_000;
+
 pub fn should_compact(objects: usize, bytes: u64) -> bool {
     objects > COMPACT_OBJECTS || bytes > COMPACT_BYTES
 }
