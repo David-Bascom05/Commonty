@@ -58,13 +58,14 @@ function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
   // photos are shown by their pictures, in the order they were taken
   list.photos = got.kind === "photos";
-  for (const i of list.items) for (const small of ["tile", "screen"]) if (!sound(i.parts[small])) delete i.parts[small];
+  for (const i of list.items) for (const small of ["tile", "screen", "songs"]) if (!sound(i.parts[small])) delete i.parts[small];
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
   document.title = list.title || "Commonty";
   folder = "";
-  if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
+  if (got.kind === "music" && list.items[0]?.parts.songs) songs(list.items[0]);
+  else if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
   if (list.coming) more(opened);
 }
 
@@ -118,6 +119,32 @@ function all() {
   close = photos?.end ?? null;
 }
 
+// a playlist: what its songs are called, and no sound
+const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+async function songs(item) {
+  const left = new AbortController();
+  draw(el("div", { className: "lk-mid" }, el("span", { className: "c-spin" })));
+  close = () => left.abort();
+  let all;
+  try {
+    all = JSON.parse(await new Blob(await opened.whole(item.parts.songs, left.signal)).text());
+  } catch (e) { if (!left.signal.aborted) failed(e); return; }
+  if (left.signal.aborted) return;
+  const word = (s) => (typeof s === "string" ? s : "");
+  const ms = all.reduce((n, s) => n + (Number.isFinite(s.ms) ? s.ms : 0), 0), minutes = Math.round(ms / 60000);
+  const long = minutes >= 60 ? `, ${Math.floor(minutes / 60)} h ${minutes % 60} min` : minutes ? `, ${minutes} min` : "";
+  draw(el("div", { className: "lk" },
+    el("div", { className: "lk-top" },
+      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${all.length} ${all.length === 1 ? "song" : "songs"}${long}` })),
+      list.adds ? el("c-button", { label: "Add files", icon: "upload", variant: "secondary", onclick: () => picker().click() }) : null,
+      el("c-button", { label: "Download list", icon: "download", onclick: () => saveThis(item) })),
+    list.adds ? el("p", { className: "lk-adds", text: "Only whoever made this link sees what you add." }) : null,
+    el("ol", { className: "lk-list lk-songs" }, all.map((s, n) => el("li", {},
+      el("span", { className: "n", text: String(n + 1) }),
+      el("div", {}, el("b", { text: word(s.title) }), el("span", { text: [word(s.artist), word(s.album)].filter(Boolean).join(" · ") })),
+      el("span", { className: "n", text: Number.isFinite(s.ms) ? clock(s.ms) : "" }))))));
+}
+
 // photos as a grid of squares: each picture is fetched as it comes near, a few at a time
 const FETCHES = 6;
 function grid(items) {
@@ -146,7 +173,7 @@ function grid(items) {
   const cells = items.map((i, n) => {
     const long = i.about?.length, film = kindOf(i.name) === "video";
     const cell = el("button", { type: "button", className: "lk-photo", ariaLabel: base(i.name), title: base(i.name), dataset: { n }, onclick: () => one(items, n) }, // a photo, not a button's look
-      icon(iconOf(i.name), 28), film ? el("span", { className: "long", text: Number.isFinite(long) && long > 0 ? `${Math.floor(long / 60000)}:${String(Math.floor(long / 1000) % 60).padStart(2, "0")}` : "Video" }) : null);
+      icon(iconOf(i.name), 28), film ? el("span", { className: "long", text: Number.isFinite(long) && long > 0 ? clock(long) : "Video" }) : null);
     if (i.parts.tile) near.observe(cell);
     return cell;
   });

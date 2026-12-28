@@ -567,6 +567,47 @@ pub(crate) fn refresh_library(lib: &RwLock<Music>, b: &dyn Blobs, mine: &Mine, n
     Ok(())
 }
 
+/// Whether the library here is as the last sync left it. A link says what is
+/// in a playlist also on a device that never showed Music. And the turn of who
+/// reads: a second one waits for what the first reads, and takes no older list.
+#[derive(Default)]
+struct UpToDate(bool, Arc<Mutex<()>>);
+impl commonty_app_device::sitting::OfSitting for UpToDate {
+    const APP: &'static str = "music";
+}
+pub(crate) fn read_later(device: &Device) {
+    if let Some(s) = device.this_sitting() { s.memory(|u: &mut UpToDate| u.0 = false); }
+}
+/// The library with what other devices wrote in it.
+pub(crate) fn library_now(device: &Device) -> Result<Arc<RwLock<Music>>, String> {
+    let sitting = device.this_sitting().ok_or("Commonty is locked")?;
+    let lib = opened(device)?.lib;
+    let turn = sitting.memory(|u: &mut UpToDate| u.1.clone()).ok_or("Commonty is locked")?;
+    let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
+    // set before it is read: what comes meanwhile is read again
+    if !sitting.memory(|u: &mut UpToDate| std::mem::replace(&mut u.0, true)).ok_or("Commonty is locked")? {
+        let store = Store(device);
+        if let Err(e) = refresh_library(&lib, &store, &Mine(&store), now() as i64) {
+            sitting.memory(|u: &mut UpToDate| u.0 = false);
+            return Err(e);
+        }
+    }
+    Ok(lib)
+}
+/// A playlist in words (music_links.rs): its songs that are there, as the window names them.
+pub(crate) fn as_said(lib: &Music, p: &commonty_music_store::mine::Playlist) -> Vec<crate::music_links::Said> {
+    let mine: BTreeMap<&str, &Track> = lib.tracks().map(|t| (t.id.as_str(), t)).collect();
+    p.tracks.iter().filter_map(|r| {
+        if r.space == FREE {
+            let f = lib.free().items.get(&r.id)?;
+            return Some(crate::music_links::Said { title: f.title.clone(), artist: if f.by.is_empty() { &f.maker } else { &f.by }.clone(), album: f.album.clone(), ms: f.seconds.map(|s| s * 1000) });
+        }
+        let t = mine.get(r.id.as_str()).filter(|_| r.space == lib.space())?;
+        let (title, artist, album) = text_of(&t.tags());
+        Some(crate::music_links::Said { title, artist, album, ms: t.length_ms })
+    }).collect()
+}
+
 /// The library as the window draws it: every song, the albums and artists
 /// they group into, the person's playlists.
 pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
