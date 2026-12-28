@@ -93,6 +93,11 @@ impl Names {
         })
     }
 
+    /// The next record to delete while all of them go (doors.rs, `settle`)
+    pub fn leaving(&self, now: u64) -> Option<Step> {
+        self.0.iter().find(|(_, n)| n.at.is_some() && n.again <= now).map(|(k, _)| Step::End(k.clone()))
+    }
+
     /// Writes down what came of it. One that came back meanwhile keeps its new
     /// wish and only learns whether it has a record.
     pub fn did(&mut self, step: &Step, live: &str, came: Result<(), String>, now: u64) {

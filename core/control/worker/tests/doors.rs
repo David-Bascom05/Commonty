@@ -25,6 +25,14 @@ fn a_box(e: &mut Engine, id: u64, owner: u64, capabilities: &[&str], seen: u64) 
     });
 }
 
+// what the controller does first at every turn, a box's question or its own
+// alarm (deployment.rs, `pin`)
+fn settle(e: &mut Engine, now: u64) {
+    if let Some(s) = e.sites_under.clone().filter(|s| s.check(e.box_domain.as_deref()).is_ok()) {
+        e.doors.settle(&s, now);
+    }
+}
+
 #[derive(Default)]
 struct World {
     /// Cloudflare: each tunnel by id, and the boxes connected to it
@@ -38,6 +46,7 @@ struct World {
 }
 impl World {
     fn step(&mut self, e: &mut Engine, now: u64) -> Option<Step> {
+        settle(e, now);
         let doors = wanted(e, now);
         let mut step = e.doors.due(&doors, |k| trusted(e, k), now)?;
         let first = step.clone();
@@ -68,6 +77,7 @@ impl World {
     /// every box asks, connects to what it is told and leaves the rest; one
     /// taken out keeps the keys it has and stays wherever they still work
     fn boxes(&mut self, e: &mut Engine, now: u64) {
+        settle(e, now);
         let doors = wanted(e, now);
         for k in e.fleet.boxes.keys().cloned().collect::<Vec<_>>() {
             if self.away.contains(&k) {
@@ -288,4 +298,60 @@ fn a_domain_the_check_refuses_gives_nobody_a_key() {
     // as sites_door asks: whether there are sites, and wanted
     assert!(wanted(&e, now).is_empty(), "a box is given the key");
     assert!((1..=3).all(|i| !trusted(&e, &key(i))));
+}
+
+// from commonty.org for the owner alone to a domain of their own
+#[test]
+fn moving_to_a_domain_of_their_own_makes_its_name_and_a_key_only_the_new_doors_have() {
+    let own = |domain: &str, owner_only| Sites { domain: domain.into(), zone: "z".into(), owner_only, ..Default::default() };
+    let (mut e, mut w, mut now) = fleet(3);
+    e.pinned.insert(key(1));
+    e.sites_under = Some(own("commonty.org", true));
+    w.run(&mut e, &mut now, 10, true, |_, _| {});
+    let old = e.doors.live_id().to_string();
+    assert_eq!(w.keys[&key(1)], [old.clone()].into());
+    e.sites_under = Some(own("sites.example", false));
+    w.name = None; // the wildcard under the new domain, which nothing made yet
+    w.run(&mut e, &mut now, 100, true, |w, _| assert!(!w.keys.get(&key(3)).is_some_and(|k| k.contains(&old))));
+    let given = w.keys.get(&key(3)).cloned().unwrap_or_default();
+    assert!(w.name.is_some(), "no name under the new domain leads anywhere");
+    assert!(!given.contains(&old), "a member's box has the key the names under commonty.org lead to");
+    assert_eq!((w.open().len(), w.tunnels.len(), e.doors.busy()), (3, 1, false));
+}
+
+#[test]
+fn the_old_names_go_before_the_old_tunnel_and_hold_up_no_key_for_long() {
+    let mut e = fleet(2).0;
+    let at = |domain: &str| Sites { domain: domain.into(), zone: "z".into(), owner_only: true, ..Default::default() };
+    let doors: BTreeSet<String> = [key(1)].into();
+    let d = &mut e.doors;
+    d.settle(&at("commonty.org"), 0);
+    d.did(&d.due(&doors, |_| true, 0).unwrap().clone(), Did::Made("t1".into()), 1, 0);
+    assert_eq!(d.give(&key(1)).len(), 1);
+    d.did(&Step::Point(1, "t1".into()), Did::Done, 1, 60);
+    d.names.say(&serde_json::from_value(serde_json::json!({ "sites": { "blog--david": ["blog--david"] } })).unwrap(), "david").unwrap();
+    let lead = d.names.due("t1", 60).unwrap();
+    d.names.did(&lead, "t1", Ok(()), 60);
+
+    // the same domain said again is no change, nor another box in the list
+    d.settle(&Sites { boxes: doors.clone(), ..at("commonty.org") }, 90);
+    assert!(d.before.is_none() && !d.busy());
+    assert_eq!(d.staying(), Some("t1"));
+    d.settle(&at("sites.example"), 100);
+    // nor is a member's own domain led to a tunnel that is about to go
+    assert_eq!(d.staying(), None);
+    assert_eq!((d.give(&key(2)).len(), d.due(&doors, |_| true, 100), d.busy()), (0, None, true));
+    let end = d.names.leaving(100).unwrap();
+    // Cloudflare does not take it away: the key ends all the same, and the
+    // record is asked for until it is gone
+    d.names.did(&end, "t1", Err("no answer".into()), 100);
+    assert_eq!((d.names.leaving(101), d.due(&doors, |_| true, 101)), (None, None));
+    d.did(&d.due(&doors, |_| true, 800).unwrap().clone(), Did::Done, 1, 800);
+    d.settle(&at("sites.example"), 810);
+    assert!(d.tunnels.is_empty() && d.due(&doors, |_| true, 810).is_none() && d.ours().contains("t1"));
+    d.names.did(&d.names.leaving(810).unwrap(), "t1", Ok(()), 810);
+    d.settle(&at("sites.example"), 840);
+    assert_eq!((d.due(&doors, |_| true, 840), d.live_id()), (Some(Step::Make(2)), ""));
+    // the site keeps its place, and its name follows under the new domain
+    assert_eq!(d.names.due("t2", 840), Some(commonty_control_worker::names::Step::Lead("blog--david".into())));
 }
