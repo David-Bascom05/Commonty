@@ -15,23 +15,27 @@ export function able(on, inSpace = false, readOnly = false) {
   return [Object.values(APPS).some(([, screen]) => on(screen)) && "search", on("pages") && !inSpace && "pages.new", on("git") && !readOnly && "git.new-issue", on("pages") && !inSpace && "pages.new-event"].filter(Boolean);
 }
 
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
 // the day that is meant, on this device's calendar: [year, month, day]; null: there is none
 export function dayOf(word, now = new Date()) {
   const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
   const at = (yy, mm, dd) => { const x = new Date(yy, mm, dd); return [x.getFullYear(), x.getMonth() + 1, x.getDate()]; };
   const real = (yy, mm, dd) => { const x = at(yy, mm - 1, dd); return x[1] === mm && x[2] === dd ? x : null; };
+  word = word.toLowerCase();
   if (word === "today") return at(y, m, d);
   if (word === "tomorrow") return at(y, m, d + 1);
   // the next one: on a Friday, "friday" is in a week
   if (WEEK.includes(word)) return at(y, m, d + ((WEEK.indexOf(word) - now.getDay() + 6) % 7) + 1);
-  if (/^\+\d{1,3}$/.test(word)) return at(y, m, d + Number(word));
-  const [, yy, mm, dd] = /^(?:(\d{4})-)?(\d\d)-(\d\d)$/.exec(word) ?? [];
+  if (/^\+\d{1,2}$/.test(word)) return at(y, m, d + Number(word));
+  const [, dd, month, yy] = /^(\d{1,2}) ([a-z]+)(?: (\d{4}))?$/.exec(word) ?? [];
+  const mm = MONTHS.indexOf(month) + 1;
   if (!mm) return null;
-  if (yy) return real(+yy, +mm, +dd);
+  if (yy) return real(+yy, mm, +dd);
   // the next time there is such a day: 29 February may be years away
   for (let n = 0; n < 9; n++) {
-    const x = real(y + n, +mm, +dd);
-    if (x && (n || new Date(y, +mm - 1, +dd) >= new Date(y, m, d))) return x;
+    const x = real(y + n, mm, +dd);
+    if (x && (n || new Date(y, mm - 1, +dd) >= new Date(y, m, d))) return x;
   }
   return null;
 }

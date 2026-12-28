@@ -620,7 +620,8 @@ that only reads for an issue.
 - **An event** is a row of a Pages database that is shown as a calendar, and
   where there is none yet, of a new one called Calendar. A date there has no hour, so the time
   stands before the name. The model is not told today's date, so it says "friday"
-  or "+3" and the window works out the day.
+  or "+3", and the window works out the day. A date is written with its month as
+  a word: as numbers, day and month were swapped.
 - What is asked for goes to the company as any message does. What is found,
   and whether it was done, does not, except that the member said yes or no.
 

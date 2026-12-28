@@ -8,7 +8,7 @@ const now = new Date(2026, 11, 28, 14, 5);
 
 test("the day that is meant, on this device's calendar", () => {
   for (const [word, day] of [["today", [2026, 12, 28]], ["tomorrow", [2026, 12, 29]], ["friday", [2027, 1, 1]], ["monday", [2027, 1, 4]], ["sunday", [2027, 1, 3]], ["+3", [2026, 12, 31]],
-    ["12-28", [2026, 12, 28]], ["12-27", [2027, 12, 27]], ["02-29", [2028, 2, 29]], ["2027-03-14", [2027, 3, 14]], ["2027-02-29", null], ["soon", null]]) assert.deepEqual(dayOf(word, now), day, word);
+    ["28 december", [2026, 12, 28]], ["27 December", [2027, 12, 27]], ["29 february", [2028, 2, 29]], ["14 march 2027", [2027, 3, 14]], ["29 february 2027", null], ["03-05", null], ["soon", null]]) assert.deepEqual(dayOf(word, now), day, word);
 });
 
 test("only what this window can do is offered", () => {
@@ -21,7 +21,7 @@ test("only what this window can do is offered", () => {
 test("the card says all of it", () => {
   assert.deepEqual(card("pages.new", { title: "Beach", text: "- Towels" }, on), { title: "Make a page", button: "Make it", lines: ["Beach"], body: "- Towels" });
   assert.match(card("pages.new-event", { title: "Dentist", day: "tomorrow", time: "15:30" }, on, now).lines[1], /29.*15:30/);
-  assert.equal(card("pages.new-event", { title: "x", day: "2027-02-29" }, on, now), null);
+  assert.equal(card("pages.new-event", { title: "x", day: "29 february 2027" }, on, now), null);
   assert.equal(card("search", { in: "mail", for: "x" }, () => false), null);
   assert.equal(card("files.delete", {}, on), null);
 });

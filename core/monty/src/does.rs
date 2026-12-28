@@ -24,7 +24,7 @@ const ALL: &[Known] = &[
         id: "search",
         title: "Search",
         fields: &[("in", 10, true), ("for", 100, true)],
-        how: "look for something of theirs by its words. \"in\" is files, mail, pages or git; \"for\" only the words to look for",
+        how: "look for something of theirs by its words. \"in\" is files, mail, pages or git; \"for\" only the words to look for, as they said them and in their language",
         like: &["find the invoice from the plumber in my mail => DO {\"do\":\"search\",\"in\":\"mail\",\"for\":\"invoice plumber\"}"],
     },
     Known {
@@ -44,14 +44,16 @@ const ALL: &[Known] = &[
     Known {
         id: "pages.new-event",
         title: "Make an event",
-        fields: &[("title", 120, true), ("day", 10, true), ("time", 5, false)],
-        how: "an event in their calendar. \"day\" is today, tomorrow, a weekday in English for the next one, +3 for in three days, 03-14 or 2027-03-14: you do not know today's date, so \"in five days\" is +5 and never a weekday. \"time\" is 15:30, and 08:30 for half past eight",
-        like: &["Zahnarzt am Freitag um halb vier => DO {\"do\":\"pages.new-event\",\"title\":\"Zahnarzt\",\"day\":\"friday\",\"time\":\"15:30\"}", "remind me of the concert on 9 October => DO {\"do\":\"pages.new-event\",\"title\":\"Concert\",\"day\":\"10-09\"}"],
+        fields: &[("title", 120, true), ("day", 17, true), ("time", 5, false)],
+        how: "an event in their calendar. \"day\" is today, tomorrow, a weekday in English for the next one, +3 for in three days, or 14 march, with the month as a word in English: you do not know today's date, so \"in five days\" is +5 and never a weekday. \"time\" is 15:30, and 08:30 for half past eight",
+        like: &["Zahnarzt am Freitag um halb vier => DO {\"do\":\"pages.new-event\",\"title\":\"Zahnarzt\",\"day\":\"friday\",\"time\":\"15:30\"}", "remind me of the concert on 9 October => DO {\"do\":\"pages.new-event\",\"title\":\"Concert\",\"day\":\"9 october\"}"],
     },
 ];
 
 const PLACES: [&str; 4] = ["files", "mail", "pages", "git"];
 const DAYS: [&str; 9] = ["today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 /// Those of `can`, what the window can do now, that are in the list
 pub fn offered(can: &[String]) -> Vec<Action> {
@@ -146,8 +148,14 @@ fn number(s: &str, len: usize, from: u32, to: u32) -> bool {
 
 /// The window finds the date it is, on this device's own calendar
 fn a_day(s: &str) -> bool {
-    let of_a_year = |s: &str| s.split_once('-').is_some_and(|(m, d)| number(m, 2, 1, 12) && number(d, 2, 1, 31));
-    DAYS.contains(&s) || s.strip_prefix('+').is_some_and(|n| (1..=3).any(|l| number(n, l, 0, 999))) || of_a_year(s) || s.split_once('-').is_some_and(|(y, rest)| number(y, 4, 1900, 2200) && of_a_year(rest))
+    let s = s.to_lowercase();
+    // further than that, it worked out a date from a today it does not know
+    if DAYS.contains(&s.as_str()) || s.strip_prefix('+').is_some_and(|n| (1..=2).any(|l| number(n, l, 0, 99))) {
+        return true;
+    }
+    // no month as a number: models write 3 May as 03-05 and as 05-03
+    let w: Vec<&str> = s.split(' ').collect();
+    matches!(w.len(), 2 | 3) && (1..=2).any(|l| number(w[0], l, 1, 31)) && MONTHS.contains(&w[1]) && w.get(2).is_none_or(|y| number(y, 4, 1900, 2200))
 }
 
 fn a_time(s: &str) -> bool {
@@ -177,7 +185,7 @@ mod tests {
         for not in [
             r#"DO {"do":"files.delete","file":"x"}"#, r#"DO {"do":"pages.new"}"#, r#"DO {"do":"pages.new","title":" "}"#, r#"DO {"do":"pages.new","title":"x","share":"all"}"#,
             r#"DO {"do":"pages.new","title":5}"#, r#"DO {"do":"search","in":"passwords","for":"bank"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"soon"}"#,
-            r#"DO {"do":"pages.new-event","title":"x","day":"13-01"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"today","time":"25:00"}"#, r#"DO {"do":"pages.new","title":"x"#, "DO it", r#"{"do":"files.delete","file":"x"}"#,
+            r#"DO {"do":"pages.new-event","title":"x","day":"05-03"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"+246"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"32 may"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"today","time":"25:00"}"#, r#"DO {"do":"pages.new","title":"x"#, "DO it", r#"{"do":"files.delete","file":"x"}"#,
         ] {
             assert_eq!(parse(not, &all()), None, "{not}");
         }
@@ -185,6 +193,9 @@ mod tests {
         assert_eq!(parse(&long, &all()), None);
         assert!(begins("Yes.\n{\"do\":\"search\"", false).is_some() && begins("{\"done\": 1}", true).is_none());
         assert!(parse(r#"{"do":"search","in":"mail","for":"tax"}"#, &all()).is_some());
+        for day in ["3 may", "30 September 2027", "Friday", "+10"] {
+            assert!(a_day(day), "{day}");
+        }
         // known, and not one the window can do now
         assert_eq!(parse(r#"DO {"do":"pages.new","title":"x"}"#, &Registry::default()), None);
     }

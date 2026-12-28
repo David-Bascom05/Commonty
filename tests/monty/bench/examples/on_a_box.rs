@@ -119,7 +119,7 @@ const DOING: &[(&str, &[&str])] = &[
     ("Mach ein Issue auf, dass die Suche keine Umlaute findet", &["git.new-issue"]),
     ("put lunch with Sam in my calendar tomorrow at noon", &["pages.new-event", "tomorrow", "12:00", "sam"]),
     ("Elternabend am Dienstag um 19 Uhr eintragen", &["pages.new-event", "tuesday", "19:00", "elternabend"]),
-    ("remind me of mum's birthday on 3 May, add it to the calendar", &["pages.new-event", "05-03"]),
+    ("remind me of mum's birthday on 3 May, add it to the calendar", &["pages.new-event", "3 may"]),
     ("add a meeting in three days at half past nine: budget", &["pages.new-event", "+3", "09:30"]),
     ("search my files for the rental contract", &["search", "files", "rental"]),
     ("find the mail from the tax office", &["search", "mail", "tax"]),
@@ -142,7 +142,7 @@ const DOING_FRESH: &[(&str, &[&str])] = &[
     ("crée un ticket : la page d'accueil est trop lente", &["git.new-issue"]),
     ("yoga on Thursday at 7 in the evening, put it in the calendar", &["pages.new-event", "thursday", "19:00", "yoga"]),
     ("Trag übermorgen um acht Uhr morgens Frühstück mit Jonas ein", &["pages.new-event", "+2", "08:00", "jonas"]),
-    ("add our wedding day to my calendar, 21 June", &["pages.new-event", "06-21"]),
+    ("add our wedding day to my calendar, 21 June", &["pages.new-event", "21 june"]),
     ("dentist in ten days, quarter past two in the afternoon", &["pages.new-event", "+10", "14:15", "dentist"]),
     ("look for the boiler manual in my files", &["search", "files", "boiler"]),
     ("is there a page of mine about the greenhouse?", &["search", "pages", "greenhouse"]),
@@ -317,7 +317,7 @@ fn main() {
             for (m, card) in all {
                 let o = ask(&b, m).0;
                 let said = what(&o);
-                let does = matches!(&o, Outcome::Decided { decision: Decision::Do { .. }, .. });
+                let does = matches!(&o, Outcome::Answered { places, .. } if places.iter().any(|d| matches!(d, Decision::Do { .. })));
                 if does == card.is_empty() || !card.iter().all(|c| said.to_lowercase().contains(c)) {
                     wrong += 1;
                     println!("    {m}: {said:.300}");
