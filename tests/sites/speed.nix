@@ -31,7 +31,7 @@ let
   cert = pkgs.runCommand "cert" { nativeBuildInputs = [ pkgs.openssl ]; } ''
     mkdir $out
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 \
-      -subj /CN=site--test.test -keyout $out/key.pem -out $out/cert.pem
+      -subj /CN=page--test.test -keyout $out/key.pem -out $out/cert.pem
   '';
   serve = port: more: {
     wantedBy = [ "multi-user.target" ];
@@ -57,7 +57,7 @@ let
       extraConfig = ''
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host site--test.test;
+        proxy_set_header Host page--test.test;
         proxy_set_header Accept-Encoding gzip;
         ${lib.optionalString keeps "proxy_cache edge;"}
       '';
