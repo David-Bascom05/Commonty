@@ -315,7 +315,7 @@ for the live change feed (docs/design/feed.md), 5% of app time with no box
 reachable, 25 wakes a member's phone a day while away, a new FCM token a
 week. A change costs Cloudflare nothing while a box is reachable.
 
-With these the Worker requests are at 49.8% of the free day, just inside twice
+With these the Worker requests are at 49.9% of the free day, just inside twice
 the room. A day of 100 links opened 100 times each (docs/design/links.md) is
 11% more: it fits the free plan, and not the room beside 100 members.
 The controller's rows are each operation's measured cost (cost.rs) at these
