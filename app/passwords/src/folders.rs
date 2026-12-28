@@ -325,10 +325,18 @@ fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Resu
     beside["name"] = format!("{} (changed at the same time)", record["name"].as_str().unwrap_or("Item")).into();
     let beside_file = file_of(&id)?;
     beside["id"] = id.into();
+    // what nobody would be shown afterwards is not written: the one it is moved from is still there
+    if record.to_string().len().max(beside.to_string().len()) as u64 > MOST_BYTES {
+        return Err("this entry is too large for a shared folder, which takes up to 1 MB of text in one: shorten its notes first".into());
+    }
     let aside = std::cell::Cell::new(false);
     change(d, &ns, &|c| {
         aside.set(there(c, &file)?.is_some_and(|t| opened != Some(&t["revisionDate"]) && t != *record));
         let (file, r) = if aside.get() { (&beside_file, &beside) } else { (&file, record) };
+        let items = c.entries();
+        if items.iter().filter(|e| e.name.starts_with(ITEMS)).count() >= MOST && !items.iter().any(|e| e.name == *file) {
+            return Err(format!("this folder is full: it takes {MOST} entries, those in its Trash too"));
+        }
         c.put(file, r.to_string().as_bytes(), now())
     })?;
     // written: what cannot be read back now is not its failure
