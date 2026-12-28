@@ -735,6 +735,16 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   passwords; the next opening is a first one again. The confirm windows for
   a Bitwarden app's sign-in and code still appear wherever the person is.
 
+### Weak and reused passwords
+
+Worked out on the device each time the entries are read (`app/passwords`,
+`checks.rs`): nobody is asked, nothing is kept, and the window is told which
+entries, never a password. Weak: on the list of common passwords the app has,
+or fewer than 10^8 guesses with the entry's name and user name known. Reused:
+the same password on another login, shared folders included, Trash not. Such an
+entry says so, with the names of the others that have the same one, and "Weak or
+reused" lists them, in the sidebar only while there are any.
+
 ### An unfinished entry
 
 What is typed in the Passwords screen and not saved, a new entry or one being
