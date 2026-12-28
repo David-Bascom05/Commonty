@@ -33,6 +33,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
@@ -126,6 +127,7 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
@@ -228,7 +230,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games, computerScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -506,7 +508,7 @@ const sent = async (covered = false) => {
   still(true);
   if (covered) cover(true);
   else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
-  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 };
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async ({ detail }) => {
