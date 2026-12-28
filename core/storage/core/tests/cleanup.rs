@@ -1,6 +1,7 @@
 use commonty_storage_core::gc::{bundle_fate, deletable, live_set, BundleFate};
 use commonty_storage_core::history::{thin, Policy, DAY, DEFAULT_THIN, MONTH};
 use commonty_storage_core::order::{contains_hash, Hash};
+use commonty_storage_core::waiting::{first_look, goes, look, over, Watch, KEPT, STEP};
 use commonty_storage_core::spot::{checks_needed, pass_chance, pass_chance_distinct, ONE};
 use proptest::prelude::*;
 
@@ -38,6 +39,41 @@ proptest! {
                 prop_assert!(!contains_hash(&live, c));
             }
         }
+    }
+
+    // a deletion is let go after 30 true days at the soonest, with a clock that
+    // is wrong by any number of years and set right on the way
+    #[test]
+    fn no_clock_shortens_the_thirty_days(gaps in prop::collection::vec(0u64..(9 * DAY), 1..60), wrong in 0u64..(60 * 365 * DAY), behind in any::<bool>(), right_at in 0usize..60) {
+        let start = 60 * 365 * DAY;
+        let reads = |i: usize, t: u64| if i >= right_at { t } else if behind { t - wrong } else { t + wrong };
+        let mut now = start;
+        let mut w = first_look(reads(0, now));
+        for (i, g) in gaps.iter().enumerate() {
+            now += g;
+            let n = look(&w, reads(i + 1, now));
+            prop_assert!(n.waited >= w.waited && n.waited - w.waited <= STEP);
+            w = n;
+            prop_assert!(!over(&w) || now - start >= KEPT, "after {} days", (now - start) / DAY);
+        }
+    }
+
+    // the deletion's own date has its say too, one still to come included
+    #[test]
+    fn it_goes_only_when_both_clocks_say_so(waited in 0u64..(80 * DAY), deleted in any::<u64>(), now in any::<u64>()) {
+        let w = Watch { waited, last: now };
+        let passed = now as u128 >= deleted as u128 + KEPT as u128;
+        prop_assert_eq!(goes(&w, deleted, now), over(&w) && passed);
+    }
+
+    // and it does go: 33 days of looks no further apart than a step
+    #[test]
+    fn thirty_three_days_of_looks_are_enough(gaps in prop::collection::vec(1u64..=STEP, 1..200)) {
+        let mut w = first_look(0);
+        for g in &gaps {
+            w = look(&w, w.last + g);
+        }
+        prop_assert_eq!(over(&w), gaps.iter().sum::<u64>() >= KEPT + STEP);
     }
 
     // property 6: thinning never removes the newest version or anything in the window

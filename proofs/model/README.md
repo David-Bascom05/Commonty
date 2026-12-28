@@ -96,6 +96,17 @@ cleanup runs also marks the chunk (a write barrier). `naive_gc_loses_chunk`: wit
 barrier, a concrete interleaving commits a version whose chunk was swept (finding 4). No
 assumptions.
 
+Device backups (`Storage/BackupGC.lean`, docs/design/device-backups.md): the same system plus
+committed backups with their chunk lists, deleting one (it waits in "Recently deleted"),
+bringing it back within 30 days, expiring it after, and upload sessions whose pins are on the
+device's disk, so a crash keeps them and loses only what the upload held in memory.
+`BackupGC.sweep_safe`: a chunk swept is named by no kept version, no backup listed or recently
+deleted, and no upload in flight, crashed ones included. `backups_stored`: every chunk of every
+such backup is stored at every point. `recently_deleted_restorable`: a backup deleted under 30
+days ago has every chunk and can be brought back. `crashed_upload_resumes`: every chunk an
+upload saw stored stays stored and pinned until it commits or is given up, so a resumed upload
+finds it again. No assumptions.
+
 ## 6. Thinning history (`Storage/Thinning.lean`)
 
 `Storage.Thinning.thin_sublist`: the result is a sublist (so a subset) of the input.

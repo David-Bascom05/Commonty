@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, clear, box, ours, sends, detail, within } = globalThis.commonty;
+  const { find, read, clear, sight, box, ours, sends, detail, within } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -21,7 +21,7 @@ if (!globalThis.commonty.page) {
   })();
 
   /** The login form a field is in, as found now: its elements, `code` one for each box */
-  const form = (field, fresh = false) => {
+  const form = (field, fresh = false, is = () => true) => {
     const { fields, at } = read(document);
     for (const g of find(fields)) {
       if (!["login", "name", "code", "signup", "change"].includes(g.kind)) continue;
@@ -31,7 +31,7 @@ if (!globalThis.commonty.page) {
       if (fresh ? f.fresh.length : field && f.fresh.includes(field)) return { code: [], fresh: f.fresh };
       if (fresh || g.kind === "signup") continue; // no login yet to fill
       f.fresh = [];
-      if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
+      if ((!field || f.username === field || f.password === field || f.code.includes(field)) && is(f)) return f;
     }
     return null;
   };
@@ -192,7 +192,8 @@ if (!globalThis.commonty.page) {
   }, true);
 
   const put = (e, v) => {
-    if (!e || e.disabled || typeof v !== "string") return;
+    // as it is now: what a person cannot see gets nothing
+    if (!e || e.disabled || typeof v !== "string" || !sight(e)) return;
     e.focus(); // some are locked until they have it
     if (e.readOnly) return;
     e.value = v;
@@ -264,12 +265,20 @@ if (!globalThis.commonty.page) {
       close();
       if (f && own) {
         put(f.username, m.values.username);
-        // a page may draw the rest anew once it has the name: then the field
-        // that is in its place now
-        const anew = () => { if (f.password && !f.password.isConnected && f.username?.isConnected) f.password = form(f.username)?.password ?? f.password; };
-        anew();
+        // a page may draw the form anew once it has the name, or a part of it:
+        // then the fields that are in their places now, the same by all they
+        // say of themselves. Once at once, and once a moment later
+        const same = (a, b) => (!a && !b) || (a && b && ["type", "name", "id", "autocomplete"].every((k) => a[k] === b[k]));
+        const anew = () => {
+          if (!f.password || (f.password.isConnected && (!f.username || f.username.isConnected))) return false;
+          const now = form(null, false, (g) => same(g.password, f.password) && same(g.username, f.username) && (!f.username?.isConnected || g.username === f.username));
+          if (now) [f.username, f.password] = [now.username, now.password];
+          return Boolean(now);
+        };
+        const again = () => { if (anew() && f.username && !f.username.value) { put(f.username, m.values.username); anew(); } };
+        again();
         put(f.password, m.values.password);
-        if (f.password) setTimeout(() => { if (!f.password.isConnected) { anew(); if (f.password.isConnected && !f.password.value) put(f.password, m.values.password); } }, 120);
+        setTimeout(() => { again(); if (f.password?.isConnected && !f.password.value) put(f.password, m.values.password); }, 120);
         for (const e of f.fresh) put(e, m.values.fresh);
         const code = m.values.code;
         // in boxes, one to each
