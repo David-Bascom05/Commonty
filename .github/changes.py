@@ -6,6 +6,8 @@
 # - A dispatch without a base, the complete run a release needs, asks for all.
 # - A run for main (a push, the daily run, the queue's dispatch after a merge)
 #   tests nothing: mode=cache, it builds what later runs restore.
+# - One started by hand for ONLY one system plans its jobs, passed before or
+#   not, and its title keeps it from passing anything itself.
 # Then one rule leaves out what already passed: a job does not run when it
 # passed, in a run of this repository, on a commit that differs from this one
 # in nothing the job reads. GitHub's own record of the runs says so, nothing is
@@ -369,7 +371,13 @@ def desktop_units(plan):
     return some + [n for n in audits if n in DESKTOP and n not in some]
 
 
-def app(base, head, mode, event):
+# the jobs a run by hand for one system plans (app.yml, `only`), and what the
+# others' say when they have nothing to do
+ONLY = {"windows": {"platforms", "lint"}, "linux": {"linux", "app_build", "walk"}, "android": {"android"}}
+NOTHING = {"linux": "", "app_build": False, "walk": "[]", "platforms": "[]", "lint": "", "android": False}
+
+
+def app(base, head, mode, event, only=""):
     out = {}
     linux = sorted(set(NAMES.values()) - set(STORAGE))
     systems = ["windows-latest", "macos-latest", "macos-15-intel"]
@@ -379,6 +387,8 @@ def app(base, head, mode, event):
         return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True,
                 "platforms": json.dumps([{"os": s, "units": " ".join(DESKTOP)} for s in systems])}
     past = History("app", head)
+    if only:
+        past.runs = []  # asked for by name: it runs, whatever passed
     files, plan = asked(base, head), units_of(base, head)
     # the units another run tested: a complete run every one, a queue run its plan's
     def held(run, what, name):
@@ -400,13 +410,17 @@ def app(base, head, mode, event):
     some = plan["desktop"]
     if files is not None:
         # the two Macs share their code: the Intel one tests a complete run
-        systems = systems[:2] if plan["jobs"] & {"platforms", "platforms-lint"} or platform_change(plan["files"], base, head) else []
+        systems = systems[:2] if only or plan["jobs"] & {"platforms", "platforms-lint"} or platform_change(plan["files"], base, head) else []
     jobs = [{"os": s, "units": " ".join(left(f"platforms ({s})", some))} for s in systems]
     out["platforms"] = json.dumps([j for j in jobs if j["units"]])
     out["lint"] = " ".join(left("platforms-lint", some)) if systems else ""
+    if only == "windows":
+        out["platforms"] = json.dumps([j for j in jobs if j["os"] == "windows-latest"])
     reads = JOBS["app"]["android"]
     # no page can change what clippy says
     out["android"] = (files is None or "android" in plan["jobs"] or needs([f for f in plan["files"] if not needs([f], NOTES + units.PAGES)], reads)) and not past.passed("android", reads)
+    if only:
+        out = NOTHING | {k: v for k, v in out.items() if k in ONLY[only]} | ({"android": True} if only == "android" else {})
     return out
 
 
@@ -623,15 +637,15 @@ def parts_of(names, folders):
     return out
 
 
-def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/1"):
+def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/1", only=""):
     if base and not COMMIT.fullmatch(base):
         sys.exit(f"::error::base must be a full commit id, not {base}")
     main = ref == "refs/heads/main"
-    mode = "cache" if main and (event != "workflow_dispatch" or base) else "test"
+    mode = "cache" if main and (event != "workflow_dispatch" or base) and not only else "test"
     if base and mode == "test" and between(base, head) is None:
         sys.exit(f"::error::no commit {base} to compare with")
     if workflow == "app":
-        out = app(base, head, mode, event)
+        out = app(base, head, mode, event, only)
     elif mode == "cache":
         out = {job.replace("-", "_"): True for job in JOBS[workflow]}
     else:
@@ -645,7 +659,7 @@ def main():
     if sys.argv[1] == "steps":
         out = {k: str(v).lower() for k, v in steps(base, head).items()}
     else:
-        out = plan(sys.argv[1], base, head, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"])
+        out = plan(sys.argv[1], base, head, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], env.get("ONLY", "") if sys.argv[1] == "app" else "")
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
     print(lines, end="")
     with open(env["GITHUB_OUTPUT"], "a") as f:
