@@ -1018,6 +1018,12 @@ impl Photos {
         Ok(b.get_range(&original(&i.content), 13, 32)? == hash)
     }
 
+    /// The entry a placed upload would double: its bytes are stored already,
+    /// compared one by one (`place`).
+    pub fn already(&self, p: &Placed) -> Option<[u8; 32]> {
+        if p.shared { self.lib.holding(&p.content) } else { None }
+    }
+
     /// Made uploads, stored, become entries: each written alone, their
     /// tiles into their months' packs. The library is held only for this.
     pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {

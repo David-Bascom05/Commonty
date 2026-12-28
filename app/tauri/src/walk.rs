@@ -2473,6 +2473,8 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "=(window.__note = `shows ${document.querySelector('#trash-days')?.value} days of 90`) && document.querySelector('#trash-days')?.value === '90'"),
         s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days'); d.value = '365'; d.dispatchEvent(new Event('change')); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Backup and Trash'), 800); }", "=document.querySelector('#trash-days')?.value === '365'"),
+        // a phone's own card: its switches, folders and what is up already; and the computer's again after it
+        s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Backup and Trash'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('.files-page c-button button', 'Files')", ".fs-list .fs-row"),
@@ -4549,6 +4551,18 @@ fn photos(action: &Value) -> Result<Value, String> {
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "bytes": 27_400_000, "place": { "lat": 40.71, "lon": -74.0 }, "near": commonty_app_photos::map::near(40.71, -74.0), "from": "a program", "caption": null })),
         "shot" => Ok(json!(commonty_photos_core::exif::Shot { lens: Some("NIKKOR Z DX 16-50mm f/3.5-6.3 VR".into()), exposure: Some(1.0 / 125.0), aperture: Some(6.3), iso: Some(400), focal: Some(35.0), focal35: Some(52) })),
+        // this computer's watched folders; on the page as a phone shows it, the phone's
+        "backupView" if PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()).is_null() => Ok(json!({ "folders": [{ "at": 0, "name": "Camera" }], "last": 1_764_000_000, "lastSent": 12, "running": false, "done": 0, "total": 0, "failed": [] })),
+        "backupView" => Ok(PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        "walkPhoneBackup" => { *PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()) = action["view"].clone(); Ok(json!({ "ok": true })) }
+        "backupSet" => {
+            let mut b = PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner());
+            for k in ["on", "wifi", "charging"] { if let Some(v) = action[k].as_bool() { b[k] = json!(v); } }
+            if let (Some(at), Some(chosen)) = (action["at"].as_u64(), action["chosen"].as_bool()) {
+                for f in b["folders"].as_array_mut().into_iter().flatten() { if f["at"] == at { f["on"] = json!(chosen); } }
+            }
+            Ok(b.clone())
+        }
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "albums" => {
@@ -4640,6 +4654,8 @@ fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
     }
     done
 }
+// the phone's backup as the page is given it, null for a computer
+static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded

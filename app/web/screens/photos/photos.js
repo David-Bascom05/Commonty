@@ -22,6 +22,7 @@ import { librarySelect, addShared } from "./pick.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
+import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -1106,13 +1107,13 @@ export const photoSettings = {
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
     const ask = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
-    const folders = watched({ look: "ph", when, fail,
+    const folders = onPhone() ? phoneBackup({ fail, ask: (what, more) => invoke("photos", { action: { do: what, ...more } }) }) : watched({ look: "ph", when, fail,
       button: (text, onclick, { primary, ariaLabel }) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text, onclick, ariaLabel }),
       stopping: (name) => `Stop backing up ${name}`,
       ask: (what, more) => invoke("photos", { action: { do: ask[what], ...more } }) });
     ready().then(folders.start);
     photoSettings.leave = folders.leave;
-    const backup = card("Backup from this computer", ...folders.parts);
+    const backup = card(onPhone() ? "Backup from this phone" : "Backup from this computer", ...folders.parts);
     backup.classList.add("wide", "fill");
     backup.dataset.monty = "photos.backup-panel";
     return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },

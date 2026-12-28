@@ -356,6 +356,19 @@ pub enum Bring {
     Big(Picked, Upload),
 }
 
+/// A picked file, held whole or, too large for that, to be read in parts.
+pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
+    use std::io::Read;
+    let big = commonty_photos_store::library::BIG;
+    let mut up = Upload { name: file.name.clone(), bytes: vec![], from: Some(from.into()), modified: file.modified, given: Default::default() };
+    if file.size.is_none_or(|s| s < big) {
+        file.open()?.take(big).read_to_end(&mut up.bytes)?;
+        if (up.bytes.len() as u64) < big { return Ok(Bring::Whole(up)); }
+        up.bytes = vec![];
+    }
+    Ok(Bring::Big(file, up))
+}
+
 /// The library reads what changed under photos/ (only those entries and
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
@@ -518,6 +531,7 @@ pub trait PhotosExt {
     fn photos_close_hidden(&self) -> Result<Value, String>;
     fn photos_weekly(&self);
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
+    fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
     fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
@@ -604,7 +618,12 @@ impl PhotosExt for Device {
     /// (`make`, `store`), only read to place it; then committed together.
     /// Each result with the original's hash; and whether a send to the
     /// boxes failed (the files then wait to go on by themselves).
-    fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String> {
+    fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String> { self.photos_bring_with(files, false) }
+
+    /// The same; `once`: a file whose bytes the library holds already, in
+    /// Trash too, gets no second entry (a phone's gallery, sent anew after
+    /// the app was installed again). One too large to hold is not compared.
+    fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
         let fp_key = p.read().fp_key();
@@ -627,8 +646,9 @@ impl PhotosExt for Device {
             let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
-                let placed = p.read().place(&b, &mut made)?;
+                let (placed, there) = { let lib = p.read(); let placed = lib.place(&b, &mut made)?; let there = lib.already(&placed).filter(|_| once); (placed, there) };
                 self.photos_unlocked()?;
+                if let Some(id) = there { finish(ready, out)?; out.push((Added::Entry { id, shared: true }, Some(hash), false)); return Ok(()); }
                 let before = self.refused_for_room();
                 match store::store(&b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
@@ -755,22 +775,11 @@ impl PhotosExt for Device {
     /// a large one is read in parts
     fn photos_add_picked(&self, files: Vec<Picked>) -> Result<Value, String> {
         self.photos_unlocked()?;
-        use std::io::Read;
-        let big = commonty_photos_store::library::BIG;
         let mut results = Vec::new();
         for file in files {
             let name = file.name.clone();
-            let prepared = (|| -> std::io::Result<Bring> {
-                let mut up = Upload { name: name.clone(), bytes: vec![], from: Some("added".into()), modified: file.modified, given: Default::default() };
-                if file.size.is_none_or(|s| s < big) {
-                    file.open()?.take(big).read_to_end(&mut up.bytes)?;
-                    if (up.bytes.len() as u64) < big { return Ok(Bring::Whole(up)); }
-                    up.bytes = vec![];
-                }
-                Ok(Bring::Big(file, up))
-            })();
             // one that fails says so by its name, and the next is tried
-            match prepared.map_err(|e| e.to_string()).and_then(|file| self.photos_bring(vec![file])) {
+            match to_bring(file, "added").map_err(|e| e.to_string()).and_then(|file| self.photos_bring(vec![file])) {
                 Err(error) => results.push(not_added(&name, &error)),
                 Ok((added, _)) => results.extend(added.iter().map(|(a, ..)| added_json(&name, a))),
             }

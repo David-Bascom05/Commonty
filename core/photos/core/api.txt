@@ -154,6 +154,7 @@ crate::library: impl Library :: pub fn entries(&self, view: View) -> Vec<Entry>
 crate::library: impl Library :: pub fn favourite(&mut self, id: &[u8; 32], on: bool) -> Result<(), String>
 crate::library: impl Library :: pub fn get(&self, id: &[u8; 32]) -> Option<&Item>
 crate::library: impl Library :: pub fn hide(&mut self, id: &[u8; 32], on: bool) -> Result<(), String>
+crate::library: impl Library :: pub fn holding(&self, content: &str) -> Option<[u8; 32]>
 crate::library: impl Library :: pub fn identical_to(&self, id: &[u8; 32]) -> Vec<[u8; 32]>
 crate::library: impl Library :: pub fn index(&self, view: View) -> (Vec<u8>, Vec<(u32, Vec<u8>)>)
 crate::library: impl Library :: pub fn place(&self, fp: &Fingerprint, bytes: u64, identical: impl Fn(&str) -> Result<bool, String>) -> Keep

@@ -18,6 +18,7 @@ pub mod photos;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_fit;
 pub mod photos_glance;
@@ -39,6 +40,7 @@ pub mod prelude {
     pub use crate::photos_agent::PhotosAgentExt;
     pub use crate::photos_albums::PhotosAlbumsExt;
     pub use crate::photos_backup::PhotosBackupExt;
+    pub use crate::photos_phone::PhotosPhoneExt;
     pub use crate::photos_import::PhotosImportExt;
     pub use crate::photos_mend::PhotosMendExt;
 }
@@ -58,7 +60,11 @@ impl Service for Photos {
         // the weekly freeing pass, with storage just taken (photos.rs)
         device.photos_weekly();
         // new files in the watched folders go up (photos_backup.rs)
+        #[cfg(not(target_os = "android"))]
         device.photos_backup_pass(commonty_app_device::device::now() as i64);
+        // and a phone's, behind the rest: a first backup takes hours
+        #[cfg(target_os = "android")]
+        photos_phone::send(device);
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
         // what arrived while the library was not being watched

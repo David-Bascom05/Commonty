@@ -100,6 +100,10 @@ crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
+crate::android: pub fn gallery() -> Result<Value, String>
+crate::android: pub fn gallery_ask(settings: bool) -> Result<(), String>
+crate::android: pub fn gallery_now() -> Result<Value, String>
+crate::android: pub fn gallery_open(uri: &str) -> std::io::Result<std::fs::File>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
