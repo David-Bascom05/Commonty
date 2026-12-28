@@ -537,6 +537,26 @@ end of a spoken word, median / slowest tenth:
   | Into English, bold | 1.54 s | 2.77 s | -3.3 (-4.4 to -2.3) |
   | Into English, careful | 1.80 s | 3.19 s | -1.4 (-2.2 to -0.6) |
 
+- **Making words final at a short pause is worse** (measured, not built): as
+  soon as the next 480 ms bring no new word. Read speech gains 0.07 s into
+  Mandarin at COMET -2.7 (-4.3 to -1.3), and 0.26 s into English at -1.0
+  (-1.7 to -0.3), and that from the gaps between the sentences joined for the
+  test. In four real Mandarin meetings (AISHELL-4, two minutes each) the
+  translation is heard later, 8.6 s after a word is written instead of 6.3,
+  at -1.8 (-3.3 to -0.6).
+- **In dense talk the voice's top speed holds it back.** Those meetings have 308
+  to 402 English words in two minutes: 110 to 144% of the time at the voice's
+  own speed. From when a word is written, with "um" and the like still said:
+
+  | | Heard |
+  | --- | --- |
+  | Faster only by how long it waited, up to 1.3 | 9.3 / 14.5 s |
+  | Also by what there is to say, up to 1.3 | 8.9 / 14.2 s |
+  | The same, up to 1.5 (not built) | 3.3 / 6.8 s |
+
+  Up to 1.5, 88% of the words are said faster than 1.3. Nobody has listened to
+  that yet, so 1.3 stays the top.
+
 ### Fewer words for the voice
 
 The screen shows the full translation; the voice may be shorter, but may lose
