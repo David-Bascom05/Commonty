@@ -557,9 +557,10 @@ fn all_answer(c: &dyn Storage) -> bool {
 // is not carried. Only while this device may write the repository in the
 // clear, and at most REPAIR_BYTES a pass (a pack's size is known from its
 // parts before it is read; one larger than a pass is not carried); the rest
-// the next time. Boxes never talk to each
-// other: the device carries it. Large files, conversations, releases and the
-// like are not carried yet. How many files were written
+// the next time. The owner's issues, pull requests and comments are carried
+// too, each checked to be signed as theirs. Boxes never talk to each
+// other: the device carries it. Large files, releases and the like are not
+// carried yet. How many files were written
 pub const REPAIR_BYTES: u64 = 256 << 20;
 
 pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String> {
@@ -583,6 +584,21 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
         records.push((format!("tips/{}", hex(id)), t.encode()));
     }
     records.retain(|(n, _)| lacking(n));
+    if let Some(rid) = m.rid {
+        let mut spent = 0;
+        for n in p.names(crate::talk::DIR).into_iter().map(|n| format!("{}/{n}", crate::talk::DIR)).filter(|n| lacking(n)) {
+            // one box lists it and none gives it: nothing to carry
+            let Ok(b) = p.get(&n) else { continue };
+            if !crate::talk::written_by(&b, &rid, &owner, &signers) {
+                continue;
+            }
+            spent += b.len() as u64;
+            if spent > REPAIR_BYTES {
+                break;
+            }
+            records.push((n, b));
+        }
+    }
     let packs: Vec<(String, u32)> = p
         .parts("packs")
         .into_keys()
@@ -1135,6 +1151,9 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    // what its owner wrote in issues and pull requests while public, read
+    // before anything is ordered: where some of it is missing nothing changed
+    let talk = if public { Vec::new() } else { crate::talk::for_move(area(c, repo, true).as_mut(), m.rid, lose_missing, Vec::new())? };
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
@@ -1161,7 +1180,11 @@ pub fn move_to_with(
     // like the rest; going public they stay private where they are (their
     // artifacts were made for the repository's readers then)
     let (mut runs, mut run_objects) = if was_public && !public {
-        crate::ci::for_move(from.as_mut(), &owner, repo, &signers)
+        let (mut files, objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+        // and the issues and pull requests, with what was written since,
+        // beside those from before it was public
+        files.extend(crate::talk::for_move(from.as_mut(), m.rid, lose_missing, talk)?);
+        (files, objects)
     } else {
         (Vec::new(), BTreeMap::new())
     };
@@ -1983,6 +2006,11 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
 // name, in order, each following the new ids of the ones it followed, its
 // packs copied, and the old name's files deleted.
 pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
+    rename_with(c, repo, to, fresh, false)
+}
+
+// `lose_missing`: without the comments no box gives back (talk::for_move)
+pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
         return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
     }
@@ -2037,14 +2065,17 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         renamed_records.extend(files);
         run_objects.extend(objects);
     }
-    // and those left private when it went public, which stay private
-    let (old_private, private_objects) = if public {
+    // issues, pull requests and comments
+    renamed_records.extend(crate::talk::for_move(from.as_mut(), m.rid, lose_missing, Vec::new())?);
+    // and what was left private when it went public, which stays private
+    let (old_private, private_objects, private_talk) = if public {
         drop(from);
         let mut p = area(c, repo, false);
-        crate::ci::for_move(p.as_mut(), &owner, repo, &signers)
+        let (files, objects) = crate::ci::for_move(p.as_mut(), &owner, repo, &signers);
+        (files, objects, crate::talk::for_move(p.as_mut(), m.rid, lose_missing, Vec::new())?)
     } else {
         drop(from);
-        (Vec::new(), BTreeMap::new())
+        (Vec::new(), BTreeMap::new(), Vec::new())
     };
     let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
     all.sort_by_key(|(_, t)| t.seq);
@@ -2080,7 +2111,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     };
     out.extend(resign(runs));
     out.extend(renamed_records);
-    let private_runs = resign(old_private);
+    let mut kept_private = resign(old_private);
+    kept_private.extend(private_talk);
     let mut named = named_lfs(c, &packs, &targets(&l))?;
     for (oid, size) in std::mem::take(&mut run_objects) {
         named.entry(oid).or_insert(size);
@@ -2095,9 +2127,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         a.put_all(None, &out)?;
         a.done()?;
     }
-    if !private_runs.is_empty() {
+    if !kept_private.is_empty() {
         let mut a = area(c, to, false);
-        a.put_all(None, &private_runs)?;
+        a.put_all(None, &kept_private)?;
         a.done()?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
