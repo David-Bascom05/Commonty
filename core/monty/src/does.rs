@@ -91,15 +91,16 @@ pub(crate) fn told(reg: &Registry) -> String {
     p
 }
 
-/// A model forgets the DO now and then: an object that begins so is one too
-const OPEN: [&str; 2] = ["DO {", "{\"do\":"];
+/// A model forgets the DO now and then, or writes it small: that is one too
+const OPEN: [&str; 2] = ["do {", "{\"do\""];
 
 /// Where a line that is to be done begins. `whole`: no more comes. Before
 /// that, a last line that may still become one counts
 pub(crate) fn begins(text: &str, whole: bool) -> Option<usize> {
     let mut at = 0;
     for line in text.split_inclusive('\n') {
-        if OPEN.iter().any(|o| line.starts_with(o) || (!whole && !line.ends_with('\n') && !line.is_empty() && o.starts_with(line))) {
+        let start = line.to_ascii_lowercase();
+        if OPEN.iter().any(|o| start.starts_with(o) || (!whole && !line.ends_with('\n') && !line.is_empty() && o.starts_with(&start))) {
             return Some(at);
         }
         at += line.len();
@@ -109,7 +110,7 @@ pub(crate) fn begins(text: &str, whole: bool) -> Option<usize> {
 
 /// The line at the start of `text`, checked
 pub(crate) fn parse(text: &str, reg: &Registry) -> Option<(String, Args)> {
-    let v = serde_json::Deserializer::from_str(text.strip_prefix("DO ").unwrap_or(text)).into_iter::<serde_json::Value>().next()?.ok()?;
+    let v = serde_json::Deserializer::from_str(&text[text.find('{')?..]).into_iter::<serde_json::Value>().next()?.ok()?;
     let o = v.as_object()?;
     let k = ALL.iter().find(|k| o.get("do").and_then(|d| d.as_str()) == Some(k.id))?;
     reg.action(k.id)?;
@@ -192,7 +193,9 @@ mod tests {
         let long = format!(r#"DO {{"do":"pages.new","title":"{}"}}"#, "x".repeat(121));
         assert_eq!(parse(&long, &all()), None);
         assert!(begins("Yes.\n{\"do\":\"search\"", false).is_some() && begins("{\"done\": 1}", true).is_none());
-        assert!(parse(r#"{"do":"search","in":"mail","for":"tax"}"#, &all()).is_some());
+        for near in [r#"{"do":"search","in":"mail","for":"tax"}"#, r#"Do {"do": "search", "in": "mail", "for": "tax"}"#] {
+            assert!(begins(near, true) == Some(0) && parse(near, &all()).is_some(), "{near}");
+        }
         for day in ["3 may", "30 September 2027", "Friday", "+10"] {
             assert!(a_day(day), "{day}");
         }
