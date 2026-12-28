@@ -232,6 +232,32 @@ fn write_on(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>) -
     Ok(show_version(&v))
 }
 
+fn write_joined(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<String, String> {
+    let on = made_from.map(|v| parse_version(v).ok_or("not a version")).transpose()?;
+    let v = c.put_over(&path(name)?, bytes, on, &[parse_version(with).ok_or("not a version")?]).map_err(|e| e.to_string())?;
+    c.save().map_err(|e| e.to_string())?;
+    Ok(show_version(&v))
+}
+
+// a file's versions before the ones there are now, those that can be read
+fn earlier_of(c: &Client, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+    let p = path(name)?;
+    let now: Vec<_> = c.heads_of(&p).iter().map(|v| v.id).collect();
+    let mut all = c.versions_of(&p);
+    all.retain(|v| !v.deleted && !now.contains(&v.id) && !c.is_forgotten(v.id));
+    all.sort_by_key(|v| std::cmp::Reverse((v.time, v.id.seq)));
+    let mut out = Vec::new();
+    for v in all.into_iter().take(most) {
+        match c.read_version(&v) {
+            Ok(b) => out.push((show_version(&v.id), v.time as i64 * 1000, b)),
+            // no box answers: what is here is shown
+            Err(_) if !c.version_here(&v) => {}
+            Err(e) => eprintln!("an earlier version of {p} does not read: {e}"),
+        }
+    }
+    Ok(out)
+}
+
 fn delete_one(c: &mut Client, name: &str, version: &str) -> Result<bool, String> {
     let gone = c.delete_version(&path(name)?, parse_version(version).ok_or("not a version")?).map_err(|e| e.to_string())?;
     c.save().map_err(|e| e.to_string())?;
@@ -281,6 +307,18 @@ impl Store for DeviceStore {
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
         self.with(|d| d.by("passwords").with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
+    }
+
+    fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_joined(c, name, bytes, made_from, with))).map(Some)
+    }
+
+    fn earlier(&self, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+        self.with(|d| d.with_client(|c| earlier_of(c, name, most)))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        path(name).is_ok_and(|p| self.with(|d| d.with_client(|c| Ok(!c.heads_of(&p).is_empty()))) == Ok(true))
     }
 
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
@@ -813,6 +851,12 @@ mod tests {
         fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
             write_on(&mut self.c(), name, bytes, made_from).map(Some)
         }
+        fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+            write_joined(&mut self.c(), name, bytes, made_from, with).map(Some)
+        }
+        fn earlier(&self, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+            earlier_of(&self.c(), name, most)
+        }
         fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
             delete_one(&mut self.c(), name, version)
         }
@@ -978,6 +1022,59 @@ mod tests {
 
     fn shown(s: &Mine) -> Vec<String> {
         logins(s).into_keys().collect()
+    }
+
+    // Two devices change one login while apart: each part is chosen, passkeys
+    // and attachments of both are kept, both devices end with that one, and
+    // what was not chosen is still there to be taken back
+    #[test]
+    fn two_versions_are_made_into_one_and_neither_is_lost() {
+        use commonty_passwords::versions::Choice;
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        a.sync();
+        b.sync();
+        let key = |id: &str, n: u32| json!({ "credentialId": id, "keyValue": "made-up", "rpId": "bank.example", "counter": n.to_string() });
+        let on = |d: &Mine, password: &str, user: &str, keys: Value, att: &str| {
+            let mut v = Vault::load(d).unwrap();
+            v.update(d, &id, json!({ "type": 1, "name": "Bank", "login": { "username": user, "password": password, "fido2Credentials": keys } }), None).unwrap();
+            v.add_attachment(d, &id, &att.repeat(32), &format!("{att}.txt"), att.as_bytes()).unwrap();
+        };
+        on(&a, "laptop's", "ana", json!([key("k1", 7), key("k2", 0)]), "a");
+        on(&b, "phone's", "ana@new", json!([key("k1", 9), key("k3", 0)]), "b");
+        for d in [&a, &b, &a] { d.sync(); }
+        let mut v = Vault::load(&a).unwrap();
+        let copy = v.copies.keys().next().unwrap().clone();
+        // an attachment only the second version lists opens from it
+        let att = attachments(&v.copies[&copy].record)[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(v.attachment(&a, &copy, &att).unwrap().1, &att.as_bytes()[..1]);
+        let c = v.compare(&a, &copy, None).unwrap();
+        assert_eq!(c["differs"], json!(["login.password", "login.username"]));
+        assert_eq!((c["passkeys"].as_array().unwrap().len(), c["attachments"].as_array().unwrap().len()), (3, 2));
+        assert_eq!(c["other"]["name"], "Bank");
+        let (now, other) = (c["now"]["login"].clone(), c["other"]["login"].clone());
+        let one = v.settle(&a, &copy, None, &Choice { take: ["login.username".to_string()].into(), ..Default::default() }).unwrap();
+        assert_eq!((&one["login"]["password"], &one["login"]["username"]), (&now["password"], &other["username"]));
+        assert_eq!(one["passwordHistory"][0]["password"], other["password"]);
+        assert!(one["login"]["fido2Credentials"].as_array().unwrap().iter().any(|k| k["credentialId"] == "k1" && k["counter"] == "9"), "the higher count");
+        for d in [&a, &b] { d.sync(); }
+        for d in [&a, &b] {
+            let v = Vault::load(d).unwrap();
+            assert!(v.copies.is_empty(), "nothing is left to choose");
+            assert_eq!(v.items[&id], one);
+            for att in attachments(&one) {
+                v.attachment(d, &id, att["id"].as_str().unwrap()).unwrap();
+            }
+        }
+        // the one not chosen is among the earlier ones, and can be put back whole
+        let mut v = Vault::load(&b).unwrap();
+        let before = v.earlier(&b, &id).unwrap();
+        let (version, ..) = before.iter().find(|(.., r)| r["login"]["password"] == other["password"]).expect("kept in the history");
+        let back = v.settle(&b, &id, Some(version), &Choice { take: ["login.password".to_string()].into(), ..Default::default() }).unwrap();
+        assert_eq!(back["login"]["password"], other["password"]);
+        // settled on what is not there any more: refused, nothing written
+        assert_eq!(v.compare(&b, &copy, None), Err(VaultError::NotFound));
     }
 
     // Entries written on the phone, and the boxes away before the laptop read

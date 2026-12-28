@@ -678,6 +678,17 @@ impl Api {
                     None => changed(o.vault.create(store.as_ref(), record))?,
                 }
             }
+            // two versions of an entry side by side: what differs, and one made of both (versions.rs)
+            Some("earlier") => {
+                let all = o.vault.earlier(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
+                return Ok(json!({ "versions": all.into_iter().map(|(version, at, _)| json!({ "version": version, "at": at })).collect::<Vec<_>>() }));
+            }
+            Some("compare") => return o.vault.compare(store.as_ref(), &id()?, action["version"].as_str()).map_err(|e| e.to_string()),
+            Some("settle") => {
+                let list = |k: &str| action[k].as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<std::collections::BTreeSet<_>>());
+                let choice = crate::versions::Choice { take: list("take").unwrap_or_default(), passkeys: list("passkeys"), attachments: list("attachments") };
+                changed(o.vault.settle(store.as_ref(), &id()?, action["version"].as_str(), &choice))?
+            }
             Some("trash") => changed(o.vault.trash(store.as_ref(), &id()?, action["on"].as_bool().unwrap_or(true)))?,
             Some("purge") => {
                 o.vault.purge(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
@@ -1731,7 +1742,7 @@ impl Api {
 // a login's password changed on the screen: the one before goes on top of its
 // older ones, which are those of the record and not what the page sends (the
 // Bitwarden apps keep them themselves)
-fn keep_password_before(old: &Value, new: &mut Value) {
+pub(crate) fn keep_password_before(old: &Value, new: &mut Value) {
     let before = old["login"]["password"].as_str().unwrap_or_default();
     if before.is_empty() || new["login"]["password"].as_str().unwrap_or_default() == before {
         return;
