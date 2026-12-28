@@ -50,6 +50,7 @@ pub(super) fn beside(col: &str) -> String { format!("{col}*") }
 
 /// What is written for a cell of such a column: its words, and what they stand for
 pub(super) fn cells(col: &str, def: &Value, v: &Value) -> Result<Option<Vec<(String, Cell)>>, String> {
+    if def["type"] == "date" { return dated(col, v).map(Some); }
     let Some(kind) = def["as"].as_str() else { return Ok(None) };
     let words = |t: String| if t.is_empty() { Cell::Empty } else { Cell::Text(t) };
     if v.is_string() || v.is_null() {
@@ -76,6 +77,30 @@ pub(super) fn cells(col: &str, def: &Value, v: &Value) -> Result<Option<Vec<(Str
     Ok(Some(vec![(col.into(), words(t)), (beside(col), behind)]))
 }
 
+// A day is what every version knows; its time, its reminder and its end are behind it, as
+// dates in a text are written: `at` is the same day, `until` a later one or a later time
+fn dated(col: &str, v: &Value) -> Result<Vec<(String, Cell)>, String> {
+    let (at, until) = (v["at"].as_str(), v["until"].as_str());
+    if at.is_none() && until.is_none() { return Ok(vec![(col.into(), db::to_cell(v)?), (beside(col), Cell::Empty)]); }
+    let no = "not a date";
+    let o = v.as_object().filter(|o| o.keys().all(|k| matches!(k.as_str(), "date" | "at" | "until"))).ok_or(no)?;
+    let (at, until) = (at.filter(|t| dates::a_date(t)).ok_or(no)?, match o.get("until") { None => None, Some(u) => Some(u.as_str().filter(|t| dates::a_date(t) && !t.contains('/')).ok_or(no)?) });
+    let day = Cell::Date(o.get("date").and_then(Value::as_i64).filter(|ms| dates::day(at) == Some(*ms)).ok_or(no)?);
+    // both have a time or neither, and the end is not before the start
+    if until.is_some_and(|u| u.contains('T') != at.contains('T') || u < at.split('/').next().unwrap_or_default()) { return Err("a date ends after it begins".into()); }
+    Ok(vec![(col.into(), day.clone()), (beside(col), Cell::List([day, Cell::Text(at.into())].into_iter().chain(until.map(|u| Cell::Text(u.into()))).collect()))])
+}
+
+/// The time, the reminder and the end behind a day, while it is the day they were put beside
+pub(super) fn day_of(cells: &BTreeMap<String, Cell>, col: &str) -> Option<Value> {
+    let (Some(Cell::Date(now)), Some(Cell::List(l))) = (cells.get(col), cells.get(&beside(col))) else { return None };
+    let [Cell::Date(was), Cell::Text(at), rest @ ..] = &l[..] else { return None };
+    if was != now || dates::day(at) != Some(*now) || !dates::a_date(at) { return None; }
+    let mut v = json!({ "date": now, "at": at });
+    if let [Cell::Text(u), ..] = rest { if dates::a_date(u) { v["until"] = json!(u); } }
+    Some(v)
+}
+
 /// What a cell's words stand for, `[{ id, name }]`: only while they are the ones it was put beside
 pub(super) fn behind(cells: &BTreeMap<String, Cell>, col: &str) -> Option<Vec<Value>> {
     let (Some(Cell::Text(now)), Some(Cell::List(l))) = (cells.get(col), cells.get(&beside(col))) else { return None };
@@ -88,6 +113,9 @@ pub(super) fn behind(cells: &BTreeMap<String, Cell>, col: &str) -> Option<Vec<Va
 /// words taken out and given apart, by column
 pub(super) fn read(cells: &mut BTreeMap<String, Cell>, schema: &BTreeMap<String, Value>) -> serde_json::Map<String, Value> {
     let mut with = serde_json::Map::new();
+    for (k, _) in schema.iter().filter(|(_, d)| d["type"] == "date" && known(d)) {
+        if let Some(v) = day_of(cells, k) { with.insert(k.clone(), v); }
+    }
     for (k, def) in schema.iter().filter(|(_, d)| !d["as"].is_null() && known(d)) {
         if let Some(l) = behind(cells, k) { with.insert(k.clone(), json!(l)); }
         if def["as"] == CHOICES {
@@ -288,4 +316,42 @@ mod tests {
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("KINDS").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
     }
+}
+
+#[cfg(test)]
+mod dated {
+    use super::*;
+    use crate::pages::tests::pages;
+
+    #[test]
+    fn a_date_has_a_time_an_end_and_a_reminder() {
+        let mut p = pages();
+        let db = p.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let mut go = |edits: Value| p.handle(&json!({ "do": "db_edit", "page": db, "edits": edits }));
+        go(json!([{ "do": "add_column", "column": "d", "def": { "name": "When", "type": "date" } }, { "do": "add_row", "row": "r" }, { "do": "set_cell", "row": "r", "prop": "name", "value": "Fair" }])).unwrap();
+        let ms = 1_798_416_000_000i64; // 2026-12-28
+        let set = |v: &Value| json!([{ "do": "set_cell", "row": "r", "prop": "d", "value": v }]);
+        for v in [json!({ "date": ms, "at": "2026-12-28T15:00/60", "until": "2026-12-30T17:00" }), json!({ "date": ms, "at": "2026-12-28", "until": "2026-12-28" }), json!({ "date": ms, "at": "2026-12-28/0" })] {
+            go(set(&v)).unwrap();
+        }
+        for bad in [json!({ "date": ms, "at": "2026-12-29" }), json!({ "date": ms, "at": "2026-12-28", "until": "2026-12-27" }), json!({ "date": ms, "at": "2026-12-28T15:00", "until": "2026-12-28T14:00" }),
+            json!({ "date": ms, "at": "2026-12-28T15:00", "until": "2026-12-29" }), json!({ "date": ms, "at": "2026-12-28", "until": "2026-12-29/5" }), json!({ "date": ms, "until": "2026-12-29" }), json!({ "date": ms, "at": "2026-12-28", "x": 1 }), json!({ "at": "2026-12-28" })] {
+            assert!(go(set(&bad)).is_err(), "{bad}");
+        }
+        let read = |p: &mut Pages| p.handle(&json!({ "do": "db_read", "page": db })).unwrap()["rows"][0].clone();
+        let r = read(&mut p);
+        assert_eq!((&r["cells"]["d"], &r["with"]["d"]), (&json!({ "date": ms }), &json!({ "date": ms, "at": "2026-12-28/0" })));
+        let all = p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].clone();
+        assert_eq!((all.as_array().unwrap().len(), &all[0]["text"], &all[0]["date"]), (1, &json!("Fair"), &json!("2026-12-28/0")));
+        // an older version writes another day: that holds, and nothing stands behind it
+        p.page_doc(&db).unwrap().set_cell("r", "d", &Cell::Date(ms + 86_400_000)).unwrap();
+        let r = read(&mut p);
+        assert_eq!((&r["cells"]["d"], &r["with"]), (&json!({ "date": ms + 86_400_000 }), &json!({})));
+        assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"], json!([]));
+        // a day alone takes the rest away
+        edit_cell(&mut p, &db, json!({ "date": ms, "at": "2026-12-28T15:00" }));
+        edit_cell(&mut p, &db, json!({ "date": ms }));
+        assert_eq!(read(&mut p)["with"], json!({}));
+    }
+    fn edit_cell(p: &mut Pages, db: &str, v: Value) { p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "set_cell", "row": "r", "prop": "d", "value": v }] })).unwrap(); }
 }

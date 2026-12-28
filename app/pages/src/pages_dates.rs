@@ -28,6 +28,9 @@ pub(super) fn a_date(v: &str) -> bool {
         && before.is_none_or(|b| !b.is_empty() && b.len() <= 5 && b.bytes().all(|c| c.is_ascii_digit()) && b.parse::<u32>().is_ok_and(|n| n <= AHEAD))
 }
 
+/// The day of a date, as a cell keeps it: its midnight in UTC, in ms
+pub(super) fn day(v: &str) -> Option<i64> { v.get(..10).and_then(commonty_pages_core::formula::parse_date) }
+
 // the dates in a line, or in its cells, that remind
 fn reminding(b: &Block, out: &mut Vec<String>) {
     for v in b.text.iter().filter_map(|s| s.marks.get(DATE)?.as_str()).filter(|v| v.contains('/') && a_date(v)) {
@@ -60,6 +63,16 @@ impl Pages {
 }
 
 fn reminds(d: &Doc) -> Vec<Reminds> {
+    // a table's rows: the row, its name, the date
+    let schema = d.schema();
+    let cols: Vec<&String> = schema.iter().filter(|(_, c)| c["type"] == "date").map(|(k, _)| k).collect();
+    if !cols.is_empty() {
+        return d.rows().iter().flat_map(|(row, cells)| cols.iter().filter_map(|c| {
+            let at = kinds::day_of(cells, c)?["at"].as_str().filter(|v| v.contains('/'))?.to_string();
+            let name = match cells.get("name") { Some(commonty_pages_core::formula::Value::Text(t)) => t.chars().take(160).collect(), _ => String::new() };
+            Some((row.clone(), name, at))
+        }).collect::<Vec<_>>()).collect();
+    }
     d.blocks().iter().flat_map(|b| {
         let mut dates = vec![];
         reminding(b, &mut dates);
