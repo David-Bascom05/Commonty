@@ -452,7 +452,15 @@ await look({
         if (!await p.run(`Math.round(document.querySelector(".phone-acts").getBoundingClientRect().bottom) === innerHeight`)) found.push("Reply moves at the end of a message");
         await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`);
         await see(`document.querySelector(".c-layer")`, "the message's menu does not open");
+        // a note that comes meanwhile covers none of it, and is on top again after it
+        await p.run(`import("./app.js").then((m) => { m.toast("A note as long as the ones there are", "", () => {}); })`);
+        await see(`document.querySelector(".c-toast")`, "no note is shown");
+        const top = (what) => `[...document.querySelectorAll("${what}")].every((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`;
+        const over = await p.run(`(() => { const [a, b] = [".c-layer", ".c-toast"].map((s) => document.querySelector(s).getBoundingClientRect()); return a.bottom > b.top && a.top < b.bottom; })()`);
+        if (!over) found.push("the note is not where the menu is: this checks nothing");
+        if (!await p.run(top(".c-layer button"))) found.push("a note covers an open menu");
         if (!await p.run(`window.__back() && !document.querySelector(".c-layer") && ${reads}`)) found.push("Back leaves a menu open, or the message behind it");
+        if (!await p.run(top(".c-toast button"))) found.push("a note stays under the page after the menu");
         if (!await p.run(`window.__back() && !${reads}`)) found.push("Back does not leave a message");
         await p.run(`(() => { document.querySelector("c-header .search-open").click(); const i = document.querySelector("c-header input"); i.value = "boiler"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
         await see(`document.querySelector(".list-head").innerText.includes("boiler") && document.querySelector(".items .msg")`, "a phone's search finds nothing as it is typed");
