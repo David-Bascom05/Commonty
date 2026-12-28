@@ -96,6 +96,7 @@ function who(e) {
 export const mail = {
   frame: "app",
   service: "Mail",
+  settings: "mailSettings",
   placeholder: "Search mail",
   render(p) {
     screen = { open: null, message: null, picked: new Set(), entries: [], drafts: [], query: p.query ?? "" };
@@ -1745,6 +1746,7 @@ export const compose = {
 export const addresses = {
   frame: "app",
   service: "Mail",
+  settings: "mailSettings",
   sub: true,
   render() {
     const suffix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => "abcdefghjkmnpqrstvwxyz23456789"[b % 30]).join("");

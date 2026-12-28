@@ -9,6 +9,7 @@ mod e2e_mail;
 mod fetchers;
 mod lists;
 pub mod mail;
+mod opened;
 mod records;
 mod send;
 mod texts;
@@ -32,6 +33,11 @@ impl commonty_app_device::hooks::Service for Mail {
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn revoked(&self, device: &commonty_app_device::device::Device) {
         texts::remove(device);
+        opened::remove(device);
+    }
+    // another device deleted some, or marked them as spam
+    fn after_sync(&self, device: &commonty_app_device::device::Device) {
+        opened::look(device);
     }
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);

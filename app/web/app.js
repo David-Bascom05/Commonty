@@ -39,6 +39,7 @@ import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
+import * as mailSettingsScreens from "./screens/mail/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
@@ -134,6 +135,7 @@ const screens = {
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
+  ...mailSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
 };
 
