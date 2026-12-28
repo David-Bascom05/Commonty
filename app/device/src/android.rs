@@ -4,6 +4,7 @@
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
 use jni::objects::{JClass, JObject, JString, JValue};
+pub use jni;
 use jni::{JNIEnv, JavaVM};
 use commonty_shared_take::picked::Picked;
 use serde_json::Value;
@@ -166,7 +167,38 @@ pub fn gallery_open(uri: &str) -> std::io::Result<std::fs::File> {
     Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
 }
 
-/// The app's activity is on the screen
+/// A process without the app's window (PhotosJob.kt), once in it before any
+/// other call here: what asks the phone, and the network, go by this context
+pub fn begin(env: &JNIEnv, app: &JObject) -> Result<(), String> {
+    let vm = env.get_java_vm().map_err(|e| e.to_string())?;
+    let app = env.new_global_ref(app).map_err(|e| e.to_string())?;
+    // as the window's own start does it (tao's ndk_glue); the reference is
+    // kept for as long as the process runs
+    unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), app.as_obj().as_raw().cast()) };
+    std::mem::forget(app);
+    Ok(())
+}
+
+/// Photos sent while locked (PhotosJob.kt): armed with whether it waits for
+/// Wi-Fi and for the charger, or not at all
+pub fn photos_arm(how: Option<(bool, bool)>) -> Result<(), String> {
+    let how = how.map_or(String::new(), |(wifi, charging)| serde_json::json!({ "wifi": wifi, "charging": charging }).to_string());
+    call("photosArm", &how).map(|_| ())
+}
+
+/// A run under way ends after its next part
+pub fn photos_stop() -> Result<(), String> { call("photosArm", "stop").map(|_| ()) }
+
+/// 32 bytes sealed under the phone's own key for them, and opened again
+pub fn photos_seal(key: &[u8]) -> Result<Vec<u8>, String> { sealed("photosSeal", key) }
+pub fn photos_open(b: &[u8]) -> Result<Vec<u8>, String> { sealed("photosOpen", b) }
+
+fn sealed(method: &str, b: &[u8]) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let out = call(method, &STANDARD.encode(b))?;
+    STANDARD.decode(out["bytes"].as_str().ok_or("an odd answer from the phone")?).map_err(|e| e.to_string())
+}
+
 /// The app's activity is on the screen; not, when the phone cannot say
 pub fn in_front() -> bool {
     let answer = call("inFront", "");

@@ -3,6 +3,7 @@
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
 #   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local>
+#           <commonty-box-local> <photos.sh>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
@@ -150,6 +151,9 @@ mem "at the sign-in screen"
 userslocal=$9 # after.sh runs it
 # shellcheck disable=SC2034
 export userslocal
+boxlocal=${10} photossh=${11} # after.sh runs them
+# shellcheck disable=SC2034
+export boxlocal photossh
 # shellcheck disable=SC1090
 . "$8"
 $adb shell am force-stop $pkg

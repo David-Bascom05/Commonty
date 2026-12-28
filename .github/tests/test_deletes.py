@@ -77,6 +77,8 @@ MAY = {
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
+    "app/photos/src/photos_locked.rs": {OWN: "done_with"},
+    "app/photos/src/photos_filing.rs": {OWN: "done_with"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
@@ -228,6 +230,7 @@ MAY = {
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
+    "core/storage/net/src/adders.rs": {CARRIES: "owners_now"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
         OWN: "bootstrap_root_index migrate_commitments serve",
@@ -271,6 +274,9 @@ MAY = {
         "a person ran it; nothing uses the bundle, and every device still in use has seen it marked": "gc",
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
+    "core/storage/store/src/filing.rs": {
+        "the item is on the account's list, all of it read, and the list is whole on the boxes now: put there once its file was found whole there, or once its phone gave it up": "clear",
+    },
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},

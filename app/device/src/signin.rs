@@ -109,6 +109,16 @@ pub struct Config {
     pub transport_relays: Vec<String>,
 }
 
+// the boxes of the emulator test's fleet: no storage Worker names them there
+#[cfg(any(target_os = "android", test))]
+fn test_boxes(v: &serde_json::Value) -> Vec<commonty_storage::catalog::BoxRec> {
+    let one = |b: &serde_json::Value| {
+        let unknown = commonty_storage::locate::UNKNOWN.to_string();
+        Some(commonty_storage::catalog::BoxRec { place: b["place"].as_str()?.parse().ok()?, path: b["path"].as_str()?.into(), name: b["name"].as_str()?.into(), region: unknown.clone(), home: unknown })
+    };
+    v.as_array().map(|a| a.iter().filter_map(one).collect()).unwrap_or_default()
+}
+
 impl Config {
     /// what every storage client this app makes is told of the fleet
     pub fn fleet(&self) -> commonty_storage::FleetConfig {
@@ -119,7 +129,9 @@ impl Config {
         // the emulator test's made-up fleet, a debuggable build alone
         #[cfg(target_os = "android")]
         if let Some(test) = crate::android::test_fleet() {
-            return Config::from_json(serde_json::from_str(&test).unwrap_or_default());
+            let fleet: serde_json::Value = serde_json::from_str(&test).unwrap_or_default();
+            let boxes = test_boxes(&fleet["testBoxes"]);
+            return Config { boxes, ..Config::from_json(fleet) };
         }
         Config::from_json(fleet())
     }

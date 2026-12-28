@@ -9,6 +9,8 @@
     <!-- unlocked off the screen: the app keeps running until the idle lock (UnlockedService.kt) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Photos' jobs are there again after a restart of the phone (PhotosJob.kt) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- "new mail" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
@@ -65,6 +67,12 @@
             android:name=".UnlockedService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- new photos sent while locked, by the system's scheduler (PhotosJob.kt) -->
+        <service
+            android:name=".PhotosJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":photos" />
         <!-- "you have mail" from the push distributor (Push.kt) -->
         <service android:name=".PushServiceImpl" android:exported="false">
             <intent-filter>

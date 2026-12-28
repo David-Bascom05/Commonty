@@ -4,6 +4,8 @@
 //! boxes reach it as a remote PieceStore; the storage Worker grants repair
 //! leases and spot-checks boxes.
 
+pub mod adders;
+pub mod drops;
 pub mod allowance;
 pub mod arbiter;
 pub mod backoff;

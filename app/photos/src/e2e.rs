@@ -609,13 +609,13 @@ fn photos_backup_sends_new_files_once_and_one_way() {
     assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
 }
 
-type Told = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+pub(crate) type Told = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 // A phone with a gallery (photos_phone.rs), and what it says of itself
-struct APhone { dir: tempfile::TempDir, listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, now: std::sync::Mutex<crate::photos_phone::Now>, lists: std::sync::atomic::AtomicUsize,
+pub(crate) struct APhone { pub(crate) dir: tempfile::TempDir, pub(crate) listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, pub(crate) now: std::sync::Mutex<crate::photos_phone::Now>, pub(crate) lists: std::sync::atomic::AtomicUsize,
     // told of the next file opened, which waits for an answer
-    opened: Arc<std::sync::Mutex<Option<Told>>> }
+    pub(crate) opened: Arc<std::sync::Mutex<Option<Told>>> }
 impl APhone {
-    fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
+    pub(crate) fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
         std::fs::write(self.dir.path().join(name), bytes).unwrap();
         let one = crate::photos_phone::Listed { folder: folder.into(), name: name.into(), uri: name.into(), size: Some(bytes.len() as u64), modified: 1_700_000_000 };
         let mut l = self.listed.lock().unwrap();
@@ -623,9 +623,10 @@ impl APhone {
         l.insert(0, one);
         self.now.lock().unwrap().mark.push('.');
     }
-    fn says(&self, f: impl FnOnce(&mut crate::photos_phone::Now)) { f(&mut self.now.lock().unwrap()); }
+    pub(crate) fn says(&self, f: impl FnOnce(&mut crate::photos_phone::Now)) { f(&mut self.now.lock().unwrap()); }
 }
 impl crate::photos_phone::Phone for APhone {
+    fn keys(&self) -> Option<&dyn crate::photos_locked::Keys> { Some(&crate::e2e_locked::Key) }
     fn now(&self) -> Result<crate::photos_phone::Now, String> { Ok(self.now.lock().unwrap().clone()) }
     fn list(&self) -> Result<Vec<crate::photos_phone::Listed>, String> {
         self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

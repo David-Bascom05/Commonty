@@ -3,8 +3,8 @@
 # device, signed up with an invite at a made-up fleet's users service on this
 # machine (commonty-users-local, reached over `adb reverse`; the app takes its
 # address from test-fleet.json, which only a debuggable build reads). Then the
-# first unlock, an hour away, and the service gone and back. No box: nothing
-# uploads here. Sourced by walk.sh after signin.sh
+# first unlock, an hour away, and the service gone and back. No box until then;
+# with one, photos.sh. Sourced by walk.sh after signin.sh
 
 port=8788
 : > users.log
@@ -199,8 +199,23 @@ most=60 until_ok "back online" online || { dump >&2; log >&2; exit 1; }
 at_home || { say "after: back online, something left Home"; dump >&2; exit 1; }
 say "after: the service back, and no longer offline"
 
+# a box from here on (commonty-box-local, tests only), for the app started anew
+"$boxlocal" 127.0.0.1:7481 box "http://127.0.0.1:$port" "$(printf '05%.0s' {1..32})" "$("$userslocal" admin-key)" 127.0.0.1:7481 > box.json 2> box.log &
+boxpid=$!
+box_serving() { [ -s box.json ]; }
+most=30 until_ok "the box serving" box_serving || { cat box.log >&2; exit 1; }
+$adb reverse tcp:7481 tcp:7481 >&2
+sed "s|}\$|,\"testBoxes\":[$(cat box.json)]}|" test-fleet.json > with-box.json
+$adb shell am force-stop $pkg
+$adb shell "run-as $pkg sh -c 'cat > files/test-fleet.json'" < with-box.json
+open_app
+unlock_app "with a box"
+# shellcheck disable=SC1090
+. "$photossh"
+
 # nothing of this left for the walk
-kill "$userspid"
+kill "$boxpid" "$userspid"
+$adb reverse --remove tcp:7481
 $adb reverse --remove "tcp:$port"
 $adb shell settings put global auto_time 1
 $adb shell locksettings clear --old 1111 >&2
