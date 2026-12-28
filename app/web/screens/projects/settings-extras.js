@@ -8,7 +8,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
 import { popup } from "../../kit/popup.js";
-import { actRow, addLine, choice, field } from "./parts.js";
+import { addLine, choice, field, item } from "./parts.js";
 import { shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
@@ -52,8 +52,8 @@ function newRecurring(m, run) {
 function recurring(m, manage, section, run) {
   const writes = manage || m.rung === "write";
   return section("Recurring issues",
-    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => actRow({ icon: "repeat", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
-      confirm: `Stop making ${t.title}? The issues made so far stay.` }, () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }, () => { t.stopped = true; }))),
+    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => item({ mark: "repeat", title: t.title, meta: repeatWords(t.repeat), act: writes ? "trash" : null, label: `Stop ${t.title}`,
+      sure: ["The issues made so far stay.", "Stop"], run: () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }, () => { t.stopped = true; }) })),
     writes ? addLine("New recurring issue", () => newRecurring(m, run)) : null);
 }
 
@@ -84,8 +84,8 @@ export function extraSections(m, manage, section, row, draw, after, askDay) {
   return [
     recurring(m, manage, section, run),
     section("Custom fields",
-      ...(m.fields ?? []).map((f) => actRow({ icon: KINDS.find((k) => k[0] === f.kind)?.[2] ?? "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
-        action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?` }, () => run({ do: "editField", team: m.id, id: f.id, deleted: true }, () => { m.fields = m.fields.filter((y) => y !== f); }))),
+      ...(m.fields ?? []).map((f) => item({ mark: KINDS.find((k) => k[0] === f.kind)?.[2] ?? "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
+        act: manage ? "trash" : null, label: `Remove ${f.name}`, sure: ["It is taken from every issue.", "Remove"], run: () => run({ do: "editField", team: m.id, id: f.id, deleted: true }, () => { m.fields = m.fields.filter((y) => y !== f); }) })),
       manage ? addLine("New field", newField) : null),
     section("Working days",
       row("Days worked", el("div", { className: "pj-days", role: "group", ariaLabel: "Days worked" }, ...DAYS.map((d, i) => el("span", { className: "pj-day" }, el("span", { text: d }),
@@ -96,7 +96,7 @@ export function extraSections(m, manage, section, row, draw, after, askDay) {
     section("Workload",
       row("Show each person's load against their hours", toggle("Workload", m.workload, (on) => run({ do: "setCalendar", team: m.id, workload: on }, () => { m.workload = on; })))),
     section("Export",
-      row("The team as CSV and Markdown, in a zip", el("c-button", { label: "Export", size: "small", variant: "secondary", onclick: async () => {
+      row("The team as CSV and Markdown, in a zip", el("c-iconbutton", { icon: "download", label: "Export the team", size: "small", onclick: async () => {
         try { const r = await ask({ do: "save", action: { do: "exportTeam", team: m.id } }); if (r.saved) toast(`Saved ${r.name}`); } catch (e) { fail(e); }
       } }))),
   ];

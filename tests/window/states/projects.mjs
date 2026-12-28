@@ -353,6 +353,7 @@ async function displayed(p) {
     const r = $(".c-popover").getBoundingClientRect(); no("it is not in the window", r.left >= 0 && r.right <= innerWidth);
     await group("Assignee"); no("the panel goes with the list it opened", $(".c-popover") && !$(".c-picker") && g.textContent === "Assignee");
     no("the group is not asked for", window.__sent.some((a) => a.do === "list" && a.group === "assignee"));
+    no("a property in Display has no symbol", [...document.querySelectorAll(".pj-shown button")].every((b) => b.querySelector(".icon")));
     const chip = [...document.querySelectorAll(".pj-shown button")].find((b) => b.textContent === "Priority"); chip.click(); await wait(60);
     no("what a row has does not change", $(".c-popover") && chip.ariaPressed === "false" && getComputedStyle($(".pj-row .prio")).visibility === "hidden");
     chip.click(); await group("Status");
@@ -388,6 +389,13 @@ async function displayed(p) {
     m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(400); const named = $(".pj-update .pj-named.known"); no("an issue in an update is not shown, or not reached by keyboard", named?.tabIndex === 0 && named.role === "link");
     $(".pj-linkchip .x").click(); await wait(60); no("a resource's symbol does not offer Change and Remove", [...document.querySelectorAll(".c-menu button")].map((b) => b.textContent).join() === "Change,Remove"); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(60);
     getSelection().removeAllRanges(); named?.click(); await wait(300); no("an issue in a text does not open", $(".pj-issue")); delete window.__said;
+    // Settings: what a thing of a list has done to it is a symbol, a label wears its colour, and taking one away asks first
+    m.go("projects", { place: { kind: "settings", team: "T" } }); await wait(300); const things = [...document.querySelectorAll(".pj-settings .pj-item")], home1 = things.find((x) => x.querySelector(".title").textContent === "home");
+    no("a thing in settings has words for buttons", things.length > 3 && things.every((x) => !x.querySelector("button")?.textContent) && !$(".pj-settings c-row") && !$('.pj-settings .pj-set-row c-button:not(.pj-addline)'));
+    no("a label in settings does not wear its colour", home1?.querySelector(".pj-swatch")); window.__sent.length = 0; home1.querySelector("button").click(); await wait(60);
+    no("a label goes without being asked", !window.__sent.length && $(".c-popup-text")?.textContent.includes("every issue")); document.querySelector(".c-popup-foot .danger").click(); await wait(100); no("a label is not taken away", window.__sent.some((a) => a.do === "setTeam" && a.field === "removeLabel") && !$(".c-popup"));
+    [...document.querySelectorAll(".pj-settings .pj-addline button")].find((b) => b.textContent === "New label").click(); await wait(100); window.__sent.length = 0; { const f = $(".c-popup input"); f.value = "roof"; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); } await wait(100);
+    no("a new label is not made by Enter", window.__sent.some((a) => a.do === "addLabel" && a.name === "roof") && !$(".c-popup"));
     // Settings: no list of the browser's own, one picked is sent and shown
     for (const place of [{ kind: "settings" }, { kind: "settings", team: "T" }]) { m.go("projects", { place }); await wait(300); no("settings have a browser's list", $("[data-choice]") && !$(".pj-settings-page select")); }
     window.__sent.length = 0; const size = $('[data-choice="Estimates"]'); size.click(); await wait(100); lines().find((o) => o.textContent.startsWith("Hours")).click(); await wait(100);
