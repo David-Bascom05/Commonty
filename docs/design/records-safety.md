@@ -149,10 +149,13 @@ Exactly: a counter shows the sum of all amounts whose edit was confirmed and
 counts, each once: through merging, checkpoints, a lost answer, a recovery, a new
 log. Where a device cannot tell whether an amount already counts, it asks.
 Only a log's own writer can write its count. **One exception**: a record put back
-while a clean-up forgets it loses what others had counted on it.
+while a clean-up forgets it loses what others had counted on it. **And one place that
+trusts the device's own clock**: a folder put back from a copy, whose later self's
+counts are under a checkpoint, takes what it counted until the last of those as in
+them. Had its clock been set back meanwhile, such a count is lost.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`, `along`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88 (twice), 22, 41 (another's overwritten).
+**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -243,11 +246,14 @@ Rests on nothing; one writer can hold it up for 180 days. Today: tested
 Exactly: when a device takes a new log, each confirmed change of the old one either
 counts, is made again, or waits in `unsent()`, in every case: silence, removal, a copied or
 older folder, a recovery, and a log that turns out to have been closed lower.
-Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
+Rests on *Disk*. Code: `unsent`, `remake`, `close_left`, `shut_since`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
-again; if its folder is lost whole before then, nobody does.
+again; if its folder is lost whole before then, nobody does. And where a checkpoint
+settles without a device that joined just then, and that device leaves the account before
+its next sync, nobody makes its changes again. A device whose first sync falls into a
+clean-up is asked about the notes it wrote before, though nobody touched them.
 
 **E2. A change made again is the same change.**
 Exactly: it has the value, the kind, the amount and the writer's time of the first,
@@ -378,7 +384,7 @@ and fails only for its own disk, a change too large, a missing key or a table a 
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
 (`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn; `between.rs`:
-others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82, 84, 85, 86.
+others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82, 84, 85, 86, 91.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -400,7 +406,7 @@ would.**
 Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
 made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
-Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43, 76. Where a page of the copy
+Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43, 76, 90. Where a page of the copy
 turns out bad, what is read comes from the store. **Was false**: 30.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
@@ -533,6 +539,10 @@ Each was red before its mend.
 | 87 | C3 | A folder's first changes were written again on top of others' before they went up. Put back from before that, its play was counted twice |
 | 88 | C3 | A folder put back twice, from two copies: what the first had made again in a new log, the second made again too, and a play was counted twice |
 | 89 | E1, E3 | A checkpoint settled while a folder put back read the box: its words from before stood over the ones written since, or were written over, and nobody was asked |
+| 90 | I1 | A folder put back read its own later changes back from the box, and what they stand on was not there yet: what others wrote was not shown until the store was opened again without its read copy |
+| 91 | H1 | The same, where the checkpoint over what they stand on was under keys it had not been given yet: it refused every write |
+| 92 | C3 | A play before a copy was made and one after went up joined into one, and a checkpoint settled over them. The folder put back, its play from before the copy was counted twice |
+| 93 | E1 | A device's earlier log was closed and all of it counted. Then a checkpoint settled among devices that had not heard of that log, for want of the new keys: a page in it was gone for everyone, and nobody was asked |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

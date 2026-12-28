@@ -516,6 +516,50 @@ impl Syncing<'_> {
         Ok(())
     }
 
+    /// Makes again what counted of this device's own earlier logs and never can
+    /// any more: a checkpoint settled among devices that had not heard of that
+    /// log, and what it had not seen is forgotten. Once for each batch
+    pub(crate) fn shut_since(&mut self) -> Result<(), Error> {
+        let me = self.keys.device.public();
+        let closing = self.read_local("close");
+        let held = self.read_local("shut");
+        let mut r = Reader(&held);
+        let mut done: BTreeMap<LogId, u64> = std::iter::from_fn(|| Some((r.array()?, r.varint()?))).collect();
+        let mine: Vec<LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != self.replica.log).map(|x| *x.0).collect();
+        for log in mine {
+            let (Some(from), Some((cut, _))) = (self.replica.shut_out(&log), self.chain.access.cut(&log)) else { continue };
+            let to = done.get(&log).copied().unwrap_or(u64::MAX).min(cut);
+            // one not gone over yet is made again from its journal
+            if from >= to || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
+                continue;
+            }
+            // no journal: only what is held here, laid out to be read as that log
+            let path = self.dir.join("again");
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+            let mut old = Replica::open(log, Journal::new(path.clone())?, self.keys.clone(), own(&self.chain, log))?;
+            old.take_over(&self.replica);
+            let batches: Vec<(u64, Vec<u8>)> = self.replica.batches().filter(|x| x.0 == log && x.1 < to).map(|x| (x.1, x.2.to_vec())).collect();
+            for (n, sealed) in &batches {
+                old.take_back(*n, sealed);
+            }
+            let whole = old.own_whole_to() >= from;
+            self.remake(&old, from, whole, false)?;
+            drop(old);
+            done.insert(log, from);
+            let mut w = Writer::default();
+            for (log, from) in &done {
+                w.raw(log);
+                w.varint(*from);
+            }
+            self.keep_local("shut", &w.0)?;
+            std::fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
     /// Notes what each writer has sent, and removes those silent too long
     pub(crate) fn set_aside(&mut self, first: &dyn PieceStore, now: u64) -> Result<(), Error> {
         if !self.admitted() {
