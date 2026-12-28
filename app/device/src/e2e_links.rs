@@ -389,6 +389,7 @@ fn an_app_that_cannot_be_read_hides_no_link_and_keeps_none_from_ending() {
     until("it is ended", || { d.links_now(); (opened(w.site, &address, None).err() == Some(404)).then_some(()) });
     until("and gone from the list", || { d.links_now(); link(d, &books).is_none().then_some(()) });
     d.lock(Why::Asked);
+    w.rt.shutdown_background();
 }
 
 /// What the app's sender does meanwhile, and a look.
