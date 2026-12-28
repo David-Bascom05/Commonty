@@ -1320,17 +1320,17 @@ impl Records for Keeper {
     fn orgs(&self) -> Vec<Org> {
         let h = self.held();
         h.access
-            .iter()
-            .filter_map(|(id, c)| Some((id, c.chain().ok()?)))
-            .filter(|(_, ch)| ch.create.kind != AccessKind::Personal)
-            .filter_map(|(id, ch)| {
+            .values()
+            .filter_map(|c| c.chain().ok())
+            .filter(|ch| ch.create.kind != AccessKind::Personal)
+            .filter_map(|ch| {
                 let i = log::account_of(&h.log.st.names.accounts, &ch.create.whose)?;
                 let a = &h.log.st.names.accounts[i];
                 if log::is_removed(&h.log.st.names, &a.key) {
                     return None;
                 }
                 let log::Kind::Organisation(founder) = a.kind else { return None };
-                Some(Org { key: ch.create.whose, founder, record: *id, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
+                Some(Org { key: ch.create.whose, founder, record: commonty_accounts_worker::orgs::record_id(&self.signers.owner, &ch.create.whose), name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
             })
             .collect()
     }
