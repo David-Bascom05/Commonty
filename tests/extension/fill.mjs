@@ -71,6 +71,7 @@ const PAGES = {
   "/frame": page(`<iframe id="f" src="/" width="700" height="700"></iframe>`),
   "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
   "/above": page(`<iframe id="f" src="https://library.test/" width="700" height="700"></iframe>`),
+  "/above-go": page(`<iframe id="f" src="https://library.test/go" width="700" height="700"></iframe>`),
   "/shared": page(`<iframe id="f" src="https://ana.github.io/" width="700" height="700"></iframe>`),
   "/go": page(form.replace(' onsubmit="return false"', ' action="/none"')),
   "/auto": page(form.replace(' onsubmit="return false"', ' action="/none"') + `<script>setTimeout(() => { document.querySelector("#u").value = "gus"; document.querySelector("#p").value = "made-up"; document.querySelector("form").requestSubmit(); }, 900)</script>`),
@@ -315,7 +316,7 @@ test("a frame of another address says whose it is, and only clicks fill it", asy
   await freshCounts();
   const w = ctx.serviceWorkers()[0], says = "This part of the page belongs to library.test";
   const open = async () => {
-    const p = await visit("/above", "www.library.test"), f = p.frameLocator("#f");
+    const p = await visit("/above-go", "www.library.test"), f = p.frameLocator("#f");
     await f.locator("#u").click();
     const m = await menuUp(p); await wait(400);
     return { p, m, f, row: m.locator(".row", { hasText: "Library, Ana" }), sub: m.locator(".row", { hasText: "Library, Ana" }).locator(".sub"), got: async () => [await f.locator("#u").inputValue(), await f.locator("#p").inputValue()] };
