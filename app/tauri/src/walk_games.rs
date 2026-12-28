@@ -70,6 +70,13 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     })
 }
 
+static AGREED: AtomicBool = AtomicBool::new(false);
+
+fn harbor() -> Invited {
+    const KIM: [u8; 32] = [9; 32];
+    Invited { node: "harbor.kim".into(), name: "harbor".into(), owner: "kim".into(), owner_key: KIM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&KIM, "harbor"), place: Place::Player }
+}
+
 fn world() -> std::sync::MutexGuard<'static, World> {
     static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, dropped: vec![], chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
     let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
@@ -79,6 +86,9 @@ fn world() -> std::sync::MutexGuard<'static, World> {
         w.boxes.insert("midgard.david".into(), server("valheim-bepinex", &["ana"], vec![json!({ "name": "Jotunn.dll", "on": true })]));
         let mut craft = server("minecraft", &[], vec![]);
         craft.settings = json!({});
+        let mut harbor = server("minecraft", &[], vec![]);
+        harbor.settings = json!({});
+        w.boxes.insert("harbor.kim".into(), harbor);
         w.boxes.insert("craft.sam".into(), craft);
         // two backups of Midgard kept in storage, and a world of a Valheim
         // server deleted since
@@ -385,7 +395,18 @@ impl Source for Stand {
 
     fn invited(&self) -> Vec<Invited> {
         let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
-        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
+        let craft = Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place };
+        if AGREED.load(Ordering::SeqCst) { vec![craft, harbor()] } else { vec![craft] }
+    }
+
+    // kim is no friend: asked about first
+    fn offers(&self) -> Vec<Invited> {
+        if AGREED.load(Ordering::SeqCst) { vec![] } else { vec![harbor()] }
+    }
+
+    fn agree(&self, _: &str) -> Result<(), String> {
+        AGREED.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     fn blocked(&self) -> Vec<[u8; 32]> {
