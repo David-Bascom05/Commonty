@@ -33,6 +33,10 @@ crate::helper: pub fn unasked(device: &Device) -> Option<String>
 crate::helper: pub struct Remote
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
+crate::keyboard: impl Into<'_>
+crate::keyboard: pub fn keyboard(device: &Device, action: &Value) -> Value
+crate::keyboard::bridge: pub extern "system" fn Java_org_commonty_app_Voice_ask<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, action: JString<'a>) -> jstring
+crate::keyboard::bridge: pub fn reachable(device: &Device)
 crate::mac: impl Platform for Mac
 crate::mic: impl Capture for Open
 crate::mic: impl Drop for Open

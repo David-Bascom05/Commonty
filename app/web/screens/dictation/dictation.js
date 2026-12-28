@@ -65,12 +65,13 @@ export async function startRecording(modeKey) {
   changed();
 }
 
-// this device has no speech model and `name`, another of the person's, has: may it hear them? Closed without
-// a yes is a no; Dictation settings change it
+// this device has no speech model and `name`, another of the person's, has: may it hear them? A yes is
+// for every device of theirs, later ones too, and the question says so. Closed without a yes is a no; Dictation
+// settings change it
 function mayHear(name, then) {
   let yes = false;
-  confirmPopup({ title: `Let ${name} hear you?`, yes: "Allow", danger: false,
-    text: `This device has no speech model yet. What you say goes straight to ${name}, one of your own devices, and comes back as text. Nothing is kept there.`,
+  confirmPopup({ title: "Let your other devices hear you?", yes: "Allow", danger: false,
+    text: `This device has no speech model yet. What you say goes straight to ${name} and comes back as text. Nothing is kept there. This allows all your own devices, also ones you add later.`,
     onyes: async () => { try { await ask({ do: "others", on: true }); yes = true; await then(); } catch (e) { fail(e); throw e; } },
     onclose: () => { if (!yes) ask({ do: "others", on: false }).catch(fail); } });
 }

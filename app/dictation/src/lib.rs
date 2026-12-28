@@ -291,7 +291,7 @@ fn heard_somewhere(device: &Device) -> Result<(), String> {
 fn someone_hears(device: &Device) -> Result<(), String> {
     if can_hear(device).is_err() {
         if let Some(name) = helper::unasked(device) {
-            return Err(format!("This device has no speech model. Open Dictation and press Record: it asks once whether {name} may hear you instead."));
+            return Err(format!("This device has no speech model. Open Dictation and press Record: it asks once whether your other devices, now {name}, may hear you instead."));
         }
     }
     heard_somewhere(device)

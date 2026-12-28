@@ -1999,7 +1999,7 @@ fn desktop() -> Vec<Step> {
         // opened and changed, and Dictation in Settings with its way back
         s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=document.querySelectorAll('.dic-model').length === 1 && document.querySelector('.dic-model .dic-name').textContent.startsWith('Qwen3-ASR 0.6B · 1.0 GB') && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
         // no speech model here: asked once whether another device may hear, nothing recorded before that, and it is named
-        s("DictationAsksOthers", "document.querySelector('.dic-rec').click()", "=document.querySelector('.c-popup')?.textContent.includes('Let Kitchen PC hear you?') && !document.querySelector('.dic-rec.live')"),
+        s("DictationAsksOthers", "document.querySelector('.dic-rec').click()", "=document.querySelector('.c-popup')?.textContent.includes('goes straight to Kitchen PC') && document.querySelector('.c-popup').textContent.includes('all your own devices, also ones you add later') && !document.querySelector('.dic-rec.live')"),
         // a no: it is not asked again, and nothing is recorded that nothing could recognise
         s("DictationOthersRefused", "__w.click('.c-popup .c-btn', 'Cancel')", "=!document.querySelector('.c-popup') && !document.querySelector('.dic-rec.live')"),
         s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
