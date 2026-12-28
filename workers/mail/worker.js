@@ -64,6 +64,8 @@ export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
+// the most a box and a device take of a message's head (core/mail/box, MOST_HEAD)
+export const MOST_SEALED_HEAD = 72 + 64 * 1024;
 // how far into a message its header block is looked for
 const HEAD_MOST = 64 * 1024;
 
@@ -1188,7 +1190,8 @@ export class Hold {
         return f.length === 1 ? field(utf8(f[0][1].trim())) : null;
       };
       summary.from = from ? field(utf8(from.value)) : summary.from;
-      summary.from_address = from ? from.address : '';
+      // one longer than any address can be is none: a cut one would be another's
+      summary.from_address = from && from.address.length <= 320 ? from.address : '';
       summary.subject = one('subject') ?? summary.subject;
       summary.date = one('date') ?? summary.date;
       summary.checks = await senderChecks({
@@ -1242,6 +1245,7 @@ export class Hold {
     } catch (e) {
       return text(400, `not a sealed message: ${e.message}`);
     }
+    if (s.head.length > MOST_SEALED_HEAD) return text(413, 'the head is too large');
     const id = hex(s.id);
     if (await this.storage.get(`m:${id}`)) return text(409, 'already here');
     await this.keep(`h:${id}`, s.head);

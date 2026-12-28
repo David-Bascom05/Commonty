@@ -8,7 +8,7 @@ import {
 } from './arc.js';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, MOST, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
 } from './worker.js';
 
@@ -914,6 +914,38 @@ test('a device leaves its push address signed; only the account\'s own devices m
   // and taken back
   assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: null }))[0], 200);
   assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
+});
+
+test('no message is kept whose head a box or a device would not take', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  // a member's: up to the limit, not a byte over it
+  const deliverOf = async (summary) => {
+    const s = await StreamSealer.start({ recipient: unhex(annMail.public), gen: 2, summary: new Uint8Array(summary) });
+    const sealed = encodeSealed(s.head, [await s.finish()]);
+    const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', sealed)));
+    const message = JSON.stringify({ op: 'deliver', at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(8))), to: 'ann', sha256: digest });
+    const signed = JSON.stringify({ key: bobPhone.pub, message, sig: hex(bobPhone.sign(encoder.encode(CONTEXT + message))) });
+    const answer = await worker.fetch(new Request('https://mail/mail/deliver', { method: 'POST', body: sealed, headers: { 'x-commonty-signed': signed, 'content-length': String(sealed.length) } }), env);
+    return [s.head.length, answer.status];
+  };
+  const [small] = await deliverOf(0);
+  assert.deepEqual(await deliverOf(MOST_SEALED_HEAD - small), [MOST_SEALED_HEAD, 200]);
+  assert.deepEqual(await deliverOf(MOST_SEALED_HEAD - small + 1), [MOST_SEALED_HEAD + 1, 413]);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, 2);
+  // from outside: a sender address of any length, and every field at its worst
+  const control = '\u0001'.repeat(5000);
+  for (const head of [`From: a@${'b.'.repeat(30_000)}cc\r\nSubject: x\r\n\r\n`, `From: "${control}" <${control}@b.cc>\r\nSubject: ${control}\r\nDate: ${control}\r\n\r\n`]) {
+    const before = new Set((await call(env, annPhone, 'list', { account: ANN }))[1].map((m) => m.id));
+    const m = incoming('ann@commonty.org', encoder.encode(`${head}hi`), { from: `${'c'.repeat(5000)}@b.cc` });
+    await worker.email(m, env);
+    assert.equal(m.rejected, null);
+    const { id } = (await call(env, annPhone, 'list', { account: ANN }))[1].find((x) => !before.has(x.id));
+    const o = await messageOf(env, ANN, id);
+    assert.ok(o.head.length <= MOST_SEALED_HEAD, `${o.head.length}`);
+    const said = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
+    assert.equal(said.from_address, '');
+  }
 });
 
 test('mail arriving wakes the member\'s devices with the same few bytes, whatever the mail', async () => {
