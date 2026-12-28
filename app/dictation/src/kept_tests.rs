@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 fn keep_everything(d: &Device) {
     let id = device_id(d).unwrap();
     let own = Own::new(d);
-    let api = Api { files: &own, now: 1_798_000_000, device: &id, mac: false };
+    let api = Api { files: &own, now: now(), device: &id, mac: false };
     let state = api.run(&json!({ "do": "state" })).unwrap();
     api.run(&json!({ "do": "setAccount", "account": state["account"] })).unwrap();
     api.run(&json!({ "do": "setDevice", "device": state["device"] })).unwrap();
@@ -58,7 +58,7 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
 
     // cleared, and the person's own is neither read nor touched
     let own = Own::new(&d);
-    let api = Api { files: &own, now: 1_798_000_000, device: "ab12", mac: false };
+    let api = Api { files: &own, now: now(), device: "ab12", mac: false };
     let before = api.run(&json!({ "do": "state" })).unwrap();
     assert_eq!((&before["counts"]["history"], &before["counts"]["library"]), (&json!(1), &json!(2)));
     api.run(&json!({ "do": "clearHistory" })).unwrap();
@@ -498,4 +498,95 @@ fn what_is_spoken_into_a_message_goes_there_and_nowhere_else() {
     // a dictation of its own is not one
     begin_as(&d, Kind::Dictation);
     assert_eq!(level()["talk"], json!(false));
+}
+
+// a clean-up model that, while it is at it, does `meanwhile`
+struct Tidies<F>(F);
+impl<F: Fn() + Send + Sync> commonty_ai_runtime::backend::Backend for Tidies<F> {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "test".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish, Job};
+        match job {
+            Job::Transcribe { pcm, .. } if pcm.iter().any(|s| *s != 0.0) => {
+                out(Event::Segment { start: 0.0, end: 1.0, text: "um so I think we should ship it on monday".into(), lang: Some("en".into()) });
+            }
+            Job::Transcribe { .. } => {}
+            _ => {
+                (self.0)();
+                out(Event::Text { text: "So I think we should ship it on Monday.".into() });
+            }
+        }
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_dictation_deleted_while_it_is_tidied_stays_deleted_and_so_when_history_is_turned_off() {
+    for how in ["nothing", "delete", "off"] {
+        let tmp = tempfile::tempdir().unwrap();
+        register();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let (of, done) = (d.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let told = done.clone();
+        let both: Arc<dyn commonty_ai_runtime::backend::Backend> = Arc::new(Tidies(move || {
+            until("kept first", || ask(&of, json!({ "do": "history" })).unwrap()["records"].as_array().unwrap().len() == 1);
+            match how {
+                "delete" => {
+                    let id = ask(&of, json!({ "do": "history" })).unwrap()["records"][0]["id"].clone();
+                    ask(&of, json!({ "do": "deleteHistory", "id": id })).unwrap();
+                }
+                "off" => {
+                    let mut a = ask(&of, json!({ "do": "state" })).unwrap()["account"].clone();
+                    a["history"] = json!("off");
+                    ask(&of, json!({ "do": "setAccount", "account": a })).unwrap();
+                }
+                _ => {}
+            }
+            told.store(true, Ordering::SeqCst);
+        }));
+        let rec = Recorder::with_engines(Arc::new(Second), commonty_voice_run::Engines { ears: both.clone(), brain: Some(both), vad: None, warm: None });
+        sitting(&d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
+        begin_as(&d, Kind::Dictation);
+        ask(&d, json!({ "do": "stop" })).unwrap();
+        until("tidied", || done.load(Ordering::SeqCst));
+        let texts = || ask(&d, json!({ "do": "history" })).unwrap()["records"].as_array().unwrap().iter().map(|r| r["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        if how == "nothing" {
+            until("the tidied text", || texts() == ["So I think we should ship it on Monday."]);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            assert!(texts().is_empty() && Own::new(&d).list(commonty_voice::api::HISTORY).is_empty(), "{how}: {:?}", texts());
+        }
+        d.lock(commonty_app_core::lock::Why::Asked);
+    }
+}
+
+#[test]
+fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let old = |id: &str| {
+        let r = Record { id: id.into(), text: "old".into(), raw: "old".into(), lang: None, mode: commonty_voice::pipeline::Mode::Raw, app: None, device: "x".into(), at: now() - 40 * 86_400 };
+        Own::new(&d).put(&r.path(), &serde_json::to_vec(&r).unwrap()).unwrap();
+    };
+    let left = || Own::new(&d).list(commonty_voice::api::HISTORY).len();
+    old("o1");
+    begin_as(&d, Kind::Dictation);
+    ask(&d, json!({ "do": "stop" })).unwrap();
+    until("the new one alone", || left() == 1);
+    old("o2");
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    hooks::after_unlock(&d);
+    until("the new one alone again", || left() == 1);
+    d.lock(commonty_app_core::lock::Why::Asked);
 }

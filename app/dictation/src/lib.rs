@@ -76,6 +76,10 @@ struct Live {
     notice: Option<(u64, String)>,
     /// the meeting being recorded, recognised or kept for another try: its notes and its text have this id
     meeting: Option<String>,
+    /// see `Own::turn`
+    turn: Arc<std::sync::Mutex<()>>,
+    /// how often `expire_daily` was begun
+    expiring: u64,
     /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
     said: u64,
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
@@ -113,6 +117,11 @@ impl<'a> Own<'a> {
     fn new(device: &'a Device) -> Own<'a> {
         Own { device, saves: device.saves(APP) }
     }
+
+    /// Held while a text is put in the place of another, and while one is deleted: never both at once
+    fn turn(&self) -> Arc<std::sync::Mutex<()>> {
+        self.device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.turn.clone())).unwrap_or_default()
+    }
 }
 
 impl Files for Own<'_> {
@@ -130,7 +139,18 @@ impl Files for Own<'_> {
         self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String> {
+        let turn = self.turn();
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        match self.saves.read(path)? {
+            Some(t) if t.bytes == was => self.saves.save_now(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
+            _ => Ok(false),
+        }
+    }
+
     fn remove(&self, path: &str) -> Result<(), String> {
+        let turn = self.turn();
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         match self.saves.read(path).ok().flatten() {
             Some(t) => self.saves.remove(path, t.stamp).map_err(|e| e.to_string()),
             None => Ok(()),
@@ -561,11 +581,41 @@ fn unheard(error: &str, kept: bool) -> String {
     if kept { format!("{what} Your recording is kept in memory: press Try again on the Record page.") } else { what }
 }
 
-/// A dictation into history, and the Record page told of it (`Live::said`), whoever started the recording
-fn keep(device: &Device, api: &Api, record: &commonty_voice::history::Record) -> Result<(), String> {
-    api.keep_dictation(record)?;
+/// A dictation into history, and the Record page told of it (`Live::said`), whoever started the recording; whether it is there
+fn keep(device: &Device, api: &Api, record: &commonty_voice::history::Record) -> Result<bool, String> {
+    let kept = api.keep_dictation(record)?;
+    if kept {
+        said(device);
+        device.behind(APP, expire);
+    }
+    Ok(kept)
+}
+
+fn said(device: &Device) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.said += 1));
-    Ok(())
+}
+
+/// The dictations whose keeping time is over, deleted
+fn expire(sitting: &Sitting) {
+    if working(sitting) {
+        let own = Own::new(sitting.device());
+        Api { files: &own, now: now(), device: "", mac: false }.expire();
+    }
+}
+
+/// `expire` now and once a day, until the lock or until Dictation is turned off
+fn expire_daily(sitting: &Sitting) {
+    // one of these goes on, however often it is begun
+    let Some(mine) = sitting.memory(|l: &mut Live| { l.expiring += 1; l.expiring }) else { return };
+    let mut last = 0;
+    while working(sitting) && sitting.memory(|l: &mut Live| l.expiring) == Some(mine) {
+        // by the clock: a computer that slept for days does it when it wakes
+        if now().abs_diff(last) >= 86_400 {
+            last = now();
+            expire(sitting);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
 }
 
 /// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
@@ -612,12 +662,13 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     match done {
         Finished::Dictation(d) if talk => Ok(json!({ "text": d.outcome.text })),
         Finished::Dictation(d) => {
-            if let Some(r) = &d.record {
-                keep(device, api, r)?;
-            }
+            let kept = match &d.record {
+                Some(r) => keep(device, api, r)?,
+                None => false,
+            };
             // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
             // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
-            if let (Some(t), Some(r)) = (d.tidy.clone(), d.record.clone()) {
+            if let (Some(t), Some(r)) = (d.tidy.clone(), d.record.clone().filter(|_| kept)) {
                 let rec = recorder(device)?;
                 let dir = models_dir(device);
                 let id = id.to_string();
@@ -629,10 +680,13 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                     let device = sitting.device();
                     let own = Own::new(device);
                     let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
-                    let _ = keep(device, &api, &commonty_voice::history::Record { text: cleaned, ..r });
+                    // not if the person deleted it meanwhile
+                    if api.keep_tidied(&r, cleaned) == Ok(true) {
+                        said(device);
+                    }
                 });
             }
-            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "kept": d.record.is_some() }))
+            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "kept": kept }))
         }
         Finished::Meeting(m) => {
             let saved = api.keep_meeting(&m);
@@ -758,8 +812,10 @@ impl hooks::Service for Dictation {
     }
 }
 
-/// What Dictation does without being asked, begun at an unlock with it on, or when it is turned on: the shortcut
+/// What Dictation does without being asked, begun at an unlock with it on, or when it is turned on: the shortcut, and
+/// deleting what is not kept any longer
 fn begin(device: &Device) {
+    device.behind(APP, expire_daily);
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     {
         x11::start_hotkey(device);

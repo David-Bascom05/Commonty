@@ -1,5 +1,5 @@
 use commonty_voice::keys::{self, windows as w, Chord, Mods};
-use commonty_voice::typing::{Action, Clipboard};
+use commonty_voice::typing::{Action, Clipboard, paste_through};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
@@ -211,7 +211,7 @@ fn open() -> Result<(), String> {
     }
 }
 
-fn put_text(text: &str, concealed: bool) -> Result<(), String> {
+fn put_text(text: &str) -> Result<(), String> {
     open()?;
     let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: the clipboard is open; the memory is Windows' own, filled while locked, and given to the clipboard.
@@ -226,18 +226,16 @@ fn put_text(text: &str, concealed: bool) -> Result<(), String> {
             std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
             let _ = GlobalUnlock(mem);
             SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).map_err(|e| e.to_string())?;
-            if concealed {
-                // marks that keep it out of the clipboard history, the cloud and monitors
-                for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
-                    let f = RegisterClipboardFormatW(name);
-                    if f != 0 {
-                        let m: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, 4).map_err(|e| e.to_string())?;
-                        let q = GlobalLock(m) as *mut u32;
-                        if !q.is_null() {
-                            *q = 0;
-                            let _ = GlobalUnlock(m);
-                            let _ = SetClipboardData(f, Some(HANDLE(m.0)));
-                        }
+            // marks that keep it out of the clipboard history, the cloud and monitors
+            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                let f = RegisterClipboardFormatW(name);
+                if f != 0 {
+                    let m: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, 4).map_err(|e| e.to_string())?;
+                    let q = GlobalLock(m) as *mut u32;
+                    if !q.is_null() {
+                        *q = 0;
+                        let _ = GlobalUnlock(m);
+                        let _ = SetClipboardData(f, Some(HANDLE(m.0)));
                     }
                 }
             }
@@ -283,22 +281,15 @@ impl Clipboard for SystemClipboard {
     }
 
     fn set_concealed(&mut self, text: &str) {
-        let _ = put_text(text, true);
+        let _ = put_text(text);
     }
 
-    fn restore(&mut self, was: Option<String>) {
-        match was {
-            Some(t) => {
-                let _ = put_text(&t, false);
-            }
-            None => {
-                if open().is_ok() {
-                    // SAFETY: the clipboard is open, then closed.
-                    unsafe {
-                        let _ = EmptyClipboard();
-                        let _ = CloseClipboard();
-                    }
-                }
+    fn clear(&mut self) {
+        if open().is_ok() {
+            // SAFETY: the clipboard is open, then closed.
+            unsafe {
+                let _ = EmptyClipboard();
+                let _ = CloseClipboard();
             }
         }
     }
@@ -316,11 +307,11 @@ pub fn paste_keys() -> Result<(), Error> {
 
 /// Types through the clipboard: the previous text is put back after `after`.
 pub fn paste_text(text: &str, after: Duration) -> Result<(), Error> {
-    let mut c = SystemClipboard;
-    let was = c.get();
-    c.set_concealed(text);
-    let r = paste_keys();
-    std::thread::sleep(after);
-    c.restore(was);
+    let mut r = Ok(());
+    paste_through(&mut SystemClipboard, text, || {
+        r = paste_keys();
+        std::thread::sleep(after);
+        r.is_ok()
+    });
     r
 }

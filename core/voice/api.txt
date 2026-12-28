@@ -25,8 +25,10 @@ crate: pub mod typing
 crate: pub mod vocab
 crate::api: impl Api<'_>
 crate::api: impl Api<'_> :: pub fn current(&self) -> (Account, Device, Vocabulary)
-crate::api: impl Api<'_> :: pub fn keep_dictation(&self, r: &Record) -> Result<(), String>
+crate::api: impl Api<'_> :: pub fn expire(&self)
+crate::api: impl Api<'_> :: pub fn keep_dictation(&self, r: &Record) -> Result<bool, String>
 crate::api: impl Api<'_> :: pub fn keep_meeting(&self, m: &crate::meeting::Meeting) -> Result<Entry, String>
+crate::api: impl Api<'_> :: pub fn keep_tidied(&self, was: &Record, text: String) -> Result<bool, String>
 crate::api: impl Api<'_> :: pub fn run(&self, action: &Value) -> Result<Value, String>
 crate::api: pub const HISTORY: &str
 crate::api: pub const LIBRARY: &str
@@ -40,6 +42,7 @@ crate::api: pub trait Files :: fn get(&self, path: &str) -> Option<Vec<u8>>
 crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Vec<String>
 crate::api: pub trait Files :: fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::api: pub trait Files :: fn remove(&self, path: &str) -> Result<(), String>
+crate::api: pub trait Files :: fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String>
 crate::audio: impl AudioBuffer
 crate::audio: impl AudioBuffer :: pub fn clear(&mut self)
 crate::audio: impl AudioBuffer :: pub fn is_full(&self) -> bool
@@ -280,12 +283,15 @@ crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Brain
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Ears
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Projector
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Small
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Voice
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Whisper
 crate::models: pub fn built_in() -> Vec<Wanted>
 crate::models: pub fn ears_ready(store: &Store) -> Option<(PathBuf, PathBuf)>
 crate::models: pub fn files(role: Role) -> Vec<Wanted>
 crate::models: pub fn get(store: &Store, role: Role, source: &dyn Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
+crate::models: pub fn hears(store: &Store, languages: &[String]) -> Option<Role>
+crate::models: pub fn held(store: &Store, role: Role) -> bool
 crate::models: pub fn missing(store: &Store) -> Vec<Role>
 crate::models: pub fn needs_whisper(languages: &[String]) -> bool
 crate::models: pub fn ready(store: &Store, role: Role) -> Option<PathBuf>
@@ -402,6 +408,8 @@ crate::settings: impl Device
 crate::settings: impl Device :: pub fn defaults(mac: bool) -> Device
 crate::settings: pub const DIR: &str
 crate::settings: pub const FOLDER: &str
+crate::settings: pub fn is_terminal(app: &str) -> bool
+crate::settings: pub fn takes_return(app: Option<&str>) -> bool
 crate::spoken: pub fn apply(s: &str) -> String
 crate::text: pub fn is_chinese(lang: Option<&str>, text: &str) -> bool
 crate::text: pub fn is_cjk(c: char) -> bool
@@ -441,8 +449,8 @@ crate::typing: pub struct Layer :: pub ascii_keys: bool
 crate::typing: pub struct Layer :: pub clipboard: bool
 crate::typing: pub struct Layer :: pub text_entry: bool
 crate::typing: pub trait Clipboard
+crate::typing: pub trait Clipboard :: fn clear(&mut self)
 crate::typing: pub trait Clipboard :: fn get(&mut self) -> Option<String>
-crate::typing: pub trait Clipboard :: fn restore(&mut self, was: Option<String>)
 crate::typing: pub trait Clipboard :: fn set_concealed(&mut self, text: &str)
 crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary
 crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary :: pub corrections: Vec<Correction>

@@ -65,15 +65,32 @@ pub struct Shortcut {
     /// what the desktop says the shortcut is now ("Ctrl+Alt+Space"), as the person chose it in its dialog
     pub trigger: Option<String>,
     conn: Connection,
+    portal: String,
     session: String,
     id: String,
     signals: MessageIterator,
 }
 
-fn token(what: &str) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static N: AtomicU64 = AtomicU64::new(0);
-    format!("commonty_{what}_{}_{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+/// A name no other program can guess (the portal answers at a path made of it).
+fn token(what: &str) -> Result<String, Error> {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(failed)?;
+    Ok(format!("commonty_{what}_{:032x}", u128::from_ne_bytes(b)))
+}
+
+/// The portal's own address on the bus, which the bus gives and no other program can have: the portal is started if it does not
+/// run. Its well-known name does not do: a signal says only the address it came from.
+fn owner(conn: &Connection) -> Result<String, Error> {
+    let bus = |method: &str| conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), method, &DESTINATION);
+    let _ = conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "StartServiceByName", &(DESTINATION, 0u32));
+    let answer = bus("GetNameOwner").map_err(|_| Error::NoPortal)?;
+    answer.body().deserialize::<String>().map_err(failed)
+}
+
+/// Whether the bus says that this message is from `portal`.
+fn from(msg: &zbus::Message, portal: &str) -> bool {
+    msg.header().sender().is_some_and(|s| s.as_str() == portal)
 }
 
 /// The Request object's path the portal will answer on, as the portal builds it.
@@ -84,15 +101,21 @@ fn request_path(conn: &Connection, token: &str) -> Result<String, Error> {
 
 /// Calls a portal method that answers with a Request, and waits for its Response:
 /// the signal is subscribed to before the call, so it cannot be missed.
-fn ask(conn: &Connection, interface: &str, method: &str, handle: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Result<HashMap<String, OwnedValue>, Error> {
+fn ask(conn: &Connection, portal: &str, interface: &str, method: &str, handle: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Result<HashMap<String, OwnedValue>, Error> {
     let path = request_path(conn, handle)?;
-    let rule = MatchRule::builder().msg_type(Type::Signal).interface(REQUEST).map_err(failed)?.member("Response").map_err(failed)?.path(path.as_str()).map_err(failed)?.build();
+    let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal).map_err(failed)?.interface(REQUEST).map_err(failed)?.member("Response").map_err(failed)?.path(path.as_str()).map_err(failed)?.build();
     let mut responses = MessageIterator::for_match_rule(rule, conn, Some(8)).map_err(failed)?;
-    conn.call_method(Some(DESTINATION), PATH, Some(interface), method, body).map_err(|e| match e {
+    conn.call_method(Some(portal), PATH, Some(interface), method, body).map_err(|e| match e {
         zbus::Error::MethodError(..) | zbus::Error::NameTaken => Error::NoPortal,
         other => failed(other),
     })?;
-    let msg = responses.next().ok_or(Error::NoPortal)?.map_err(failed)?;
+    let msg = loop {
+        let msg = responses.next().ok_or(Error::NoPortal)?.map_err(failed)?;
+        // another program may send to this one alone, whatever was subscribed to
+        if from(&msg, portal) {
+            break msg;
+        }
+    };
     let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().map_err(failed)?;
     match code {
         0 => Ok(results),
@@ -131,11 +154,13 @@ pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -
         None => Connection::session().map_err(|_| Error::NoPortal)?,
     };
     let closer = Closer(Some(conn.clone()));
-    let handle = token("bind");
-    let session_token = token("session");
-    let first = token("create");
+    let portal = owner(&conn)?;
+    let handle = token("bind")?;
+    let session_token = token("session")?;
+    let first = token("create")?;
     let results = ask(
         &conn,
+        &portal,
         SHORTCUTS,
         "CreateSession",
         &first,
@@ -145,6 +170,7 @@ pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -
     let shortcut: (&str, HashMap<&str, Value>) = (id, HashMap::from([("description", Value::from(description)), ("preferred_trigger", Value::from(trigger))]));
     let bound = ask(
         &conn,
+        &portal,
         SHORTCUTS,
         "BindShortcuts",
         &handle,
@@ -160,9 +186,9 @@ pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -
             mine.1.get("trigger_description").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string).filter(|t| !t.is_empty())
         }
     };
-    let rule = MatchRule::builder().msg_type(Type::Signal).interface(SHORTCUTS).map_err(failed)?.build();
+    let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal.as_str()).map_err(failed)?.interface(SHORTCUTS).map_err(failed)?.build();
     let signals = MessageIterator::for_match_rule(rule, &conn, Some(16)).map_err(failed)?;
-    Ok((Shortcut { trigger, conn, session, id: id.to_string(), signals }, closer))
+    Ok((Shortcut { trigger, conn, portal, session, id: id.to_string(), signals }, closer))
 }
 
 impl Shortcut {
@@ -170,6 +196,9 @@ impl Shortcut {
     pub fn wait(&mut self) -> Option<Edge> {
         loop {
             let msg = self.signals.next()?.ok()?;
+            if !from(&msg, &self.portal) {
+                continue;
+            }
             let header = msg.header();
             let member = header.member().map(|m| m.as_str().to_string()).unwrap_or_default();
             let edge = match member.as_str() {
@@ -195,6 +224,7 @@ impl Shortcut {
 /// allowed once.
 pub struct Keyboard {
     conn: Connection,
+    portal: String,
     session: String,
 }
 
@@ -206,19 +236,20 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
         None => Connection::session().map_err(|_| Error::NoPortal)?,
     };
     let closer = Closer(Some(conn.clone()));
-    let first = token("rd");
-    let session_token = token("rdsession");
-    let results = ask(&conn, REMOTE, "CreateSession", &first, &(HashMap::from([("handle_token", Value::from(first.as_str())), ("session_handle_token", Value::from(session_token.as_str()))]),))?;
+    let portal = owner(&conn)?;
+    let first = token("rd")?;
+    let session_token = token("rdsession")?;
+    let results = ask(&conn, &portal, REMOTE, "CreateSession", &first, &(HashMap::from([("handle_token", Value::from(first.as_str())), ("session_handle_token", Value::from(session_token.as_str()))]),))?;
     let session = session_of(&results)?;
-    let sel = token("rdsel");
+    let sel = token("rdsel")?;
     // 1: keyboard
     let mut options = HashMap::from([("handle_token", Value::from(sel.as_str())), ("types", Value::from(1u32)), ("persist_mode", Value::from(2u32))]);
     if let Some(t) = restore.filter(|t| !t.is_empty()) {
         options.insert("restore_token", Value::from(t));
     }
-    ask(&conn, REMOTE, "SelectDevices", &sel, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, options))?;
-    let start = token("rdstart");
-    let started = ask(&conn, REMOTE, "Start", &start, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, "", HashMap::from([("handle_token", Value::from(start.as_str()))])))?;
+    ask(&conn, &portal, REMOTE, "SelectDevices", &sel, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, options))?;
+    let start = token("rdstart")?;
+    let started = ask(&conn, &portal, REMOTE, "Start", &start, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, "", HashMap::from([("handle_token", Value::from(start.as_str()))])))?;
     // the person may have allowed the session but not the keyboard
     if let Some(devices) = started.get("devices").and_then(|v| u32::try_from(&**v).ok()) {
         if devices & 1 == 0 {
@@ -226,7 +257,7 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
         }
     }
     let next = started.get("restore_token").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string);
-    Ok((Keyboard { conn, session }, closer, next))
+    Ok((Keyboard { conn, portal, session }, closer, next))
 }
 
 impl Keyboard {
@@ -234,7 +265,7 @@ impl Keyboard {
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
         let session = ObjectPath::try_from(self.session.as_str()).map_err(failed)?;
         for state in [1u32, 0u32] {
-            self.conn.call_method(Some(DESTINATION), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, state)).map_err(failed)?;
+            self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, state)).map_err(failed)?;
         }
         Ok(())
     }

@@ -105,16 +105,21 @@ pub fn strategy(layer: &Layer, text: &str) -> Option<Strategy> {
 /// clipboard manager does not keep it.
 pub trait Clipboard {
     fn get(&mut self) -> Option<String>;
+    /// Puts `text` there, marked so that no history, cloud or monitor keeps it: the only way anything is put there
     fn set_concealed(&mut self, text: &str);
-    fn restore(&mut self, was: Option<String>);
+    fn clear(&mut self);
 }
 
-/// Pastes through the clipboard and puts back what was there, whatever `paste` does.
+/// Pastes through the clipboard and puts back what was there, whatever `paste` does. What is put back is marked too: whether it
+/// was marked before (a password) is not known any more.
 pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() -> bool) -> bool {
     let was = clip.get();
     clip.set_concealed(text);
     let done = paste();
-    clip.restore(was);
+    match was {
+        Some(was) => clip.set_concealed(&was),
+        None => clip.clear(),
+    }
     done
 }
 
@@ -174,13 +179,13 @@ mod tests {
         impl Clipboard for Fake {
             fn get(&mut self) -> Option<String> { self.now.clone() }
             fn set_concealed(&mut self, t: &str) { self.now = Some(t.into()); self.concealed = true; self.sets.push(t.into()); }
-            fn restore(&mut self, was: Option<String>) { self.now = was; self.concealed = false; }
+            fn clear(&mut self) { self.now = None; self.concealed = false; }
         }
         let mut c = Fake { now: Some("my copied link".into()), ..Default::default() };
         let mut seen = None;
         assert!(paste_through(&mut c, "dictated words", || { seen = Some(("dictated words".to_string(), true)); true }));
         assert_eq!(c.now.as_deref(), Some("my copied link"));
-        assert!(!c.concealed && c.sets == ["dictated words"]);
+        assert!(c.concealed && c.sets == ["dictated words", "my copied link"], "what is put back is kept out of histories too");
         // a paste that fails still gives the clipboard back
         assert!(!paste_through(&mut c, "again", || false));
         assert_eq!(c.now.as_deref(), Some("my copied link"));
