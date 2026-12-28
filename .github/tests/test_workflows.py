@@ -97,7 +97,7 @@ class Workflows(unittest.TestCase):
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
         self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", vm), ["nix-kept-"] * 2)
-        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("- name: The test")[0])
+        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("vm-plan.py run")[0])
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
