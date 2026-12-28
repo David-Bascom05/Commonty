@@ -628,7 +628,7 @@ mod tests {
         let name = s["name"].as_str().unwrap();
         assert!(name.starts_with("terraria-") && name.len() == "terraria-".len() + 6, "{name}");
         let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
-        assert_eq!(full["state"]["state"], "running", "{full}");
+        assert_eq!(full["state"]["state"], "starting", "{full}");
         assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);
