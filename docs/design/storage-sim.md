@@ -78,7 +78,10 @@ cost grows with one.
 Measured on 4 cores (release): 19.4 years in 3.0 s, 6.6 years a second,
 144,000 operations and 174,000 storage calls a second, with every fault on and
 renames off (runs with renames fail early today). A hundred years takes about
-15 seconds. The speed test fails under 3 years a second. The cost is mostly the
+15 seconds. The speed check
+(`.github/storage/speed.py`) builds main and the change, runs both in turns on the
+same machine and fails where the change is over a quarter slower, so no machine
+fails it by being slow. The cost is mostly the
 real code: the tree is rebuilt and the index listed after each commit, and both
 allocate.
 
