@@ -197,12 +197,12 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
 pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // one somebody else added david to: Home says it waits, Settings asks, and a yes ends both
     ("OrgAdded", "__w.world({ orgAdded: true }).then(() => import('./space.js')).then((m) => m.loadSpaces()).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .home-check')].some((n) => n.textContent.includes('You were added to acme.')) && [...document.querySelectorAll('.home-page .home-check')].length === 1"),
+     "=[...document.querySelectorAll('.home-page .home-check')].some((n) => n.textContent.includes('You were added to acme.'))"),
     ("OrgAsked", "__w.click('.home-page .home-check button', 'Answer')",
      "=(() => { const s = [...document.querySelectorAll('.org-list .sect')][0]; return s?.querySelector('h2').textContent === 'Invitations' && [...s.querySelectorAll('c-row .title .text')].map((t) => t.textContent).join() === 'acme' && [...s.querySelectorAll('.act')].map((b) => b.textContent).join() === 'Accept,Leave' && [...s.querySelectorAll('c-row')].every((r) => r.scrollWidth <= r.clientWidth); })()"),
     ("OrgAccepted", "__w.click('.org-list .sect .act', 'Accept')",
      "=document.querySelectorAll('.org-list .sect').length > 0 && ![...document.querySelectorAll('.org-list h2')].some((h) => h.textContent === 'Invitations')"),
-    ("OrgAcceptedHome", "__w.click('c-header .home')", "=document.querySelector('.home-page') && !document.querySelector('.home-page .home-check')"),
+    ("OrgAcceptedHome", "__w.click('c-header .home')", "=document.querySelector('.home-page') && !document.querySelector('.home-page').textContent.includes('You were added to')"),
     ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
      "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'ourfamily,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
     ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",

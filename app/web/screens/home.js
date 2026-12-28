@@ -123,7 +123,7 @@ export const home = {
     // an organisation somebody added this person to waits for their own yes
     const added = !warn && !askNote ? spaceList().find((s) => s.asked) : null;
     const addedNote = added
-      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. Its private network waits for your answer.` }),
+      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. It waits for your answer.` }),
         el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
       : null;
     // nothing of theirs is on a box yet (a first send refused, or no box
