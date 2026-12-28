@@ -387,7 +387,7 @@ mod tests {
     use super::*;
     use crate::bytes::WriteAt;
     use crate::parttable::{tests::make_gpt, ESP_TYPE, MSR_TYPE};
-    use crate::permit::{check_storage, confirm_skip, shown_size, BootSession, Candidate};
+    use crate::permit::{check_storage, confirm_skip, shown_size, BootSession, Held};
     use crate::snapshot::load;
     use crate::store::MemStore;
     use crate::usedmap::NoOpener;
@@ -424,13 +424,10 @@ mod tests {
 
     fn onto_with(store: &MemStore, s: &Snapshot, disk: &mut dyn Disk, sector: u32, open: OpenTarget) -> Result<PutBack> {
         let boot = BootSession::new();
-        let size = ReadAt::size(disk);
-        let id = {
-            let all = ReadAt::read_vec(disk, 0, size as usize).unwrap();
-            DiskIdentity::read("T", "New", &all, sector).unwrap()
-        };
-        let permit = confirm_skip(&boot, &[id], &[shown_size(size)]).unwrap().remove(0);
-        let mut t = Target::new(&boot, permit, "T", "New", sector, disk, &[]).unwrap();
+        let mut held = Held::holding(disk, "T", "New", sector);
+        let size = ReadAt::size(&held);
+        let permit = confirm_skip(&boot, &[&held], &[shown_size(size)]).unwrap().remove(0);
+        let mut t = Target::new(&boot, permit, &mut held, &[]).unwrap();
         put_back(store, s, 0, &mut t, &[], true, open)
     }
 
@@ -482,8 +479,7 @@ mod tests {
         let mut store = MemStore::new([1; 32]);
         let s = saved(&mut store, &d).unwrap();
         let ask = |store: &MemStore, d: &Vec<u8>| {
-            let id = DiskIdentity::read("A", "M", d, 512).unwrap();
-            check_storage(&BootSession::new(), store, "pc", "100", &[Candidate { id, dev: d, sector: 512 }], &mut NoOpener)
+            check_storage(&BootSession::new(), store, "pc", "100", &[&Held::holding(d.clone(), "A", "M", 512)], &mut NoOpener)
         };
         assert!(ask(&store, &d).is_ok());
         // a backup that left them out
@@ -514,8 +510,7 @@ mod tests {
             let mut to = vec![0xee; d.len()];
             onto(&store, &s, &mut to).unwrap();
             assert!(to == d, "{why}");
-            let id = DiskIdentity::read("A", "M", &d, 512).unwrap();
-            check_storage(&BootSession::new(), &store, "pc", "100", &[Candidate { id, dev: &d, sector: 512 }], &mut NoOpener).unwrap();
+            check_storage(&BootSession::new(), &store, "pc", "100", &[&Held::holding(d, "A", "M", 512)], &mut NoOpener).unwrap();
         }
     }
 
@@ -790,8 +785,7 @@ mod tests {
         assert!(to.0.borrow()[8 * MIB..20 * MIB] == d[8 * MIB..20 * MIB]);
         // and the disk may be erased only while they are as they were
         let ask = |d: &Vec<u8>| {
-            let id = DiskIdentity::read("A", "M", d, 512).unwrap();
-            check_storage(&BootSession::new(), &store, "pc", "100", &[Candidate { id, dev: d, sector: 512 }], &mut Opens(shared(d), len))
+            check_storage(&BootSession::new(), &store, "pc", "100", &[&Held::holding(d.clone(), "A", "M", 512)], &mut Opens(shared(d), len))
         };
         ask(&d).unwrap();
         d[19 * MIB + 1] = b'i';

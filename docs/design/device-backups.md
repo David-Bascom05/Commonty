@@ -870,11 +870,21 @@ the backup engine, the sign-in and the transport already.
 - The disk is compared last, after the read-back from the boxes, which may take
   hours (`a_disk_written_to_during_the_read_back_gets_no_permit`).
 - **Before any page offers to erase a disk** it must keep this too: the permit it
-  acts on comes from a comparison made after the read-back, or a disk with
-  anything mounted from it is refused. Nothing in the engine sees mounts, and
-  what is written between the comparison and the erase is seen only at the
-  disk's edges and at each partition's start. So a page that runs on the system
-  it would erase from refuses a mounted disk.
+  acts on comes from a comparison made after the read-back, and a disk with
+  anything mounted from it is refused. A page that runs on the system it would
+  erase from refuses a mounted disk.
+- The engine refuses one too, whatever the page did. A permit is only made for a
+  disk that is held (`permit::Held`). On Linux a disk is opened so only when the
+  kernel says that nothing on it is mounted or open, on any partition, and until
+  it is closed nothing can be. The check, the permit and the erase or the restore
+  go through that one opening: the disk is not looked for by its name again, and
+  one that was let go in between needs a new check, for what was written in the
+  middle of it or in an encrypted partition shows at none of the places its
+  identity is taken from. (A program that runs as root and writes to the disk
+  without mounting it is not kept out.) On Windows and macOS no disk is held yet,
+  so none is erased or written.
+- An encrypted partition on a held disk is opened with cryptsetup through a loop
+  device over its place, made from the same opening (`container.rs`).
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
   erased. Checked again, it gets a new permit, which replaces the old.

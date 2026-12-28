@@ -641,7 +641,7 @@ fn a_filesystem_not_shut_down_cleanly_is_copied_whole() {
 #[test]
 fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
     use commonty_backup::computer::{put_back, save, Computer, SourceDisk};
-    use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Candidate, DiskIdentity, Target};
+    use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Held, Target};
     use commonty_backup::snapshot::Source;
     if !need(&["sfdisk", "mkfs.vfat", "fsck.fat", "mkfs.ext4", "e2fsck", "debugfs", "mkntfs", "ntfscp", "ntfsfix", "ntfscat", "mkswap"]) {
         return;
@@ -701,16 +701,15 @@ fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
         assert!(store.uploaded < 20 * MIB, "only what is used: {}", store.uploaded);
         // the disk is all in it
         let boot = BootSession::new();
-        let id = DiskIdentity::read("A", "M", &dev, 512).unwrap();
-        check_storage(&boot, &store, "pc", "100", &[Candidate { id, dev: &dev, sector: 512 }], &mut usedmap::NoOpener).unwrap();
+        let held = Held::open(Path::new(&disk), "A", "M", 512).unwrap();
+        check_storage(&boot, &store, "pc", "100", &[&held], &mut usedmap::NoOpener).unwrap();
 
         for size in [128 * MIB, 200 * MIB] {
             let out = at("out");
             std::fs::write(&out, vec![0xee; size as usize]).unwrap();
-            let mut to = FileDev::open_rw(Path::new(&out)).unwrap();
-            let id = DiskIdentity::read("T", "N", &to, 512).unwrap();
-            let permit = confirm_skip(&boot, &[id], &[shown_size(size)]).unwrap().remove(0);
-            let mut target = Target::new(&boot, permit, "T", "N", 512, &mut to, &[]).unwrap();
+            let mut to = Held::open(Path::new(&out), "T", "N", 512).unwrap();
+            let permit = confirm_skip(&boot, &[&to], &[shown_size(size)]).unwrap().remove(0);
+            let mut target = Target::new(&boot, permit, &mut to, &[]).unwrap();
             put_back(&store, &snap, 0, &mut target, &[], true, &mut |_| unreachable!()).unwrap();
 
             run("sfdisk", &["--verify", &out]);
@@ -732,4 +731,63 @@ fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
             assert_eq!(std::fs::read(at("swap.back")).unwrap()[..4096], std::fs::read(at("swap")).unwrap()[..4096]);
         }
     }
+}
+
+// A made-up disk that is really mounted: an image file as a loop device. It
+// needs root and loop devices, so it runs where COMMONTY_BACKUP_LOOP is set
+#[cfg(target_os = "linux")]
+#[test]
+fn a_disk_with_anything_mounted_or_open_is_not_opened_to_be_written() {
+    if std::env::var_os("COMMONTY_BACKUP_LOOP").is_none() {
+        eprintln!("skipped: COMMONTY_BACKUP_LOOP is not set");
+        return;
+    }
+    // undone whatever happens
+    struct Undo(Vec<Vec<String>>);
+    impl Drop for Undo {
+        fn drop(&mut self) {
+            for c in self.0.iter().rev() {
+                let _ = Command::new(&c[0]).args(&c[1..]).output();
+            }
+        }
+    }
+    let dir = tmp();
+    let at = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+    empty_file(Path::new(&at("disk")), 96 << 20);
+    std::fs::write(at("script"), "label: gpt\nsize=32MiB\nsize=32MiB\n").unwrap();
+    run("sh", &["-c", &format!("sfdisk -q '{}' < '{}'", at("disk"), at("script"))]);
+    let mut undo = Undo(vec![]);
+    let disk = run("losetup", &["--find", "--show", "--partscan", &at("disk")]).trim().to_string();
+    undo.0.push(vec!["losetup".into(), "-d".into(), disk.clone()]);
+    // told of the partitions by hand, where the kernel does not read tables,
+    // and the name made here, where nothing else makes it
+    let part = at("part2");
+    let known = format!("/sys/class/block/{}p2/dev", disk.rsplit('/').next().unwrap());
+    if !Path::new(&known).exists() {
+        run("partx", &["--add", &disk]);
+    }
+    let number = std::fs::read_to_string(&known).unwrap_or_else(|e| panic!("{known}: {e}"));
+    let (major, minor) = number.trim().split_once(':').unwrap();
+    run("mknod", &[&part, "b", major, minor]);
+    let busy = |p: &str| FileDev::open_rw(Path::new(p)).err().map(|e| e.kind());
+    assert_eq!((busy(&disk), busy(&part)), (None, None));
+
+    run("mkfs.ext4", &["-q", "-F", &part]);
+    std::fs::create_dir(at("mnt")).unwrap();
+    run("mount", &[&part, &at("mnt")]);
+    undo.0.push(vec!["umount".into(), at("mnt")]);
+    let in_use = Some(std::io::ErrorKind::ResourceBusy);
+    // the partition, and the whole disk for the sake of it
+    assert_eq!((busy(&disk), busy(&part)), (in_use, in_use));
+    // it can still be read, for a backup
+    FileDev::open(Path::new(&disk)).unwrap();
+    run("umount", &[&at("mnt")]);
+    assert_eq!(busy(&disk), None);
+
+    // while it is held to be written, nothing on it can be mounted
+    let held = FileDev::open_rw(Path::new(&disk)).unwrap();
+    let mount = Command::new("mount").args([&part, &at("mnt")]).output().unwrap();
+    assert!(!mount.status.success(), "mounted under the restore");
+    drop(held);
+    run("mount", &[&part, &at("mnt")]);
 }

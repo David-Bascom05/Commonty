@@ -112,7 +112,7 @@ MAY = {
         "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
     "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
-    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
+    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},

@@ -1,4 +1,5 @@
 # commonty-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod container
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: Altered(ChunkId)
 crate: #[derive(Debug)] pub enum Error :: Corrupt(String)
@@ -60,7 +61,9 @@ crate::bytes: impl WriteAt for FileDev
 crate::bytes: impl WriteAt for Vec<u8>
 crate::bytes: impl<D: ReadAt> ReadAt for Slice<D>
 crate::bytes: impl<T: ReadAt + ?Sized> ReadAt for &T
+crate::bytes: impl<T: ReadAt + ?Sized> ReadAt for &mut T
 crate::bytes: impl<T: ReadAt + ?Sized> ReadAt for Box<T>
+crate::bytes: impl<T: WriteAt + ?Sized> WriteAt for &mut T
 crate::bytes: pub struct FileDev
 crate::bytes: pub struct Slice<D>
 crate::bytes: pub struct Slice<D> :: pub dev: D
@@ -140,6 +143,13 @@ crate::computer: pub struct SourceDisk<'a> :: pub model: String
 crate::computer: pub struct SourceDisk<'a> :: pub sector: u32
 crate::computer: pub struct SourceDisk<'a> :: pub serial: String
 crate::computer: pub type OpenTarget<'a> = &'a mut dyn FnMut(&Place) -> Result<Box<dyn Disk>>
+crate::container: impl Container
+crate::container: impl Container :: pub fn open(disk: &Handle, at: &Place, sector: u32, passphrase: &[u8], write: bool) -> Result<Self>
+crate::container: impl Drop for Container
+crate::container: impl ReadAt for Container
+crate::container: impl Stretch
+crate::container: impl WriteAt for Container
+crate::container: pub struct Container
 crate::enc: #[derive(Default)] pub struct Writer
 crate::enc: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::enc: impl Writer
@@ -347,6 +357,7 @@ crate::parttable: pub fn read_table(dev: &dyn ReadAt, sector: u32) -> Result<Par
 crate::paths: pub fn check_name(name: &[u8]) -> Result<()>
 crate::paths: pub fn safe_join(target: &Path, names: &[Vec<u8>]) -> Result<PathBuf>
 crate::paths: pub fn too_long(name: &[u8]) -> bool
+crate::permit: #[cfg(target_os = "linux")] pub struct Handle(pub(crate) std::fs::File)
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Grant
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Grant :: Checked { backup: String, chunks: u64, results: [u8; 32] }
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Grant :: Skipped
@@ -369,35 +380,37 @@ crate::permit: impl DiskIdentity :: pub fn same_disk(&self, other: &DiskIdentity
 crate::permit: impl ErasePermit
 crate::permit: impl ErasePermit :: pub fn disk(&self) -> &DiskIdentity
 crate::permit: impl ErasePermit :: pub fn grant(&self) -> &Grant
+crate::permit: impl Held<'static>
+crate::permit: impl Held<'static> :: pub fn open(path: &std::path::Path, serial: &str, model: &str, sector: u32) -> Result<Self>
 crate::permit: impl ReadAt for AsRead<'_>
+crate::permit: impl ReadAt for Held<'_>
 crate::permit: impl std::fmt::Debug for BootSession
+crate::permit: impl<'a> Held<'a>
+crate::permit: impl<'a> Held<'a> :: #[cfg(target_os = "linux")] pub fn handle(&self) -> Result<Handle>
+crate::permit: impl<'a> Held<'a> :: pub fn holding(disk: impl Disk + 'a, serial: &str, model: &str, sector: u32) -> Self
+crate::permit: impl<'a> Held<'a> :: pub fn id(&self) -> Result<DiskIdentity>
+crate::permit: impl<'a> Held<'a> :: pub fn sector(&self) -> u32
 crate::permit: impl<'a> InstallGate<'a>
 crate::permit: impl<'a> InstallGate<'a> :: pub fn add(&mut self, permits: Vec<ErasePermit>)
-crate::permit: impl<'a> InstallGate<'a> :: pub fn erase_disk(&mut self, layer: &mut dyn DiskLayer, disk: &str, backup_targets: &[DiskIdentity]) -> Result<&Grant>
+crate::permit: impl<'a> InstallGate<'a> :: pub fn erase_disk(&mut self, disk: &mut Held, backup_targets: &[DiskIdentity], how: &mut dyn FnMut(&mut dyn Disk) -> Result<()>) -> Result<&Grant>
 crate::permit: impl<'a> InstallGate<'a> :: pub fn new(session: &'a BootSession) -> Self
 crate::permit: impl<'a> Target<'a>
 crate::permit: impl<'a> Target<'a> :: pub fn disk(&mut self) -> &mut dyn Disk
 crate::permit: impl<'a> Target<'a> :: pub fn id(&self) -> &DiskIdentity
-crate::permit: impl<'a> Target<'a> :: pub fn new(s: &BootSession, permit: ErasePermit, serial: &str, model: &str, sector: u32, disk: &'a mut dyn Disk, backup_targets: &[DiskIdentity]) -> Result<Target<'a>>
+crate::permit: impl<'a> Target<'a> :: pub fn new(s: &BootSession, permit: ErasePermit, disk: &'a mut Held, backup_targets: &[DiskIdentity]) -> Result<Target<'a>>
 crate::permit: impl<'a> Target<'a> :: pub fn sector(&self) -> u32
 crate::permit: impl<T: ReadAt + WriteAt> Disk for T
 crate::permit: pub fn check_backup_target(target: &DiskIdentity, to_erase: &[DiskIdentity]) -> Result<()>
-crate::permit: pub fn check_local(s: &BootSession, disk: &mut dyn LocalDisk, backup: &str, snapshot: &Snapshot, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId, disks: &[Candidate], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>
-crate::permit: pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[Candidate], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>
-crate::permit: pub fn confirm_skip(s: &BootSession, disks: &[DiskIdentity], typed: &[String]) -> Result<Vec<ErasePermit>>
-crate::permit: pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &ErasePermit, backup_targets: &[DiskIdentity]) -> Result<()>
+crate::permit: pub fn check_local(s: &BootSession, disk: &mut dyn LocalDisk, backup: &str, snapshot: &Snapshot, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId, disks: &[&Held], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[&Held], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn confirm_skip(s: &BootSession, disks: &[&Held], typed: &[String]) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn erase(s: &BootSession, disk: &mut Held, permit: &ErasePermit, backup_targets: &[DiskIdentity], how: &mut dyn FnMut(&mut dyn Disk) -> Result<()>) -> Result<()>
 crate::permit: pub fn shown_size(bytes: u64) -> String
 crate::permit: pub struct BootSession
-crate::permit: pub struct Candidate<'a>
-crate::permit: pub struct Candidate<'a> :: pub dev: &'a dyn ReadAt
-crate::permit: pub struct Candidate<'a> :: pub id: DiskIdentity
-crate::permit: pub struct Candidate<'a> :: pub sector: u32
+crate::permit: pub struct Held<'a>
 crate::permit: pub struct InstallGate<'a>
 crate::permit: pub struct Target<'a>
 crate::permit: pub trait Disk: ReadAt + WriteAt
-crate::permit: pub trait DiskLayer
-crate::permit: pub trait DiskLayer :: fn erase(&mut self, disk: &str) -> Result<()>
-crate::permit: pub trait DiskLayer :: fn identity(&mut self, disk: &str) -> Result<DiskIdentity>
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: BtrfsResize
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: Ntfsresize

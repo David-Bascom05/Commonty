@@ -66,6 +66,27 @@ impl WriteAt for Vec<u8> {
     }
 }
 
+impl<T: ReadAt + ?Sized> ReadAt for &mut T {
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<()> {
+        (**self).read_at(off, buf)
+    }
+    fn size(&self) -> u64 {
+        (**self).size()
+    }
+}
+
+impl<T: WriteAt + ?Sized> WriteAt for &mut T {
+    fn write_at(&mut self, off: u64, data: &[u8]) -> io::Result<()> {
+        (**self).write_at(off, data)
+    }
+    fn size(&self) -> u64 {
+        (**self).size()
+    }
+    fn settle(&mut self) -> io::Result<()> {
+        (**self).settle()
+    }
+}
+
 impl<T: ReadAt + ?Sized> ReadAt for &T {
     fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<()> {
         (**self).read_at(off, buf)
@@ -95,9 +116,37 @@ impl FileDev {
         let file = std::fs::File::open(path)?;
         Self::new(file)
     }
+    /// To write over. A disk, or a part of one, only while nothing on it is in
+    /// use: no filesystem mounted, no swap, no volume or container opened from
+    /// it, on any of its partitions. For as long as this is open nothing can
+    /// be. An image file is opened as it is
     pub fn open_rw(path: &std::path::Path) -> io::Result<Self> {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-        Self::new(file)
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true).write(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+            if std::fs::metadata(path)?.file_type().is_block_device() {
+                // the kernel's own word, asked and kept in one step
+                let f = o.custom_flags(libc::O_EXCL).open(path).map_err(|e| match e.raw_os_error() {
+                    Some(libc::EBUSY) => io::Error::new(io::ErrorKind::ResourceBusy, format!("{} is in use: something on it is mounted or open", path.display())),
+                    _ => e,
+                })?;
+                // opened by name: still the disk, and not what took its place
+                return if f.metadata()?.file_type().is_block_device() { Self::new(f) } else { Err(io::Error::other("no longer a disk")) };
+            }
+        }
+        let f = o.open(path)?;
+        // whether a disk is in use is not asked on other systems yet
+        if !f.metadata()?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, format!("{} is no file, and a disk is not written to on this system", path.display())));
+        }
+        Self::new(f)
+    }
+    /// The same opening once more, with its hold on the disk
+    #[cfg(target_os = "linux")]
+    pub(crate) fn same(&self) -> io::Result<std::fs::File> {
+        self.file.try_clone()
     }
     pub fn new(mut file: std::fs::File) -> io::Result<Self> {
         use std::io::Seek;
