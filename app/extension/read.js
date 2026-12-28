@@ -4,10 +4,16 @@
 {
 const text = (e) => (e?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
 const SKIP = new Set(["hidden", "submit", "button", "reset", "image", "file", "checkbox", "radio", "range", "color"]);
+// a field in a closed shadow root is before a person's eyes like any other
+const rootIn = (e) => (globalThis.commonty?.rootIn ?? ((o) => o.shadowRoot))(e);
 const MOST = 200; // fields looked at on one page
 
-// drawn, with a size, not see-through, nor moved out of the page. Its box
-// and its ancestors' styles, read once each
+// cut off to nothing: the ways to keep a field in the page and out of sight
+const cut = (e, s) => /^inset\((50|[6-9]\d|100)%/.test(s.clipPath) || /^rect\((0px,? ?){4}\)$|^rect\(1px,? 1px,? 1px,? 1px\)$/.test(s.clip)
+  || ([s.overflowX, s.overflowY].some((o) => o === "hidden" || o === "clip") && s.display !== "contents" && s.display !== "inline" && (e.clientWidth < 2 || e.clientHeight < 2));
+
+// drawn, with a size, not see-through, nor moved out of the page or cut off.
+// Its box and its ancestors' styles, read once each
 function shown(e, view, seen) {
   const r = e.getBoundingClientRect();
   if (r.width < 8 || r.height < 8 || r.right + view.scrollX <= 0 || r.bottom + view.scrollY <= 0) return false;
@@ -15,7 +21,7 @@ function shown(e, view, seen) {
     let ok = seen.get(at);
     if (ok === undefined) {
       const s = view.getComputedStyle(at);
-      ok = !(s.display === "none" || Number(s.opacity) < 0.1 || (at === e && s.visibility !== "visible"));
+      ok = !(s.display === "none" || Number(s.opacity) < 0.1 || (at === e && s.visibility !== "visible") || cut(at, s));
       seen.set(at, ok);
     }
     if (!ok) return false;
@@ -89,7 +95,8 @@ function read(root) {
   const walk = (r) => {
     for (const e of r.querySelectorAll("*")) {
       if (elements.length >= MOST) return;
-      if (e.shadowRoot) walk(e.shadowRoot);
+      const inner = e.localName === "input" ? null : rootIn(e);
+      if (inner) walk(inner);
       else if (e.localName === "input" ? !SKIP.has(e.type) : e.localName === "select" || e.localName === "textarea") elements.push(e);
     }
   };
