@@ -100,6 +100,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: I
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Last { repo: String, reference: Option<String>, path: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Left { keep: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Library
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryAdd { repo: String, path: String, reference: String, follow: Option<String>, visibility: commonty_ci_workflow::library::Visibility}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryChange { name: String, change: Value }
