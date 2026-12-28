@@ -152,8 +152,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 _ => return Err(bad("the journal holds what a newer version wrote")),
             }
         }
-        if read.good < journal.len() {
-            r.disk.replace(&journal[..read.good])?;
+        // where the torn end cannot be cut off now, nothing is written behind
+        // it: what is there can be read all the same
+        if read.good < journal.len() && r.disk.replace(&journal[..read.good]).is_err() {
+            r.broken = true;
         }
         r.refold();
         Ok(r)
@@ -269,6 +271,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)> {
         let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
+    }
+
+    /// The version of the list such a checkpoint settled under
+    pub fn made_under(&self, head: &[u8]) -> u64 {
+        read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).map_or(0, |cp| cp.access)
+    }
+
+    /// How much of `log` the writers among `by` had seen when they wrote what is
+    /// held here
+    pub fn seen_by(&self, log: &LogId, by: impl Fn(&LogId) -> bool) -> u64 {
+        self.held.iter().filter(|((of, _), _)| of != log && by(of)).flat_map(|(_, v)| v).map(|h| h.batch.saw(log)).max().unwrap_or(0)
     }
 
     /// How many batches of `log` such a checkpoint counts
@@ -1262,6 +1275,21 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.loose = false;
     }
 
+    /// Whether what is settled here counts another batch of `old`'s log right
+    /// where its own batch `from` stands: then nothing `old` wrote from there on
+    /// has been counted. False where that does not show
+    pub fn parted_at(&self, old: &Self, from: u64) -> bool {
+        let Some(mine) = old.held.get(&(old.log, from)).and_then(|v| v.iter().find(|h| h.own)) else { return false };
+        let ops = old.ops(&old.log, from, mine);
+        let mut another = false;
+        checkpoint::cells_of(&self.base.checkpoint.root, &self.seal.list_keys(), &self.pages, &self.failed).each(|key, values| {
+            another |= values.iter().filter(|v| v.at.log == old.log && v.at.n == from).any(|v| {
+                !ops.get(v.at.index as usize).is_some_and(|o| o.table == *key.table && o.record == key.record && o.field == *key.field && o.member == key.member && o.value.as_ref() == Some(&v.bytes))
+            });
+        });
+        another
+    }
+
     /// Own writes that do not count, for a device that must join again with a
     /// new log: from batch `from` on, those that may be written again as they
     /// are (`safe`), and the rest, for the person to choose (`unsure`).
@@ -1347,7 +1375,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(v));
                 if exists && !deleted_unseen && now.get(&key).is_none_or(|v| seen(&v)) {
                     safe.push(op);
-                } else {
+                } else if !(exists && !deleted_unseen && op.kind != Kind::Counter && now.get(&key).is_some_and(|v| v.last().is_some_and(|v| Some(&v.bytes) == op.value.as_ref()))) {
+                    // what is shown there already is no question
                     unsure.push(op);
                 }
             }
