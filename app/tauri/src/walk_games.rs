@@ -175,6 +175,9 @@ impl Source for Stand {
                 s.settings = json!({});
                 s.console.clear();
                 w.boxes.insert(format!("{name}.david"), s);
+                // under way when it is answered, as the controller says it: the
+                // app asks for the list again within seconds, not a minute
+                e["pending"] = json!("create");
                 Ok(e)
             }
             "game-change" => {
