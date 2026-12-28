@@ -47,8 +47,10 @@ jobs:
           BASE: ${{ inputs.base }}
         run: python3 -B .github/changes.py storage
 
+  # only when something is wrong: where all passed it is skipped, and waits for
+  # no machine to say so (docs/design/ci.md)
   storage-required:
-    if: ${{ !cancelled() && needs.changes.outputs.mode != 'cache' }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [changes, tests]
     runs-on: ubuntu-24.04
     steps:
