@@ -210,8 +210,46 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if !base.checkpoint.root.is_empty() && !checkpoint::gather(&base.checkpoint.root, &self.seal.list_keys(), &*self.pages, Some(&mut page)) {
             return false;
         }
+        if !self.sound(head) {
+            return false;
+        }
         self.adopt(base);
         true
+    }
+
+    /// Whether every value in a settled checkpoint is one its writer could have
+    /// written under it: of a batch it counts, and a count only its own. Where
+    /// all who could write agreed, one of them honest, they are. One vouched for
+    /// is one device's word, and all who agreed may be its own. True where its
+    /// pages are not all here: that is not known yet
+    pub fn sound(&self, head: &[u8]) -> bool {
+        let Some((acks, manifest)) = read_acks(head) else { return false };
+        let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
+        let base = Base { id: Some(hash(manifest)), checkpoint, acks };
+        if self.agreed(&base) {
+            return true;
+        }
+        let Some(cells) = base.checkpoint.cells(&self.seal.list_keys(), &self.pages) else { return true };
+        let mut sound = true;
+        cells.each(|key, values| {
+            sound &= values.iter().all(|v| {
+                let by = base.checkpoint.frontier.get(&v.at.log);
+                by.is_some_and(|h| v.at.n < h.count && v.num <= h.num) && (key.kind != Kind::Counter || key.member.starts_with(&v.at.log))
+            });
+        });
+        sound
+    }
+
+    /// Whether what comes next of `log` cannot be read yet, though it may come:
+    /// it is not here, or something its writer had seen is not. Not so for a
+    /// batch that can never count, nor for two under one number
+    pub fn lacks(&self, log: &LogId) -> bool {
+        let applied = self.fold.applied.get(log).copied().unwrap_or_default();
+        match self.held.get(&(*log, applied.count)).map(Vec::as_slice) {
+            None => self.held.range((*log, applied.count)..=(*log, u64::MAX)).next().is_some(),
+            Some([next]) => next.batch.prev == applied.last && next.batch.seen.iter().any(|(of, c)| count(&self.fold.applied, of) < (*c).min(self.upto(of))),
+            Some(_) => false,
+        }
     }
 
     /// Whether [`Replica::start_from_head`] would take `head`, its pages aside

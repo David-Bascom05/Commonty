@@ -158,6 +158,7 @@ crate::store: #[derive(Debug)] pub enum Error :: Missing(&'static str)
 crate::store: #[derive(Debug)] pub enum Error :: NewerApp
 crate::store: #[derive(Debug)] pub enum Error :: NoBox
 crate::store: #[derive(Debug)] pub enum Error :: Refused(Refused)
+crate::store: #[derive(Debug)] pub enum Error :: Unread
 crate::store: impl From<io::Error> for Error
 crate::store: impl Store
 crate::store: impl Store :: pub fn admitted(&self) -> bool

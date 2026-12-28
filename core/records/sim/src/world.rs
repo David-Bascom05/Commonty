@@ -504,6 +504,14 @@ impl World {
             return;
         }
         let head = r.applied().get(&log).copied().unwrap_or_default();
+        // not while a box shows it something it cannot read yet (`Store::remove`)
+        let held = |n: u64| r.batches().any(|x| x.0 == log && x.1 == n);
+        let more = self.boxes.iter().any(|b| {
+            b.batches.keys().any(|(l, n)| *l == log && *n >= head.count && !held(*n)) || b.settled.as_ref().is_some_and(|(_, head, _)| r.would_take(head) && r.sound(head))
+        });
+        if more || r.lacks(&log) {
+            return;
+        }
         self.access.remove(log, head.count, head.last);
         self.coverage.removals += 1;
         self.sync(admin, 0);

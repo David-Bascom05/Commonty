@@ -21,6 +21,9 @@ pub enum Error {
     /// a change of who may write that this version does not know, or one that
     /// does not follow: nothing is written until the app is updated
     Chain,
+    /// not all that a writer sent could be read here yet: it is removed by
+    /// itself as soon as it is, so that nothing it wrote is lost
+    Unread,
     /// no box that holds records answered
     NoBox,
     /// the device cannot seal (no key)
@@ -49,6 +52,7 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "{e}"),
             Error::Refused(r) => write!(f, "not written: {r:?}"),
             Error::Chain => write!(f, "who may write changed in a way this version does not know"),
+            Error::Unread => write!(f, "it is removed once all it wrote has been read here"),
             Error::NoBox => write!(f, "no box for records answered"),
             Error::Keys => write!(f, "this device cannot seal for the store"),
             Error::Missing(what) => write!(f, "the store lacks its {what}: it was not started over"),
@@ -510,6 +514,9 @@ impl Syncing<'_> {
                     if self.chain.length == link.number {
                         self.build_on_departed(b)?;
                     }
+                    if self.chain.length == link.number {
+                        self.clear_left_over(b)?;
+                    }
                     Ok(false)
                 }
                 // it arrived, and only the answer was lost
@@ -530,21 +537,61 @@ impl Syncing<'_> {
         loop {
             let name = self.keys.link_name(self.chain.length);
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { break };
-            let harmless = match crate::chain::Link::decode(&plain).map(|l| l.change) {
-                Some(Change::Admit { signer: admitted, .. }) => admitted == signer,
-                Some(Change::Remove { log, .. }) => self.chain.signers.get(&log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
-                Some(Change::SetAside { .. }) => true,
-                // a removed one's word moves nobody: one of those who agreed
-                // has to be a writer still
-                Some(Change::Vouch { .. } | Change::Other { .. }) => true,
-                None => false,
-            };
+            let harmless = crate::chain::Link::decode(&plain).is_some_and(|l| self.harmless(&l.change, &signer));
             if !matches!((self.accepts)(&signer), Standing::Before | Standing::Reads) || !harmless || !self.chain.clone().take(&plain) {
                 break;
             }
             self.take_link(plain)?;
         }
         Ok(())
+    }
+
+    /// Whether what a writer since removed said of the list can hurt no one
+    fn harmless(&self, change: &Change, signer: &[u8; 32]) -> bool {
+        match change {
+            Change::Admit { signer: admitted, .. } => admitted == signer,
+            Change::Remove { log, .. } => self.chain.signers.get(log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
+            // a removed one's word moves nobody: one of those who agreed to a
+            // checkpoint has to be a writer still
+            Change::SetAside { .. } | Change::Vouch { .. } | Change::Other { .. } => true,
+        }
+    }
+
+    /// Takes off the box the link that stands where the next one goes and that
+    /// follows nothing: the box lost one before it, and another was put there
+    /// since. What it says is noted, to be said again
+    fn clear_left_over(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let name = self.keys.link_name(self.chain.length);
+        let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { return Ok(()) };
+        // of one this version does not know nothing can be told
+        let Some(link) = crate::chain::Link::decode(&plain) else { return Ok(()) };
+        if link.prev == self.chain.head || (self.accepts)(&signer) == Standing::Never {
+            return Ok(());
+        }
+        if !self.chain.says(&link.change) && self.may_say(&link.change, &signer) {
+            self.note_to_say_again(&plain)?;
+        }
+        self.away(|| b.delete(&name))?;
+        Ok(())
+    }
+
+    /// On this disk before it goes from the box: no other device may have it
+    fn note_to_say_again(&self, plain: &[u8]) -> Result<(), Error> {
+        let mut noted = self.read_local("resay");
+        let mut w = Writer::default();
+        w.bytes(plain);
+        noted.extend_from_slice(&w.0);
+        self.keep_local("resay", &noted)
+    }
+
+    fn to_say_again(&self) -> Vec<Change> {
+        let noted = self.read_local("resay");
+        let mut r = Reader(&noted);
+        std::iter::from_fn(|| r.bytes().map(<[u8]>::to_vec)).filter_map(|plain| crate::chain::Link::decode(&plain)).map(|l| l.change).collect()
+    }
+
+    fn may_say(&self, change: &Change, signer: &[u8; 32]) -> bool {
+        (self.accepts)(signer) == Standing::Now || self.harmless(change, signer)
     }
 
     /// Its own batches again on top of what is here, none having left
@@ -581,28 +628,73 @@ impl Syncing<'_> {
         Err(Error::Chain)
     }
 
+    /// Whether a box holds something of `log` that is not read here: a batch or
+    /// a page that went bad, or is lost there, is put right by a device that has
+    /// it. Closed before that, all after it would be nobody's
+    fn unread(&mut self, able: &[&dyn PieceStore], log: &LogId) -> Result<bool, Error> {
+        if self.short || self.replica.lacks(log) {
+            return Ok(true);
+        }
+        let from = self.replica.applied().get(log).map_or(0, |h| h.count);
+        let held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 == *log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        let dir = self.keys.log_dir(log);
+        for b in able {
+            if self.away(|| names(*b, &dir))?.iter().any(|name| number(name).is_some_and(|n| n >= from) && !held.contains(name)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Cuts the logs of writers no longer listed (a member who left, a device
-    /// taken off the account), at what this device has of them
-    fn drop_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    /// taken off the account) and of those a person here removed, once all they
+    /// sent is read; or after as long as a silent one is waited for
+    fn drop_departed(&mut self, b: &dyn PieceStore, able: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         if !self.admitted() || (self.accepts)(&self.keys.device.public()) != Standing::Now {
             return Ok(());
         }
+        let asked = self.read_local("remove");
+        let asked = |log: &LogId| asked.chunks_exact(16).any(|l| l == log);
         let gone: Vec<LogId> = self
             .chain
             .access
             .open()
-            .filter(|l| **l != self.replica.log && self.chain.signers.get(*l).is_some_and(|s| matches!((self.accepts)(s), Standing::Before | Standing::Reads)))
+            .filter(|l| **l != self.replica.log && (asked(l) || self.chain.signers.get(*l).is_some_and(|s| matches!((self.accepts)(s), Standing::Before | Standing::Reads))))
             .copied()
             .collect();
+        let held = self.read_local("unread");
+        let mut waits = Vec::new();
         for log in gone {
+            if self.unread(able, &log)? {
+                let since = held.chunks_exact(24).find(|e| e.starts_with(&log)).and_then(|e| e[16..].try_into().ok()).map_or(now, u64::from_le_bytes);
+                if now.saturating_sub(since) < crate::rejoin::AWAY_MS {
+                    waits.extend_from_slice(&log);
+                    waits.extend_from_slice(&since.to_le_bytes());
+                    continue;
+                }
+            }
             let head = self.replica.applied().get(&log).copied().unwrap_or_default();
             // another change first: the next sync tries again
             self.append(b, Change::Remove { log, count: head.count, last: head.last })?;
         }
+        if waits != held {
+            self.keep_local("unread", &waits)?;
+        }
+        self.forget_removed()
+    }
+
+    /// Lets go of what a person asked to be removed and now is
+    fn forget_removed(&mut self) -> Result<(), Error> {
+        let asked = self.read_local("remove");
+        let left: Vec<u8> = asked.chunks_exact(16).filter(|l| LogId::try_from(*l).is_ok_and(|log| self.chain.access.cut(&log).is_none())).flatten().copied().collect();
+        if left != asked {
+            self.keep_local("remove", &left)?;
+        }
         Ok(())
     }
 
-    /// Removes `log`: what this device has seen of it stays. Syncs first.
+    /// Removes `log`: all it sent stays. Syncs first. [`Error::Unread`]: a later
+    /// sync does it, once that is read
     pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error> {
         self.sync(boxes)?;
         if !self.listed() {
@@ -613,6 +705,15 @@ impl Syncing<'_> {
             self.read_chain(*first)?;
             if self.chain.access.cut(&log).is_some() {
                 return self.sync(boxes);
+            }
+            let able: Vec<&dyn PieceStore> = self.away(|| boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect());
+            if self.unread(&able, &log)? {
+                let mut asked = self.read_local("remove");
+                if !asked.chunks_exact(16).any(|l| l == log) {
+                    asked.extend_from_slice(&log);
+                    self.keep_local("remove", &asked)?;
+                }
+                return Err(Error::Unread);
             }
             let head = self.replica.applied().get(&log).copied().unwrap_or_default();
             if self.append(*first, Change::Remove { log, count: head.count, last: head.last })? {
@@ -723,11 +824,17 @@ impl Syncing<'_> {
                 if self.chain.access.cut(&self.replica.log).is_none() {
                     self.admit(first)?;
                 }
-                for change in std::mem::take(&mut self.lacking) {
+                let noted = self.to_say_again();
+                let mut lacking = std::mem::take(&mut self.lacking);
+                lacking.extend(noted.iter().cloned());
+                for change in lacking {
                     // where another change got there first: at the next sync
                     if !self.chain.says(&change) {
                         self.append(first, change)?;
                     }
+                }
+                if !noted.is_empty() && noted.iter().all(|change| self.chain.says(change)) {
+                    self.keep_local("resay", &[])?;
                 }
             }
             let before = self.chain.length;
@@ -750,7 +857,7 @@ impl Syncing<'_> {
         // after the pull, so that all they did that is here stays
         if let Some(first) = first {
             self.close_left(first)?;
-            self.drop_departed(first)?;
+            self.drop_departed(first, &able, now)?;
         }
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
@@ -787,6 +894,12 @@ impl Syncing<'_> {
         }
         if let Some(first) = first {
             self.set_aside(first, now)?;
+        }
+        // whether its log was closed before all of this was sent, by one since
+        // removed too: what was sent past the end would be nobody's
+        if let Some(first) = first {
+            self.read_chain(first)?;
+            self.build_on_departed(first)?;
         }
         // the other boxes hear of it now, not at the next sync: there may be
         // none, and the first box may be the one that is lost
@@ -911,16 +1024,41 @@ impl Syncing<'_> {
         }
         let mut lost: std::collections::VecDeque<Change> = self.links[at..].iter().filter_map(|plain| crate::chain::Link::decode(plain)).map(|l| l.change).collect();
         lost.extend(self.to_vouch_for(&ahead));
+        // taken off the box by one that was stopped before it had said them again
+        let left = self.to_say_again();
+        for change in left {
+            if !lost.contains(&change) {
+                lost.push_back(change);
+            }
+        }
         // each turn takes a link of the box or puts one there
         for _ in 0..1 << 16 {
             let name = self.keys.link_name(ahead.length);
             if let Some(bytes) = self.away(|| get(b, &name))? {
-                let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { return Err(Error::Chain) };
-                if (self.accepts)(&signer) == Standing::Never || !ahead.take(&plain) {
+                let opened = self.keys.open_as(&name, &bytes);
+                // whole, under a key not held here
+                if opened.is_none() && crate::envelope::read(&name, &bytes).is_some_and(|e| !self.keys.has(e.generation)) {
                     return Err(Error::Chain);
                 }
-                links.push(plain);
-                continue;
+                if let Some((plain, signer)) = opened.filter(|(_, signer)| (self.accepts)(signer) != Standing::Never) {
+                    // one this version does not know
+                    let Some(link) = crate::chain::Link::decode(&plain) else { return Err(Error::Chain) };
+                    if ahead.take(&plain) {
+                        links.push(plain);
+                        continue;
+                    }
+                    if link.prev == ahead.head {
+                        return Err(Error::Chain);
+                    }
+                    // left over from the list as it was: the box lost one before
+                    // it, and another was put there since. It follows nothing,
+                    // and none could ever follow it: said again in its turn
+                    if !lost.contains(&link.change) && self.may_say(&link.change, &signer) {
+                        self.note_to_say_again(&plain)?;
+                        lost.push_back(link.change);
+                    }
+                }
+                self.away(|| b.delete(&name))?;
             }
             let Some(change) = lost.pop_front() else {
                 self.chain = ahead;
@@ -1055,10 +1193,12 @@ impl Syncing<'_> {
             if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
                 self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page)));
             }
-            self.short = !self.replica.start_from_head(&plain, page);
-            if !self.short {
+            if self.replica.start_from_head(&plain, page) {
+                self.short = false;
                 break;
             }
+            // one that is not sound is no one's to wait for
+            self.short |= self.replica.sound(&plain);
         }
         let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         // its own last, when what others did is in
@@ -1389,7 +1529,7 @@ impl Syncing<'_> {
     /// device would take: signed by that log's writer, with every agreement
     fn believed(&mut self, b: &dyn PieceStore, log: &LogId, name: &str) -> Result<bool, Error> {
         let Some((plain, signer)) = self.away(|| get(b, name))?.and_then(|bytes| self.keys.open_as(name, &bytes)) else { return Ok(false) };
-        Ok(self.chain.signers.get(log) == Some(&signer) && self.replica.would_take(&plain))
+        Ok(self.chain.signers.get(log) == Some(&signer) && self.replica.would_take(&plain) && self.replica.sound(&plain))
     }
 
     /// Whether the box gives back, as `name`, this device's own copy of the
