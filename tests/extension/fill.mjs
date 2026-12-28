@@ -1684,8 +1684,8 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
   const did = {}; made.push([n, r.name, did]);
   const step = async (k, f) => { try { await f(); did[k] = "yes"; } catch (e) { did[k] = "NO"; did.why ??= `${k}: ${String(e.message).split("\n")[0].slice(0, 150)}`; } };
   await say("unlock"); // a page's counts begin anew
-  const host = r.kind === "code" ? "library.test" : `${n}.test`, path = r.kind === "code" ? `/${n}` : "/";
-  const go = async (to = `https://${host}`) => {
+  const page = r.kind === "code" ? "library.test" : `${n}.test`, host = r.host?.replace("SELF", n) ?? page, path = r.kind === "code" ? `/${n}` : "/";
+  const go = async (to = `https://${page}`) => {
     const p = await visit(path, to);
     const at = async (sel) => {
       if (sel.startsWith("R.")) return (await p.evaluateHandle(`R.${sel.slice(2)}`)).asElement();
@@ -1726,7 +1726,7 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
     return asked;
   };
   const nowhere = async (sel, open = go) => {
-    for (const [k, to] of [["other site", `https://${n}-evil.test`], ["http", `http://${host}`]]) await step(k, async () => {
+    for (const [k, to] of [["other site", `https://${n}-evil.test`], ["http", `http://${page}`]]) await step(k, async () => {
       seen = [];
       const g = await open(to);
       if (sel) await g.press(sel);
@@ -1776,6 +1776,7 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
       const g = await go();
       for (const [sel, v] of fields) await g.write(sel, v);
       if (r.u) await g.write(r.u, user);
+      await g.next();
       await choose(g, r.p);
       const password = await g.value(r.p);
       assert.match(password, /^[!-~]{20}$/);
@@ -1796,18 +1797,36 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
       const g = await go();
       await choose(g, "#o", [host]);
       did.offered = "yes";
-      assert.deepEqual([await g.value("#o"), await g.value(r.p), await g.value("#q")], ["made-up-1", "", ""]);
+      if (r.next) { assert.equal(await g.value("#o"), "made-up-1"); await g.next(); } else assert.deepEqual([await g.value("#o"), await g.value(r.p), await g.value("#q")], ["made-up-1", "", ""]);
       await choose(g, r.p); did.made = "yes";
       const password = await g.value(r.p);
       assert.equal(await g.value("#q"), password);
       await g.send();
       const o = await g.got();
-      assert.deepEqual([o.old, o.password, o.again], ["made-up-1", password, password]);
+      assert.deepEqual([r.next ? "made-up-1" : o.old, o.password, o.again], ["made-up-1", password, password]);
       await ask(g, "Save the new password?", ".go");
       assert.ok(kept()[0].includes(` ${password} `)); did.updated = "yes";
       await g.p.close();
     });
     await nowhere("#o");
+  } else if (r.kind === "again") {
+    const p = await visit("/none"); await seed({ p }); await p.close();
+    await step("filled", async () => {
+      const g = await go();
+      await choose(g, r.p, [host]); did.offered = "yes";
+      assert.equal(await g.value(r.p), "made-up-1");
+      await g.send();
+      assert.equal((await g.got()).password, "made-up-1");
+      await noBar(g.p);
+      await g.p.close();
+    });
+    await step("updated", async () => {
+      const g = await go(); await g.write(r.p, "made-up-2"); await g.send();
+      await ask(g, "Save the new password?", ".go");
+      assert.match(kept()[0], new RegExp(`^keep https://${host} .*made-up-2 .*Some`));
+      await g.p.close();
+    });
+    await nowhere(r.p);
   } else if (r.kind === "code") {
     await step("filled", async () => {
       const g = await go();

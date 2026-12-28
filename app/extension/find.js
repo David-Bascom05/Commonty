@@ -24,6 +24,8 @@ const W = {
   old: words("current|\\bold\\b|existing|aktuelles|altes|actuel|actual|attuale|huidig|текущ|現在|当前"),
   code: words("one.?time|\\botp\\b|\\btotp\\b|\\b2fa\\b|\\bmfa\\b|two.?factor|two.?step|authenticat(or|ion).?code|verification.?code|security.?code.{0,24}(sent|app|sms|text)|(login|sign.?in|access|sms|digit).?code|passcode|bestätigungscode|einmal|code.?de.?(vérification|sécurité)|código.?de.?verificación|codice.?di.?verifica|verificatiecode|код|認証コード|验证码|인증번호"),
   bareCode: words("\\bcode\\b|\\bpin\\b|\\btoken\\b"),
+  pays: words("\\bcv[cvn]2?\\b|\\bcsc\\b|\\bcard|\\bpay|\\bbuy|\\border\\b|checkout|purchase|karte|zahl|carte|payer|tarjeta|pagar"),
+  proves: words("verif|confirm|bestätig|sign.?in|log.?in|continue|\\bnext\\b|submit"),
   notCode: words("post.?(al|leit)|\\bzip\\b|plz|promo|coupon|discount|voucher|gift|referral|invit|country|area.?code|gutschein|captcha|\\bsort.?code|swift|\\bbic\\b"),
   notUser: words("search|suche|recherche|buscar|cerca|captcha|coupon|promo|voucher|newsletter|subscribe|comment|message|subject|\\burl\\b|website"),
   search: words("^\\s*(search|suche|recherche|buscar|cerca|go)\\s*$|^q(uery)?$"),
@@ -64,6 +66,7 @@ const SAID = {
   "tel": "phone", "tel-national": "phone", "email": "email",
 };
 const TEXT = new Set(["text", "email", "tel", "number", "password", "url", "search", "month", ""]);
+const CARD = ["cardNumber", "cardName", "cardCode", "expiry", "expiryMonth", "expiryYear"];
 const PERSON = new Set(ADDRESS.map(([role]) => role));
 
 // one field by itself: { role, sure }. `sure` 3: the site says so; 2: its
@@ -122,6 +125,11 @@ function one(group) {
   const inBoxes = new Set(split.flat().map((f) => f.id));
   const known = usable.filter((f) => !inBoxes.has(f.id)).map((f) => ({ f, ...alone(f) }));
   const buttons = group[0]?.buttons ?? "";
+  // "Security code" is a card's three or four digits, or a code that was sent:
+  // that where the field has room for more, or stands alone before a "Verify"
+  const [lone, ...rest] = known.filter((k) => CARD.includes(k.role));
+  if (lone?.role === "cardCode" && lone.sure === 2 && !rest.length && !W.pays.test(`${lone.all} ${buttons}`)
+    && (lone.f.max > 4 && lone.f.max <= 8 || lone.f.max <= 0 && known.length === 1 && W.proves.test(buttons))) lone.role = "code";
   const by = (role) => known.filter((k) => k.role === role);
   const ids = (list) => list.map((k) => k.f.id);
   const out = [];
@@ -132,10 +140,9 @@ function one(group) {
 
   // a card: its number, or two of its other parts (a payment page that
   // keeps each part in a frame of its own shows one at a time)
-  const card = ["cardNumber", "cardName", "cardCode", "expiry", "expiryMonth", "expiryYear"];
-  const cardParts = card.filter((r) => by(r).length);
+  const cardParts = CARD.filter((r) => by(r).length);
   const isCard = by("cardNumber").length > 0 || cardParts.length >= 2 || (cardParts.length === 1 && known.length === 1 && by(cardParts[0])[0].sure === 3);
-  if (isCard) put("card", Object.fromEntries(card.map((r) => [r, ids(by(r)).slice(0, 1)])));
+  if (isCard) put("card", Object.fromEntries(CARD.map((r) => [r, ids(by(r)).slice(0, 1)])));
 
   const secrets = [...known.filter((k) => k.role === "password" || k.role === "newPassword")];
   const codes = split.length ? [split[0].map((f) => f.id)] : by("code").map((k) => [k.f.id]);

@@ -315,7 +315,7 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   81), and 94 ms (most 95) when the browser had put the extension to sleep.
   With a stand-in app: the real one adds its own time.
 - A login's whole life (saved, offered, filled, sent, its password changed) on
-  thirty-two pages of our own shaped like real ones (`real.mjs`), and nothing
+  forty-seven pages of our own shaped like real ones (`real.mjs`), and nothing
   offered or filled there on another site or without encryption. A field in a
   closed shadow root is found as well; the menu goes into a window the page
   has opened over itself, as nothing outside it can be pressed. A field that
