@@ -6,6 +6,8 @@
 //! - `copy FROM TO [PASSPHRASE]`: saves FROM, opening its encrypted partitions
 //!   with PASSPHRASE, asks whether FROM could be erased, and puts it back onto
 //!   TO, whose erase is agreed to here. Both are held all the while
+//! - `copy-running FROM TO [PASSPHRASE]`: the same of a disk that this system
+//!   uses, as it was at one moment
 //! - `freeze WHAT N SECONDS MOUNT...`: freezes them, waits a moment and lets them
 //!   go on, and at step N has something go wrong: `die` (it is killed), `stop`
 //!   (it hangs), `alone` (the process beside it is killed), `none`
@@ -29,7 +31,9 @@ mod linux {
     use commonty_backup::container::Container;
     use commonty_backup::freeze::Freezer;
     use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Handle, Held, Target};
-    use commonty_backup::snapshot::Source;
+    use commonty_backup::running::Linux;
+    use commonty_backup::snapshot::{Snapshot, Source};
+    use commonty_backup::still::{save_running, Running};
     use commonty_backup::store::MemStore;
     use commonty_backup::usedmap::{Opener, Place};
     use commonty_backup::{Error, Result};
@@ -70,6 +74,8 @@ mod linux {
             }
             ["copy", from, to] => copy(from, to, "")?,
             ["copy", from, to, passphrase] => copy(from, to, passphrase)?,
+            ["copy-running", from, to] => copy_running(from, to, "")?,
+            ["copy-running", from, to, passphrase] => copy_running(from, to, passphrase)?,
             ["freeze", what, at, seconds, ref mounts @ ..] => {
                 let n = |s: &str| s.parse().map_err(|_| Error::Refused(format!("{s} is no number")));
                 freeze(what, n(at)?, n(seconds)?, mounts)?
@@ -81,7 +87,7 @@ mod linux {
                     let _ = std::process::Command::new("fsfreeze").args(["--unfreeze", m]).stderr(Stdio::null()).status();
                 }
             })?,
-            _ => return Err(Error::Refused("busy DISK, hold DISK, copy FROM TO [PASSPHRASE], freeze WHAT N SECONDS MOUNT... or freeze-all MOUNT...".into())),
+            _ => return Err(Error::Refused("busy DISK, hold DISK, copy or copy-running FROM TO [PASSPHRASE], freeze WHAT N SECONDS MOUNT... or freeze-all MOUNT...".into())),
         }
         Ok(())
     }
@@ -211,12 +217,32 @@ mod linux {
         let boot = BootSession::new();
         check_storage(&boot, &store, "pc", "100", &[&source], &mut open)?;
         println!("the backup holds all of the disk");
+        put(&boot, &store, &snap, to, passphrase)
+    }
 
+    fn copy_running(from: &str, to: &str, passphrase: &str) -> Result<()> {
+        let mut store = MemStore::new([7; 32]);
+        store.copies = 1;
+        let began = Instant::now();
+        let mut machine = Linux::new(&[(Path::new(from), "from", "made up")])?;
+        let limits = machine.limits();
+        println!("{limits:?}");
+        let what = Running { device: "pc".into(), time: 100, about: Source::default(), not_saved: vec![], machine: &mut machine };
+        let snap = save_running(&mut store, "s", what, &limits, &|| 1)?;
+        drop(machine);
+        for v in &snap.volumes {
+            println!("{:?} at {}: {}, {} of {} bytes used, opened: {} {}", v.partition, v.start, v.fs.name(), v.used, v.size, v.inner.is_some(), v.note);
+        }
+        println!("saved while it runs, in {:?}", began.elapsed());
+        put(&BootSession::new(), &store, &snap, to, passphrase)
+    }
+
+    fn put(boot: &BootSession, store: &MemStore, snap: &Snapshot, to: &str, passphrase: &str) -> Result<()> {
         let mut held = Held::open(Path::new(to), "to", "made up", sector(to))?;
         let (handle, sector) = (held.handle()?, held.sector());
-        let permit = confirm_skip(&boot, &[&held], &[shown_size(held.size())])?.remove(0);
-        let mut target = Target::new(&boot, permit, &mut held, &[])?;
-        let done = put_back(&store, &snap, 0, &mut target, &[], true, &mut |at| Ok(Box::new(Container::open(&handle, at, sector, passphrase.as_bytes(), true)?)))?;
+        let permit = confirm_skip(boot, &[&held], &[shown_size(held.size())])?.remove(0);
+        let mut target = Target::new(boot, permit, &mut held, &[])?;
+        let done = put_back(store, snap, 0, &mut target, &[], true, &mut |at| Ok(Box::new(Container::open(&handle, at, sector, passphrase.as_bytes(), true)?)))?;
         println!("put back, {} bytes written, {:?}", done.written.total(), done.boot);
         Ok(())
     }

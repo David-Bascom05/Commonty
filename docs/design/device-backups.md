@@ -377,20 +377,30 @@ the app's own storage folder.
 Block-level, as Windows (Image streams), with a moment frozen where Linux
 gives one:
 
-- A logical volume of LVM whose volume group has room (a tenth of the
-  volume, at least 1 GiB): a classic snapshot, read, then removed; thin
-  volumes take thin snapshots. The image is crash-consistent, as VSS's is.
-- Anything else (ext4, XFS or btrfs on a plain partition or inside LUKS,
-  the common case): no block-level snapshot exists in mainline Linux.
-  The app reads the used blocks live, then, with the filesystem frozen
-  (`FIFREEZE`) for at most 10 seconds, reads the filesystem's map and
-  metadata again and every block of a file whose times changed since the
-  read began; whatever does not fit in that window is read again in the
-  next round, up to three. The backup says whether it settled ("taken
-  live" otherwise). For a copy with nothing running, the Commonty USB backs
-  the machine up (Backing up from the USB). (Open, 1.)
-- ZFS: kept as non-zero blocks, read live; marked "taken live". A
-  ZFS-rooted machine gets an exact copy from the USB.
+- No snapshot: mainline Linux has none for ext4, XFS or btrfs on a plain
+  partition or in LUKS, the common case, and one way for every disk is better
+  than two. The moment is made as a running virtual machine is moved
+  (`still.rs`, `running.rs`): everything in use is read while the system writes
+  on, then what was written meanwhile, again and again, until little is left. For
+  that little the filesystems are frozen (`FIFREEZE`), at most 10 seconds, and it
+  is read into memory: a quarter of what is free, at most 512 MiB. That moment is
+  the backup's, for all disks and all filesystems on them at once.
+- What was written is the kernel's word: its trace event `block_rq_complete`
+  names every write to the disk. It is held against the disk's own count, and if
+  any of it was lost there is no backup. A disk that the kernel tells nothing of
+  (a disk array, some NVMe disks with two ways to them) is refused, and so is a
+  system without this trace.
+- Linux cannot freeze FAT (the boot partition), a disk array's member or ZFS.
+  They count as still if nothing was written there during the freeze; if
+  something was, the freeze is tried again.
+- **A backup that never settles is none** (decided 2026-12-28): a
+  computer that writes faster than it is copied gets no backup this time, never
+  one that may not start again. It is told why and what helps (pause or close
+  what writes so much, or back up from the USB); the backups before stay as they
+  were, and it is tried again by itself at the next time.
+- The price of the first version: the disk is read twice, blocks that change
+  meanwhile are uploaded more than once, and XFS is copied whole, its free space
+  too, as its own records are only sure after an unmount.
 - A description of the layout is kept for the screens: partition table,
   LUKS (UUID, cipher; never a key), LVM, filesystems with type, UUID and
   label, `/etc/fstab`, and the firmware's boot entries
@@ -985,7 +995,7 @@ Each threat has a test; the test names are the ones the PRs add.
 | BitLocker or FileVault content leaves the machine unencrypted | It is read through the volume and encrypted by Commonty before it leaves; nothing is written unsealed to any disk | `image_chunks_sealed_before_upload` |
 | A restored Windows is left without BitLocker | The app on the restored machine shows it at once and offers to turn it on | `restored_windows_warns_bitlocker_off` |
 | A hostile name in a backed-up tree (`..`, absolute paths) on restore | Paths built only below the target, as the drive's names (files-drive.md, Names) | `restore_never_escapes_target` (property test) |
-| A live Linux image that is not consistent | Frozen re-read rounds; "taken live" shown when it did not settle; the USB for an exact copy | `live_image_marks_unsettled` |
+| A live Linux image that is not consistent | What was written meanwhile is read again, the last of it frozen; one that does not settle is no backup; the USB for an exact copy | `live_image_that_does_not_settle_saves_nothing` |
 | The schedule drains a battery or a metered plan | Never starts on battery or metered; pauses under 20% | `schedule_skips_battery_and_metered` |
 
 ## Dependencies
@@ -1101,12 +1111,8 @@ Each updates this page's Built and not yet and
 
 For David:
 
-1. Live Linux images. Mainline Linux has no block-level snapshot outside
-   LVM, so an image of a running ext4, XFS, btrfs or ZFS machine is read
-   live and settled by frozen re-read rounds (Taking an image, Linux),
-   which a busy machine may not settle. Is "taken live, use the USB for an
-   exact copy" acceptable, or should whole-computer backups of such
-   machines be taken from the USB only?
+1. Live Linux images: decided, see Taking an image, Linux. One that does not
+   settle is no backup, and it says so.
 2. ZFS partitions are kept as their non-zero blocks in version one (no
    used-block map of our own for ZFS yet), so they cost more reading and
    cannot shrink. Enough for now?
@@ -1176,7 +1182,8 @@ through its `BackupStore` trait, with an in-memory store for tests):
   holds, and at each LVM volume's start, and then saves nothing. What a backup
   does not have is in its record (`Snapshot::left_out`): what was in swap, the
   computer's disks that were not saved, and the firmware's settings.
-  Nothing takes such a still point of a running system yet, and nobody calls
+  Of a running Linux `still.rs` makes such a point; of a running Windows nothing
+  does yet, and nobody calls
   this yet.
 - Restore planning (write order, read-back, ids kept, the boot entry from
   efibootmgr's record or the fallback path, refusal while the source disk
@@ -1196,7 +1203,7 @@ through its `BackupStore` trait, with an in-memory store for tests):
   check `backup` puts the tools on PATH and fails if one is missing).
   Threat tests: `restore_never_escapes_target`, `thinning_keeps_newest_and_pinned`,
   `mass_change_holds_thinning`, `image_drops_device_key_file`,
-  `restore_refuses_altered_chunk`, `live_image_marks_unsettled`, every
+  `restore_refuses_altered_chunk`, `live_image_that_does_not_settle_saves_nothing`, every
   erase-permit test in Threats, and engine-level `restore_keeps_disk_and_partition_ids`,
   `restore_recreates_boot_entry`, `shrink_refused_for_xfs`.
 

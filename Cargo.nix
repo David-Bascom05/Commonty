@@ -8091,6 +8091,7 @@ rec {
           {
             name = "commonty-backup";
             packageId = "commonty-backup";
+            target = { target, features }: ("linux" == target."os" or null);
           }
         ];
 

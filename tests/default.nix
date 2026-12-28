@@ -905,6 +905,8 @@ in
   backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
   # a filesystem stopped for a still point goes on whatever happens to who stopped it
   backup-freeze = vm "backup" "freeze" { timeout = 900; };
+  # a disk in use saved as it was at one moment, with every filesystem in order
+  backup-running = vm "backup" "running" { timeout = 1200; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
