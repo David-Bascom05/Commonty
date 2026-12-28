@@ -344,7 +344,7 @@ async function signer(env) {
 }
 
 // Requests and answers (storage/net/src/wire.rs)
-export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8, disks: 10, servers: 30 };
+export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8, disks: 10, servers: 31 };
 const REQUEST = encoder.encode('commonty storage request v1\0');
 const ANSWER = encoder.encode('commonty storage answer v1\0');
 
