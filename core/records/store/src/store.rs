@@ -788,6 +788,12 @@ impl Syncing<'_> {
         if let Some(first) = first {
             self.set_aside(first, now)?;
         }
+        // whether its log was closed before all of this was sent, by one since
+        // removed too: what was sent past the end would be nobody's
+        if let Some(first) = first {
+            self.read_chain(first)?;
+            self.build_on_departed(first)?;
+        }
         // the other boxes hear of it now, not at the next sync: there may be
         // none, and the first box may be the one that is lost
         if self.chain.length != told {

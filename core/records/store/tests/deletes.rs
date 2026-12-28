@@ -552,3 +552,37 @@ fn a_large_change_is_brought_over_by_a_store_on_no_list() {
         assert_eq!(songs, 40, "after recovery {turn}");
     }
 }
+
+/// A device is closed as silent by one it has not heard of, which is removed
+/// then. What its next sync says is done stays, though its folder is lost whole
+/// right after and nothing of it is there to make it again
+#[test]
+fn what_a_sync_calls_done_outlives_the_folder() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let gone = Arc::new(AtomicBool::new(false));
+    let open = |name: &str, who: u8| {
+        let (gone, left) = (gone.clone(), keys(13).device.public());
+        let accepts = move |s: &[u8; 32]| if *s == left && gone.load(SeqCst) { Standing::Before } else { Standing::Now };
+        Db::open(&d.path().join(name), keys(who), Box::new(accepts), Indexes::default()).unwrap()
+    };
+    let mut a = open("a", 11);
+    add(&mut a, "first");
+    sync(&mut a, &boxes, days(1));
+    let mut c = open("c", 13);
+    sync(&mut c, &boxes, days(1));
+    sync(&mut c, &boxes, days(200));
+    gone.store(true, SeqCst);
+    add(&mut a, "late");
+    sync(&mut a, &boxes, days(1));
+    drop(a);
+    let mut again = open("a again", 11);
+    let mut b = open("b", 12);
+    for _ in 0..2 {
+        sync(&mut again, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    let all: Vec<_> = b.list(&T, 10).into_iter().filter_map(|id| b.text(&T, id, A)).collect();
+    assert!(all.contains(&"late".to_string()), "{all:?}");
+}
