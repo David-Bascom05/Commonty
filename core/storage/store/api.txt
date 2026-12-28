@@ -688,6 +688,7 @@ crate::client: impl Steps
 crate::client: impl SyncReport
 crate::client: impl SyncReport :: pub fn took_in(&self) -> bool
 crate::client: pub const ALLOWANCE_FULL: &str
+crate::client: pub const DROPS: &str
 crate::client: pub const HAND_OVER_RETRY: u64
 crate::client: pub const HISTORY_ALERT_BYTES: u64
 crate::client: pub const HISTORY_ALERT_PERCENT: u64
