@@ -9,7 +9,8 @@ import { play as playVideo, takeHeld as takeVideo } from "./video.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { presses } from "./steps.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -102,23 +103,43 @@ export const photo = {
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
+    const press = presses(async (e, on) => {
+      await invoke("photos", { action: { do: "favourite", id: e.id, on } });
+      e.flags = on ? e.flags | 1 : e.flags & ~1;
+      forgetMonths();
+    }, (on) => toast(on ? "Favourite" : "Not a favourite"), fail);
+    const favourite = () => press(list[at], Boolean(list[at].flags & 1));
     const close = () => go("photos", { view, at: photos.lastScroll });
+    // with edits it is given as it shows; the original only when picked
+    const phone = /Android/.test(navigator.userAgent); // no place to save to there yet
+    const save = (button) => {
+      const id = list[at].id;
+      const get = (what) => invoke("photos", { action: { do: "download", id, what } }).then((r) => r?.saved && toast("Saved"), fail);
+      if (!editOf(id)) { get("edited"); return; }
+      import("../../kit/menu.js").then(({ menu }) => button.isConnected && menu(button, [{ label: "With your edits", onpick: () => get("edited") }, { label: "Original, without them", onpick: () => get("original") }], { label: "Download" }), fail);
+    };
+    const asked = new Map(); // with which edits each one's own pixels were asked for
     const eye = viewer({
       close,
       actions: [
         act("Back", "back", close, { key: "Esc" }),
         el("span", { className: "grow" }),
         "details",
-        act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
+        act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+        ...(phone ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
         act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
         view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
           : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
       ],
       step: (way) => { if (list[at + way]) show(at + way); },
       again: picture,
-      original: (id) => invoke("photos", { action: { do: "deep", id } }).then((d) => ({ w: d.width, h: d.height, url: (level, c, r) => deepUrl(id, level, c, r) })),
-      letGo: (id) => { invoke("photos", { action: { do: "deepDone", id } }).catch(() => {}); }, // only tells the app its tiles may go
+      original: (id) => {
+        const edit = editOf(id);
+        asked.set(id, edit);
+        return invoke("photos", { action: { do: "deep", id, edit } }).then((d) => ({ w: d.width, h: d.height, url: (level, c, r) => deepUrl(id, level, c, r, edit) }));
+      },
+      letGo: (id) => { invoke("photos", { action: { do: "deepDone", id, edit: asked.get(id) } }).catch(() => {}); }, // only tells the app its tiles may go
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();
@@ -130,7 +151,8 @@ export const photo = {
       noBar();
       stopVideo = playIn(stage, videoUrl(e.id), e.id, opened, { id: e.id });
     };
-    const size = (e) => (e.w ? { w: e.w, h: e.h } : undefined);
+    // `part`: what its edits leave may be a small part, larger in the original
+    const size = (e) => (e.w ? { w: e.w, h: e.h, part: Boolean(editOf(e.id)) } : undefined);
     const show = (i) => {
       at = i;
       eye.ends(list[at - 1], list[at + 1]);
@@ -177,9 +199,9 @@ export const photo = {
         facts));
     }
     // the picture first, from what was decoded on the way here
-    const first = { id: p.id, media: p.media ?? 0 };
+    const first = { id: p.id, media: p.media ?? 0, w: p.w, h: p.h };
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
-    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img); shownNow(); } });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
     // added) stays what is shown, alone, never replaced by another
     ready().then(() => month(view, p.month)).catch((e) => { fail(e); return []; }).then((entries) => {
