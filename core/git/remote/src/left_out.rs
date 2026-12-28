@@ -363,7 +363,7 @@ struct Found {
 /// Which records of a device that left count from now on, and which only the
 /// person can say
 pub struct Judged {
-    pub device: Key,
+    pub waited: Waiting,
     pub stay: BTreeSet<Id>,
     /// each with what it is
     pub ask: BTreeMap<Id, String>,
@@ -438,7 +438,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         }
     }
     waiting.iter().zip(found).map(|(w, all)| {
-        let mut j = Judged { device: w.device, stay: BTreeSet::new(), ask: BTreeMap::new(), whole };
+        let mut j = Judged { waited: w.clone(), stay: BTreeSet::new(), ask: BTreeMap::new(), whole };
         for (id, f) in all {
             if f.ours || said.left.has(&w.device, &id) || w.named.contains(&id) || f.homes.len() > 1 || had(&id) {
                 j.stay.insert(id);
@@ -454,9 +454,9 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
 /// at or to ask about is through
 pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String> {
     for j in judged {
-        c.keep_left(j.device, &j.stay).map_err(|e| e.to_string())?;
+        c.keep_left(j.waited.device, &j.stay).map_err(|e| e.to_string())?;
         if j.whole && j.ask.is_empty() {
-            c.left_done(&j.device, "git").map_err(|e| e.to_string())?;
+            c.left_done(&j.waited, "git").map_err(|e| e.to_string())?;
         }
     }
     Ok(())
