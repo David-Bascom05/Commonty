@@ -372,7 +372,7 @@ pub fn load(
 
 // whether a batch is the owner's own, for this repository
 pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool {
-    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     open(b, rid, owner, &own).is_ok_and(|o| o.author == *owner)
 }
 
