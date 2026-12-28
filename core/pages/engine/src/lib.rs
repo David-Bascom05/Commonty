@@ -103,6 +103,13 @@ pub fn ends(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?.partial_end_vv.encode())
 }
 
+/// Which of a device's changes in a document an update has: from this count to that
+pub fn span_of(bytes: &[u8], id: &DocId, device: &DeviceKey) -> Result<(i32, i32), Error> {
+    let m = LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
+    let (peer, at) = (peer_id(device, id), |v: &VersionVector, p| v.get(&p).copied().unwrap_or(0));
+    Ok((at(&m.partial_start_vv, peer), at(&m.partial_end_vv, peer)))
+}
+
 pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
     if bytes.len() > MAX_UPDATE {
         return Err(Error::TooLarge);

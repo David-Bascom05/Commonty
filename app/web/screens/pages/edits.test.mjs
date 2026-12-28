@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { change } from "../../shared/editor/take.js";
-import { sender, unsaved } from "./edits.js";
+import { onlyHere, sender, unsaved } from "./edits.js";
 
 // an app with one page's edits: `mode` says what it does with the next command
 function app() {
@@ -253,4 +253,11 @@ test("in a line with marks each letter goes by itself", async () => {
   a.s.push("p", text("b", "xab"), 1, "xa", true);
   await a.s.flush();
   assert.deepEqual(a.took, ["p set_text b xa", "p set_text b xab"]);
+});
+
+test("words that are only on this device are said, with the time", () => {
+  assert.equal(onlyHere(undefined), "");
+  assert.match(onlyHere({ since: Date.now(), full: false }), /since \d.*only on this device so far/);
+  assert.match(onlyHere({ since: 0, full: true }), /no room for more changes/);
+  assert.match(onlyHere({ since: 0, full: false }), /1970|Jan|1/);
 });
