@@ -965,6 +965,53 @@ impl Client {
         out
     }
 
+    /// Chunks a check found bad: the bundles they sit in are read back once
+    /// more, and one in which they are lost is not counted on any more, so
+    /// whoever puts those bytes again, on any device, sends them again, and
+    /// every backup that names them is whole again. What this device still has
+    /// a good copy of, of all that sits there, goes up again by itself, as any
+    /// save does. It is the mark cleanup
+    /// uses, without this device's word for it: nothing is deleted while
+    /// anything still names a chunk there. A box that does not answer marks
+    /// nothing. Returns how many bundles were marked.
+    pub fn backup_lost(&mut self, chunks: &[ChunkRef]) -> Result<usize, Error> {
+        let at = |c: &Self, r: &ChunkRef| c.cat.chunks.get(&r.id).filter(|l| l.plain as u64 == r.len).map(|l| l.bundle);
+        let counted: Vec<ChunkRef> = chunks
+            .iter()
+            .filter(|r| at(self, r).is_some_and(|b| self.cat.bundles.get(&b).is_some_and(|b| b.state == BundleState::Stored) && !self.cat.condemned.contains_key(&b)))
+            .copied()
+            .collect();
+        if counted.is_empty() {
+            return Ok(0);
+        }
+        let lost: BTreeSet<Hash> = self
+            .backup_verify(&counted)
+            .chunks
+            .iter()
+            .filter(|(_, c)| matches!(c, Check::Failed(_)))
+            .filter_map(|(r, _)| at(self, r))
+            .collect();
+        for b in &lost {
+            let there: Vec<Hash> = self.cat.bundles.get(b).map(|rec| rec.chunks.iter().map(|c| c.id).collect()).unwrap_or_default();
+            // each opened before it counts; one that does not is not here
+            let good = there
+                .iter()
+                .filter(|id| self.cat.chunks.get(*id).is_some_and(|l| l.bundle == *b))
+                .filter_map(|id| self.to_move(id, false).ok())
+                .map(|(id, loc, sealed)| pipeline::Prepared { id, len: loc.plain as usize, sealed: Some(sealed), key: loc.key })
+                .collect();
+            self.write_chunks(good)?;
+        }
+        if !lost.is_empty() {
+            self.change(|cat| {
+                for b in &lost {
+                    cat.condemned.entry(*b).or_default();
+                }
+            })?;
+        }
+        Ok(lost.len())
+    }
+
     /// What a backup takes, and what deleting it would free (chunks no file,
     /// pin or other backup names; reads every other backup's list)
     pub fn backup_size(&self, id: &BackupId) -> Result<BackupSize, Error> {
