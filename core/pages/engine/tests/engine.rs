@@ -572,6 +572,49 @@ fn numbers_dates_and_lists_are_the_same_when_put_there_again() {
 }
 
 #[test]
+fn what_two_devices_changed_in_one_column_is_joined() {
+    let (mut a, mut b, _) = table();
+    a.set_schema("s", &json!({ "name": "Status", "type": "select", "options": ["To do", "Done"], "colours": { "Done": "green" } })).unwrap();
+    b.import(&a.take().unwrap().unwrap()).unwrap();
+    let mut c = Doc::load(ID, &dev(3), &a.snapshot().unwrap()).unwrap();
+    let set = |d: &mut Doc, v: serde_json::Value| d.set_schema("s", &v).unwrap();
+    set(&mut a, json!({ "name": "Status", "type": "select", "options": ["To do", "Waiting", "Done"], "colours": { "Done": "green" } }));
+    set(&mut a, json!({ "name": "Status", "type": "select", "options": ["To do", "Waiting", "Done"], "colours": { "Done": "green", "Waiting": "red" } }));
+    wait();
+    // one more, one taken out, and another name
+    set(&mut b, json!({ "name": "State", "type": "select", "options": ["Done", "Dropped"], "colours": { "Done": "blue" } }));
+    set(&mut c, json!({ "name": "Status", "type": "select", "options": ["To do", "Done", "Later"], "colours": { "Done": "green" } }));
+    meet(&mut a, &mut b);
+    let two = json!({ "name": "State", "type": "select", "options": ["Done", "Dropped", "Waiting"], "colours": { "Done": "blue", "Waiting": "red" } });
+    for d in [&a, &b] { assert_eq!(d.schema()["s"], two); }
+    for _ in 0..2 { meet(&mut a, &mut c); meet(&mut b, &mut c); }
+    meet(&mut a, &mut b);
+    for d in [&a, &b, &c] {
+        let mut all: Vec<String> = serde_json::from_value(d.schema()["s"]["options"].clone()).unwrap();
+        all.sort();
+        assert_eq!((all, &d.schema()["s"]), (["Done", "Dropped", "Later", "Waiting"].map(str::to_string).to_vec(), &a.schema()["s"]));
+    }
+    // and it comes to rest
+    for _ in 0..2 { meet(&mut a, &mut c); meet(&mut b, &mut c); }
+    let ends = a.version();
+    meet(&mut a, &mut b);
+    assert_eq!((a.version(), b.version()), (ends.clone(), ends));
+}
+
+#[test]
+fn a_column_that_was_deleted_does_not_come_back() {
+    let (mut a, mut b, _) = table();
+    a.set_schema("s", &json!({ "name": "Status", "type": "select", "options": [] })).unwrap();
+    b.import(&a.take().unwrap().unwrap()).unwrap();
+    b.set_schema("s", &json!({ "name": "Status", "type": "select", "options": ["x"] })).unwrap();
+    a.set_schema("s", &json!({ "name": "State", "type": "select", "options": [] })).unwrap();
+    a.set_schema("s", &json!({ "name": "Stat", "type": "select", "options": [] })).unwrap();
+    a.remove_schema("s").unwrap();
+    meet(&mut a, &mut b);
+    assert!(!a.schema().contains_key("s") && !b.schema().contains_key("s"));
+}
+
+#[test]
 fn nothing_is_written_where_one_side_knew_the_other() {
     let (mut a, mut b, _) = table();
     a.set_cell("r1", "n", &Value::Text("one".into())).unwrap();
