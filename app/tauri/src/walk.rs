@@ -2699,17 +2699,6 @@ fn desktop() -> Vec<Step> {
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
-        // every app there is, the network gone: it opens, it shows what it has,
-        // and no error stands in its place. The list is the window's own, so a
-        // new app is in it (docs/design/storage.md, Kept on this device). That
-        // no box answered may stand in the console: here it is so
-        s("OfflineEveryApp", "(async () => { const [a, l] = await Promise.all([import('./app.js'), import('./apps.js')]); window.__off = null; const e0 = window.__errors.length; const bad = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)); \
-          for (const app of l.built()) { document.querySelectorAll('.c-toast').forEach((t) => t.remove()); a.go(app.screen); \
-            const main = () => document.querySelector('main') ?? document.body, drawn = () => main().innerText.trim().length > 0; \
-            for (let i = 0; i < 30 && !drawn(); i++) await pause(100); await pause(500); \
-            const wrong = [...document.querySelectorAll('c-empty')].filter((e) => e._failure).map((e) => e.textContent).concat([...document.querySelectorAll('.c-toast')].filter((t) => t.matches('.error, [role=alert]')).map((t) => t.textContent)); \
-            if (!drawn()) bad.push(app.key + ' shows nothing'); if (wrong.length) bad.push(app.key + ': ' + wrong.join(' | ')); } \
-          a.go('home'); await pause(300); window.__errors.push(...window.__errors.splice(e0).filter((e) => e !== 'console.error: the boxes did not answer')); window.__off = bad; })()", "=window.__off && (window.__note = window.__off.join('; ') || 'every app opens') && !window.__off.length"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
@@ -3757,6 +3746,20 @@ fn desktop() -> Vec<Step> {
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over .link')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        // every app there is, the network gone: it opens, it shows what it has,
+        // and no error stands in its place. The list is the window's own, so a
+        // new app is in it (docs/design/storage.md, Kept on this device). After
+        // every app's own steps: some of them want a page never opened before. That
+        // no box answered may stand in the console: here it is so
+        s("OfflineLast", "import('./app.js').then((m) => { m.go('home'); return __w.world({ offline: true }); })", "#offline:not([hidden]) c-button"),
+        s("OfflineEveryApp", "(async () => { const [a, l] = await Promise.all([import('./app.js'), import('./apps.js')]); window.__off = null; const e0 = window.__errors.length; const bad = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)); \
+          for (const app of l.built()) { document.querySelectorAll('.c-toast').forEach((t) => t.remove()); a.go(app.screen); \
+            const main = () => document.querySelector('main') ?? document.body, drawn = () => main().innerText.trim().length > 0; \
+            for (let i = 0; i < 30 && !drawn(); i++) await pause(100); await pause(500); \
+            const wrong = [...document.querySelectorAll('c-empty')].filter((e) => e._failure).map((e) => e.textContent).concat([...document.querySelectorAll('.c-toast')].filter((t) => t.matches('.error, [role=alert]')).map((t) => t.textContent)); \
+            if (!drawn()) bad.push(app.key + ' shows nothing'); if (wrong.length) bad.push(app.key + ': ' + wrong.join(' | ')); } \
+          a.go('home'); await pause(300); window.__errors.push(...window.__errors.splice(e0).filter((e) => e !== 'console.error: the boxes did not answer')); window.__off = bad; })()", "=window.__off && (window.__note = window.__off.join('; ') || 'every app opens') && !window.__off.length"),
+        s("OfflineOver", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -3907,7 +3910,7 @@ fn with_hands(steps: Vec<Step>) -> Vec<Step> {
 
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    player_part(in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
+    player_part(in_sections(with_orgs(with_hands(desktop()), "OfflineLast", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -4012,7 +4015,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
-    ("Locked", "shell"),
+    ("OfflineLast", "shell"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -4984,7 +4987,7 @@ mod sections {
 
     #[test]
     fn the_sections_split_the_whole_walk() {
-        let desktop = with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP);
+        let desktop = with_orgs(with_hands(desktop()), "OfflineLast", crate::walk_org::DESKTOP);
         let phone = with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE);
         for (table, steps) in [(DESKTOP_SECTIONS, &desktop), (PHONE_SECTIONS, &phone)] {
             assert_eq!(table[0].1, "shell", "a walk starts in the shell");
@@ -5003,7 +5006,7 @@ mod sections {
         }
         // the player's window and the other one together too
         let names = |steps: Vec<Step>| steps.iter().map(|st| st.name).collect::<Vec<_>>();
-        let whole = || with_orgs(with_hands(super::desktop()), "Locked", crate::walk_org::DESKTOP);
+        let whole = || with_orgs(with_hands(super::desktop()), "OfflineLast", crate::walk_org::DESKTOP);
         let (apart, only) = (names(player_part(whole(), "apart")), names(player_part(whole(), "only")));
         for st in &desktop {
             assert!(apart.contains(&st.name) != only.contains(&st.name) || !st.name.starts_with("Player"), "{} is walked in one of the two", st.name);
