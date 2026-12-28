@@ -1,8 +1,8 @@
 # Device backups
 
 Status: designed 2026-12-20 from David's decisions and answers below. The
-engine is built (Built and not yet, at the end); nobody can make a backup yet:
-storage's side, the page and the readers of a running system are not in. What
+engine and storage's side are built (Built and not yet, at the end); nobody can
+make a backup yet: the page and the readers of a running system are not in. What
 is still open for David is listed near the end.
 
 This page covers backing up a member's computers and phones into their own
@@ -575,7 +575,8 @@ that reads no file's content:
   list, no file, no Photos entry, nothing in flight. Cleanup reads every
   backup's chunk list again just before freeing, never a kept counter alone
   (photos.md's rule).
-- Deleted backups wait in a "Recently deleted" list for 30 days before
+- Deleted backups wait in a "Recently deleted" list for at least 30 days,
+  as the cleaning device saw them go by and whatever a clock says, before
   cleanup may touch them, so a stolen unlocked device or a bad schedule
   cannot take them quietly (and storage-retention's 90 days, once on main,
   holds what cleanup frees).
@@ -1078,6 +1079,27 @@ For David:
 
 ## Built and not yet
 
+Built (storage, `core/storage/store/src/backup.rs`; API and where it differs
+in core/storage/NOTES.md, Backups):
+
+- Backup records and chunk lists at `.commonty/backups/<device>/<time>`,
+  committed only once every bundle they name is Stored; upload sessions
+  whose pins are on the device's disk, survive a crash and lapse after 14
+  days untouched, with synced checkpoints of an upload's chunks; a device
+  never acknowledges a cleanup mark on a bundle it still needs.
+- Cleanup reads every backup's chunk list (listed, recently deleted, in
+  flight) again just before freeing; deletions sync; "Recently deleted" for
+  at least 30 days, both watched by the cleaning device and past the date the
+  deletion carries, then forgotten, once every box and device was heard.
+- Adaptive zstd per chunk (probe at 1, raw under 2%, 3 to 19 from measured
+  speeds, every compressed chunk decoded and compared), with no format
+  change; read-back from the boxes, per chunk and per piece; sizes and the
+  estimate.
+- Tests: `store/tests/backups.rs`, above all `cleanup_keeps_chunks_of_every_backup`
+  (random histories on two devices, crashes, and a clock that is wrong and put
+  right). Proof 5 extended (`proofs/model/Storage/BackupGC.lean`); the 30 days
+  proved on the code (`waiting.rs`).
+
 Built (the engine, `core/backup`, `commonty-backup`; storage reached
 through its `BackupStore` trait, with an in-memory store for tests):
 
@@ -1126,8 +1148,7 @@ through its `BackupStore` trait, with an in-memory store for tests):
   erase-permit test in Threats, and engine-level `restore_keeps_disk_and_partition_ids`,
   `restore_recreates_boot_entry`, `shrink_refused_for_xfs`.
 
-Not yet: storage's side (records, upload sessions, cleanup that reads every
-backup's chunk list), folder backups and the Backups page, the readers of a
+Not yet: folder backups and the Backups page, the readers of a
 running system (VSS and the helper on Windows, the Linux helper), multi-device
 btrfs and LUKS inside an LVM volume (kept as non-zero blocks), the USB, phones
 (Build plan).
