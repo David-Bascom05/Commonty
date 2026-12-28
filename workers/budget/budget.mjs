@@ -98,6 +98,9 @@ export function rates() {
     // at once over the feed)
     netAsk: constant('core/control/worker/src/network.rs', /pub const ASK_EVERY: u64 = (\d+) \* 3600;/, 'the network placements ask') * 3600,
     guestsRead: constant('core/accounts/worker/src/guestbook.rs', /pub const READ_EVERY: u64 = (\d+);/, 'the guests ledger read'),
+    // a box reads it too, for what it missed: as often, and once it is back
+    // after an outage (at most BOX_READS an hour, guestbook.rs)
+    boxGuests: constant('core/storage/net/src/network.rs', /pub const GUESTS_EVERY: u64 = (\d+);/, 'the guests ledger read by a box'),
     stampUnits: constant('core/accounts/worker/src/allowance.rs', /path: "stamp",[^}]*?\bunits: (\d+),/, 'the stamps of a batch'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
@@ -227,6 +230,7 @@ export function sources(m, b, unit, r, use = USE) {
     // a challenge and the ask, signed afresh: nothing written (cost.rs)
     ['controller: box network placements', `${r.netAsk} s`, { ...zero, workers: 2 * b * DAY / r.netAsk, objects: 2 * b * DAY / r.netAsk, writes: r.rowsNet * b * DAY / r.netAsk }],
     ['users: guests ledger read by members\' devices', `${r.guestsRead} s`, { ...zero, workers: m * DAY / r.guestsRead, objects: m * DAY / r.guestsRead }],
+    ['users: guests ledger read by boxes', `${r.boxGuests} s`, { ...zero, workers: b * DAY / r.boxGuests, objects: b * DAY / r.boxGuests }],
     // an ask: its stamp's check (and at worst the boxes list read again for
     // it), a fifth of a batch of stamps; a box reads the month's key once
     ['users: stamps for asking to be friends', `${use.asks} a member a week`, (() => {
@@ -281,6 +285,7 @@ export const CAPS = {
   'controller: box job-take': 'REPORT_SECONDS, only on a hint in slow mode; scheduling.rs',
   'controller: box network placements': 'ASK_EVERY (network.rs); budget test',
   "users: guests ledger read by members' devices": 'READ_EVERY (guestbook.rs); budget test',
+  'users: guests ledger read by boxes': 'GUESTS_EVERY (network.rs), BOX_READS an hour a box (guestbook.rs); accounts tests/service.rs, budget test',
   'users: stamps for asking to be friends': 'STAMP (allowance.rs): batches a month an account, checks an hour a box, one a minute only while an ask waits (people.rs EVERY); accounts tests/service.rs',
   'controller: box owner refresh': 'owner_checked (v2runtime.rs); budget test',
   'app: CI scan with a sync (controller, names log)': 'only with a sync (sync.rs SYNC_EVERY, SAFETY_EVERY; QUIET_EVERY while quiet); app sync tests',

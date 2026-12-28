@@ -68,6 +68,7 @@ impl Person {
 
 struct World {
     u: Users,
+    service: Arc<std::sync::Mutex<Service>>,
     alice: Person,
     gus: Person,
     zoe: Person,
@@ -87,6 +88,7 @@ fn world() -> World {
     let local = Local::new(Service::new(fleet, admins.clone()));
     *local.now.lock().unwrap() = now();
     local.service.lock().unwrap().set_names_key(key(NAMES));
+    let service = local.service.clone();
     let u = Users::new(Box::new(local), fleet, admins.clone());
     u.set_names_key(Some(public(&key(NAMES))));
     let (alice, gus, zoe) = (Person::new(1), Person::new(2), Person::new(3));
@@ -143,7 +145,7 @@ fn world() -> World {
     let server = DiskServers::new(key(HERE), vec![], vec![]);
     server.set_my_servers(Arc::new(MyServers { guests: BoxGuests { keeper: keeper.clone(), feed }, book: Box::new(move || reach.clone()) }));
     let his = told.remove(1);
-    World { u, alice, gus, zoe, his, keeper, server, _dir: dir }
+    World { u, service, alice, gus, zoe, his, keeper, server, _dir: dir }
 }
 
 fn sent(w: &World, by: &SigningKey, body: Vec<u8>, time: u64) -> Answer {
@@ -331,4 +333,57 @@ fn the_ask_goes_as_a_frame_through_a_relay() {
     c.write_all(&a).unwrap();
     let v = asked.join().unwrap().unwrap();
     assert_eq!(v["servers"][0]["thing"], json!(game_thing(&w.alice.id(), "craft")));
+}
+
+// a box that was cut off while a guest was taken off a server reads the
+// ledger itself, by its place in the storage Worker's signed list, and the
+// guest is on no network there any more; a box not in that list reads nothing
+#[test]
+fn a_box_reads_for_itself_who_was_taken_off() {
+    use commonty_accounts_worker::allowance::box_message;
+    use commonty_storage_net::allowance::own_entry;
+    use commonty_storage_net::network::{feed_own, guests_of};
+    let w = world();
+    let me = public(&w.gus.device);
+    ask(&w, &w.gus.device, &w.gus.chain, &w.his);
+    assert_eq!(w.keeper.guest_servers(&me, now()).len(), 1);
+    // taken off, and nobody tells this box
+    let gone = Step::Revoke { guest: hex::encode(w.gus.id()), thing: game_thing(&w.alice.id(), "craft") };
+    w.u.guest_step(&w.alice.id(), &w.alice.device, &gone).unwrap();
+    assert_eq!(w.keeper.guest_servers(&me, now()).len(), 1);
+
+    let listed = |keys: &[u8]| {
+        let entry = |i: &u8| {
+            let k = public(&key(*i));
+            json!({ "name": format!("home{i}"), "key": hex::encode(k), "at": 7, "sig": hex::encode(key(WORKER).sign(box_message(&format!("home{i}"), &k, 7).as_bytes()).to_bytes()) })
+        };
+        json!({ "boxes": keys.iter().map(entry).collect::<Vec<_>>() }).to_string()
+    };
+    {
+        let mut s = w.service.lock().unwrap();
+        s.set_allowance(None, Some(public(&key(WORKER))));
+        s.set_allowance_boxes(&listed(&[HERE]), now());
+    }
+    let users = format!("http://{}", commonty_accounts_worker::local::serve_at("127.0.0.1:0", w.service.clone()).unwrap());
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let fleet = public(&key(200));
+    let entry = |i: u8| own_entry(&listed(&[i]), &public(&key(i))).unwrap();
+    let e = guests_of(&agent, &users, &fleet, &key(THERE), &entry(THERE)).unwrap_err().0;
+    assert!(e.contains("409"), "{e}");
+    // another's entry, signed with a key of its own
+    assert!(guests_of(&agent, &users, &fleet, &key(THERE), &entry(HERE)).is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let feed = commonty_feed::Hub::new(NodeKey(public(&key(HERE))), Arc::new(BoxGate { servers: vec![] }), None, None);
+    feed.set_carry(w.keeper.clone());
+    let (hub, keeper, data, mine) = (feed.clone(), w.keeper.clone(), dir.path().to_path_buf(), entry(HERE));
+    std::thread::spawn(move || {
+        feed_own(hub, keeper, users, vec![], data, std::time::Duration::from_millis(100), Some(fleet), Box::new(move || Some((key(HERE), mine.clone()))))
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !w.keeper.guest_servers(&me, now()).is_empty() {
+        assert!(std::time::Instant::now() < end, "still on the server's network");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(w.keeper.guest_servers(&public(&w.zoe.device), now()).len(), 1, "nobody else is off");
 }

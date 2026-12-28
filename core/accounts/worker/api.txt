@@ -440,9 +440,12 @@ crate::guestbook: impl Book
 crate::guestbook: impl Book :: pub fn supply(&mut self, key: &str, value: Option<String>)
 crate::guestbook: impl Book :: pub fn supply_rows(&mut self, rows: Vec<(String, String)>)
 crate::guestbook: impl Service
+crate::guestbook: impl Service :: pub fn guests_box(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl Service :: pub fn guests_read(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl Service :: pub fn guests_step(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl rules::Facts for Facts<'_>
+crate::guestbook: pub const BOX_DOMAIN: &[u8]
+crate::guestbook: pub const BOX_READS: u32
 crate::guestbook: pub const GRANTS: &str
 crate::guestbook: pub const INVITES: &str
 crate::guestbook: pub const KEY: &str
@@ -456,6 +459,7 @@ crate::guestbook: pub const ROWS: &str
 crate::guestbook: pub const SERVER_DOMAIN: &[u8]
 crate::guestbook: pub const SKEW: u64
 crate::guestbook: pub const STEP_DOMAIN: &[u8]
+crate::guestbook: pub fn box_bytes(fleet: &Key, box_key: &Key, time: u64) -> Vec<u8>
 crate::guestbook: pub fn read_bytes(fleet: &Key, account: &Key, by: &Key, time: u64) -> Vec<u8>
 crate::guestbook: pub fn short_key(k: &Key) -> String
 crate::guestbook: pub fn short_key_of(s: &str) -> Option<Key>

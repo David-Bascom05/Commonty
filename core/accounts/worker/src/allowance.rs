@@ -455,7 +455,7 @@ struct IssueAsk {
 }
 
 #[derive(Deserialize)]
-struct BoxEntry {
+pub(crate) struct BoxEntry {
     name: String,
     key: String,
     at: u64,
@@ -488,10 +488,13 @@ impl Service {
         self.allowance.storage_url = url.filter(|u| u.starts_with("https://") || u.starts_with("http://"));
     }
 
-    // Whether a check now needs the storage Worker's boxes list read first:
+    // Whether a box's ask at `path` (a check, or the guests ledger) needs
+    // the storage Worker's boxes list read first:
     // the URL to read it from (POST {}), when it is due
     pub fn allowance_boxes_due(&self, path: &str, now: u64) -> Option<String> {
-        kind_at(path, "check")?;
+        if path != "/v1/guests/box" {
+            kind_at(path, "check")?;
+        }
         let url = self.allowance.storage_url.as_ref()?;
         let fresh = self.allowance.boxes.as_ref().is_some_and(|(at, _)| now.saturating_sub(*at) < BOXES_EVERY);
         (!fresh).then(|| format!("{}/storage/boxes", url.trim_end_matches('/')))
@@ -614,6 +617,30 @@ impl Service {
         Ok(r)
     }
 
+    // The key of a box by the entry it shows: signed by the storage Worker,
+    // and in the list it gives now, for an old signature is not enough
+    // (removed boxes leave the list). Whether the box itself speaks is the
+    // caller's to check, over what it signed (Err: refused in words)
+    pub(crate) fn listed_box(&self, by: &BoxEntry, now: u64) -> Result<Result<[u8; 32], Reply>, Failure> {
+        let Some(storage) = self.allowance.storage_key else {
+            return Ok(Err(Reply::error(503, "no storage Worker's key")));
+        };
+        let box_key = hex32(&by.key).map_err(Failure::Malformed)?;
+        let listed = sig64(&by.sig)?;
+        if by.name.len() > 64 || !crate::wire::ed_ok(&storage, box_message(&by.name, &box_key, by.at).as_bytes(), &listed) {
+            return Err(Failure::BadSignature);
+        }
+        match &self.allowance.boxes {
+            Some((at, list)) if now.saturating_sub(*at) < 2 * BOXES_EVERY => {
+                if !list.contains(&(by.name.clone(), box_key, by.at)) {
+                    return Err(Failure::Access("not a box of the storage Worker's current list".into()));
+                }
+            }
+            _ => return Ok(Err(Reply::error(503, "the storage Worker's boxes list is not at hand"))),
+        }
+        Ok(Ok(box_key))
+    }
+
     // POST /v1/allowance/check {box: {name, key, at, sig}, time, entries,
     // signature}: {verdicts}, one per entry, true for a token the month's key
     // made that was not spent before (and now is). A box of the storage
@@ -621,7 +648,7 @@ impl Service {
     fn token_check(&mut self, at: usize, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let k = KINDS[at];
         let a: CheckAsk = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
-        let (Some(seed), Some(storage)) = (self.allowance.seed, self.allowance.storage_key) else {
+        let (Some(seed), Some(_)) = (self.allowance.seed, self.allowance.storage_key) else {
             return Ok(Reply::error(503, "no allowance key"));
         };
         if a.entries.len() != BATCH {
@@ -630,22 +657,11 @@ impl Service {
         if a.time.abs_diff(now) > SKEW {
             return Ok(Reply::error(400, "the box's clock is more than five minutes from the Worker's"));
         }
-        let box_key = hex32(&a.by.key).map_err(Failure::Malformed)?;
-        let listed = sig64(&a.by.sig)?;
         let sig = sig64(&a.signature)?;
-        if a.by.name.len() > 64 || !crate::wire::ed_ok(&storage, box_message(&a.by.name, &box_key, a.by.at).as_bytes(), &listed) {
-            return Err(Failure::BadSignature);
-        }
-        // an old signature is not enough: the box must be in the list the
-        // storage Worker gives now (removed boxes leave it)
-        match &self.allowance.boxes {
-            Some((at, list)) if now.saturating_sub(*at) < 2 * BOXES_EVERY => {
-                if !list.contains(&(a.by.name.clone(), box_key, a.by.at)) {
-                    return Err(Failure::Access("not a box of the storage Worker's current list".into()));
-                }
-            }
-            _ => return Ok(Reply::error(503, "the storage Worker's boxes list is not at hand")),
-        }
+        let box_key = match self.listed_box(&a.by, now)? {
+            Ok(k) => k,
+            Err(r) => return Ok(r),
+        };
         if !crate::wire::ed_ok(&box_key, &check_bytes(k, &box_key, a.time, &a.entries), &sig) {
             return Err(Failure::BadSignature);
         }
