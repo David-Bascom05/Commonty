@@ -8,6 +8,7 @@ use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
 use std::fs;
 use std::io;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2004,10 +2005,14 @@ fn written_after_a_sync_broken_off_over_a_lost_link() {
                     let _ = writer.syncer().unwrap().sync_at(&[&poor], days(1));
                     writer.refresh().unwrap();
                     all += 1;
-                    all += usize::from(writer.edit(&T, |e| {
+                    all += 1;
+                    let wrote = writer.edit(&T, |e| {
                         let id = e.new_record();
                         e.put(id, A, "after");
-                    }).is_ok());
+                    });
+                    if let Err(e) = wrote {
+                        wrong.push(format!("links {lost:?} lost, broken off after {calls} calls, joins {joins}: may not write: {e}"));
+                    }
                 }
                 let mut said = Vec::new();
                 for _ in 0..4 {
@@ -2382,4 +2387,241 @@ fn a_log_set_aside_below_what_had_settled_is_made_again() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A new device first reached only the second box, and its first sync with the
+/// first one breaks off, after any number of calls. Or its link was lost and
+/// another joined in its place; and then the box says too that it kept one more
+/// thing, and lost it, as after a power cut. At every moment the device shows
+/// what it wrote and takes more, as no sync may keep anybody from writing; in
+/// the end all is there for all, counted once, and nothing is asked
+#[test]
+fn a_device_that_joins_late_shows_its_own_wherever_the_sync_breaks_off() {
+    let mut wrong = Vec::new();
+    let ways = [("the first box away", -1), ("its link lost", -1)].into_iter().chain((4..7).map(|call| ("its link lost", call)));
+    for (way, lost) in ways {
+        for calls in 0..40 {
+            let d = tempfile::TempDir::new().unwrap();
+            let first = Once(DirStore::create_local(&d.path().join("first")).unwrap());
+            let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+            let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+            let mut others = None;
+            add(&mut a, "of a");
+            for _ in 0..2 {
+                sync(&mut a, &[&first, &second], days(1));
+            }
+            let song = add(&mut b, "of b, first");
+            b.edit(&T, |e| e.count(song, PLAYS, 5)).unwrap();
+            if way == "the first box away" {
+                let away = Going(&first, std::sync::atomic::AtomicI64::new(0));
+                let _ = b.syncer().unwrap().sync_at(&[&away, &second], days(1));
+            } else {
+                sync(&mut b, &[&first], days(1));
+                add(&mut a, "of a, later");
+                sync(&mut a, &[&first], days(1));
+                sync(&mut b, &[&first], days(1));
+                first.delete(&keys(11).link_name(1)).unwrap();
+                let c = others.insert(open(&d.path().join("c"), 13));
+                add(c, "of c");
+                sync(c, &[&first], days(1));
+            }
+            b.refresh().unwrap();
+            let failing = Failing(&first, std::sync::atomic::AtomicI64::new(0), [-1, lost]);
+            let poor = Going(&failing, std::sync::atomic::AtomicI64::new(calls));
+            let both: [&dyn PieceStore; 2] = [&poor, &second];
+            let ended = b.syncer().unwrap().sync_at(if way == "its link lost" { &both[..1] } else { &both }, days(2)).map_err(|e| e.to_string());
+            b.refresh().unwrap();
+            let shown = |db: &Db| db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>();
+            let own = shown(&b).iter().any(|t| t == "of b, first");
+            let wrote = b.edit(&T, |e| {
+                let id = e.new_record();
+                e.put(id, A, "of b, after");
+            });
+            let mut said = Vec::new();
+            let well: [&dyn PieceStore; 2] = [&first, &second];
+            for _ in 0..4 {
+                for db in [&mut b, &mut a].into_iter().chain(others.as_mut()) {
+                    said.extend(db.syncer().unwrap().sync_at(if way == "its link lost" { &well[..1] } else { &well }, days(3)).err().map(|e| e.to_string()));
+                    db.refresh().unwrap();
+                }
+            }
+            let all: BTreeSet<String> = [&b, &a].into_iter().chain(&others).flat_map(&shown).collect();
+            let ends = [&b, &a].into_iter().chain(&others).map(|db| (shown(db).len(), db.total(&T, song, PLAYS), db.unsent().len())).collect::<Vec<_>>();
+            if !own || wrote.is_err() || ends.iter().any(|e| *e != (all.len(), 5, 0)) || !all.contains("of b, first") {
+                wrong.push(format!("{way}, call {lost} said kept and lost, broken off after {calls} calls ({ended:?}): its own shown {own}, writing {:?}, in the end {ends:?} of {all:?}, {said:?}", wrote.map(|_| ()).map_err(|e| e.to_string())));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} times: {wrong:#?}", wrong.len());
+}
+
+/// The box lost the link of `b`, and another joined in its place. `a` says it
+/// again; the box says it kept that and lost it, as after a power cut, or a
+/// byte of an answer is wrong, and `a` is closed there or once its sync is done. It opens again with all it
+/// showed, the notes of `b` too
+#[test]
+fn a_device_opens_though_a_link_it_said_again_was_lost() {
+    let mut wrong = Vec::new();
+    // a write said kept and lost, or a byte read wrong
+    for (read, lost) in (-1..12).flat_map(|n| [(-1, n), (n, -1)]) {
+        for calls in [6, 8, 10, 12, 1000] {
+            let d = tempfile::TempDir::new().unwrap();
+            let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+            let boxes: [&dyn PieceStore; 1] = [&place];
+            let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+            add(&mut a, "of a");
+            add(&mut b, "of b");
+            add(&mut c, "of c");
+            for _ in 0..2 {
+                sync(&mut a, &boxes, days(1));
+                sync(&mut b, &boxes, days(1));
+            }
+            sync(&mut a, &boxes, days(1));
+            place.delete(&keys(11).link_name(1)).unwrap();
+            sync(&mut c, &boxes, days(1));
+            add(&mut a, "of a, unsent");
+            let failing = Failing(&place, std::sync::atomic::AtomicI64::new(0), [read, lost]);
+            let poor = Going(&failing, std::sync::atomic::AtomicI64::new(calls));
+            let ended = a.syncer().unwrap().sync_at(&[&poor], days(2)).map_err(|e| e.to_string());
+            drop(a);
+            let at = d.path().join("a");
+            let again = Db::open(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default());
+            match again {
+                Err(e) => wrong.push(format!("read {read} wrong, call {lost} lost, broken off after {calls} calls ({ended:?}): does not open: {e}")),
+                Ok(mut a) => {
+                    let first = a.list(&T, 10).len();
+                    for _ in 0..3 {
+                        for db in [&mut a, &mut b, &mut c] {
+                            sync(db, &boxes, days(3));
+                        }
+                    }
+                    let ends = [&a, &b, &c].map(|db| db.list(&T, 10).len());
+                    if first < 3 || ends != [4; 3] {
+                        wrong.push(format!("read {read} wrong, call {lost} lost, broken off after {calls} calls ({ended:?}): opens with {first} of 3 notes, in the end {ends:?} of 4"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} times: {wrong:#?}", wrong.len());
+}
+
+/// The same, and `b` was a phone that never comes back: the others show its
+/// note still, and a new device does
+#[test]
+fn a_lost_phones_notes_outlive_a_link_said_again_and_lost() {
+    let mut wrong = Vec::new();
+    for (read, lost) in (-1..12).flat_map(|n| [(-1, n), (n, -1)]) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+        add(&mut a, "of a");
+        add(&mut b, "of b");
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        sync(&mut a, &boxes, days(1));
+        drop(b);
+        place.delete(&keys(11).link_name(1)).unwrap();
+        sync(&mut c, &boxes, days(1));
+        let shown = a.list(&T, 10).len();
+        let failing = Failing(&place, std::sync::atomic::AtomicI64::new(0), [read, lost]);
+        let ended = a.syncer().unwrap().sync_at(&[&failing], days(2)).map_err(|e| e.to_string());
+        a.refresh().unwrap();
+        let after = a.list(&T, 10).len();
+        let mut new = open(&d.path().join("new"), 14);
+        for _ in 0..3 {
+            for db in [&mut a, &mut c, &mut new] {
+                let _ = db.syncer().unwrap().sync_at(&boxes, days(3));
+                db.refresh().unwrap();
+            }
+        }
+        let ends = [&a, &c, &new].map(|db| db.list(&T, 10).len());
+        if shown != 2 || after != 2 || ends != [2; 3] {
+            wrong.push(format!("read {read} wrong, call {lost} lost: that sync ended {ended:?}; of 2 notes a shows {shown} before it and {after} after; in the end {ends:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The first sync of a device breaks off, it is away for half a year, and comes back:
+/// all it wrote is there, and the person is asked nothing, least of all about
+/// a field that is not theirs
+#[test]
+fn nobody_is_asked_about_the_version_of_a_table() {
+    let mut asked = Vec::new();
+    for calls in 0..20 {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+        add(&mut a, "of a");
+        add(&mut b, "of b");
+        sync(&mut a, &boxes, days(1));
+        let poor = Going(&place, std::sync::atomic::AtomicI64::new(calls));
+        let _ = b.syncer().unwrap().sync_at(&[&poor], days(1));
+        for day in [2, 201, 202] {
+            sync(&mut a, &boxes, days(day));
+        }
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(203));
+            sync(&mut a, &boxes, days(203));
+        }
+        assert_eq!([&a, &b].map(|db| db.list(&T, 10).len()), [2; 2], "broken off after {calls} calls");
+        if !b.unsent().is_empty() {
+            asked.push(format!("broken off after {calls} calls: {:?}", b.unsent().iter().map(|u| (u.table.clone(), u.field.clone(), u.value.clone())).collect::<Vec<_>>()));
+        }
+    }
+    assert!(asked.is_empty(), "{} times: {asked:#?}", asked.len());
+}
+
+/// A device's folder is put back from a copy made before a checkpoint, which
+/// counts more of its log than the copy holds, and it goes on. What it counts
+/// then counts, or the person is asked for just that, once; and about nothing
+/// that stands
+#[test]
+fn a_folder_put_back_from_before_a_checkpoint_asks_only_for_what_is_missing() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (home, spare) = (d.path().join("b"), d.path().join("spare"));
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&home, 12));
+    let ids: Vec<[u8; 16]> = (0..5).map(|i| add(&mut b, &format!("note {i}"))).collect();
+    b.edit(&T, |e| e.count(ids[0], PLAYS, 3)).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    drop(b);
+    copy(&home, &spare);
+    let mut b = open(&home, 12);
+    b.edit(&T, |e| e.count(ids[0], PLAYS, 10)).unwrap();
+    sync(&mut b, &boxes, days(1));
+    sync(&mut a, &boxes, days(1));
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
+    drop(b);
+    std::fs::remove_dir_all(&home).unwrap();
+    copy(&spare, &home);
+    let mut b = open(&home, 12);
+    b.edit(&T, |e| {
+        e.count(ids[0], PLAYS, 100);
+        e.put(ids[1], A, "changed on the copy");
+    })
+    .unwrap();
+    for _ in 0..3 {
+        sync(&mut b, &boxes, days(2));
+        sync(&mut a, &boxes, days(2));
+    }
+    let asked: Vec<(String, u64)> = b.unsent().iter().map(|u| (u.field.clone(), u.value.as_deref().and_then(|v| v.try_into().ok()).map_or(0, u64::from_le_bytes))).collect();
+    let counts = [&a, &b].map(|db| db.total(&T, ids[0], PLAYS));
+    let texts = [&a, &b].map(|db| db.text(&T, ids[1], A).unwrap());
+    let right = counts == [113; 2] && asked.is_empty() || counts == [13; 2] && asked == [("plays".into(), 100)];
+    assert!(right && texts == ["changed on the copy"; 2], "of 113 plays there are {counts:?}, the person is asked for {asked:?}; the note reads {texts:?}");
 }
