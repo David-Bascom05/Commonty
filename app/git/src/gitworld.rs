@@ -301,6 +301,13 @@ impl World {
                 write!(out, "commit refs/heads/main\ncommitter {0} <{0}@commonty.org> {at} +0000\ndata {1}\n{message}\n", self.username, message.len())?;
                 if n == 0 {
                     file(&mut out, ".gitattributes", b"*.stl filter=lfs diff=lfs merge=lfs -text\n")?;
+                    // the folders of a project, before and behind its large ones
+                    for (dir, ext, files) in [("app/screens", "js", 250), ("crates/geometry/src", "rs", 200), ("crates/kernel/src", "rs", 300), ("docs", "md", 80), ("tests/shapes", "rs", 170)] {
+                        for i in 0..files {
+                            let text: String = (0..40 + i % 160).map(|l| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; format!("line {l}: {x:x} of {dir}\n") }).collect();
+                            file(&mut out, &format!("{dir}/part{i:03}.{ext}"), text.as_bytes())?;
+                        }
+                    }
                 }
                 while assets < mb * (n + 1) / commits {
                     let bytes: Vec<u8> = (0..1 << 17).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
