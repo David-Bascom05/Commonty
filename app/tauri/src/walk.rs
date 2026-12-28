@@ -2935,8 +2935,12 @@ fn desktop() -> Vec<Step> {
         s("GamesWhere", "(() => { const c = document.querySelector('.ribbon .where'), l = () => document.querySelector('.ribbon .runs-on').textContent; const pick = (v) => { const i = c.querySelector('select'); i.value = v; i.dispatchEvent(new Event('change', { bubbles: true })); return l(); }; window.__on = [l(), pick('mine'), pick('any')]; })()", "=window.__on.join('|') === 'Your boxes first, then others|Only yours, up to a share of them|Your boxes first, then others' && !/chip-in|allowance/i.test(document.querySelector('.ribbon').textContent)"),
         s("GamesRibbonClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon') && !document.querySelector('.veil') && !document.querySelector('.games-page .soft')"),
         s("GamesMoreSettings", "__w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); setTimeout(() => { __w.click('.ribbon summary'); setTimeout(() => { const f = document.querySelector('.ribbon .fields'); f.scrollTop = f.scrollHeight; }, 200); }, 200)", "=(() => { const f = document.querySelector('.ribbon .fields'); if (!f?.classList.contains('end') || getComputedStyle(f).maskImage !== 'none') return false; const last = [...f.querySelectorAll('[data-set]')].pop().getBoundingClientRect(); return last.bottom <= f.getBoundingClientRect().bottom; })()"),
-        // every game's More settings: scrolled to its end, the last one is whole in view, no fade on it
-        s("GamesMoreEvery", "(async () => { __w.type('.games-page .gsearch input', ''); window.__cut = null; const cut = []; let n = 0; const frame = () => new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 100); }); for (const li of [...document.querySelectorAll('.ggrid li')]) { li.querySelector('.tile').click(); const d = document.querySelector('.ribbon details'); if (d) { n++; d.open = true; await frame(); const f = document.querySelector('.ribbon .fields'); f.scrollTop = f.scrollHeight; await frame(); await frame(); const all = [...f.querySelectorAll('c-field, c-select')].pop().getBoundingClientRect(), b = f.getBoundingClientRect(); if (all.bottom > b.bottom + 1 || getComputedStyle(f).maskImage !== 'none') cut.push(li.dataset.n); } document.querySelector('.ribbon .close').click(); } window.__cut = { n, cut }; })()", "=(window.__note = JSON.stringify(window.__cut)) && window.__cut?.n > 50 && window.__cut.cut.length === 0"),
+        // every game's More settings: scrolled to its end, the last one is whole in view, no fade on it.
+        // A quarter of the games a step, as each waits for drawn frames; the last step sees that none was left out
+        s("GamesMoreEvery1", "__w.type('.games-page .gsearch input', ''); window.__more = { seen: new Set(), n: 0 }; window.__moreOf = async (part) => { window.__cut = null; const cut = []; let n = 0; const frame = () => new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 100); }); for (const li of [...document.querySelectorAll('.ggrid li')].filter((_, i) => i % 4 === part)) { li.querySelector('.tile').click(); const d = document.querySelector('.ribbon details'); if (d) { n++; d.open = true; await frame(); const f = document.querySelector('.ribbon .fields'); f.scrollTop = f.scrollHeight; await frame(); await frame(); const all = [...f.querySelectorAll('c-field, c-select')].pop().getBoundingClientRect(), b = f.getBoundingClientRect(); if (all.bottom > b.bottom + 1 || getComputedStyle(f).maskImage !== 'none') cut.push(li.dataset.n); } document.querySelector('.ribbon .close').click(); window.__more.seen.add(li); } window.__more.n += n; window.__cut = { part, n, cut }; }; window.__moreOf(0)", "=(window.__note = JSON.stringify(window.__cut)) && window.__cut?.part === 0 && window.__cut.cut.length === 0"),
+        s("GamesMoreEvery2", "window.__moreOf(1)", "=(window.__note = JSON.stringify(window.__cut)) && window.__cut?.part === 1 && window.__cut.cut.length === 0"),
+        s("GamesMoreEvery3", "window.__moreOf(2)", "=(window.__note = JSON.stringify(window.__cut)) && window.__cut?.part === 2 && window.__cut.cut.length === 0"),
+        s("GamesMoreEvery4", "window.__moreOf(3)", "=(window.__note = JSON.stringify([window.__cut, window.__more.n])) && window.__cut?.part === 3 && window.__cut.cut.length === 0 && window.__more.n > 50 && [...document.querySelectorAll('.ggrid li')].every((li) => window.__more.seen.has(li))"),
         s("GamesMoreClosed", "document.querySelector('.ggrid .tile').click(); window.__ribbon = Boolean(document.querySelector('.ribbon')); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=window.__ribbon && !document.querySelector('.ribbon')"),
         // opened from a library scrolled part way: the library stays there, what shows of it blurred,
         // and what is scrolled in under the open game too; closed, it is there still
@@ -4078,11 +4082,16 @@ const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === '
 const BAR_NORMAL: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90";
 // `filled`: the share of the screen's places with something in them while it is
 // dragged, a photo's 16 colours at least (18 to 29 % in a fast drag before
-// they were there first, 98 to 100 % since). `pictures`: with a picture: 3 to 6 % and 41
-// to 52 % with a read a tile, 14 to 28 % and 78 to 95 % by the screen's sheet,
-// on an idle machine and on one with every core taken
+// they were there first, 98 to 100 % since). `pictures`: with a picture. In a
+// jump 41 to 65 % with a read a tile, 78 to 95 % by the screen's sheet. In the
+// fast drag it has no limit: the hand is a screen on every 16 ms, so it says
+// how many sheets the machine makes in that time (9 to 39 %, and 20 with a
+// read a tile). What must hold there at any speed: the photos come with their
+// screen, not each by a read of its own (`alone`, 0 to 3 %, and 100 % with a read a
+// tile, on two to four cores, idle and with six programs beside it), and one
+// that came for a photo still standing is there in the next frame (`late`)
 #[cfg(target_os = "linux")]
-const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 10";
+const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.alone <= 10 && window.__bar.late === 0";
 #[cfg(target_os = "linux")]
 const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
