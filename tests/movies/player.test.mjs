@@ -167,6 +167,34 @@ test("the clock is at the place of a jump the moment it is asked for, and the la
   assert.deepEqual([clockAt(), video.currentTime], [30, 30]);
 });
 
+// Three seconds after a jump it is asked whether it landed. One that has is not
+// made again when the video goes elsewhere meanwhile (the film went back to 0:00)
+test("a jump that landed is not made again while the video goes to another place", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ends = "  // a skip is shown: a mark by the side it goes to";
+  assert.ok(text.indexOf(ends) > jumpFrom);
+  const video = Object.assign(new EventTarget(), { currentTime: 50, seeking: false, readyState: 4, buffered: { length: 1, start: () => 0, end: () => 180 } });
+  const playing = { video };
+  const seekTo = new Function("video", "playing", "paint", "trace", `const NEAR = 0.1; ${text.slice(jumpFrom, text.indexOf(ends))}; return seekTo;`)(video, playing, () => {}, () => {});
+  await seekTo(0);
+  video.seeking = true;
+  t.mock.timers.tick(100);
+  video.seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+  t.mock.timers.tick(2800);
+  video.currentTime = 174;
+  video.seeking = true;
+  t.mock.timers.tick(200);
+  assert.equal(video.currentTime, 174);
+  // one that does not land is still made again
+  video.seeking = false;
+  await seekTo(20);
+  video.seeking = true;
+  video.currentTime = 19;
+  t.mock.timers.tick(3000);
+  assert.equal(video.currentTime, 20);
+});
+
 // Which captions a film begins with
 const capFrom = text.indexOf("const THREE = ");
 const captionsFor = new Function(`${text.slice(capFrom, text.indexOf("\n}\n", text.indexOf("function captionsFor(")) + 2)}; return captionsFor;`)();
