@@ -650,6 +650,7 @@ crate::notify: impl Personal
 crate::notify: impl Personal :: pub fn auto_sub(&mut self, issue: &str, at: i64)
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
 crate::notify: impl Personal :: pub fn merge(&mut self, other: &Personal)
+crate::notify: impl Personal :: pub fn merge_from(&mut self, base: &Personal, other: &Personal)
 crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note) -> bool
 crate::notify: impl Personal :: pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64)
 crate::notify: impl Personal :: pub fn set_shape(&mut self, place: &str, mut shape: View, now: i64) -> i64
@@ -663,6 +664,7 @@ crate::notify: impl Personal :: pub fn unread(&self, now: i64) -> usize
 crate::notify: impl PersonalFile for MemoryFile
 crate::notify: impl Settings
 crate::notify: impl Settings :: pub fn decide(&self, k: NoteKind, team: &str, project: Option<&str>, issue: Option<&str>) -> Reach
+crate::notify: impl Settings :: pub fn joined(base: &Settings, a: &Settings, b: &Settings) -> Settings
 crate::notify: impl Settings :: pub fn reach_of(&self, k: NoteKind) -> Reach
 crate::notify: pub const KINDS: [NoteKind; 10]
 crate::notify: pub const MAX_FILE: usize
