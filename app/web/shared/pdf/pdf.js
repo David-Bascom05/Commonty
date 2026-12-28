@@ -19,7 +19,7 @@
 // - arrange: true where the app can save the PDF changed (the shell's `save`
 //   action knows the file); the bar then has the groups Mark up and Fill and
 //   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
-//   (arrange.js), Edit text (retype.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
+//   (arrange.js), Edit text (retype.js), Edit pictures (shift.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
 // - saves: false where the app has a Save of its own over the viewer; it calls save()
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
@@ -41,8 +41,18 @@ import { pdfCrop } from "./crop.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
+import { chooseOther } from "./add.js";
+import { comparePdfs } from "./compare.js";
+import { pdfContents } from "./contents.js";
+import { attachedFiles } from "./attached.js";
+import { pdfDetails } from "./details.js";
+import { pagesAsPictures } from "./pictures.js";
+import { sheetCopy } from "./sheets.js";
+import { splitPdf } from "./split.js";
+import { pageNumbers, pageWatermark } from "./running.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
+import { pdfShift } from "./shift.js";
 
 const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
 const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
@@ -97,6 +107,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Arrange", icon: "grid", things: [
       { label: "Pages", icon: "grid", open: openPages },
       { key: "retype", label: "Edit text", icon: "retype", open: openRetype },
+      { key: "shift", label: "Edit pictures", icon: "repicture", open: openShift },
       { key: "crop", label: "Crop", icon: "crop", open: openCrop },
       { key: "redact", label: "Redact", icon: "redact", open: openRedact }] },
   ];
@@ -113,6 +124,16 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   let secret = false;    // whether the PDF has a password
   const saved = ({ name: as, signed, sizes: went }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${went ? ` ${went}.` : ""}${signed ? " The copy no longer matches the signature." : ""}` }));
   const wholes = !arrange ? [] : [
+    { label: "Compare", icon: "copy", open: () => openCompare() },
+    { label: "Split into several PDFs", icon: "fork", many: true, open: () => openSplit() },
+    { label: "Save pages as pictures", icon: "photos", open: () => pagesAsPictures({ ask, count: sizes.length, at: spot(40).i, onDone: (says) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); } }) },
+    { label: "Several pages on a sheet", icon: "grid", many: true, open: () => sheetCopy({ ask, onSaved: saved }) },
+    { label: "Change the contents list", icon: "list", open: () => openContents() },
+    { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
+    { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
+    { label: "Attached files", icon: "file", open: () => openAttached() },
+    { label: "Details", icon: "info", open: () => openDetails() },
+    { label: "Save with the form fixed", icon: "form", form: true, open: () => ask({ do: "flat" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) },
     { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
     { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
     { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
@@ -122,7 +143,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
     m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() }))
-      .concat(wholes.filter((it) => !it.secret || secret).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
+      .concat(wholes.filter((it) => (!it.secret || secret) && (!it.many || sizes.length > 1) && (!it.form || !fills.none)).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -506,6 +527,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.load(box, i, sizes[i]);
     make.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
+    shift.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(i, across);
     let st = state.get(i);
@@ -589,6 +611,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.unload(i);
     make.unload(i);
     retype.unload(i);
+    shift.unload(i);
     waits.delete(i);
     const st = state.get(i);
     if (!st) return;
@@ -793,7 +816,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   // the pages as they are with text changed and not saved yet
   let draft = null;
   const again = () => state.forEach((st, i) => { st.scale = 0; load(pages.children[i], i); });
-  const retype = pdfRetype(root, pages, {
+  const drafted = {
     ask,
     onDraft: (id) => { draft = id; again(); },
     onSaved: (id) => {
@@ -803,7 +826,17 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       again();
     },
     onDone: () => reading(),
-  });
+  };
+  const retype = pdfRetype(root, pages, drafted);
+  const shift = pdfShift(root, pages, drafted);
+  function openShift() {
+    begin(async () => {
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its pictures would break the signature." })); return; }
+      reading("shift", shift);
+      shift.open();
+      state.forEach((_, i) => shift.load(pages.children[i], i, sizes[i]));
+    });
+  }
   function openRetype() {
     begin(async () => {
       if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its text would break the signature." })); return; }
@@ -817,6 +850,77 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   function openCrop() {
     begin(() => { reading("crop", crop); crop.open(); state.forEach((_, i) => crop.load(pages.children[i], i, sizes[i])); });
+  }
+  // the PDF was saved from a popup: it is laid out again where it was read
+  function resaved({ session: id, pages: now, beside }, says) {
+    if (closed) return;
+    const at = spot(0);
+    session = id;
+    sizes = now;
+    lay();
+    putBack(at);
+    why.replaceChildren(el("c-notice", { tone: "ok", text: `${says}${beside ? " Another device changed this file too. Both versions are kept in Files." : ""}` }));
+  }
+  const outline = pdfContents({
+    ask, count: () => sizes.length,
+    at: () => { const { i, fy } = spot(40); return { page: i, down: Math.round(fy * sizes[i].h) }; },
+    onSaved(saved) {
+      resaved(saved, "The contents list is saved.");
+      if (closed) return;
+      const shown = listed === "contents";
+      headings = null;
+      ask({ do: "contents" }).then(({ contents }) => {
+        if (closed) return;
+        headings = contents;
+        lists.none = !contents.length;
+        fit();
+        if (shown) listTo(contents.length ? "contents" : null);
+      }).catch(() => {}); // read again when the list is opened
+    },
+    onLeft: () => { if (!closed) why.replaceChildren(el("c-notice", { text: "The contents list is not saved. Your changes are still there when you open it again." })); },
+  });
+  async function openContents() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const { contents } = await ask({ do: "contents" });
+      if (!closed) outline.open(contents);
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e.message ?? e) })); }
+  }
+  async function openDetails() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const had = await ask({ do: "details" });
+      if (!closed) pdfDetails({ ask, had, onSaved: resaved, onCopy: (got) => { if (!closed) saved(got); } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
+  }
+  async function openAttached() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const { files } = await ask({ do: "attached" });
+      if (!closed) attachedFiles({ ask, had: files, onSaved: resaved, onTaken: ({ name }) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved in Files as “${name}”, beside the PDF.` })); } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
+  }
+  async function openSplit() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const { contents } = await ask({ do: "contents" });
+      if (!closed) splitPdf({ ask, count: sizes.length, headings: contents, onDone: (says) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
+  }
+  // the numbers or the watermark over all pages
+  async function openRuns(kind) {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. A line on its pages would break the signature." })); return; }
+      const had = (await ask({ do: "runs" }))[kind];
+      if (closed) return;
+      (kind === "numbers" ? pageNumbers : pageWatermark)({ ask, count: sizes.length, had, onSaved: resaved });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   function openMake() {
     begin(async () => {
@@ -859,6 +963,31 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
           putBack(at);
         },
       });
+    });
+  }
+
+  // this PDF beside another, or beside itself as it was
+  let comparing = null;
+  function openCompare() {
+    why.replaceChildren();
+    chooseOther(ask, (other) => {
+      const over = () => ask({ do: "close", session: other.session }).catch(() => {}); // it goes at a lock anyway
+      if (closed || comparing || arranging) { over(); return; }
+      const at = spot(0), had = document.activeElement;
+      const under = [bar, why, pages.parentElement, pages];
+      under.forEach((n) => { n.hidden = true; });
+      const view = comparePdfs(root, {
+        ask, picture: marked,
+        now: { session, name: title || "This PDF", pages: sizes },
+        was: { session: other.session, name: other.name.slice(other.name.lastIndexOf("/") + 1), pages: other.pages },
+        onDone: () => {
+          comparing.close();
+          under.forEach((n) => { n.hidden = false; });
+          putBack(at);
+          if (had?.isConnected) had.focus({ preventScroll: true }); else rest();
+        },
+      });
+      comparing = { close() { comparing = null; view.close(); over(); } };
     });
   }
 
@@ -946,15 +1075,18 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     going?.close();
     printing?.done();
     arranging?.close();
+    comparing?.close();
     marks.close();
     form.close();
     redact.close();
     crop.close();
     make.close();
     retype.close();
+    shift.close();
+    outline.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds()) };
+  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds() || shift.holds() || outline.holds()) };
 }

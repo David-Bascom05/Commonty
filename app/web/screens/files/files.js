@@ -223,12 +223,15 @@ export const files = {
       for (const [at, some] of by) for (const n of store.copy(some, at)) picked.add(n);
       mark();
     };
+    const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
+      call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
+        l.every((t) => !t.folder && /\.(jpe?g|png)$/i.test(t.name)) ? { label: "Make a PDF", icon: "file", onpick: () => asPdf(l) } : null,
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
