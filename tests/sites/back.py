@@ -135,8 +135,8 @@ with subtest("one box alone goes back and comes again: the other answers all alo
     page = answers("a2")
     whole = {n: site_files(n) for n in boxes}
     a2.succeed(
-        "systemd-run --quiet --unit visitors bash -c "
-        f"'while :; do curl -sf -m 5 -H \"Host: {HOST}\" http://127.0.0.1:7495/ | grep -q \"the third page\" || echo missed; sleep 0.2; done'"
+        "systemd-run --quiet --unit visitors -E PATH=/run/current-system/sw/bin bash -c "
+        f"'while :; do curl -sf -m 5 -H \"Host: {HOST}\" http://127.0.0.1:7495/ | grep -q \"the third page\" && echo seen || echo missed; sleep 0.2; done'"
     )
     go(["a1"], was)
     cleaned("a1")
@@ -146,7 +146,8 @@ with subtest("one box alone goes back and comes again: the other answers all alo
     served(a1, "the third page")
     assert answers("a1") == answers("a2") == page
     a2.succeed("systemctl is-active visitors", "systemctl stop visitors")
-    a2.fail("journalctl -u visitors -o cat | grep -q missed")
+    said = a2.succeed("journalctl -u visitors -o cat --no-pager").splitlines()
+    assert "missed" not in said and said.count("seen") > 20, (said.count("missed"), said.count("seen"), said[-20:])
     all_read()
 
 with subtest("this test sees a loss: a clean-up that takes the site's files is told from one that does not"):
