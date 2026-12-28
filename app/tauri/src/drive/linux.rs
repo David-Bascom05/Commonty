@@ -59,8 +59,9 @@ pub(crate) struct Linux {
     inval: Mutex<Vec<(u64, Option<String>)>>,
     // staging items from before this run, taken in at the first unlock
     leftovers: Mutex<Option<Vec<String>>>,
-    // those for files in a space, saved through its own content
-    space_leftovers: Mutex<Vec<String>>,
+    // those for files in a space, saved through its own content, and whether
+    // the person was told one cannot go there (a space now view only)
+    space_leftovers: Mutex<Vec<(String, bool)>>,
     // the chunks kept before a restart found again once
     found: AtomicBool,
     told: Mutex<Vec<commonty_drive::guard::Question>>,
@@ -724,26 +725,33 @@ type SpaceSave = (String, String, Option<commonty_drive::VersionId>, commonty_st
 /// by now is kept, this one beside it). Each stays sealed on the disk until
 /// its save lands; one that cannot be put back is tried again at the next
 /// reading of the spaces
-pub(crate) fn stage_space_leftovers(fs: &Fs, leftovers: &Mutex<Vec<String>>, storage: &Path, open: impl Fn(&str) -> Result<Option<SpaceSave>, String>) {
+pub(crate) fn stage_space_leftovers(fs: &Fs, leftovers: &Mutex<Vec<(String, bool)>>, storage: &Path, open: impl Fn(&str) -> Result<Option<SpaceSave>, String>) {
     let names = std::mem::take(&mut *lock(leftovers));
     let mut left = Vec::new();
-    for name in names {
+    for (name, mut told) in names {
         if !storage.join(commonty_storage::staging::STAGING).join(&name).exists() {
             continue;
         }
         match open(&name) {
             Ok(Some((record, path, base, mut reader))) => {
                 let named = commonty_storage::staging::space_name(&record, &path);
-                if let Err(e) = fs.take_in(Spot::space(&record, &path), base, &mut reader, (name.clone(), named)) {
+                let at = Spot::space(&record, &path);
+                if let Err(e) = fs.take_in(at.clone(), base, &mut reader, (name.clone(), named)) {
                     eprintln!("drive: a save from before not shown yet: {e}");
-                    left.push(name);
+                    if !told {
+                        if let n @ Notice::ViewOnly(..) = refused_notice(at, e) {
+                            fs.backend().tell(n);
+                            told = true;
+                        }
+                    }
+                    left.push((name, told));
                 }
             }
             // one of the person's own, taken in by the client
             Ok(None) => {}
             Err(e) => {
                 eprintln!("drive: a save from before not opened yet: {e}");
-                left.push(name);
+                left.push((name, told));
             }
         }
     }
@@ -952,7 +960,7 @@ pub(crate) fn start(app: &AppHandle) {
         problem: Mutex::new(Problem::None),
         kick: (Mutex::new(false), Condvar::new()),
         inval: Mutex::new(Vec::new()),
-        space_leftovers: Mutex::new(leftovers.clone()),
+        space_leftovers: Mutex::new(leftovers.iter().map(|n| (n.clone(), false)).collect()),
         leftovers: Mutex::new(Some(leftovers)),
         found: AtomicBool::new(false),
         told: Mutex::new(Vec::new()),

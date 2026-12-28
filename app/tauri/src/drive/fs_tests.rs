@@ -840,7 +840,7 @@ fn threat_a_save_in_a_space_survives_a_quit() {
         *w.fs.stage.lock().unwrap() = Stage::new();
         drop(w.fs.take_unused());
         w.with_space(Some(Rung::Write));
-        let left = Mutex::new(commonty_storage::staging::items(&dev).unwrap());
+        let left = Mutex::new(commonty_storage::staging::items(&dev).unwrap().into_iter().map(|n| (n, false)).collect());
         super::linux::stage_space_leftovers(&w.fs, &left, &dev, |n| w.c.staged_for_space(n).map_err(|e| e.to_string()));
         assert!(left.lock().unwrap().is_empty());
     };
@@ -1670,4 +1670,25 @@ fn threat_a_save_read_back_is_never_taken_by_a_cleanup() {
             assert!(dev.join(commonty_storage::staging::STAGING).join(&item).exists(), "round {i}: its sealed copy went");
         }
     });
+}
+
+// A space now view only after a restart: a save not sent stays sealed on the
+// disk, the person is told once, and it goes once they may write again
+#[test]
+fn threat_a_save_read_back_into_a_view_only_space_is_kept_and_said() {
+    let w = world();
+    w.with_space(Some(Rung::Read));
+    let dev = w.dir.path().join("dev");
+    let item = space_save(&dev, "family.jpg", b"not sent yet");
+    let left = Mutex::new(vec![(item.clone(), false)]);
+    let read_spaces = || super::linux::stage_space_leftovers(&w.fs, &left, &dev, |n| w.c.staged_for_space(n).map_err(|e| e.to_string()));
+    for _ in 0..3 {
+        read_spaces();
+        drop_staged(&w.fs, &dev);
+    }
+    assert_eq!(commonty_storage::staging::items(&dev).unwrap(), [item], "its bytes kept");
+    assert_eq!(*w.fake.told.lock().unwrap(), [Notice::ViewOnly(Spot::space(ACME, "family.jpg"), true)]);
+    w.with_space(Some(Rung::Write));
+    read_spaces();
+    assert_eq!(w.read_all(&["Files", "Acme", "family.jpg"]).unwrap(), b"not sent yet");
 }

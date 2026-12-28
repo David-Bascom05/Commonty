@@ -720,6 +720,10 @@ impl Fs {
     pub(crate) fn take_in(&self, spot: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, durable: (String, String)) -> Result<(), String> {
         let s = self.new_scratch(None).map_err(|e| format!("{e:?}"))?;
         let taken = self.take_into(&s, spot, base, from, durable);
+        if taken.is_err() {
+            // not in the folder: its sealed copy is the only one, and stays
+            s.set_durable(None);
+        }
         s.writing(false);
         taken
     }
