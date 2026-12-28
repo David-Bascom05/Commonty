@@ -534,6 +534,11 @@ pub fn exclusive_file_lock(file: File) -> io::Result<File> {
     Ok(file)
 }
 
+/// The same without a wait: None while another has it
+pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>> {
+    Ok(crate::folder::try_lock(&file)?.then_some(file))
+}
+
 // A box as a directory on disk (one disk of one box).
 pub struct DirStore {
     root: PathBuf,

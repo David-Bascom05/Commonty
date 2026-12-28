@@ -290,3 +290,34 @@ async fn no_upload_comes_through_the_cloudflare_relay() {
     // a device's own request goes that way as before
     assert_eq!(through(h.frame(LAPTOP, Op::Get, &name, 0, &[])).await.status, Status::NotFound);
 }
+
+#[test]
+fn a_phones_file_goes_to_a_box_over_the_network_and_opens_there_for_the_owner() {
+    use commonty_storage::dropped::{open_header, open_part, About};
+    use commonty_storage::keys::Ring;
+    use commonty_storage::sending::{DropBox, Sent, Upload};
+    use commonty_storage_net::drops::DropAt;
+    use commonty_storage_net::remote::Route;
+    let h = Home::new();
+    ok(h.give(PHONE, &Grant { bytes: 1 << 20, half: 1 << 20, ..h.grant(PHONE, ADDS, 1) }));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt.spawn(commonty_storage_net::service::direct(listener, h.server.clone(), key(10)));
+    let routes = vec![Route::Relay("http://127.0.0.1:9".into()), Route::Direct(format!("http://{addr}"))];
+    assert!(DropAt::new(&public(1), h.server.key(), Arc::new(key(ADDS)), routes[..1].to_vec(), None).is_none(), "only by the relay");
+    let at = DropAt::new(&public(1), h.server.key(), Arc::new(key(ADDS)), routes, None).unwrap();
+    let file = vec![7u8; 5000];
+    let mut u = Upload::begin(About { name: "a.jpg".into(), ..About::default() }, &file[..]).unwrap();
+    let inbox = keys(20).inbox_public();
+    let sent = u.go(&key(ADDS), (1, &inbox), &mut std::io::Cursor::new(&file), &[(1, &at)], now(), &mut |_| Ok(true)).unwrap();
+    assert_eq!(sent, Sent::All);
+    let get = |p| h.ask(LAPTOP, Op::Get, &of(&drop_name(&public(ADDS), &u.id(), p)), &[]).body;
+    let mut ring = Ring::default();
+    ring.gens.insert(1, keys(20));
+    let head = open_header(&ring, &public(ADDS), &u.id(), &get(None)).unwrap();
+    assert_eq!(open_part(&head, 0, &get(Some(0))).unwrap(), file);
+    let name = drop_name(&public(ADDS), &u.id(), Some(0));
+    assert!(at.whole(&name, get(Some(0)).len() as u64, blake3::hash(&get(Some(0))).as_bytes()).unwrap());
+    assert!(!at.whole(&name, 3, &[0; 32]).unwrap());
+}

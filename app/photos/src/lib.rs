@@ -9,6 +9,8 @@ mod e2e_album;
 #[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
+mod e2e_locked;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -21,6 +23,7 @@ pub mod photos_backup;
 pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;
+pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_import;
@@ -42,6 +45,7 @@ pub mod prelude {
     pub use crate::photos_backup::PhotosBackupExt;
     pub use crate::photos_phone::PhotosPhoneExt;
     pub use crate::photos_filing::PhotosFilingExt;
+    pub use crate::photos_locked::PhotosLockedExt;
     pub use crate::photos_import::PhotosImportExt;
     pub use crate::photos_mend::PhotosMendExt;
 }

@@ -61,6 +61,7 @@ crate: pub mod retention
 crate: pub mod retention_lifecycle
 crate: pub mod retention_rpc
 crate: pub mod round
+crate: pub mod sending
 crate: pub mod shared
 crate: pub mod shared_recovery
 crate: pub mod spot
@@ -328,6 +329,7 @@ crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) 
 crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
+crate::boxes: pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>>
 crate::boxes: pub fn unasked(why: String) -> io::Error
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
@@ -761,6 +763,7 @@ crate::client: pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String
 crate::client: pub fn show_version(v: &VersionId) -> String
 crate::client: pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32, u32)>
 crate::client: pub mod filing
+crate::client: pub mod granting
 crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
@@ -893,6 +896,17 @@ crate::client::filing: pub struct MayClear
 crate::client::filing: pub struct Reading
 crate::client::filing: pub struct Stored(Vec<Cached>)
 crate::client::filing: pub struct Whole(())
+crate::client::granting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Granted
+crate::client::granting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Granted :: pub grant: Grant
+crate::client::granting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Granted :: pub inbox: Key
+crate::client::granting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Granted :: pub places: Vec<u64>
+crate::client::granting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Granted :: pub signed: Vec<u8>
+crate::client::granting: impl Client
+crate::client::granting: impl Client :: pub fn granting(&self) -> Granting
+crate::client::granting: impl Granting
+crate::client::granting: impl Granting :: pub fn next(&self, adder: &Key, last: u64, now: u64) -> Result<Granted, Error>
+crate::client::granting: impl Granting :: pub fn put(&self, g: &Granted) -> Vec<u64>
+crate::client::granting: pub struct Granting
 crate::client::last_word: impl Client
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub bundle: Hash
@@ -2308,6 +2322,23 @@ crate::round: impl std::fmt::Display for Over
 crate::round: pub fn is_away(e: &io::Error) -> bool
 crate::round: pub fn is_over(e: &io::Error) -> bool
 crate::round: pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>
+crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent
+crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: All
+crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: Changed
+crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: Going
+crate::sending: #[derive(Clone, PartialEq, Eq)] pub struct Upload
+crate::sending: impl Upload
+crate::sending: impl Upload :: pub fn begin(about: About, file: impl Read) -> Result<Upload, Error>
+crate::sending: impl Upload :: pub fn decode(b: &[u8]) -> Result<Upload, Error>
+crate::sending: impl Upload :: pub fn encode(&self) -> Zeroizing<Vec<u8>>
+crate::sending: impl Upload :: pub fn go(&mut self, adder: &dyn KeySigner, inbox: (u64, &Key), file: &mut(impl Read + Seek), boxes: &[(u64, &dyn DropBox)], now: u64, kept: &mut dyn FnMut(&Upload) -> Result<bool, Error>) -> Result<Sent, Error>
+crate::sending: impl Upload :: pub fn held(&self) -> u64
+crate::sending: impl Upload :: pub fn id(&self) -> [u8; 16]
+crate::sending: impl Upload :: pub fn opens(&self) -> bool
+crate::sending: impl Upload :: pub fn sha256(&self) -> [u8; 32]
+crate::sending: pub trait DropBox
+crate::sending: pub trait DropBox :: fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()>
+crate::sending: pub trait DropBox :: fn whole(&self, name: &str, len: u64, hash: &[u8; 32]) -> std::io::Result<bool>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers

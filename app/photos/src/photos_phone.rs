@@ -11,7 +11,7 @@
 //! is tested without one.
 #[allow(unused_imports)]
 use crate::prelude::*;
-use crate::photos_backup::{Running, ONE};
+use crate::photos_backup::Running;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_photos_store::Added;
@@ -53,6 +53,8 @@ pub trait Phone {
     /// The gallery, the newest first
     fn list(&self) -> Result<Vec<Listed>, String>;
     fn open(&self, uri: &str) -> Picking;
+    /// The phone's own key, where it sends while locked too (photos_locked.rs)
+    fn keys(&self) -> Option<&dyn crate::photos_locked::Keys> { None }
 }
 /// Opens one of the gallery's files, each time from its start
 pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>;
@@ -60,18 +62,18 @@ pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>
 // the person's settings, sealed on this phone (what was sent is kept apart)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Settings {
-    on: bool,
+pub(crate) struct Settings {
+    pub(crate) on: bool,
     wifi: bool,
     charging: bool,
     // folders seen and not chosen; every other one seen is backed up
-    off: BTreeSet<PathBuf>,
+    pub(crate) off: BTreeSet<PathBuf>,
 }
 impl Default for Settings {
     fn default() -> Settings { Settings { on: false, wifi: true, charging: false, off: BTreeSet::new() } }
 }
-const SETTINGS: &str = "phone";
-const SENT: &str = "phone-sent";
+pub(crate) const SETTINGS: &str = "phone";
+pub(crate) const SENT: &str = "phone-sent";
 // one change of them at a time
 static KEEPING: Mutex<()> = Mutex::new(());
 
@@ -81,12 +83,12 @@ struct Gallery { mark: String, listed: Arc<Vec<Listed>> }
 impl OfSitting for Gallery { const APP: &'static str = "photos"; }
 
 // the camera's own folder, under any of the names phones give it
-fn camera(folder: &Path) -> bool {
+pub(crate) fn camera(folder: &Path) -> bool {
     let mut parts = folder.iter().map(|p| p.to_string_lossy().to_ascii_lowercase()).skip_while(|p| p != "dcim");
     parts.next().is_some() && !parts.next().is_some_and(|p| p.starts_with("screen") || p.starts_with('.'))
 }
 
-fn read<T: Default + for<'a> Deserialize<'a>>(device: &Device, name: &str) -> Result<T, String> {
+pub(crate) fn read<T: Default + for<'a> Deserialize<'a>>(device: &Device, name: &str) -> Result<T, String> {
     let p = crate::photos::library_of(device)?;
     let kept = p.read().local(name)?;
     match kept {
@@ -94,7 +96,7 @@ fn read<T: Default + for<'a> Deserialize<'a>>(device: &Device, name: &str) -> Re
         None => Ok(T::default()),
     }
 }
-fn change<T: Default + Serialize + for<'a> Deserialize<'a>>(device: &Device, name: &str, f: impl FnOnce(&mut T)) -> Result<T, String> {
+pub(crate) fn change<T: Default + Serialize + for<'a> Deserialize<'a>>(device: &Device, name: &str, f: impl FnOnce(&mut T)) -> Result<T, String> {
     let _one = KEEPING.lock().unwrap_or_else(|e| e.into_inner());
     let mut v: T = read(device, name)?;
     f(&mut v);
@@ -124,7 +126,7 @@ fn gallery(device: &Device, sitting: &Sitting, phone: &dyn Phone, now: &Now) -> 
 }
 
 // why nothing goes up now, if so
-fn waits(s: &Settings, now: &Now) -> Option<&'static str> {
+pub(crate) fn waits(s: &Settings, now: &Now) -> Option<&'static str> {
     if s.wifi && !now.unmetered { Some("wifi") } else if s.charging && !now.charging { Some("charging") } else { None }
 }
 
@@ -187,11 +189,15 @@ impl PhotosPhoneExt for Device {
     fn phone_backup_pass(&self, phone: &dyn Phone, now: i64) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
         let Some(sitting) = self.this_sitting() else { return };
-        let _one = match ONE.try_lock() {
-            Ok(one) => one,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return,
+        // one pass at a time, and none beside a run while locked: such a one
+        // ends at its next part
+        let Some(_one) = Passing::begin(&sitting) else { return };
+        let _turn = match crate::photos_locked::turn(&self.dir, true) {
+            Ok(turn) => turn,
+            Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
         };
+        // first what became of the files sent while locked
+        if phone.keys().is_some_and(|keys| !self.phone_locked_settle(keys, now.max(0) as u64)) { return; }
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
@@ -214,6 +220,22 @@ impl PhotosPhoneExt for Device {
     }
 }
 
+// A pass goes on for this sitting
+#[derive(Clone, Default)]
+struct Pass(bool);
+impl OfSitting for Pass {
+    const APP: &'static str = "photos";
+}
+struct Passing<'a>(&'a Sitting);
+impl Passing<'_> {
+    fn begin(sitting: &Sitting) -> Option<Passing<'_>> {
+        sitting.memory(|p: &mut Pass| !std::mem::replace(&mut p.0, true))?.then_some(Passing(sitting))
+    }
+}
+impl Drop for Passing<'_> {
+    fn drop(&mut self) { self.0.memory(|p: &mut Pass| p.0 = false); }
+}
+
 struct Backup<'a> { device: &'a Device, sitting: &'a Sitting, phone: &'a dyn Phone, set: Settings }
 impl Backup<'_> {
     // as set when the pass began: a change ends it, and the next one follows
@@ -232,6 +254,10 @@ impl Take for Backup<'_> {
         match self.device.photos_bring_with(vec![one], true)?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
     fn keep(&self, known: &Watched) {
+        // for a locked phone too, which needs no unlock to be told
+        if let Some(Err(e)) = self.phone.keys().map(|keys| crate::photos_locked::noted(&self.device.dir, keys, known)) {
+            eprintln!("photos: what was backed up is not noted for a locked phone yet: {e}");
+        }
         if let Err(e) = change(self.device, SENT, |w: &mut Watched| w.learn(known)) { eprintln!("photos: what was backed up is not noted yet: {e}"); }
     }
     fn progress(&self, now: &Progress) {
@@ -250,7 +276,10 @@ impl From for InGallery<'_> {
     fn settled(&self) -> i64 { if self.whole { 0 } else { commonty_shared_take::watched::SETTLED } }
     fn files(&self, folder: &Path) -> Option<Vec<New>> {
         if self.app.set.off.contains(folder) { return None; }
-        Some(self.listed.iter().filter(|l| l.folder == folder).map(|l| {
+        // sent while locked, and waiting to be filed in (photos_locked.rs)
+        let pending = self.app.sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone())?.0;
+        let waits = |l: &Listed| l.size.is_some_and(|n| pending.contains(&(l.folder.join(&l.name), n, l.modified)));
+        Some(self.listed.iter().filter(|l| l.folder == folder && !waits(l)).map(|l| {
             let open = self.app.phone.open(&l.uri);
             New { path: l.folder.join(&l.name), file: Picked::new(l.name.clone(), l.size, l.modified, move || open()) }
         }).collect())
