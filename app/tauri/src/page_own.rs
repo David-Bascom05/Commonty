@@ -12,7 +12,7 @@ pub(crate) fn take(d: &Device, a: &Value) -> Result<Value, String> {
     if let Some(id) = a["photo"].as_str() {
         // as large as the screen shows it
         let (bytes, mime, shown) = d.photo_bytes(&format!("/{}/s/{id}", session_token(d)?))?;
-        if !shown { return Err("A hidden photo cannot be put into a page other people see".into()); }
+        if !shown { return Err("A hidden photo cannot be copied into a page".into()); }
         return d.page_file_add(page, if mime == "image/png" { "photo.png" } else { "photo.jpg" }, &mut bytes.as_slice());
     }
     let name = a["file"].as_str().ok_or("no file")?;

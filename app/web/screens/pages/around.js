@@ -14,7 +14,7 @@ export const seen = {
 };
 
 // tree(): the pages; page(): the one shown; sign(n): its mark; go(page), ask, fail, copy(page),
-// place(page, at), remove(page), rename(page, title), duplicate(page), add(), back(), on(), menu
+// place(page, at), remove(page), rename(page, title), duplicate(page), starred(page), star(page, on), add(), back(), on(), menu
 export function around(host) {
   const nameOf = (n) => n.title || "Untitled";
   const inside = (n) => { const all = host.tree(), up = []; for (let x = all.find((y) => y.id === n.parent); x; x = all.find((y) => y.id === x.parent)) up.unshift(nameOf(x)); return up.join(" / "); };
@@ -70,14 +70,15 @@ export function around(host) {
     p?.el.querySelector("input").select();
   }
   // a page's menu in the list; `at`: its row
-  const items = (n, at) => n.reads ? [{ label: "Copy link", icon: "clip", onpick: () => host.copy(n.id) }] : [
-    { label: "Rename", icon: "pen", onpick: () => rename(n, at).catch(host.fail) },
+  const fav = (n) => ({ label: host.starred(n.id) ? "Remove from Favourites" : "Add to Favourites", icon: "star", onpick: () => host.star(n.id, !host.starred(n.id)) });
+  const items = (n, at) => n.reads ? [fav(n), { label: "Copy link", icon: "clip", onpick: () => host.copy(n.id) }] : [
+    fav(n), "-", { label: "Rename", icon: "pen", onpick: () => rename(n, at).catch(host.fail) },
     { label: "Duplicate", icon: "copy", onpick: () => host.duplicate(n.id) },
     { label: "Copy link", icon: "clip", onpick: () => host.copy(n.id) },
     ...(n.section === "shared" ? [] : [{ label: "Move to", icon: "folder", onpick: () => host.place(n.id, at) }]),
     "-", { label: "Delete", icon: "trash", danger: true, onpick: () => host.remove(n.id) }];
   const rowOf = (id) => document.querySelector(`.pages-side .leaf[data-path="${CSS.escape(id)}"]`);
-  const menuFor = (id, more = {}) => { const n = host.tree().find((x) => x.id === id), at = rowOf(id); if (n && at) host.menu(at, items(n, at), { label: nameOf(n), ...more }); };
+  const menuFor = (id, { at = rowOf(id), ...more } = {}) => { const n = host.tree().find((x) => x.id === id); if (n && at) host.menu(at, items(n, at), { label: nameOf(n), ...more }); };
 
   return { search, side, wide, menuFor };
 }

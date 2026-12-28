@@ -241,6 +241,13 @@ impl Pages {
             Some("put_back") => self.put_back(action["page"].as_str().ok_or("no page")?),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
+            Some("star") => {
+                let sb = self.sidebar(PRIVATE)?;
+                sb.star(action["page"].as_str().filter(|p| unhex(p).is_some()).ok_or("no page")?, action["on"] != false, action["before"].as_str()).map_err(err)?;
+                let sid = sb.id();
+                self.touched.push(sid);
+                Ok(json!({ "stars": self.sidebar(PRIVATE)?.starred() }))
+            }
             Some("prefs") => {
                 if let Some(b) = action["resume"].as_bool() { self.prefs.resume = Some(b); }
                 if let Some(b) = action["shortcuts"].as_bool() { self.prefs.shortcuts = Some(b); }
@@ -265,8 +272,9 @@ impl Pages {
         let tree: Vec<Value> = self.all_nodes().into_iter()
             .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "parent": parent, "section": section }))
             .collect();
+        let stars = self.sidebars.get(PRIVATE).map(|d| d.starred()).unwrap_or_default();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
-        json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
+        json!({ "tree": tree, "stars": stars, "last": last, "said": self.sync.said.take(), "behind": self.held(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "deleted": self.sidebars.keys().map(|s| (s.clone(), json!(self.deleted(s).len()))).collect::<serde_json::Map<_, _>>(),
             "problems": self.problems(),
@@ -441,7 +449,8 @@ impl Pages {
                 }
                 let (section, node) = self.find(page).ok_or("no such page")?;
                 // changed by another device since: theirs stays
-                if (match what.as_str() { "title" => &node.title, "own" => &node.own, _ => &node.icon }) != now { continue; }
+                let none = String::new();
+                if (match what.as_str() { "title" => &node.title, "own" => &node.own, "icon" => &node.icon, look => node.look.get(look).unwrap_or(&none) }) != now { continue; }
                 let sb = self.sidebar(&section)?;
                 sb.set_page(&node.id, what, was).map_err(err)?;
                 let sid = sb.id();
@@ -483,7 +492,7 @@ impl Pages {
             b
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
-        let mut out = json!({ "title": node.title, "icon": node.icon, "own": own_icon(&node.own), "blocks": blocks });
+        let mut out = json!({ "title": node.title, "icon": node.icon, "own": own_icon(&node.own), "look": look::shown(&node.look), "blocks": blocks });
         if let Some((db, row)) = self.row_of(page) {
             out["title"] = json!(self.row_names().get(page));
             out["row"] = json!({ "db": db, "id": row });
@@ -1009,6 +1018,18 @@ impl Pages {
                 d.track_other("own", &node.own, own);
                 d.track_other("icon", &node.icon, i);
             }
+            Some("set_look") => {
+                let (key, v) = (s("key")?, s("value")?);
+                if !look::fits(key, v) { return Err("not a look of a page".into()); }
+                let (section, node) = self.find(page).ok_or("no such page")?;
+                let was = node.look.get(key).cloned().unwrap_or_default();
+                let sb = self.sidebar(&section)?;
+                if was != v { sb.set_page(&node.id, key, v).map_err(err)?; }
+                let sid = sb.id();
+                self.touched.push(sid);
+                // (a lock is no step to take back: nothing else can be done until it is off)
+                if key != "lock" { self.page_doc(page)?.track_other(key, &was, v); }
+            }
             Some("set_text") => {
                 let t = s("text")?;
                 text_ok(t)?;
@@ -1238,6 +1259,8 @@ mod columns;
 mod moving;
 #[path = "pages_whole.rs"]
 mod whole;
+#[path = "pages_look.rs"]
+mod look;
 #[path = "pages_files.rs"]
 mod files;
 #[path = "pages_button.rs"]

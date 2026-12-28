@@ -11,6 +11,16 @@ description: Put pages inside pages, move them, give them icons, search and dele
 - The icon beside a title is picked from a list: search it or browse the groups.
 - To use a picture of your own there, choose **Add a picture** at the top of that list.
 
+## Give a page a cover, or lock it
+
+- Point at the title and click **Add icon** or **Add cover**. Point at the cover to change it, move the picture or remove it.
+- The page's menu in the corner has three fonts, **Small text** and **Full width**. Everybody who has the page sees them.
+- **Lock page** in the same menu stops changes by mistake. Click **Locked** at the top to unlock it.
+
+## Favourites
+
+Click the star at the top of a page. It then stands under **Favourites**, above your other pages. Only you see your favourites. Drag them to change their order.
+
 ## Find
 
 Type in **Search pages** at the top and press Enter. Click a result to open it.

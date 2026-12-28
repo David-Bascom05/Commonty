@@ -92,6 +92,8 @@ impl Pages {
             let new = sb.add_page(under.as_deref(), place, &hex(id), &title, &n.kind).map_err(err)?;
             if !n.icon.is_empty() { sb.set_page(&new, "icon", &n.icon).map_err(err)?; }
             if !n.own.is_empty() { sb.set_page(&new, "own", &n.own).map_err(err)?; }
+            // (a copy is to be written in)
+            for (k, v) in n.look.iter().filter(|(k, _)| *k != "lock") { sb.set_page(&new, k, v).map_err(err)?; }
             made.push(new);
         }
         let sid = sb.id();
