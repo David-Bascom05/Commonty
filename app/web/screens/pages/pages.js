@@ -19,11 +19,12 @@ import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
-import { filterBody, given, inForce, many as manyOf, paintBody, sortBody } from "./filter.js";
+import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start as startOf } from "./filter.js";
+import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
 import { files, isOwn, ownName } from "./files.js";
 import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
-import { hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
+import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
 import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
 import { groupedBy, datesOf, views } from "./views.js";
@@ -326,7 +327,7 @@ function cellInput(page, col, row, state) {
   const cell = row.cells[col.id];
   // `put`: a saved value back into the field
   let put = () => {};
-  const keep = cellOf(cell, (value) => ask({ do: "db_edit", page, edits: [{ do: "set_cell", row: row.id, prop: col.id, value }] }),
+  const keep = cellOf(cell, (value) => (state.put ? state.put(value) : ask({ do: "db_edit", page, edits: [{ do: "set_cell", row: row.id, prop: col.id, value }] })),
     (value) => { row.cells[col.id] = value; put(value); }, fail);
   const save = (value, text) => {
     row.cells[col.id] = value;
@@ -403,9 +404,11 @@ function cellInput(page, col, row, state) {
     had = v;
     return save(v === "" ? null : form === "number" ? Number(v) : form === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
-  const i = el("input", { type: form, ariaLabel: col.name, onchange: take,
+  // (words over several lines where the view wraps the column)
+  const wraps = form === "text" && kind !== "url" && state.wraps?.[col.id];
+  const i = el(wraps ? "textarea" : "input", { ...(wraps ? { rows: 1 } : { type: form }), ariaLabel: col.name, onchange: take,
     // saved at a pause too, so that none waits for the person to leave it (half a date is none)
-    oninput: () => { cells.open = take; bare(); clearTimeout(pause); if (form !== "date") pause = setTimeout(() => { if (cells.open === take && !i.validity.badInput) take(); }, 1000); } });
+    oninput: () => { cells.open = take; if (wraps) { if (i.value.includes("\n")) i.value = i.value.replace(/\s*\n\s*/g, " "); tall(i); } bare(); clearTimeout(pause); if (form !== "date") pause = setTimeout(() => { if (cells.open === take && !i.validity.badInput) take(); }, 1000); } });
   // WebKit writes today into a date field that has none
   const bare = () => { i.classList.toggle("nodate", form === "date" && !i.value); if (to) to.hidden = !addressIn(i.value); };
   const to = kind === "url" ? el("c-iconbutton", { icon: "globe", size: "small", label: "Open the address", onclick: () => ask({ do: "open_link", url: addressIn(i.value) }).catch(fail) }) : null;
@@ -414,6 +417,11 @@ function cellInput(page, col, row, state) {
   put(cell);
   return to ? el("div", { className: "dburl" }, i, to) : i;
 }
+
+// a field of several lines is as tall as its words
+const tall = (i) => { i.style.height = "0"; i.style.height = `${i.scrollHeight}px`; };
+// what is written in, in a table's cell: not the tick before a row
+const FIELD = "input:not(.dbtick input), textarea, .dbpick", TYPED = "td :is(input:not(.dbtick input), textarea)";
 
 // a cell of files: they are the table's own, as a page's are the page's
 function filesCell(page, col, row, save, putBy) {
@@ -573,7 +581,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
   let owed = false, reading = false;
-  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input");
+  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches(TYPED);
   // the button the person is on is made again too, and stays theirs
   const keepFocus = (f) => {
     const all = () => [...area.querySelectorAll("button")], i = all().indexOf(document.activeElement);
@@ -593,15 +601,18 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
       }
     } catch (e) { fail(e); } finally { reading = false; }
   };
+  const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
   // the cells as they stand: a key goes from one to the next
-  const fields = () => [...area.querySelectorAll(".dbtable tbody tr")].map((tr) => [...tr.children].slice(0, state.laid.length).map((td) => td.querySelector("input, .dbpick")));
+  const fields = () => [...area.querySelectorAll(".dbtable tbody tr")].map((tr) => [...tr.children].slice(0, state.laid.length).map((td) => td.querySelector(FIELD)));
   const placeOf = (x) => { const all = fields(); for (const [r, row] of all.entries()) { const c = row.indexOf(x); if (c >= 0) return { all, r, c }; } return null; };
   area.addEventListener("keydown", (e) => {
     const x = e.target;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || !x.matches("td input, td .dbpick")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || !x.matches(`${TYPED}, td .dbpick`)) return;
     // (Enter opens the list of a cell that has one, and a date's arrows change the date)
     if ((e.key === "Enter" && x.matches(".dbpick")) || (e.key.startsWith("Arrow") && x.type === "date")) return;
-    const at = placeOf(x), text = x.type === "text", held = x.type === "number";
+    // (in several lines the arrows go through them first)
+    if (x.type === "textarea" && ((e.key === "ArrowUp" && x.selectionStart > 0) || (e.key === "ArrowDown" && x.selectionEnd < x.value.length))) return;
+    const at = placeOf(x), text = ["text", "textarea"].includes(x.type), held = x.type === "number";
     if (!at) return;
     const cursor = held ? {} : text ? { start: x.selectionStart === 0 && x.selectionEnd === 0, end: x.selectionStart === x.value.length } : { start: true, end: true };
     // over what cannot be written in
@@ -611,20 +622,19 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
       e.preventDefault();
       const next = at.all[to[0]][to[1]];
       next.focus();
-      if (next.type === "text" || next.type === "number") next.select();
+      if (["text", "number", "textarea"].includes(next.type)) next.select();
     } else if (held && ["ArrowUp", "ArrowDown"].includes(e.key)) e.preventDefault(); // no arrow changes a number
-    else if (e.key === "Enter" && at.r === at.all.length - 1 && at.c === 0 && x.value && !state.find && !(state.more > 0)) { e.preventDefault(); saveCell(); x.blur(); addRow(); }
+    else if (e.key === "Enter" && at.r === at.all.length - 1 && at.c === 0 && x.value && !state.find && !(state.more > 0)) { e.preventDefault(); saveCell(); x.blur(); addRow(); } else if (e.key === "Enter" && x.type === "textarea") e.preventDefault();
   });
   // cells copied from a spreadsheet, from this one on
   area.addEventListener("paste", async (e) => {
-    const x = e.target, at = x.matches?.("td input") && placeOf(x);
+    const x = e.target, at = x.matches?.(TYPED) && placeOf(x);
     const words = at && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), true);
     if (!words) return;
     e.preventDefault();
     if (tooMuch(words)) { fail("That is too much for one table"); return; }
     x.blur();
     const { edits, back, made, left } = filling({ rows: state.rows, columns: state.laid, options: state.options }, at.r, at.c, words, newId);
-    const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
     try { await cells.saved; await send(edits); } catch { draw(); return; } // `dbEdit` said why
     state.made.push(...made);
     await draw();
@@ -654,7 +664,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     try { await dbEdit(page, [{ do: "add_row", row }, ...has.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
     state.made.push(row);
     await draw();
-    area.querySelector(`tr[data-row="${row}"] input`)?.focus();
+    area.querySelector(`tr[data-row="${row}"] .dbname :is(input, textarea)`)?.focus();
   };
   // (a table has its own, under its last row)
   const top = el("button", { type: "button", className: "plain-btn", onclick: () => addRow() }, icon("plus", 14), "New row");
@@ -670,6 +680,10 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const no = () => toast("These rows are sorted. Take the sort away to move them");
     const b = el("c-iconbutton", { icon: "grip", size: "small", className: "dbgrip", label: `Row ${r.cells.name || "Untitled"}`, popup: "menu", onclick: () => openMenu(b, [
       { label: "Open", icon: "full", onpick: () => openRow(page, r) },
+      { label: "Tick", icon: "ok", checked: b.closest("tr").classList.contains("ticked"), onpick: () => rowsOn.press(r.id) },
+      { label: "Change a column", icon: "pen", onpick: () => rowsOn.columns(() => area.querySelector(`tr[data-row="${CSS.escape(r.id)}"] .dbgrip`) ?? area, [r]) },
+      { label: "Duplicate", icon: "copy", onpick: () => rowsOn.copy([r]) },
+      { label: "Copy link", icon: "clip", onpick: () => rowPage(page, r).then(copyAddress, fail) },
       ...(!sorted && i > 0 ? [{ label: "Move up", onpick: () => place(rows[i - 2]?.id ?? null) }] : []), ...(!sorted && i < rows.length - 1 ? [{ label: "Move down", onpick: () => place(rows[i + 1].id) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropRow(page, r, draw) }], { label: r.cells.name || "Untitled" }) });
     // onto a row: before it from below, behind it from above
@@ -705,12 +719,31 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   const place = (id, to) => { const order = placed(state.columns, now(), id, to); if (order) keep({ order }); };
   const sums = (anchor, c) => openMenu(anchor(), [...sumsOf(c).map(([how, label]) => ({ label, checked: now().sum?.[c.id] === how, onpick: () => keep({ [`sum/${c.id}`]: how }) })),
     ...(now().sum?.[c.id] ? ["-", { label: "Nothing", onpick: () => keep({ [`sum/${c.id}`]: null }) }] : [])], { label: `Under ${c.name}` });
+  // a new column beside another one, in this view
+  const insert = (anchor, c, right) => columnsOf.add(anchor, page, state.columns, (id) => keep({ order: besideOf(state.columns, now(), id, c.id, right) }));
+  // a column again with what is in it, in every row there is, shown or not
+  const copyColumn = async (c) => {
+    const { id: _, ...def } = c, id = columnId();
+    try {
+      await saveCell();
+      const { rows } = joined(await ask({ do: "db_read", page, inside: true }));
+      const typed = !["formula", "rollup"].includes(c.type);
+      await send([{ do: "add_column", column: id, def: { ...def, name: `${c.name} (copy)`.slice(0, 80) } }, ...(typed ? rows.filter((r) => r.cells[c.id] != null).map((r) => ({ do: "set_cell", row: r.id, prop: id, value: r.cells[c.id] })) : []),
+        { do: "set_view", view: state.view, set: { order: besideOf(state.columns, now(), id, c.id) } }]);
+    } catch { draw(); return; } // `dbEdit` said why
+    draw();
+    toast(`${c.name} is copied`, "", () => send([{ do: "remove_column", column: id }]).then(draw, () => null)); // `dbEdit` said why
+  };
   // what can be done with a column in this view alone
   const inView = (anchor, c) => {
     const i = state.laid.findIndex((x) => x.id === c.id), wide = () => Math.round(cellsOf(c.id)[0].getBoundingClientRect().width), by = (n) => keep({ [`wide/${c.id}`]: Math.min(WIDE, Math.max(NARROW, wide() + n)) });
     return [
       { label: "Count or sum", onpick: () => sums(anchor, c) },
+      ...(["number", "date", "checkbox", "url"].includes(kindOf(c)) ? [] : [{ label: "Wrap text", checked: now().wrap?.[c.id] === true, onpick: () => keep({ [`wrap/${c.id}`]: now().wrap?.[c.id] ? null : true }) }]),
+      ...(i > 0 ? [{ label: "Freeze up to here", checked: now().freeze === c.id, onpick: () => keep({ freeze: now().freeze === c.id ? null : c.id }) }] : []),
       { label: "Width", onpick: () => openMenu(anchor(), [{ label: "Wider", onpick: () => by(60) }, { label: "Narrower", onpick: () => by(-60) }, ...(wideOf(now(), c.id) ? [{ label: "Usual width", onpick: () => keep({ [`wide/${c.id}`]: null }) }] : [])], { label: `Width of ${c.name}` }) },
+      ...(i > 0 ? [{ label: "New column left", onpick: () => insert(anchor, c, false) }] : []), { label: "New column right", onpick: () => insert(anchor, c, true) },
+      ...(i > 0 && !c.unknown ? [{ label: "Duplicate", onpick: () => copyColumn(c) }] : []),
       ...(i > 1 ? [{ label: "Move left", onpick: () => place(c.id, state.laid[i - 1].id) }] : []), ...(i > 0 && i < state.laid.length - 1 ? [{ label: "Move right", onpick: () => place(c.id, state.laid[i + 1].id) }] : []),
       ...(i > 0 ? [{ label: "Hide in this view", onpick: async () => { await keep({ [`hide/${c.id}`]: true }); toast(`${c.name} is hidden in this view`, "", () => keep({ [`hide/${c.id}`]: null })); } }] : [])];
   };
@@ -724,10 +757,33 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const all = state.laid.map((c) => [c, v.sum?.[c.id] ? summed(v.sum[c.id], c, rows) : null]);
     if (!all.some(([, x]) => x)) return null;
     return el("tfoot", {}, el("tr", {}, ...all.map(([c, x]) => el("td", sizeOf(v, c), x ? el("button", { type: "button", className: "dbsum", ariaHasPopup: "menu", dataset: { sum: c.id }, onclick: () => sums(() => area.querySelector(`[data-sum="${CSS.escape(c.id)}"]`) ?? area, c) }, // the foot of a table, which the kit has not
-      el("span", { text: x.label }), el("b", { text: x.value === null ? "–" : typeof x.value === "number" ? x.value.toLocaleString() : cellSeen(c, x.value, state) })) : null)), el("td", {})));
+      el("span", { text: x.label }), el("b", { text: x.value === null ? "–" : typeof x.value === "number" ? `${x.value.toLocaleString()}${x.percent ? "%" : ""}` : cellSeen(c, x.value, state) })) : null)), el("td", {})));
   };
-  const sizeOf = (v, c) => { const w = wideOf(v, c.id); return w ? { className: "sized", style: `--w:${w}px` } : {}; };
+  const sizeOf = (v, c) => { const w = wideOf(v, c.id), wrap = v.wrap?.[c.id] === true; return { className: `${w ? "sized" : ""}${wrap ? " wraps" : ""}`.trim(), ...(w ? { style: `--w:${w}px` } : {}) }; };
+  // what only a table that stands on the screen knows: how tall its words are, and where
+  // the columns that stay in sight stand
+  const settle = () => {
+    const all = [...area.querySelectorAll("td.wraps textarea")], v = now();
+    for (const i of all) i.style.height = "0";
+    const heights = all.map((i) => i.scrollHeight);
+    all.forEach((i, n) => { i.style.height = `${heights[n]}px`; });
+    for (const t of area.querySelectorAll(".dbtable")) {
+      const wides = [...t.tHead.rows[0].cells].map((c) => c.offsetWidth), n = v.freeze && matchMedia("(min-width: 721px)").matches ? heldOf(state.laid, v, wides, t.parentElement.clientWidth) : 1;
+      for (const tr of t.rows) {
+        let left = wides[0];
+        for (let i = 1; i < state.laid.length; i++) {
+          tr.cells[i].classList.toggle("held", i < n);
+          if (i < n) { tr.cells[i].style.setProperty("--left", `${left}px`); left += wides[i]; }
+        }
+      }
+    }
+  };
+  const sizes = new ResizeObserver(settle);
   const tabs = viewTabs({ page, state, keep, draw });
+  const rowsOn = ticked({ el, page, state, send, ask, redraw: draw, menu: openMenu, popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), cellInput: (c, r, s) => cellInput(page, c, r, s), saveCell, toast, fail, area: () => area,
+    gone: (rows) => { if (rows.some((r) => beside?.row === r.id)) shutBeside(false); } });
+  // Escape unticks them, unless it closes something first
+  holder.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && rowsOn.on()) { e.preventDefault(); rowsOn.clear(); } });
   const show = (d) => {
     state.views = d.views;
     state.view = d.view;
@@ -749,16 +805,20 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     filter.label = on ? `Filter: ${on}` : "Filter";
     filter.classList.toggle("on", on > 0);
     state.rows = d.rows;
+    state.wraps = v.wrap;
+    rowsOn.keep();
+    rowOrder.set(page, d.rows);
     const more = state.more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
     const sort = v.sort?.[0], sorted = (c) => { const x = v.sort?.find((y) => y.prop === c.id); return x ? (x.descending ? "down" : "up") : null; };
-    const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
+    const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] :is(.dbsort, .plain-btn)`) ?? area;
     const headRow = () => el("tr", {}, ...cols.map((c) => el("th", { scope: "col", dataset: { column: c.id }, ...sizeOf(v, c) },
+      c.id === "name" ? rowsOn.all() : null,
       el("div", { className: "dbhead" }, headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
-        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, more: state.mode === "table" ? inView(() => heads(c.id), c) : [], sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
+        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, filter: () => filterOn(c), more: state.mode === "table" ? inView(() => heads(c.id), c) : [], sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null), c), edgeOf(c)))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
-    const rowOf = (r, i) => el("tr", { className: formsOf.tone(d, v, r).trim(), dataset: { row: r.id } }, ...cols.map((c) => el("td", sizeOf(v, c), c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
+    const rowOf = (r, i) => el("tr", { className: formsOf.tone(d, v, r).trim(), dataset: { row: r.id } }, ...cols.map((c) => el("td", sizeOf(v, c), c.id === "name" ? rowsOn.boxOf(r) : null, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
       el("c-iconbutton", { className: "dbopen", icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14))));
     const at = { page, d, v, state, keep, redraw: draw };
@@ -774,6 +834,10 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
       ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
       ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, hasTable(beside, page) ? beside.mirror.id : shown) })] : []),
       ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedInTable(page, draw, e.currentTarget) }, icon("trash", 14), "Deleted")] : []));
+    rowsOn.say();
+    sizes.disconnect();
+    for (const t of area.querySelectorAll(".dbtable")) sizes.observe(t.parentElement);
+    settle();
   };
   // another choice of rows, shown once the typing pauses
   const chosen = () => { state.made = []; clearTimeout(state.t); state.t = setTimeout(draw, 200); };
@@ -787,11 +851,14 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     state.f = setTimeout(() => keep({ filter: filter.length ? filter : null }, view), 300);
   };
   let panel = null;
-  const filter = el("c-button", { className: "dbfilterbtn", variant: "quiet", size: "small", icon: "filter", label: "Filter", onclick: async () => {
+  const filters = async () => {
     const { popover } = await import("../../kit/popover.js");
     const p = panel = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => state.columns, options: () => state.options, done: filtered }) });
-    p?.el.querySelector("c-field input")?.focus(); // (closed by a second press: none)
-  } });
+    [...(p?.el.querySelectorAll("c-field input") ?? [])].at(-1)?.focus(); // (closed by a second press: none)
+  };
+  const filter = el("c-button", { className: "dbfilterbtn", variant: "quiet", size: "small", icon: "filter", label: "Filter", onclick: filters });
+  // one more, on this column
+  const filterOn = (c) => { state.filters.push(startOf(c)); filters(); };
   const order = el("c-button", { className: "dbfilterbtn dbsortbtn", variant: "quiet", size: "small", icon: "swap", label: "Sort", onclick: async () => {
     const { popover } = await import("../../kit/popover.js"), view = state.view, sorts = structuredClone(now().sort ?? []);
     let t;
@@ -804,7 +871,8 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
         oninput: (e) => { state.find = e.target.value; chosen(); } }),
       filter,
       order,
-      top),
+      top,
+      rowsOn.bar),
     area);
   return { holder, draw, first: async () => { const d = await read(); show(d); return d; }, view: () => state.view, look: (view) => { state.view = view; state.made = []; draw(); } };
 }
@@ -823,7 +891,7 @@ async function databaseView(page, wrap) {
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
     oninput: () => { sendOf(page)({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } },
-    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input")?.focus(); } } });
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); holder.querySelector(".dbname :is(input, textarea)")?.focus(); } } });
   if (d.look?.lock) return readEl(page, d);
   const field = iconPicker(page, d, sendOf(page));
   return topOn(page, d, { field, table: true }).dress(el("article", { className: "pbody" }, field, title, holder));
@@ -832,11 +900,15 @@ async function databaseView(page, wrap) {
 // a row is a page: its fields stand under its title, and below them what is written
 // in it. It opens beside its table where there is room for both; one in a table of
 // the page that stands beside is stepped into
+async function rowPage(page, r) {
+  await saveCell();
+  const { id } = await ask({ do: "open_row", page, row: r.id });
+  if (!tree.some((n) => n.id === id)) hear(await ask({ do: "open" }));
+  return id;
+}
 async function openRow(page, r) {
   try {
-    await saveCell();
-    const { id } = await ask({ do: "open_row", page, row: r.id });
-    if (!tree.some((n) => n.id === id)) hear(await ask({ do: "open" }));
+    const id = await rowPage(page, r);
     if (openAs.get(page) === "full") stepInto(id, shown, null, !r.cells.name);
     else if (hasTable(beside, page)) stepInto(id, beside.mirror.id, null, !r.cells.name);
     else if (!roomy.matches) stepInto(id, shown, null, !r.cells.name);
@@ -845,6 +917,10 @@ async function openRow(page, r) {
 }
 // how each table's view on the screen says its rows open
 const openAs = new Map();
+// and the rows it shows, in their order: from one that stands beside to the next
+const rowOrder = new Map();
+const nextRow = (by) => { const all = rowOrder.get(beside?.of) ?? [], i = all.findIndex((r) => r.id === beside?.row); return i < 0 ? null : all[i + by] ?? null; };
+const toNext = (by) => { const r = nextRow(by); if (r) openRow(beside.of, r); };
 const roomy = matchMedia("(min-width: 1001px)");
 async function openBeside(id, of, r) {
   const wrap = document.querySelector(".pages-screen"), from = document.activeElement;
@@ -859,10 +935,13 @@ async function openBeside(id, of, r) {
     if (got.data.look?.lock) body = await readEl(id, got.data);
     beside.panel = el("aside", { className: "pbeside", ariaLabel: r.cells.name || "Untitled", onkeydown: (e) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".c-layer, .c-popup")) { e.preventDefault(); shutBeside(); }
+      const by = (e.ctrlKey || e.metaKey) && e.shiftKey ? { j: 1, k: -1 }[e.key.toLowerCase()] : 0;
+      if (by) { e.preventDefault(); toNext(by); }
     } },
     el("div", { className: "pbhead" },
       el("c-iconbutton", { icon: "x", size: "small", label: "Close", onclick: () => shutBeside() }),
       el("c-iconbutton", { icon: "full", size: "small", label: "Open as full page", onclick: () => stepInto(id, shown) }),
+      ...(rowOrder.get(of)?.length > 1 ? [el("c-iconbutton", { icon: "up", size: "small", label: "Previous row", onclick: () => toNext(-1) }), el("c-iconbutton", { icon: "down", size: "small", label: "Next row", onclick: () => toNext(1) })] : []),
       menuOf(id, [], true)), tops.get(id).cover, body);
     Object.assign(beside, { of, row: r.id, from });
     wrap.append(beside.panel);

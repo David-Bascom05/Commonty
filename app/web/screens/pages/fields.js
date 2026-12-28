@@ -35,7 +35,7 @@ export const startOf = (kind) => (LATER.includes(kind) ? { type: "text", as: kin
 // ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
 export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast }) {
   // the panel of a new column (`col` without an id) or of one that is there
-  async function panel(anchor, page, col, columns, done) {
+  async function panel(anchor, page, col, columns, done) { // done(id): it is there
     const name = el("c-field", { label: "Name", value: col.name ?? "", maxlength: 80 });
     const wrong = el("c-notice", { tone: "warn", hidden: true });
     const pick = (label, list, value, change) => { const s = el("c-select", { label, options: list.map(([v, t]) => ({ value: v, label: t })), value }); if (change) s.addEventListener("change", change); return s; };
@@ -91,13 +91,15 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     }
     const save = async () => {
       wrong.hidden = true;
+      let made;
       try {
         const { id, ...was } = col;
         const def = { ...was, ...read(), name: name.value.trim() || KINDS.find(([k]) => k === kindOf(col))[1] };
-        await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: id ?? columnId(), def }] });
+        made = id ?? columnId();
+        await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: made, def }] });
       } catch (e) { wrong.failure = e; wrong.hidden = false; return; }
       p.close();
-      done();
+      done(made);
     };
     const body = el("form", { className: "dbfield", onsubmit: (e) => { e.preventDefault(); save(); }, onkeydown: (e) => { if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); save(); } } },
       name, ...more, wrong, el("c-button", { label: col.id ? "Save" : "Add", onclick: save }));
@@ -121,12 +123,13 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     panel,
     // `anchor()`: the button now, for the table is drawn again meanwhile
     add: (anchor, page, columns, done) => menu(anchor(), KINDS.map(([type, label, icon]) => ({ label, icon, onpick: () => panel(anchor, page, { ...startOf(type), name: "" }, columns, done) })), { label: "New column" }),
-    // sorted: null, "up" or "down"; more: what else can be done with it in this view
-    change: (anchor, page, col, columns, { sorted, sort, done, more = [] }) => menu(anchor(), [
+    // sorted: null, "up" or "down"; filter: one on it; more: what else can be done with it in this view
+    change: (anchor, page, col, columns, { sorted, sort, filter, done, more = [] }) => menu(anchor(), [
       ...(col.id === "name" || col.unknown ? [] : [{ label: ["select", "choices", "formula", "relation", "rollup"].includes(kindOf(col)) ? "Change" : "Rename", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) },
         ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Colours", icon: "tone", onpick: () => colours(anchor, page, col, done) }] : []), "-"]),
       { label: "Sort up", hint: "A to Z", checked: sorted === "up", onpick: () => sort(sorted === "up" ? null : "up") },
       { label: "Sort down", hint: "Z to A", checked: sorted === "down", onpick: () => sort(sorted === "down" ? null : "down") },
+      ...(filter && !col.unknown ? [{ label: "Filter", icon: "filter", onpick: filter }] : []),
       ...(more.length ? ["-", ...more] : []),
       ...(col.id === "name" ? [] : ["-", { label: "Delete", icon: "trash", danger: true, onpick: async () => {
         try { await edit(page, [{ do: "remove_column", column: col.id }]); } catch { return; } // `edit` said why
