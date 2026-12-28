@@ -677,7 +677,8 @@ Built:
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
-  player reaches only the server; someone the users log dropped, or a
+  player reaches only the server, and a guest only its open ports, which are
+  none until the box is told them; someone the users log dropped, or a
   guest whose grant was revoked, is never heard. The `network-vm` test:
   two homes behind NAT, VM to VM by name, a Postgres standby replicating
   across homes, a laptop through its TUN and a tablet through the app's

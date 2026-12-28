@@ -163,10 +163,10 @@ hack: Git's guests use it later (git.md, Who may post).
 
 ## How a guest's device reaches its server
 
-Agreed 2026-12-26. Not built yet; the parts are built in the order at the
-end. A guest's device gets one server's game
-ports and what its page shows, for as long as the owner lets it, and
-nothing else of the fleet.
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule is
+built; the others are not yet. A guest's device gets one server's game ports
+and what its page shows, for as long as the owner lets it, and nothing else
+of the fleet.
 
 What a guest's key may reach:
 
@@ -178,18 +178,19 @@ What a guest's key may reach:
 - The join ports are the catalogue's ports of that game, TCP and UDP, less
   the ones an admin uses (RCON, telnet, web admin, remote API, metrics,
   shutdown), which the catalogue names as closed. A port name that is
-  neither is a failing test, so a new game's port is never open unread. The
-  VM itself has no firewall (`core/games/guest.nix`): the box's router
-  holds the rule, `rules::admit`, for a guest's node only. Members keep
+  neither is a failing test, so a new game's port is never open unread. A
+  game that speaks RCON on its own port, as Source games do, is open there
+  for UDP, which is what they play over, and closed for TCP. The VM itself has no firewall (`core/games/guest.nix`): the box's router
+  holds the rule, `rules::guest_may`, for a guest's node only. Members keep
   what they reach.
 - A packet from a guest is taken when it is TCP or UDP to an open port, and
   one to a guest when it is from an open port, so a server cannot reach
   into a guest's device either. A first fragment must hold its ports; later
   fragments pass, as they are nothing without the first. Everything else is
   dropped, ping too.
-- The compute service tells the router each server's open ports, when it
-  starts and when they change. A server whose ports the router does not
-  know is closed to guests, never open. A port a mod opens by itself (a web
+- The games service tells the router each server's open ports every half
+  minute (`attach::open`, a line of its own on the attach socket). A server
+  whose ports the router does not know is closed to guests, never open. A port a mod opens by itself (a web
   map, voice chat) is closed to guests until the catalogue names it.
 - At any box, one more ask: "my servers".
 

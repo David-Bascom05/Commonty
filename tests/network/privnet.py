@@ -6,6 +6,9 @@
 # a member the users log drops cut off at once, and a database the
 # controller takes off its box unreachable at once. No record is placed by hand:
 # they reach box1 on its feed socket, box2 and every device over the feed.
+import json
+import shlex
+
 relay_url = "https://20.0.0.1:8443"
 attach = "/run/privnet.sock"
 feed = "/run/privnet-feed.sock"
@@ -135,7 +138,21 @@ with subtest("a guest reaches the game server it was invited to, and nothing els
     gdns = gus["alice-Game"][3]
     out = guest.succeed(f"dig +short AAAA craft.alice.internal @{gdns}").strip()
     assert out == craft, out
+    # closed until the box is told which ports are open, as the games service
+    # tells it (core/compute/box/src/attach.rs, `open`)
+    guest.fail(f"curl -sf -g -m5 http://[{craft}]:25565/")
+    told = json.dumps({"open": {"network": ids["alice-Game"], "node": "craft.alice", "ports": {"tcp": [25565], "udp": []}}})
+    out = box2.succeed(
+        "python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); "
+        f"s.connect(\"{attach}\"); s.sendall(sys.argv[1].encode() + b\"\\n\"); print(s.recv(99).decode())' {shlex.quote(told)}"
+    )
+    assert json.loads(out) == {"open": True}, out
+    box2.succeed("systemd-run --setenv=PATH=/run/current-system/sw/bin --unit rcon -- ip netns exec vm-craft python3 -m http.server 25575 --bind ::")
     guest.wait_until_succeeds(f"curl -sf -g -m5 http://[{craft}]:25565/ >/dev/null", timeout=90)
+    # another port of the same server stays closed to a guest, and open to alice
+    alices = laptop["alice-Game"][0]
+    outside.wait_until_succeeds(f"curl -sf -g -m5 --interface {alices} http://[{craft}]:25575/ >/dev/null", timeout=60)
+    guest.fail(f"curl -sf -g -m5 http://[{craft}]:25575/", f"ping -c2 -W2 {craft}")
     # nothing else has a name or a route for the guest
     out = guest.succeed(f"dig AAAA db.blog.internal @{gdns}")
     assert "NXDOMAIN" in out, out
