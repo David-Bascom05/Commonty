@@ -68,6 +68,8 @@ with subtest("a box whose Git is stopped passes a clone on to the other"):
 
 with subtest("taken down: its name leads nowhere, and Git is as it was"):
     laptop.succeed(f"{env} commonty-cli site remove blog")
+    # the app then takes it off the boxes
+    assert laptop.succeed(f"commonty-test-agent show {STORE} blog").strip() == "no site"
     for m in boxes.values():
         m.wait_until_succeeds(f"curl -s -o /dev/null -m 5 -w '%{{http_code}}' -H 'Host: {HOST}' http://127.0.0.1:7495/ | grep -q 404", timeout=60)
         assert not kept(m), kept(m)
