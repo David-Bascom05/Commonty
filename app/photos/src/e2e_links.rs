@@ -199,7 +199,7 @@ fn a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were
     org(json!({ "do": "setRole", "id": family, "person": him, "role": "admin", "pin": PIN }));
     until("he manages it", || sync_album(ravi).ok().filter(|v| v["canManage"] == true));
     let theirs = make(ravi).unwrap()["made"].as_str().unwrap().to_string();
-    let address = ready(&ravi, &theirs)["address"].as_str().unwrap().to_string();
+    let address = ready(ravi, &theirs)["address"].as_str().unwrap().to_string();
     assert!(!opened(w.site, &address, None).unwrap().0.items.is_empty());
     org(json!({ "do": "remove", "id": family, "person": him, "pin": PIN }));
     until("a link of someone who is no longer in it shows nothing", || {
