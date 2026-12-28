@@ -2375,3 +2375,11 @@ fn a_log_set_aside_below_what_had_settled_is_made_again() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Nor does a removal by one who left, which follows the list and nobody had
+/// read, stand in the way of the next change: a new device joins
+#[test]
+fn a_removal_by_one_who_left_blocks_nobody() {
+    use commonty_records_store::chain::Change;
+    assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, false), None);
+}

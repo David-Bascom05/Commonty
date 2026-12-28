@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does.
 
@@ -281,10 +281,11 @@ it puts it back, and a later sync removes the writer by itself. After 180 days i
 removed as it stands, as a silent one is. What is waited for is fixed when the wait
 begins, by the name of the last batch there is a sign of: names tell bytes, and each
 batch names the one before. So nothing that writer puts on a box meanwhile is read here,
-and it is closed at that batch. A last batch lost whole on every box leaves no sign, and is not waited for.
+and it is closed at that batch. A file that does not begin as one of that writer's batches
+does is no sign. A last batch lost whole on every box leaves no sign, and is not waited for.
 Rests on *Crypto*. Code: `remove`, `drop_departed`, `close`. Today: model
 (`accepted_stays`: what was applied stays); the waiting is tested (`hunt.rs`,
-`deletes.rs`; that one who left can use no wait to write on: `hunt.rs`). **Was false**: 55.
+`deletes.rs`; that one who left can use no wait to write on: `hunt.rs`). **Was false**: 55, 62.
 
 **F3. Who may only read changes nothing and stands in nobody's way.**
 Exactly: no batch, agreement or link signed by a reader changes what another device
@@ -299,8 +300,9 @@ changes and all it had applied, can go on writing, and never deletes on that mem
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
 by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
-**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 59. **Known and open**: a link by a member since removed, read by nobody
-before, that removes someone still listed, blocks further changes of who may write.
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 59, 61. A link by a
+member since removed that nobody had read is followed only if it leaves out nothing of
+what another wrote, and removes nobody still listed; otherwise it is taken off the box.
 
 ## G. A box can delay, and nothing more
 
@@ -375,7 +377,7 @@ what there is. Once faults stop, and every device syncs with a common box that k
 what it is given, a bounded number of rounds leaves all showing the same, each
 confirmed change counting or named by E1.
 Rests on a common box that keeps what it is given. Code: `store.rs` `sync_at`. Today:
-tested (the simulator's `check`, `cost.rs`). **Was false**: 18, 24, 27, 33, 56, 57. A box that answers without end is not shown.
+tested (the simulator's `check`, `cost.rs`). **Was false**: 18, 24, 27, 33, 56, 57, 60. A box that answers without end is not shown.
 
 **H3. A person can see what is on this device alone.**
 Exactly: `not_on_boxes()` is zero only if every confirmed change was accepted by a box.
@@ -492,6 +494,9 @@ Each was red before its mend.
 | 57 | G2, H2 | A link left over on the box after a lost one, which nobody here had read, stood in the way of every later change of who may write |
 | 58 | E1 | A device taken off the list by hand, its account still there, was not told which of its changes no longer count |
 | 59 | C3, F4 | A member could vouch for a checkpoint that held values under another's name, a count too |
+| 60 | E1, H2 | While the first box's list lacked a writer, a device wrote on top of what it had seen of that one: neither that nor anything it wrote later ever counted |
+| 61 | F4 | One who had left could set a lost phone's log aside at nothing, in a link nobody had read, and could block every later change with a removal |
+| 62 | F2, G2 | A stray file among a removed writer's batches held the removal up for half a year, and then what had been put right meanwhile was left out |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
