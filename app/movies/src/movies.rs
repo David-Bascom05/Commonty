@@ -108,6 +108,8 @@ pub struct Importing {
     of: u64,
     current: String,
     errors: Vec<String>,
+    // files passed over: in the library already, byte for byte
+    already: Vec<String>,
     running: bool,
     // each title being added: its name, its files' bytes, how many are up;
     // what the library shows on its cover until it is in
@@ -270,7 +272,7 @@ fn import_state(st: &Importing) -> Value {
     }).collect();
     let plan: Vec<Value> = st.plan.iter().enumerate().map(|(i, t)| json!({ "at": i, "kind": t.kind, "name": t.name, "year": t.year,
         "files": t.files.iter().zip(&t.parsed).map(|(f, p)| json!({ "name": st.files[*f].1.name, "season": p.season, "episode": p.episode, "size": std::fs::metadata(&st.files[*f].0).map_or(0, |m| m.len()) })).collect::<Vec<_>>() })).collect();
-    json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "adding": adding })
+    json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "already": st.already, "adding": adding })
 }
 
 /// What movies.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -687,6 +689,7 @@ impl MoviesExt for Device {
             st.of = jobs.iter().map(|j| std::fs::metadata(&j.3).map_or(0, |m| m.len())).sum();
             st.bytes = 0;
             st.errors.clear();
+            st.already.clear();
             st.adding.clear();
             for j in &jobs {
                 let len = std::fs::metadata(&j.3).map_or(0, |m| m.len());
@@ -727,7 +730,9 @@ impl MoviesExt for Device {
                 }
                 let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles, unread };
                 let ms = adding.duration_ms;
-                let (_, title) = commonty_movies_store::add(&o.lib, b, &opener, adding, now)?;
+                let added = commonty_movies_store::add(&o.lib, b, &opener, adding, now)?;
+                if added.already { return Ok(true); }
+                let title = added.title;
                 let wants_still = o.lib.read().unwrap_or_else(|e| e.into_inner()).library().titles.get(&title).is_some_and(|t| t.still.is_none());
                 // a still from its own frames, for a title with no picture yet
                 // (a tenth of the way in, not past five minutes), where this
@@ -742,14 +747,18 @@ impl MoviesExt for Device {
                         }
                     }
                 }
-                Ok::<_, String>(())
+                Ok::<_, String>(false)
             });
             note(&|st| {
                 st.done += 1;
                 st.bytes += size;
                 st.reading = Default::default();
                 if let Some(a) = st.adding.iter_mut().find(|a| a.0 == name) { a.2 += size; }
-                if let Err(e) = &res { st.errors.push(format!("{file}: {e}")); }
+                match &res {
+                    Ok(true) => st.already.push(file.clone()),
+                    Ok(false) => {}
+                    Err(e) => st.errors.push(format!("{file}: {e}")),
+                }
             });
         }
         note(&|st| { st.running = false; st.current.clear(); });

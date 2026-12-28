@@ -551,7 +551,7 @@ fn a_film_plays_while_another_is_added() {
     let m = std::sync::RwLock::new(Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap());
     let opener = |b: Vec<u8>| move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b.clone()))) };
     let film = bytes(3 << 20, 7);
-    let (playing, _) = commonty_movies_store::add(&m, &lib, &opener(film.clone()), adding("Charade (1963).mp4", film.len() as u64), 100).unwrap();
+    let playing = commonty_movies_store::add(&m, &lib, &opener(film.clone()), adding("Charade (1963).mp4", film.len() as u64), 100).unwrap().video;
     let large = bytes(4 << 20, 9);
     let (began, begins) = std::sync::mpsc::sync_channel(1);
     let (go, on) = std::sync::mpsc::channel();
@@ -577,7 +577,7 @@ fn a_film_plays_while_another_is_added() {
         let t0 = Instant::now();
         let played = (0..20).filter(|_| says.recv_timeout(Duration::from_secs(5).saturating_sub(t0.elapsed())).is_ok()).count();
         go.send(()).unwrap();
-        let (added, _) = adds.join().unwrap().unwrap();
+        let added = adds.join().unwrap().unwrap().video;
         assert_eq!(played, 20, "pieces played while the other film went up");
         assert_eq!(m.read().unwrap().video_range(lib, &added, 0, large.len() as u64).unwrap().0, *large);
         assert_eq!(m.read().unwrap().library().films().len(), 2);
@@ -593,7 +593,7 @@ fn a_file_whose_stored_copy_went_meanwhile_goes_up_itself() {
     let film = bytes(2 << 20, 3);
     let whole = film.clone();
     let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(whole.clone()))) };
-    let (first, title) = commonty_movies_store::add(&m, &lib, &open, adding("Charade (1963).mp4", film.len() as u64), 100).unwrap();
+    let commonty_movies_store::Added { video: first, title, .. } = commonty_movies_store::add(&m, &lib, &open, adding("Charade (1963).mp4", film.len() as u64), 100).unwrap();
     let sent = m.read().unwrap().adder().send(&lib, &open, &adding("Charade (1963).mp4", film.len() as u64)).unwrap();
     assert_eq!(lib.list("movies/o/").unwrap().len(), 1, "kept once");
     {
@@ -603,7 +603,43 @@ fn a_file_whose_stored_copy_went_meanwhile_goes_up_itself() {
         assert!(!m.library().videos.contains_key(&first));
         assert!(m.enter(&lib, sent, adding("Charade (1963).mp4", film.len() as u64), 102 + 400 * 86_400).unwrap().is_none(), "not entered over a copy that is to be freed");
     }
-    let (again, _) = commonty_movies_store::add(&m, &lib, &open, adding("Charade (1963).mp4", film.len() as u64), 103 + 400 * 86_400).unwrap();
+    let again = commonty_movies_store::add(&m, &lib, &open, adding("Charade (1963).mp4", film.len() as u64), 103 + 400 * 86_400).unwrap().video;
     assert_eq!(lib.list("movies/o/").unwrap().len(), 2, "a copy of its own");
     assert_eq!(m.read().unwrap().video_range(&lib, &again, 0, film.len() as u64).unwrap().0, film);
+}
+
+// adding the same files again, here or on the person's other device, adds
+// nothing; another version of the film is added beside it
+#[test]
+fn a_file_already_there_is_passed_over() {
+    use commonty_movies_store::add;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lib = Mem::default();
+    let here = std::sync::RwLock::new(Movies::open(one.path(), [1; 32], [2; 32], "me").unwrap());
+    let opener = |b: Vec<u8>| move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b.clone()))) };
+    let (film, other) = (bytes(1 << 20, 3), bytes(1 << 20, 4));
+    let a = |lib: &std::sync::RwLock<Movies>, b: &Mem, file: &Vec<u8>, name: &str, at: i64| {
+        let mut what = adding(name, file.len() as u64);
+        what.subtitles = vec![("eng".into(), "WEBVTT".into())];
+        add(lib, b, &opener(file.clone()), what, at).unwrap()
+    };
+    let first = a(&here, &lib, &film, "Charade (1963).mp4", 100);
+    assert!(!first.already);
+    let stood = lib.0.lock().unwrap().len();
+    let again = a(&here, &lib, &film, "Charade (1963).mp4", 101);
+    assert_eq!((again.already, &again.video), (true, &first.video));
+    // also under another name, and on a device that never saw the file itself
+    assert!(a(&here, &lib, &film, "charade-dvd.mp4", 102).already);
+    let mut m = Movies::open(two.path(), [3; 32], [2; 32], "me").unwrap();
+    m.refresh(&lib, &Mine(&Mem::default())).unwrap();
+    let there = std::sync::RwLock::new(m);
+    assert!(a(&there, &lib, &film, "Charade (1963).mp4", 103).already);
+    assert_eq!(lib.0.lock().unwrap().len(), stood, "nothing was written");
+    // as long, but another file: a second version of the film
+    let second = a(&here, &lib, &other, "Charade (1963).mp4", 104);
+    assert_eq!((second.already, &second.title), (false, &first.title));
+    assert_eq!(here.read().unwrap().library().films().len(), 1);
+    // one in Trash is not there: it is added again
+    here.write().unwrap().trash(&lib, &first.title, 105).unwrap();
+    assert!(!a(&here, &lib, &film, "Charade (1963).mp4", 106).already);
 }

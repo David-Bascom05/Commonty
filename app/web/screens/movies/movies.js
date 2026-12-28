@@ -1524,6 +1524,14 @@ function openImport() {
   ask({ do: "importState" }).then((s) => { if (pop === mine && !s.running && s.plan?.length) show(s); }, () => {});
 }
 
+// What an import that ended says: what was added, and which files were there
+// already; what failed is said by itself
+function importSaid({ done = 0, errors = [], already = [] }) {
+  const n = already.length, added = done - errors.length - n;
+  const names = already.slice(0, 3).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
+  return [added > 0 && (n || !errors.length) ? "Added to Movies" : "", n ? `Already in Movies: ${names}` : ""].filter(Boolean).join(". ");
+}
+
 // What is going up, on its title's cover in the library until it is in
 let adding = [];
 let following = false;
@@ -1539,7 +1547,8 @@ async function followAdding() {
       if (page) drawAdding(page);
       if (!s.running) {
         if (s.errors?.length) fail(s.errors.join("\n"));
-        else if (s.done) toast("Added to Movies");
+        const said = importSaid(s);
+        if (said) toast(said);
         if (page?.isConnected) load(page, spaceId());
         break;
       }

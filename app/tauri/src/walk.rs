@@ -1591,11 +1591,13 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
 // process's main-thread CPU time a frame (walkCpu) and the frames' gaps
 // What the steps of "a conversion asked for ahead" use (PlayerPrepared*): counting the conversions
 // the walk's device runs, resting the pointer on the bar, jumping, opening the film again
+// `away`: a place not loaded, nor one the film comes to by itself (it loads 30
+// seconds ahead: 0:20 was loaded a moment later, and nothing was made ready for it)
 const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTimeout(r, ms)),\
   ask: (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }),\
   counts() { return this.ask({ do: 'convertCounts' }); },\
   bar: () => document.querySelector('.mv-player .mv-seek'),\
-  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10 && Math.abs(t - not) > 20) ?? 170; },\
+  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && (t < v.currentTime - 10 || t > v.currentTime + 40) && Math.abs(t - not) > 20) ?? 170; },\
   rest(to) { const bar = this.bar(), r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / __mv.v().duration) * r.width, clientY: r.top + 4 })); },\
   go(to) { const bar = this.bar(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); },\
   async landed(to, most = 8000) { const v = __mv.v(), t0 = performance.now(); while (performance.now() - t0 < most) { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - to) < 3) return performance.now() - t0; await this.wait(30); } return -1; },\

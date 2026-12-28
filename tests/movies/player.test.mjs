@@ -233,3 +233,12 @@ test("captions turned off stay off, and a film with none, or only pictures, show
   assert.equal(captionsFor([null, "eng"], "off", "en"), 0);
   assert.equal(captionsFor([null, null], "", "en"), 0);
 });
+
+test("an import says at its end which files were in Movies already", () => {
+  const says = new Function(`${text.slice(text.indexOf("function importSaid("), text.indexOf("\n}\n", text.indexOf("function importSaid(")) + 2)}; return importSaid;`)();
+  assert.equal(says({ done: 2 }), "Added to Movies");
+  assert.equal(says({ done: 3, already: ["a.mp4"] }), "Added to Movies. Already in Movies: a.mp4");
+  assert.equal(says({ done: 5, already: ["a", "b", "c", "d", "e"] }), "Already in Movies: a, b, c and 2 more");
+  assert.equal(says({ done: 1, errors: ["a: no"] }), "");
+  assert.equal(says({ done: 0 }), "");
+});
