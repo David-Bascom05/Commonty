@@ -94,7 +94,6 @@ def check(ok, what):
     failed.append(what) if not ok else None
 
 
-
 def spoken(me, d, name, ends):
     """Presses, says it, and presses again or falls silent. When the last word was, and how long the text took from there."""
     before = d.now["status"]["said"]
@@ -160,6 +159,24 @@ def main():
     time.sleep(1)
     typed = read("/tmp/field")[len(typed):]
     check(near(typed, "05-3") and took > 2.5, f"pressed and said: {typed!r} came by itself, {took:.2f} s after the last word")
+
+    # held from the start for as long as another holds a key to talk, and at the end until the text stands: a held key repeats, and that
+    # is no further press
+    was, said = len(read("/tmp/field")), d.now["status"]["said"]
+    me.key(F9, True)
+    d.until("the recording", lambda s: not s["level"], 8)
+    speak("05-1")
+    going = not d.now["level"] and d.now["status"]["said"] == said
+    me.key(F9, False)
+    time.sleep(0.1)
+    me.key(F9, True)
+    d.until("the text in the history", lambda s: s["status"]["said"] > said)
+    time.sleep(1.5)
+    typed = read("/tmp/field")[was:]
+    still = d.now["level"] and d.now["status"]["said"] == said + 1
+    me.key(F9, False)
+    time.sleep(0.5)
+    check(going and still and near(typed, "05-1") and read("/tmp/field")[was:] == typed, f"held while it was said, and still held when the text came: {typed!r}")
 
     # a terminal: nothing runs
     subprocess.Popen(["gnome-terminal", "--", "sh", "-c", "cat >> /tmp/term"])

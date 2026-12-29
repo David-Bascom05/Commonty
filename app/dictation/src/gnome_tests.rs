@@ -135,3 +135,33 @@ fn a_text_is_typed_whole_or_not_at_all() {
     assert_eq!(ok("a", None), Err(Missing::Key('a')));
     assert_eq!(keysyms("a", Some(0), |_| None), Err(Missing::Map));
 }
+
+#[test]
+fn a_held_key_is_one_press_until_it_is_let_go() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut h = Hold::new(Duration::from_millis(500));
+    assert_eq!(h.came(at(0)), Came::Press);
+    assert!(!h.let_go(at(450)), "tapped, or not repeating yet");
+    // the first repeat might be a second press: the next one tells
+    assert_eq!((h.came(at(510)), h.came(at(545))), (Came::Unsure, Came::Again));
+    for t in (580..3000).step_by(35) {
+        assert_eq!(h.came(at(t)), Came::Again);
+        assert!(!h.let_go(at(t + 200)));
+    }
+    assert!(h.held() && h.let_go(at(3500)) && !h.held() && !h.let_go(at(4000)), "let go once");
+    // pressed again to end what a tap began, and held while the text is written
+    assert_eq!(h.came(at(6000)), Came::Press);
+    h.passed(at(6700));
+    assert_eq!(h.came(at(6735)), Came::Again, "nothing new begins with it");
+    assert!(h.let_go(at(7300)));
+    assert_eq!(h.came(at(7400)), Came::Press);
+}
+
+#[test]
+fn the_repeat_of_the_persons_own_setting_is_known() {
+    let f = Fake::default();
+    assert_eq!(repeats_after(&f), Duration::from_millis(500));
+    f.put("org.gnome.desktop.peripherals.keyboard", "delay", "uint32 250");
+    assert_eq!(repeats_after(&f), Duration::from_millis(250));
+}

@@ -1,10 +1,12 @@
 //! Dictation's shortcut where the desktop lets no app set one, GNOME before 48 (docs/design/dictation.md, The global hotkey): one
 //! shortcut of the person's own, in GNOME's keyboard settings beside theirs, which starts this program with `PRESS_FLAG`; that
-//! tells the running app. GNOME says only that it was pressed: a press starts, and the next one, or a silence, ends.
+//! tells the running app. GNOME says only that it was pressed: a press starts, and the next one, or a silence, ends. While the key is
+//! held it says so again and again (`Hold`): that is held to talk, and it ends when they stop.
 //!
 //! It is one key without Ctrl, Alt, Shift or Super: GNOME 46 tells no app which of these is held, and with one of them down a typed
 //! letter is a shortcut. For a key alone GNOME runs the command only while none of them is.
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// Started with this, the program is the shortcut's command and nothing else.
 pub const PRESS_FLAG: &str = "--dictate";
@@ -95,6 +97,69 @@ pub fn key(s: &dyn Settings) -> Option<String> {
 /// Whether letters may be typed after a press of `key`: one with Ctrl, Alt, Shift or Super (`<Control>F9`) is held then.
 pub fn alone(key: &str) -> bool {
     !key.contains('<')
+}
+
+/// How long a key is held until GNOME repeats it, as the person set it.
+pub fn repeats_after(s: &dyn Settings) -> Duration {
+    let said = s.run(&["get", "org.gnome.desktop.peripherals.keyboard", "delay"]).ok();
+    Duration::from_millis(said.and_then(|d| d.trim_start_matches("uint32").trim().parse().ok()).unwrap_or(500))
+}
+
+/// Presses this near to each other are one held key repeating: no finger is as fast.
+const REPEAT: Duration = Duration::from_millis(250);
+/// How long a repeat may be late, for each is a program started.
+const LATE: Duration = Duration::from_millis(400);
+
+/// Which presses are the same key, still held.
+pub struct Hold {
+    delay: Duration,
+    last: Option<Instant>,
+    down: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Came {
+    Press,
+    /// the key is still held
+    Again,
+    /// as long after the last one as a first repeat: it is one if another follows within `Hold::NEXT`, and a press if not
+    Unsure,
+}
+
+impl Hold {
+    pub const NEXT: Duration = Duration::from_millis(150);
+
+    pub fn new(delay: Duration) -> Hold {
+        Hold { delay, last: None, down: false }
+    }
+
+    pub fn came(&mut self, at: Instant) -> Came {
+        let gap = self.last.replace(at).map(|l| at.saturating_duration_since(l));
+        if gap.is_some_and(|g| g < REPEAT) {
+            self.down = true;
+            return Came::Again;
+        }
+        let first = !self.down && gap.is_some_and(|g| g + Duration::from_millis(50) >= self.delay && g < self.delay + REPEAT);
+        self.down = false;
+        if first { Came::Unsure } else { Came::Press }
+    }
+
+    /// One that came while nothing listened: the key may still be held.
+    pub fn passed(&mut self, at: Instant) {
+        self.last = Some(at);
+        self.down = true;
+    }
+
+    pub fn held(&self) -> bool {
+        self.down
+    }
+
+    /// Whether it was held and has been let go: said once.
+    pub fn let_go(&mut self, now: Instant) -> bool {
+        let gone = self.down && self.last.is_none_or(|l| now.saturating_duration_since(l) >= LATE);
+        self.down &= !gone;
+        gone
+    }
 }
 
 /// What GNOME starts: this program, as the shell would read it.

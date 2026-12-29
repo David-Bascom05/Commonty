@@ -14,9 +14,9 @@ use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
 use commonty_voice_portal::{bind, keyboard, presses, register, Closer, Edge, Error as PortalError, Keyboard, Sign};
-use crate::gnome::{self, Gsettings};
+use crate::gnome::{self, Came, Gsettings, Hold};
 use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Whether this desktop says which keys are held down. No portal's keyboard session does (GNOME 46 not by `ConnectToEIS` either), and
 /// a letter typed while the shortcut's Ctrl is still down is a shortcut, in a terminal even a Return. So nothing is typed, the
@@ -216,7 +216,7 @@ fn own_key(sitting: &Sitting, id: &str) {
         let (tx, rx) = channel();
         // it ends when the closer goes, at the end of this turn
         let answering = presses(None).map(|(mut pressed, closer)| {
-            device.behind(APP, move |_| while pressed.wait() && tx.send(()).is_ok() {});
+            device.behind(APP, move |_| while pressed.wait() && tx.send(Instant::now()).is_ok() {});
             closer
         });
         let Ok(_answering) = answering else {
@@ -239,15 +239,28 @@ fn own_key(sitting: &Sitting, id: &str) {
         let mut platform = Alone(keyboard.and(Err(NOT_OPEN.into())));
         let mut dictator = Dictator::default();
         let mut listening = false;
+        let mut hold = Hold::new(gnome::repeats_after(&Gsettings));
+        // the key that is held began the recording: it ends when it is let go
+        let mut began = false;
         // pressed while the desktop asked its question
         while rx.try_recv().is_ok() {}
         while !changed() {
             let rec = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten();
             let run = dictator.run().filter(|r| rec.as_ref().is_some_and(|x| x.goes_on(*r)));
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(()) => {}
+            let came = rx.recv_timeout(Duration::from_millis(100));
+            let let_go = came.is_err() && hold.let_go(Instant::now());
+            match came {
+                Ok(at) => match hold.came(at) {
+                    Came::Press => {}
+                    Came::Again => continue,
+                    Came::Unsure => if let Ok(next) = rx.recv_timeout(Hold::NEXT) {
+                        hold.came(next);
+                        continue;
+                    },
+                },
+                Err(RecvTimeoutError::Timeout) if let_go && began && run.is_some() => {}
                 // enough was said, or as much as is kept
-                Err(RecvTimeoutError::Timeout) if run.is_some_and(|r| rec.as_ref().is_some_and(|x| x.quiet(r).is_some_and(|q| q >= SILENCE))) => {}
+                Err(RecvTimeoutError::Timeout) if !hold.held() && run.is_some_and(|r| rec.as_ref().is_some_and(|x| x.quiet(r).is_some_and(|q| q >= SILENCE))) => {}
                 Err(RecvTimeoutError::Timeout) => {
                     // ended in the window
                     if listening && run.is_none() {
@@ -270,6 +283,7 @@ fn own_key(sitting: &Sitting, id: &str) {
             dictator.edge(&mut host, DEdge::Down);
             dictator.edge(&mut host, DEdge::Up);
             listening = dictator.run().is_some();
+            began = listening;
             match told().filter(|t| Some(t) != before.as_ref()) {
                 Some((_, why)) => show("Dictation", &why, false),
                 None if listening => {
@@ -284,7 +298,9 @@ fn own_key(sitting: &Sitting, id: &str) {
             }
             // pressed while it wrote: nothing listened then
             if !listening {
-                while rx.try_recv().is_ok() {}
+                while let Ok(at) = rx.try_recv() {
+                    hold.passed(at);
+                }
             }
         }
         if let (Some(run), Ok(Some(rec))) = (dictator.run(), sitting.memory(|l: &mut Live| l.recorder.clone()).ok_or(())) {
