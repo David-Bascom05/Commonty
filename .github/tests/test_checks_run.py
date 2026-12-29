@@ -35,7 +35,7 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "backup", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+BY_CARGO = {"accounts", "ai", "app-audit", "backup", "calendar", "ci", "cli", "compute", "contacts", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
             "projects-monty", "provenance", "updates"}
 
@@ -43,7 +43,8 @@ BY_CARGO = {"accounts", "app-audit", "backup", "ci", "cli", "compute", "control"
 # no entry
 ALLOWED = {
     "storage-speed": "timings: a shared hosted runner is no measure of them",
-    "android-vm": "the phone walk under an emulator (KVM): not yet tried on a hosted runner",
+    "android-vm": "the phone walk under an emulator (KVM): by hand (vm.yml, check) until it has passed on a hosted runner",
+    "android-tv-vm": "the app on an Android TV emulator (KVM): by hand, as android-vm",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",
     "ci-image-android": "a 40 GB runner image, built by the box that offers it",
@@ -82,6 +83,7 @@ FILES = {
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
     "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
+    "tests/extension/ownframe.test.mjs": (".github/tests/test_web.py", "tests/extension/ownframe.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
@@ -100,10 +102,15 @@ FILES = {
     # helpers and scripts a person runs, not tests of their own
     "tests/photos/samples.sh": (".github/workflows/package.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
+    "tests/movies/jump-film.sh": None,  # makes the films of tests/movies/jumps.py
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    "tests/android/tv.sh": None,  # the android-tv-vm check, above
+    "tests/android/emulator.sh": None,  # sourced by walk.sh, tv.sh and lost.sh
+    "tests/android/phone.sh": None,  # sourced by walk.sh and lost.sh
+    "tests/android/lost.sh": ("app/tauri/src/e2e_every_device_lost/phone.rs", "../../tests/android/lost.sh"),
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
@@ -118,6 +125,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
+    "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # makes the recordings that tests/web/terminal.test.mjs reads
     "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check

@@ -163,6 +163,24 @@ where the list's one file allows:
   of it. The boxes and the mail service are asked with the client lent, so
   reads and locking go on meanwhile.
 
+## Mail kept on this device
+
+- "All mail", under the folders (on a phone in the list's menu),
+  keeps every message with its attachments here, to be read with no
+  connection: inbox, archive and sent, no spam. It is the shared piece
+  (storage.md, Kept on this device), its one id `all`; Mail says which files
+  the messages are (`app/mail/src/mail_here.rs`).
+- New mail follows by itself. A message marked as spam or deleted is let go of
+  here, and one marked as not spam comes back.
+- Off until a person turns it on, with its size said first.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Spam and its attachments are brought to the disk unasked | spam is no part of `all` | `all_mail_is_read_with_the_box_away_and_spam_is_not_kept` |
+| A list that cannot be read yet lacks messages, and they are thrown out | an error, on which nothing goes | `a_list_not_read_yet_lets_go_of_no_mail` |
+
+## What grows
+
 Still growing with the mailbox: a change to one message (read, spam, a label,
 new mail) rewrites the whole list, behind what the screen shows, and a search
 that goes to the end looks through every text once.
@@ -170,13 +188,12 @@ that goes to the end looks through every text once.
 ## Drafts
 
 A mail being written is saved by itself: after a pause, at least every second
-while the person types, at once when the screen is left or the app hides, and
-before the app closes, quits or is locked by hand. A lock the app makes by
-itself keeps the last pause's save. It is on this device's disk first (sealed
-to the device's key, written beside, synced, renamed, the folder synced),
-offline and during a sync too, and goes into the account's storage after. A draft
+while the person types, and at once when the screen is left, the app hides,
+closes or locks. It is on this device's disk first (sealed to the device's key,
+written beside, synced, renamed, the folder synced), which works locked,
+offline and during a sync, and goes into the account's storage after. A draft
 is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
-list of attached files, each file kept once by the hash of its bytes (text is
+list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
 place. A reply is written under the message it answers, and
@@ -193,7 +210,10 @@ typed elsewhere since stays.
 
 Saving is core's one way to save (`device.saves("mail")`, layers.md), which
 takes no files: an attached file goes into storage when it is picked
-(`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
+(`mail/drafts-files/<random>`; its hash is in the sealed draft alone, so the disk
+does not tell which file it is), and goes when no draft names it. While a draft
+cannot be read (its text on a box, or written by a newer version), it may name
+any file, so none goes. While a save
 fails, the screen says so and tries again until it is saved.
 
 A send is written down on this device before the message goes and again once
@@ -234,7 +254,7 @@ it. Changed words make another message. The keys are new each time.
 |---|---|---|
 | before the service has it | the draft, said to be perhaps sent | sends it |
 | after, the answer unheard | the same | one message arrives |
-| after the Sent copy is kept | the draft | adds nothing |
+| after the Sent copy is kept | the draft | adds nothing, and lists the copy if it was not listed yet |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
 
 The Sent copy is kept before the draft is let go. A send with no draft (a

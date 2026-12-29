@@ -147,14 +147,19 @@ fn hex_key(s: &str) -> Result<Key, String> {
 /// a box the device was told of: over the network when its name is a
 /// network address, else a folder (tests, boxes in a folder)
 fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
-    if let Some((key, routes)) = parse_spec(&b.path) {
-        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, access.signer.clone(), routes));
-        return Some(match access.owner {
+    reach_at(&b.path, access.signer.clone(), access.owner)
+}
+
+/// The same, for `signer` in the space of `owner` (none: the box's own)
+pub(crate) fn reach_at(path: &str, signer: Arc<dyn KeySigner>, owner: Option<Key>) -> Option<Arc<dyn PieceStore>> {
+    if let Some((key, routes)) = parse_spec(path) {
+        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, signer, routes));
+        return Some(match owner {
             Some(owner) => Arc::new(Scoped::new(remote, &owner)),
             None => remote,
         });
     }
-    DirStore::open(Path::new(&b.path))
+    DirStore::open(Path::new(path))
         .ok()
         .map(|d| Arc::new(d) as Arc<dyn PieceStore>)
 }
@@ -165,8 +170,14 @@ impl Device {
     /// request). None without an answer, or with a clock that is off: what may
     /// not go wrong by a wrong clock waits then. Asks over the network
     pub fn confirmed_now(&self) -> Option<u64> {
+        self.told_now().filter(|t| t.1).map(|t| t.0)
+    }
+
+    /// The time as the users service, and nobody else, has just told it, and whether this device's clock says the same. With a
+    /// clock that is off it dates what is made now; nothing is deleted by it. Asks over the network
+    pub fn told_now(&self) -> Option<(u64, bool)> {
         let theirs = self.users().ok()?.info().ok()?["now"].as_u64()?;
-        (commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW).then_some(theirs)
+        Some((theirs, commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW))
     }
 
     pub fn users(&self) -> Result<Arc<Users>, String> {
@@ -1126,6 +1137,8 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        client.keep_always = crate::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
+        client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.sync_ended(true);
@@ -1746,7 +1759,13 @@ impl Device {
         };
         // the device's state not held while `f` runs: what it reads may be
         // at a box, and every screen asks the state; the other apps told by Lent
-        crate::device::Lent::to(self, out, by, f)
+        let epoch = out.0;
+        crate::device::Lent::to(self, out, by, |c| {
+            if first {
+                self.waiting_first(c, epoch);
+            }
+            f(c)
+        })
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {
@@ -1764,6 +1783,19 @@ impl Device {
             Manage::Watch => self.watch(&users, &me)?,
             Manage::Allow => self.allow(&users, &account, &me)?,
             Manage::Deny => self.deny(&users, &me),
+            Manage::Tvs => Step { tvs: Some(self.tv_views()?), ..Step::default() },
+            Manage::RemoveTv { key } => {
+                self.remove_tv(&hex_key(key)?)?;
+                Step { done: true, ..Step::default() }
+            }
+            Manage::TvPin { key, pin } => {
+                self.tv_pin(&hex_key(key)?, pin.as_ref().map(|p| p.as_str()))?;
+                Step { done: true, ..Step::default() }
+            }
+            Manage::TvPhotos { key, albums } => {
+                self.tv_albums(&hex_key(key)?, albums)?;
+                Step { done: true, ..Step::default() }
+            }
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -2137,6 +2169,11 @@ impl Device {
             c.save().map_err(|e| e.to_string())?;
             c.sync().map(|_| ()).map_err(|e| e.to_string())
         })
+    }
+
+    /// as if the last sync that took everything in was at `at`
+    pub fn test_view_from(&self, at: u64) {
+        self.inner().heard = at;
     }
 
     pub fn test_boxes(&self) -> Vec<BoxRec> {

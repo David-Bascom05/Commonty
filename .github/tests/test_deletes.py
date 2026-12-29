@@ -70,17 +70,35 @@ MAY = {
         SPENT: "not_one_pin",
     },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
-    "app/device/src/files.rs": {ASKED: "files"},
+    "app/device/src/files.rs": {ASKED: "own_files"},
+    "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/on_tv.rs": {
+        "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
+        "a copy of a picture the TV's list no longer names": "keep_only",
+    },
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
+        "a copy of it was set aside": "look_at",
+        CARRIES: "delete unlink",
+        "storage has the text, or the removal, on its disk": "given",
+        "the boxes have it; not known is no": "sent",
+        "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
-        "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
+    "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
+    "app/device/src/shared/waiting.rs": {
+        # what is shown of a space's list, sealed; the files are on the boxes
+        "the users service, asked now, says the account is in no such space": "space_read_behind",
+        "the account removed this device: made again from the boxes": "space_lists_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
+    "app/device/src/tvs.rs": {"the record of a TV that the users service has as removed, which it said just now": "forget_tv"},
+    "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},
@@ -96,7 +114,6 @@ MAY = {
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
     "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
-        ASKED: "remove",
         SPENT: "keep_open not_sent",
         "a copy of it was set aside": "note_at",
     },
@@ -107,7 +124,6 @@ MAY = {
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/passwords/src/passwords.rs": {
-        CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
@@ -116,6 +132,9 @@ MAY = {
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
     "app/tauri/src/monty.rs": {ASKED: "memory"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
+    "app/translate/src/lib.rs": {ASKED: "delete handle", OWN: "download"},
+    "app/translate/src/models.rs": {OWN: "one take"},
+    "app/translate/src/selftest.rs": {OWN: "run"},
     "app/updater/src/updater.rs": {OWN: "clear download replace"},
     "core/accounts/client/src/transport.rs": {CARRIES: "call"},
     "core/accounts/keys/src/content_recovery.rs": {
@@ -257,7 +276,8 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send",
+        # a person made one entry of the two versions; what it was made from stays in storage's history
+        ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
@@ -308,7 +328,13 @@ MAY = {
     },
     "core/storage/net/src/service.rs": {SPENT: "search"},
     "core/storage/net/src/shared.rs": {CARRIES: "delete perform"},
+    "core/storage/net/src/tv_give.rs": {
+        "a TV's pass from before the one the users Worker has ordered, which this box holds": "older_passes_go",
+        "a copy sealed for one TV: the list before named it and the new one, on this box, does not": "tidy",
+        "a copy sealed for one TV, which the Worker has as removed": "clear_shelf",
+    },
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
+    "core/storage/store/src/adding/tv.rs": {SPENT: "withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
     "core/storage/store/src/cli.rs": {ASKED: "run"},
     "core/storage/store/src/backup.rs": {
@@ -331,6 +357,11 @@ MAY = {
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
+    "core/storage/store/src/here.rs": {
+        # copies of what the boxes hold; what was not sent yet is in cache/
+        OWN: "put trim",
+        "the account removed this device: copies only": "forget_here",
+    },
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
     "core/storage/store/src/nofollow.rs": {CARRIES: "remove_dir remove_file remove_strict"},
@@ -376,6 +407,7 @@ MAY = {
     "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
+    "core/voice/src/models.rs": {ASKED: "choose"},
 }
 
 # On its way in open pull requests, which so need not touch this file: a line

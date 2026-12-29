@@ -225,6 +225,8 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key, founded: bool) -
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
+        // whether they may add files
+        "adds": allows(a, me, &Where::Service(Service::Files), Rung::Write),
         // the apps hidden in its space, and whether this person may change them
         "hidden": hidden_names(a.org.settings.hidden),
         "canHide": may(a, me, &Op::Hide(a.org.settings.hidden)),
@@ -253,7 +255,7 @@ pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
         "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
-        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "hidden": o["hidden"], "canHide": o["canHide"], "added": o["added"] })))
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "adds": o["adds"], "hidden": o["hidden"], "canHide": o["canHide"], "added": o["added"] })))
         .collect();
     let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
     json!({ "current": current, "spaces": list })
@@ -640,6 +642,10 @@ impl OrgExt for Device {
         // what was read stands only once it is remembered; a change made at
         // the users service is made, whatever this disk says
         let kept = self.save_access_seen(&users);
+        let out = match action {
+            Org::Spaces => self.spaces_or_last(out),
+            _ => out,
+        };
         let mut value = out?;
         match kept {
             Err(e) if value.is_object() => value["syncError"] = json!(e),
@@ -724,7 +730,12 @@ impl OrgExt for Device {
                         }
                         let founded = names_log::account_of(&st.names.accounts, whose)
                             .is_some_and(|i| matches!(st.names.accounts[i].kind, names_log::Kind::Organisation(f) if f == account));
-                        shown.then(|| summary_view(id, &named(whose), &r.access, &account, founded))
+                        shown.then(|| {
+                            let mut o = summary_view(id, &named(whose), &r.access, &account, founded);
+                            // the window offers what adds or takes back only with it
+                            if !self.space_writes() { o["adds"] = json!(false); }
+                            o
+                        })
                     })
                     .collect();
                 self.save_org_pins(&pins)?;

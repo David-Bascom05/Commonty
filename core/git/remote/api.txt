@@ -246,6 +246,7 @@ crate::area: pub fn parts_for(size: u64) -> u64
 crate::area: pub fn placed_of(names: &[String], known: &[String], placed: Option<&[String]>) -> Option<Vec<bool>>
 crate::area: pub fn sha256_file(file: &Path) -> Result<(String, u64), String>
 crate::area: pub fn sha256_hex(b: &[u8]) -> String
+crate::area: pub fn stored_under(repo: &str) -> Option<String>
 crate::area: pub struct PartName
 crate::area: pub struct PartName :: pub hash: String
 crate::area: pub struct PartName :: pub id: String
