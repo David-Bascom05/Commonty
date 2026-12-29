@@ -977,16 +977,42 @@ tests["a file moves to another space once it is asked"] = async () => {
     await begin("trip"); yes().click(); await frame();
     check("nothing goes before it is known who reads it", yes().disabled && !did("across").length);
     say({ to: [{ name: "trip", readers: ["sam", "ann"], change: ["sam"] }] }); await until("the readers", () => !yes().disabled);
-    check("who", who() === "trip|Can open and change: sam|Can only open: ann|Here it goes to Trash, once it is there.", who());
+    check("who", who() === "trip|Can open and change: sam|Can only open: ann|The original goes to Trash, once it is there.", who());
     yes().click(); await until("gone", () => names().join() === "plan.txt" && did("across").length === 1);
     check("by its item, from here to there", JSON.stringify(did("across")[0]) === JSON.stringify({ do: "across", space: "b1", items: [{ thing: a, name: "trip/" }], to: "c1" }), did("across"));
     await until("undo", () => !document.querySelector(".fs-foot").hidden); key("z", { ctrlKey: true });
     await until("back", () => names().join() === "trip,plan.txt" && did("acrossBack")[0]?.ids.join() === "f1");
     await begin(`${a}/plan.txt`); say({ to: [], unknown: true }); await until("no connection", () => !yes().disabled);
-    check("not known is said", who() === "Whoever can open files in garden can open it. Who that is, is not known without a connection.|Here it goes to Trash, once it is there.", who());
+    check("not known is said", who() === "Whoever can open files in garden can open it. Who that is, is not known without a connection.|The original goes to Trash, once it is there.", who());
     document.querySelector(".c-popup .c-btn.quiet").click(); await frame();
     check("let be, nothing goes", !did("across").length);
   } finally { doing.list = list; answers.org = org; for (const x of ["acrossReaders", "across", "acrossBack"]) delete device.more[x]; await loadSpaces(); await pickSpace(null); go("files"); }
+};
+
+tests["a file moves to another shared folder once it is asked"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, a = "7".repeat(64), b = "8".repeat(64), t = (namespace, name) => ({ namespace, name, size: 5, time: now });
+  let there = [t(a, "trip/a.txt"), t(b, "home/b.txt")];
+  doing.list = () => ({ things: there, folders: [], renames: true, bins: true });
+  device.more.acrossReaders = () => ({ to: [{ name: "home", readers: ["sam", "ann"], change: ["sam", "ann"] }] });
+  device.more.across = () => { there = [t(b, "home/a.txt"), t(b, "home/b.txt")]; return { undo: { do: "acrossBack", ids: ["f1"] } }; };
+  const did = (what) => device.asked.filter((x) => x.do === what), dirs = () => all(".fs-dir").map((d) => d.textContent).join();
+  const yes = () => document.querySelector(".c-popup .c-btn.primary"), here = () => document.querySelector(".fs-pane c-button button");
+  try {
+    await pickSpace("b1"); go("files", { folder: "trip" }); await until("the folder", () => names().join() === "trip/a.txt");
+    device.asked = []; click(`${a}/trip/a.txt`);
+    row(`${a}/trip/a.txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const entry = () => all(".c-menu button").find((x) => x.textContent === "Move");
+    await until("the menu", entry); entry().click();
+    await until("out of the folder", () => dirs() === "ourfamily" && here().disabled); all(".fs-dir")[0].click();
+    await until("the top", () => dirs() === "home,trip" && !here().disabled); all(".fs-dir")[0].click();
+    await until("inside", () => document.querySelector(".fs-dirs b").textContent === "home"); here().click();
+    await until("asked first", () => document.querySelector(".c-popup") && !yes().disabled);
+    check("into which, and who reads it", document.querySelector(".c-popup").textContent.includes("Move a.txt to home?") && document.querySelector(".c-popup").textContent.includes("Can open and change: sam, ann") && !did("across").length && !did("name").length);
+    yes().click(); await until("gone", () => !names().length && did("across").length === 1);
+    check("by its item, into that folder", JSON.stringify(did("across")[0]) === JSON.stringify({ do: "across", space: "b1", items: [{ thing: a, name: "trip/a.txt" }], to: "b1", into: "home" }), did("across"));
+  } finally { doing.list = list; for (const x of ["acrossReaders", "across"]) delete device.more[x]; files.look({ details: false }); await pickSpace(null); go("files"); }
 };
 
 tests["a save whose file somebody deleted or renamed is shown, and goes where the person says"] = async () => {

@@ -262,7 +262,7 @@ export function upload(action) { return ask(action).then(sent, fail); }
 
 export const readers = (list, space) => ask({ do: "readers", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
 const itemsOf = (list) => parts(list).map(({ thing, t }) => ({ thing, name: wired(t) }));
-export const acrossReaders = (list, to) => ask({ do: "acrossReaders", space: spaceKey(), items: itemsOf(list), to });
+export const acrossReaders = (list, to, into) => ask({ do: "acrossReaders", space: spaceKey(), items: itemsOf(list), to, into });
 export const who = (list, space) => ask({ do: "who", items: list.flatMap((t) => (t.folder ? [...t.of].map((thing) => ({ thing, name: `${t.name}/` })) : [{ thing: t.namespace, name: t.name }])), space });
 export const share = (list, space) => upload({ do: "share", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
@@ -340,12 +340,12 @@ export function undo() {
   undone = null;
   change(u.back, u.wire ?? u.answer.then((r) => r.undo));
 }
-// out of the open space, into another
-export function across(list, to) {
+// out of the open space, into another; or into a folder `into` of it
+export function across(list, to, into) {
   const space = spaceKey(), l = seen.get(space), items = itemsOf(list);
   const stays = new Set(after(l, { do: "bin", items }).things);
   undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back: { do: "unbin", space, was: l.things.filter((t) => !stays.has(t)) } },
-    change({ do: "bin", space, items }, { do: "across", space, items, to }));
+    change({ do: "bin", space, items }, { do: "across", space, items, to, into }));
 }
 export function putBack(list) {
   const back = new Set(list);
