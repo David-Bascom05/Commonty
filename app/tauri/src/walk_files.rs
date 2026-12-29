@@ -87,6 +87,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
             _ => Err("Only in your own files".into()),
         };
     }
+    if act.starts_with("folders") { return Ok(watched(&act, action["at"].as_u64())); }
     if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"], "change": ["sam", "ann"] }] })); }
     if act == "share" { return Ok(uploads("uploads")); }
     if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "seen" | "place") {
@@ -197,6 +198,20 @@ pub fn files(action: &Value) -> Result<Value, String> {
         }
         _ => Err("no such".into()),
     }
+}
+
+// Files' watched folders: none until the walk adds two; one file that did not come in
+fn watched(act: &str, at: Option<u64>) -> Value {
+    static KEPT: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let mut names = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    match (act, at) {
+        ("foldersAdd", _) => *names = vec!["Scans", "Downloads"],
+        ("foldersStop", Some(at)) if (at as usize) < names.len() => drop(names.remove(at as usize)),
+        _ => {}
+    }
+    let some = !names.is_empty();
+    json!({ "folders": names.iter().enumerate().map(|(i, n)| json!({ "at": i, "name": n })).collect::<Vec<_>>(), "last": if some { now() - 120 } else { 0 },
+        "lastSent": if some { 12 } else { 0 }, "running": false, "done": 0, "total": 0, "failed": if some { vec!["tax 2026.pdf: Permission denied"] } else { vec![] } })
 }
 
 /// Three on their way once something is dropped: one half in, one that waits

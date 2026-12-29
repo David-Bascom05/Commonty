@@ -86,6 +86,7 @@ members = [
     "core/sheets",
     "core/words",
     "app/shared/pdf",
+    "app/shared/take",
     "core/pages/engine",
     "core/games/core",
     "core/games/box",

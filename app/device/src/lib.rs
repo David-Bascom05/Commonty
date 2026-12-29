@@ -49,6 +49,7 @@ pub mod shelf;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
+pub mod from_folders;
 pub mod uploads;
 mod uploads_folder;
 mod uploads_list;

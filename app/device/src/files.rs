@@ -69,6 +69,13 @@ pub enum Action {
     Stop { id: Option<u64> },
     /// what stayed out of an upload was seen
     Seen {},
+    /// this computer's folders whose new files come in by themselves
+    /// (from_folders.rs), and how it is going
+    Folders {},
+    /// one the person picks in the system's dialog; looked through now; no longer
+    FoldersAdd {},
+    FoldersLook {},
+    FoldersStop { at: usize },
     /// saved to this computer, where the person says in the system's dialog
     Download { names: Vec<String> },
     DownloadRetry {},
@@ -107,7 +114,7 @@ impl Action {
     /// Whether a person did it: the page asks for the list and the uploads by
     /// itself, and that keeps no one signed in
     pub fn by_the_person(&self) -> bool {
-        !matches!(self, Action::List {} | Action::Uploads {})
+        !matches!(self, Action::List {} | Action::Uploads {} | Action::Folders {})
     }
 }
 
@@ -545,7 +552,9 @@ impl Device {
             Action::DownloadRetry {} => return self.downloads_retry(),
             Action::DownloadStop {} => return self.downloads_stop(),
             // the dialog is the window's to show (commands.rs)
-            Action::Pick { .. } | Action::Download { .. } => return Err("picked in the system's dialog".into()),
+            Action::Folders {} => return self.folders(),
+            Action::FoldersStop { at } => return self.folders_stop(*at),
+            Action::Pick { .. } | Action::Download { .. } | Action::FoldersAdd {} | Action::FoldersLook {} => return Err("picked in the system's dialog".into()),
             _ => {}
         }
         let settings = self.settings();
