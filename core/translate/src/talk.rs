@@ -344,7 +344,7 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
                 if new || whole {
                     let open = made.strip_prefix(&solid).unwrap_or_default().to_string();
                     let after_ms = if new { since.elapsed().as_millis() as u64 } else { 0 };
-                    send(Event::Translated { line: n, lang: to, solid, open, after_ms });
+                    send(Event::Translated { line: n, lang: to, solid, open, after_ms, whole });
                 }
             };
             // what is final already does not wait for the rest to be made
