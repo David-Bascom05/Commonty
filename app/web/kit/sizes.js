@@ -16,7 +16,7 @@ const measured = (e) => { const r = e.getBoundingClientRect(); return `${r.width
 export function watchSizes(act) {
   const told = new Map(), begin = new Set(), begun = new Map();
   let soon = 0;
-  const turn = () => { soon ||= requestAnimationFrame(frame); };
+  const turn = () => { soon ||= requestAnimationFrame(sizesTold); };
   const seen = new ResizeObserver((all) => {
     for (const e of all) {
       // the browser's first word of one is what `act` was called with already
@@ -26,7 +26,8 @@ export function watchSizes(act) {
     }
     if (told.size) turn();
   });
-  function frame() {
+  // (the walk waits for this one by its name: walk_look.js)
+  function sizesTold() {
     soon = 0;
     for (const e of begin) {
       seen.observe(e);

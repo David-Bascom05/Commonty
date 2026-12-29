@@ -335,15 +335,14 @@ window.__layoutCheck = (scope = document.body) => {
 
 {
   const { set, frame } = window.__unwrapped;
-  const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
-  // once a new size is laid out: two frames drawn, no short timer due (a
-  // screen that redraws after a resize does it from one: Photos' grid) and
-  // nothing still moving; 150 ms at the most. Without a new size (the phone's
-  // walk) the 150 ms in full: what arrives in it is looked at too
+  // once a new size is laid out: two frames drawn and nothing left to do for it
+  // (walk_look.js), however long a busy machine takes; a page that never rests
+  // is looked at after 10 s. Without a new size (the phone's walk) 150 ms: what
+  // arrives in it is looked at too
   window.__laidOut = (resized) => new Promise((done) => {
-    set(done, 150);
+    set(done, resized ? 10000 : 150);
     if (resized) (async () => {
-      do { await frame(); await frame(); } while (window.__shortDue() || moving());
+      do { await frame(); await frame(); } while (window.__sizing());
       done();
     })();
   });

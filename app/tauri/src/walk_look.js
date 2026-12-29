@@ -47,11 +47,21 @@
   const waits = (t) => !ahead.has(t.name) && !(t.ticks > 0 && t.since < act);
   const busy = () => asked > 0 || [...due.values()].some(waits) || moving();
 
-  // the layout check's (walk_layout.js): the timers that end within the
-  // 150 ms it waits at the most. One of 150 ms (Monty's, who finds a new
-  // place that long after every resize) never does, and held every look up
-  // to the end for nothing
-  window.__shortDue = () => [...due.values()].some((t) => t.ms < 150);
+  // the layout check's (walk_layout.js): what a new size still has the page
+  // do. The size watchers (kit/sizes.js) act a frame after they are told, which
+  // two frames do not cover. Of the timers the short ones, but no clock: one of
+  // 150 ms (Monty's, who finds a new place that long after every resize) held
+  // every look up for nothing
+  const sizing = new Set();
+  window.requestAnimationFrame = (f) => {
+    if (f.name !== "sizesTold") return raf(f);
+    const id = raf((t) => { sizing.delete(id); f(t); });
+    sizing.add(id);
+    return id;
+  };
+  const drop = window.cancelAnimationFrame.bind(window);
+  window.cancelAnimationFrame = (id) => { sizing.delete(id); drop(id); };
+  window.__sizing = () => sizing.size > 0 || moving() || [...due.values()].some((t) => t.ms < 150 && waits(t));
   window.__unwrapped = { set, frame };
 
   const holds = (check) => {

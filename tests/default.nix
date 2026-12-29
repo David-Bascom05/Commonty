@@ -1151,7 +1151,8 @@ in
   '';
   # sizes watched without an error of the page, on a slowed processor too
   sizes-window = inBrowser "sizes-window" [ ] ''
-    node ${./window}/sizes.mjs ${../app/web} "$chromium" > log
+    cp ${../app/tauri/src/walk_look.js} walk_look.js; cp ${../app/tauri/src/walk_layout.js} walk_layout.js
+    node ${./window}/sizes.mjs ${../app/web} "$chromium" . > log
     cat log
     mv log $out
   '';

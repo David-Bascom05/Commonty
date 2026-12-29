@@ -6,8 +6,10 @@
 // the walk's MontyToursAll does, after the end of a tour, with answers that
 // come late, on a processor slowed as Chromium can, and in windows whose size
 // changes: no error of the page.
-//   node sizes.mjs <app/web> <chromium>
+//   node sizes.mjs <app/web> <chromium> <app/tauri/src>
 // The app's own page with made-up answers; nothing is asked of any network.
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { browser, page, serve } from "./corner.mjs";
 
 const APP = `(() => {
@@ -48,7 +50,7 @@ const APP = `(() => {
     // without end is seen too
     window.ResizeObserver = class extends ResizeObserver { constructor(f) { super((all, me) => { if (all.some((e) => e.target !== beside)) window.__told++; f(all, me); }); } };
     let n = 0;
-    const next = () => { beside.style.width = (n = (n + 1) % 7) + "px"; requestAnimationFrame(next); };
+    const next = () => { if (window.__still) return; beside.style.width = (n = (n + 1) % 7) + "px"; requestAnimationFrame(next); };
     next();
   });
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => new Promise((done) => {
@@ -60,7 +62,8 @@ const APP = `(() => {
 const STOPS = [["files", { folder: "" }], ["photos", {}], ["photoImport", {}], ["photoSettings", {}], ["movies", { tab: "all" }],
   ["settings", { tab: "hardware" }], ["settings", { tab: "account" }], ["settings", { tab: "apps" }], ["home", {}]];
 
-const [web, chromium, only] = process.argv.slice(2);
+const [web, chromium, walk] = process.argv.slice(2);
+const LOOK = (await Promise.all(["walk_look.js", "walk_layout.js"].map((f) => readFile(join(walk, f), "utf8")))).join("\n");
 const site = await serve(web), b = await browser(chromium);
 const failed = [];
 await Promise.all([[1280, 800], [1000, 640], [390, 844]].map(async ([width, height]) => {
@@ -107,6 +110,25 @@ await Promise.all([[1280, 800], [1000, 640], [390, 844]].map(async ([width, heig
     return JSON.stringify(out);
   })()`);
   if (over !== "[0,0,0,0]") failed.push(`${width}x${height}: lines past a terminal's edge two frames after its size changed, at its first and three later sizes: ${over}`);
+  // the walk's layout check looks once a new size is laid out: three watched
+  // boxes, each of which sizes the next, are done by then; and a clock that
+  // ticks on does not hold the look up
+  await p.run(`window.__still = true; ${LOOK}; true`);
+  const early = await p.run(`(async () => {
+    const { watchSizes } = await import("./kit/sizes.js"), boxes = Array.from({ length: 4 }, () => document.createElement("div"));
+    document.body.append(...boxes);
+    const watched = boxes.slice(0, 3).map((b, i) => { const w = watchSizes(() => { boxes[i + 1].style.width = b.clientWidth + "px"; }); w.observe(b); return w; });
+    await new Promise((r) => setTimeout(r, 300));
+    const out = [];
+    let on = true;
+    for (const w of [220, 330, 180, 240]) {
+      if (w === 240) { (function tick() { if (on) setTimeout(tick, 16); })(); await new Promise((r) => setTimeout(r, 100)); window.__before(() => false); }
+      boxes[0].style.width = w + "px"; const from = performance.now(); await window.__laidOut(true); out.push(boxes[3].clientWidth === w ? performance.now() - from < 5000 ? "done" : "held up" : "early");
+    }
+    on = false; for (const w of watched) w.disconnect(); for (const b of boxes) b.remove();
+    return out.join();
+  })()`);
+  if (early !== "done,done,done,done") failed.push(`${width}x${height}: the walk's look after a new size, three times and beside a clock: ${early}`);
 }));
 for (const f of failed) console.error(`NOT SO: ${f}`);
 if (!failed.length) console.log(`${STOPS.length} pages on a quick and a slowed machine, in windows whose size changes: sizes are told without an error`);
