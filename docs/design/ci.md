@@ -1420,8 +1420,8 @@ only, dependencies carry no debug information and are built at opt-level 1,
 except the ciphers, hashes, codecs and the like listed there. The profiles
 that ship are not touched by it.
 
-A crate's `tests/*.rs` are compiled without optimisation on Linux and the Mac
-(`.github/test-rustc.sh`): it was over half of their build, and they run as
+A crate's `tests/*.rs` are compiled without optimisation on every system
+(`.github/test-rustc.rs`): it was over half of their build, and they run as
 long as before, their time being that of the code under test.
 
 ## Merge queue of this repository

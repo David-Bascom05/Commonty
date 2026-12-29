@@ -1,10 +1,13 @@
-"""test-rustc.sh: which compiler calls it changes, and that it changes only the level."""
+"""test-rustc.rs: which compiler calls it changes, and that it changes only the level."""
 import os
 import subprocess
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WRAP = os.path.join(HERE, "test-rustc.sh")
+MADE = tempfile.TemporaryDirectory()
+WRAP = subprocess.run([os.path.join(HERE, "test-rustc.sh")], env={**os.environ, "RUNNER_TEMP": MADE.name, "RUNNER_OS": ""},
+                      capture_output=True, text=True, check=True).stdout.strip()
 
 
 def through(*args):
@@ -14,7 +17,7 @@ def through(*args):
 
 class TestRustc(unittest.TestCase):
     def test_a_test_program_is_not_optimised(self):
-        for path in ("core/git/box/tests/names.rs", "tests/names.rs", "/w/core/x/tests/deep/main.rs"):
+        for path in ("core/git/box/tests/names.rs", "tests/names.rs", "/w/core/x/tests/deep/main.rs", "tests\\names.rs", "D:\\a\\core\\x\\tests\\main.rs"):
             args = ["--crate-name", "names", path, "-C", "opt-level=1", "-C", "debug-assertions=on", "--test", "a b", ""]
             want = [a.replace("opt-level=1", "opt-level=0") for a in args]
             self.assertEqual(through(*args), want)
@@ -24,9 +27,26 @@ class TestRustc(unittest.TestCase):
                      ["core/git/box/src/lib.rs", "-C", "opt-level=1", "--test"],
                      ["core/tests/kit/src/lib.rs", "-C", "opt-level=1", "--test"],
                      ["core/git/box/tests/names.rs", "-C", "opt-level=1"],
+                     ["app\\files\\src\\tests\\deep.rs", "-C", "opt-level=1", "--test"],
                      ["core/storage/tests/sim.rs", "-C", "opt-level=3", "--test"],
                      ["-vV"]):
             self.assertEqual(through(*args), args)
+
+    def test_arguments_in_a_file_too(self):
+        # as cargo gives them where a command line would be too long
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "args")
+            show = os.path.join(d, "show")
+            with open(show, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\ncat \"${1#@}\"\n")
+            os.chmod(show, 0o755)
+            for level, want in (("1", "0"), ("3", "3")):
+                asked = ["--test", "app\\files\\tests\\a b.rs", "-C", f"opt-level={level}", "", "last"]
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(asked))
+                got = subprocess.run([WRAP, show, "@" + path], capture_output=True, text=True, check=True).stdout
+                self.assertEqual(got.split("\n"), [a.replace("level=" + level, "level=" + want) for a in asked])
+            self.assertEqual(sorted(os.listdir(d)), ["args", "show"])
 
     def test_a_failed_compile_fails(self):
         self.assertEqual(subprocess.run([WRAP, "false", "--test", "tests/x.rs"]).returncode, 1)
