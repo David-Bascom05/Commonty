@@ -410,13 +410,27 @@ mod win {
 
     impl Closer {
         pub fn close(&self) {
-            if self.1 {
-                unsafe {
-                    let h = HANDLE(self.0 as *mut _);
-                    let _ = DisconnectNamedPipe(h);
-                    let _ = windows::Win32::System::IO::CancelIoEx(h, None);
-                }
+            if !self.1 {
+                return;
             }
+            // Windows does one thing at a time on such a pipe: to disconnect it
+            // waits for a read under way, which ends when the program says
+            // something. So reads are cancelled for as long as that takes
+            let (h, done) = (self.0, std::sync::atomic::AtomicBool::new(false));
+            let cancel = || unsafe {
+                let _ = windows::Win32::System::IO::CancelIoEx(HANDLE(h as *mut _), None);
+            };
+            std::thread::scope(|s| {
+                let _ = std::thread::Builder::new().spawn_scoped(s, || {
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        cancel();
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                });
+                cancel();
+                let _ = unsafe { DisconnectNamedPipe(HANDLE(h as *mut _)) };
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
         }
     }
 
