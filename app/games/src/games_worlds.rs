@@ -1141,7 +1141,9 @@ mod tests {
         ] {
             let game = games.game(id).unwrap();
             assert!(game.recipe.startup.contains(says), "{id}: {}", game.recipe.startup);
-            assert!(game.world.is_empty(), "{id}");
+            // V Rising's folder of them is named, and holds what is laid out
+            let named: &[&str] = if id.starts_with("v-rising") { &["save-data/Saves"] } else { &[] };
+            assert_eq!(game.world, named, "{id}");
             for var in Uploads::of(id).unwrap().settings() {
                 assert!(game.settings.iter().any(|s| s.var == *var), "{id} has no {var}");
             }

@@ -1123,7 +1123,7 @@ mod tests {
         shipped::begin(&server).unwrap();
         server.write("Game/half.pak", b"x").unwrap();
         server.remove("Saves/a.sav").unwrap();
-        restore(&game, &server, &saves, 1).unwrap();
+        restore(&game, &Env::new(), &server, &saves, 1).unwrap();
         shipped::begin(&server).unwrap();
         server.write("Game/whole.pak", b"x").unwrap();
         shipped::end(&server).unwrap();

@@ -512,11 +512,11 @@ mod tests {
             assert!(saves.exists("000000000002/worlds/Bedrock level/level.dat") && !saves.exists("000000000002/behavior_packs"));
             assert_eq!(crate::world::left_out(&game, &s).unwrap(), ["behavior_packs", "resource_packs"]);
             assert!(tell(&s)[0].contains("added again"));
-            crate::world::restore(&game, &s, &saves, 2).unwrap();
+            crate::world::restore(&game, &Default::default(), &s, &saves, 2).unwrap();
             assert!(mods::list(&s, &m).unwrap().is_empty());
         }
         // an earlier backup brings them back, and so does adding them again
-        crate::world::restore(&game, &s, &saves, 1).unwrap();
+        crate::world::restore(&game, &Default::default(), &s, &saves, 1).unwrap();
         assert_eq!(mods::list(&s, &m).unwrap().len(), 1);
         s.write(RECORD, b"{").unwrap();
         mods::install_over(&s, &m, "Cows.mcaddon", std::io::Cursor::new(both("[1,0,0]")), true, true).unwrap();
@@ -624,7 +624,7 @@ mod tests {
         mods::install(&s, &m, "Cows.mcaddon", &both("[1,0,0]")).unwrap();
         crate::world::save(&game, &s, &saves, 1).unwrap();
         mods::remove(&s, &m, "Cows").unwrap();
-        crate::world::restore(&game, &s, &saves, 1).unwrap();
+        crate::world::restore(&game, &Default::default(), &s, &saves, 1).unwrap();
         assert_eq!(mods::list(&s, &m).unwrap()[0].name, "Cows");
         assert!(s.exists(&format!("resource_packs/{B}/t.png")));
     }
