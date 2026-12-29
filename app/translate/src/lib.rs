@@ -579,11 +579,24 @@ impl Translate {
             let line = talk.lines.iter().find(|l| l.line == number).ok_or("no such line")?;
             (line.said.clone(), line.side)
         };
-        let mut text = zeroize::Zeroizing::new(text);
+        let text = zeroize::Zeroizing::new(text);
         if text.trim().is_empty() {
             return Ok(());
         }
         let lang = if side == Some(talk::Side::Yours) { other(c.yours) } else { c.yours };
+        self.aloud(&c, text, lang)
+    }
+
+    // a built-in phrase, as the person picked it: no model is needed for it
+    fn phrase(&self, text: &str, lang: Lang) -> Result<(), String> {
+        if text.chars().count() > PHRASE {
+            return Err("too long a phrase".into());
+        }
+        self.aloud(&self.choices(), text.to_string().into(), lang)
+    }
+
+    // one text said slowly, for whoever reads that language
+    fn aloud(&self, c: &Choices, mut text: zeroize::Zeroizing<String>, lang: Lang) -> Result<(), String> {
         let voice = self.host.voice();
         let out = if lang == c.yours && voice.earbuds() { Out::Earbuds } else { Out::Speaker };
         if self.running() && self.held.load(Ordering::SeqCst) {
@@ -953,6 +966,7 @@ impl Translate {
             "warm" => self.warm()?,
             "stop" => self.stop(),
             "again" => self.again(action["line"].as_u64().ok_or("no line")?)?,
+            "phrase" => self.phrase(action["text"].as_str().ok_or("no text")?, serde_json::from_value(action["lang"].clone()).map_err(|_| "no such language")?)?,
             // the screen closed on a finished talk: its words go; the models stay
             // for the next one while the screen is open
             "clear" if !self.running() => {
@@ -979,6 +993,9 @@ impl Translate {
         Ok(self.state(number("talk"), number("rev")))
     }
 }
+
+/// The most characters of a phrase said aloud
+const PHRASE: usize = 200;
 
 fn other(lang: Lang) -> Lang {
     match lang {

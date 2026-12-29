@@ -1115,3 +1115,20 @@ fn a_screen_left_or_files_deleted_while_the_models_are_read_keep_none() {
         r.go.send(()).unwrap();
     }
 }
+
+#[test]
+fn a_phrase_is_said_with_no_model_there_and_only_with_a_voice_that_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["models"]["ready"], false);
+    ask(&t, json!({ "do": "phrase", "text": "谢谢。", "lang": "zh" }));
+    let said = p.said.lock().unwrap().clone();
+    assert_eq!(said.len(), 1);
+    assert_eq!((said[0].text.as_str(), said[0].lang, said[0].speed), ("谢谢。", Lang::Zh, 100));
+    assert!(t.handle(&json!({ "do": "phrase", "text": "x".repeat(201), "lang": "en" })).is_err());
+    assert!(t.handle(&json!({ "do": "phrase", "text": "x", "lang": "xx" })).is_err());
+    let none = tempfile::tempdir().unwrap();
+    let (t, p) = translator(none.path(), Plan::default(), Phone { missing: Some(Lang::Zh), ..phone() });
+    assert_eq!(t.handle(&json!({ "do": "phrase", "text": "谢谢。", "lang": "zh" })).unwrap_err(), "No offline voice for 中文.");
+    assert!(p.said.lock().unwrap().is_empty());
+}
