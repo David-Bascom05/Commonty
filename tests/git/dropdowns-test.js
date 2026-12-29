@@ -15,6 +15,7 @@ const answers = {
   releases: async () => [],
   secrets: async () => [],
   watch: async (o, r, level) => (level ? said("watch")(level) : { level: "participating" }),
+  githubApi: async () => ({ on: false }),
   onFailure: async (r, how) => (how ? said("onFailure")(how) : { onFailure: "finish" }),
   issue: async () => ({ kind: "pull", number: 2, title: "Beans", state: "open", author: "david", body: "", created: 1, revisions: [], reviews: [], base: "main", head: "beans", merge: { ready: true }, timeline: [], comments: [], labels: [], checks: [], mine: true, canManage: true }),
   newBranch: async (r, n, from) => { called.push(`newBranch ${n} ${from}`); return branch(n); },

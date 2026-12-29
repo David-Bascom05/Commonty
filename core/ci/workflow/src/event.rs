@@ -11,6 +11,9 @@ use std::collections::BTreeMap;
 pub const ZERO: &str = "0000000000000000000000000000000000000000";
 pub const SERVER: &str = "https://git.commonty.org";
 pub const API: &str = "https://git.commonty.org/api/v1";
+/// GitHub's, given to the jobs of a private repository that asks for it
+/// (`Settings::github_api`)
+pub const GITHUB_API: &str = "https://api.github.com";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repo {

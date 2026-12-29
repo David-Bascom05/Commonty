@@ -475,7 +475,12 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
     assert_eq!(given("pull/3/merge", ".github/workflows/queue.yml", false).len(), 1);
 
     let f = fresh(&mut c);
+    // so does what the repository chose for its jobs
+    secrets::set_github_api(&mut c, "tool", true).unwrap();
     commonty_git::repo::rename(&mut c, "tool", "tools", &f).unwrap();
+    assert!(secrets::settings(&mut c, "tools").github_api);
+    secrets::set_github_api(&mut c, "tools", false).unwrap();
+    assert!(!secrets::github_api(&mut c, "tools"));
     assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 2);
     assert_eq!(secrets::list(&mut c, "tools").unwrap()[1].branches, ["main"]);
     secrets::delete(&mut c, "tools", "OTHER").unwrap();

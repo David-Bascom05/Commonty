@@ -467,6 +467,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Envi
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: EnvironmentWaiting { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Environments { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Fork { owner: String, repo: String, name: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: GithubApi { repo: String, on: Option<bool>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Images { repo: String, at: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}

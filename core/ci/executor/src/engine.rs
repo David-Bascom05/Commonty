@@ -289,12 +289,11 @@ pub fn oidc_env(
     Ok(())
 }
 
-/// GitHub's API, which the engine gives every job as GITHUB_API_URL
-pub const GITHUB_API: &str = "https://api.github.com";
-/// What a private repository's job gets in its place: a name that is nowhere
+/// What a private repository's job gets in place of GitHub's API, whose
+/// address the engine gives every job as GITHUB_API_URL: a name that is nowhere
 /// (RFC 2606), so a step that asks fails at once, and its error says so
 pub const NO_GITHUB_API: &str = "https://github-api-off.invalid";
-const NO_GITHUB_API_TOLD: &str = "\ncommonty: the job of a private repository is not given the address of GitHub's API. If a step needs it, write `env: GITHUB_API_URL: https://api.github.com` in the workflow, at its top or in the job.\n";
+const NO_GITHUB_API_TOLD: &str = "\ncommonty: the job of a private repository is not given the address of GitHub's API. If a step needs it, write `env: GITHUB_API_URL: https://api.github.com` in the workflow, at its top or in the job, or turn on \"Give jobs GitHub's API\" in the repository's settings, under Actions.\n";
 const API_VARIABLES: [&str; 2] = ["GITHUB_API_URL", "GITHUB_GRAPHQL_URL"];
 
 /// The job of a private repository gets no address of GitHub's API unless its
@@ -302,7 +301,7 @@ const API_VARIABLES: [&str; 2] = ["GITHUB_API_URL", "GITHUB_GRAPHQL_URL"];
 /// (`github.api_url`, the repository's own setting). True when it got none
 pub fn api_address(executable: &mut yaml_serde::Value, job: &str, input: &Input) -> Result<bool, String> {
     let github = input.context.as_ref().map(|c| &c.github);
-    if !input.private || github.is_some_and(|g| g["event"]["repository"]["private"] == false || g["api_url"] == GITHUB_API) {
+    if !input.private || github.is_some_and(|g| g["event"]["repository"]["private"] == false || g["api_url"] == commonty_ci_workflow::event::GITHUB_API) {
         return Ok(false);
     }
     // a workflow's own `env:` does not replace the engine's names; a job's does
@@ -815,7 +814,7 @@ mod tests {
             assert_eq!(run(&input, text), (false, "here".into(), Value::Null), "{text}");
         }
         // the repository says so, or is public: the engine's own is left
-        context.github["api_url"] = GITHUB_API.into();
+        context.github["api_url"] = commonty_ci_workflow::event::GITHUB_API.into();
         input.context = Some(context.clone());
         assert_eq!(run(&input, plain), (false, Value::Null, Value::Null));
         context.github = serde_json::json!({"api_url": "x", "event": {"repository": {"private": false}}});

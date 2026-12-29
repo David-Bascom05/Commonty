@@ -30,6 +30,16 @@ For one workflow, add this line at the top of its file (GitHub ignores it):
 A job stopped this way says "stopped, because <job> failed". Nothing is wrong
 with it.
 
+## Actions that ask GitHub
+
+Some actions look things up at GitHub's API. In a private repository that can
+tell GitHub the repository's name, so its jobs are not given the address. If
+one needs it, turn on **Give jobs GitHub's API** in the repository's settings,
+under Actions, or write this in the workflow, at its top or in one job:
+
+    env:
+      GITHUB_API_URL: https://api.github.com
+
 ## Secrets
 
 Add them under **CI secrets** in the repository's settings, or with

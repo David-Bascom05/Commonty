@@ -178,6 +178,11 @@ pub enum Git {
         #[serde(default)]
         choice: Option<String>,
     },
+    GithubApi {
+        repo: String,
+        #[serde(default)]
+        on: Option<bool>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -610,6 +615,7 @@ impl Git {
                 },
             ),
             Git::EnvironmentApprove { repo: r, run, environment } => repo(r).and(run_ok(run)).and(environment_name(environment)),
+            Git::GithubApi { repo: r, .. } => repo(r),
             Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
                 None | Some("finish" | "stop" | "default") => Ok(()),
                 _ => Err("finish, stop or default".into()),
@@ -757,6 +763,8 @@ mod tests {
         assert!(!ok(r#"{"do":"environmentSet","repo":"a","name":"../x"}"#));
         assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","environment":"a/b"}"#));
         assert!(ok(r#"{"do":"onFailure","repo":"a"}"#));
+        assert!(ok(r#"{"do":"githubApi","repo":"a","on":true}"#));
+        assert!(!ok(r#"{"do":"githubApi","repo":"../a"}"#));
         assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
         assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
         assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));

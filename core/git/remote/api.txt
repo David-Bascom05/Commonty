@@ -95,6 +95,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: E
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentWaiting { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Environments { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Fork { owner: String, repo: String, name: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: GithubApi { repo: String, on: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Images { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
@@ -1035,14 +1036,17 @@ crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
 crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
 crate::secrets: pub fn delete_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str) -> Result<(), String>
 crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool, environment: Option<&str>) -> Result<Vec<Given>, String>
+crate::secrets: pub fn github_api(c: &mut dyn Storage, repo: &str) -> bool
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
 crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
 crate::secrets: pub fn list_in(c: &mut dyn Storage, repo: &str, environment: &str) -> Result<Vec<Named>, String>
 crate::secrets: pub fn on_failure(c: &mut dyn Storage, repo: &str) -> Option<OnFailure>
 crate::secrets: pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String>
 crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
+crate::secrets: pub fn set_github_api(c: &mut dyn Storage, repo: &str, on: bool) -> Result<(), String>
 crate::secrets: pub fn set_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str, value: &str, now: u64) -> Result<(), String>
 crate::secrets: pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) -> Result<(), String>
+crate::secrets: pub fn settings(c: &mut dyn Storage, repo: &str) -> commonty_ci_workflow::Settings
 crate::secrets: pub fn values(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, environment: Option<&str>) -> Result<Vec<Zeroizing<String>>, String>
 crate::secrets: pub struct Given
 crate::secrets: pub struct Given :: pub name: String

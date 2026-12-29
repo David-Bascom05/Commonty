@@ -2067,7 +2067,7 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     let held_private = if was_public { crate::left_out::none(c, repo, false, doing, without)? } else { Default::default() };
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
-    let on_failure = crate::secrets::on_failure(c, repo);
+    let chosen = crate::secrets::settings(c, repo);
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
     if public {
@@ -2164,8 +2164,11 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         a.done()?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
-    if on_failure.is_some() {
-        crate::secrets::set_on_failure(c, to, on_failure)?;
+    if chosen.on_failure.is_some() {
+        crate::secrets::set_on_failure(c, to, chosen.on_failure)?;
+    }
+    if chosen.github_api {
+        crate::secrets::set_github_api(c, to, true)?;
     }
     delete(c, repo)?;
     Ok(m)

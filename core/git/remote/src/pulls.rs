@@ -209,7 +209,7 @@ pub fn queue(
     local.fill(c, repo)?;
     let bare = local.bare(repo);
     let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public };
-    let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
+    let settings = crate::secrets::settings(c, repo);
     let queue = Queue::at(&local.dir);
     // only actions already pinned: a pull request never pins new ones
     let lock = crate::actions::lock(c, repo)?;

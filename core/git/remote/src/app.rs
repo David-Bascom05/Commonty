@@ -208,6 +208,11 @@ pub enum Action {
         #[serde(default)]
         choice: Option<String>,
     },
+    GithubApi {
+        repo: String,
+        #[serde(default)]
+        on: Option<bool>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -2075,6 +2080,12 @@ impl Local {
                     crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
                 }
                 Ok(json!({ "onFailure": crate::secrets::on_failure(c, &repo) }))
+            }
+            Action::GithubApi { repo, on } => {
+                if let Some(on) = on {
+                    crate::secrets::set_github_api(c, &repo, on)?;
+                }
+                Ok(json!({ "on": crate::secrets::github_api(c, &repo) }))
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
             Action::ReleaseNew { repo, tag, name, notes, prerelease } => {

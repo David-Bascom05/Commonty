@@ -66,6 +66,7 @@ fn reads() -> Vec<Value> {
         json!({ "do": "actions", "repo": "garden" }),
         json!({ "do": "secrets", "repo": "garden" }),
         json!({ "do": "onFailure", "repo": "garden" }),
+        json!({ "do": "githubApi", "repo": "garden" }),
         json!({ "do": "images", "repo": "garden" }),
         json!({ "do": "library" }),
         json!({ "do": "search", "q": "garden" }),

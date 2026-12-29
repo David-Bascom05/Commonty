@@ -17,7 +17,7 @@ const ANSWERS = {
   releases: [{ tag: "v1", name: "v1", created: 1, assets: [] }], packages: [], images: { images: [], commit: id }, runs: [{ run: "1", commit: id, job: "test", workflow: ".commonty/workflows/test.yml", conclusion: "success", started: 1, finished: 61, outputs: [] }], caches: [],
   about: { languages: [{ name: "rust", bytes: 900 }, { name: "nix", bytes: 100 }], contributors: [{ name: "ann", commits: 1 }] },
   activity: { days: [[20000, 1]], contributors: [{ name: "ann", commits: 1 }] }, accountActivity: { repos: [{ name: "garden", days: [[20000, 1]] }], elsewhere: 0 },
-  actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {},
+  actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {}, githubApi: {},
   notifications: { unread: 1, items: [{ owner: "ann", repo: "garden", number: 1, what: "commented", by: "bo", title: "Dry beds", time: 1, why: "yours" }] },
   blame: { runs: [] }, contributors: { total: 1, contributors: [{ name: "ann", commits: 1, last: 1 }] }, watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
   searchRepos: { hits: [repo], total: 1 }, searchCode: { hits: [], total: 0 },
