@@ -97,12 +97,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
             (Some(site), true) => talk::fetch(site, owner, repo).unwrap_or_default(),
             _ => vec![],
         };
-        let me = c.owner();
-        let signers = c.signers();
-        let recs = talk::load(repo::area(c, repo, public).as_mut(), &me, &rid, &signers, &served, local.names_key.as_ref());
-        let acc = talk::access(&me, public);
-        let fold = collab::fold(&acc, &recs);
-        return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served, verified: true }));
+        return Ok(Some(own(c, local, repo, rid, public, served)));
     }
     // someone else's public repository: what the site serves, checked here.
     // The site's word for whose it is counts for nothing: the key comes
@@ -131,6 +126,16 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
     Ok(Some(Held { mine, owner: owner_key, rid, public: true, recs, fold, acc, served, verified }))
 }
 
+/// The records of the member's own `repo`, with what the site served of others'
+pub(crate) fn own(c: &mut dyn Storage, local: &Local, repo: &str, rid: [u8; 16], public: bool, served: Vec<(Vec<u8>, Signers)>) -> Held {
+    let me = c.owner();
+    let signers = c.signers();
+    let recs = talk::load(repo::area(c, repo, public).as_mut(), &me, &rid, &signers, &served, local.names_key.as_ref());
+    let acc = talk::access(&me, public);
+    let fold = collab::fold(&acc, &recs);
+    Held { mine: true, owner: me, rid, public, recs, fold, acc, served, verified: true }
+}
+
 fn unhex16(r: &str) -> Option<[u8; 16]> {
     (r.len() == 32).then_some(())?;
     let v = (0..16).map(|i| u8::from_str_radix(r.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?;
@@ -157,7 +162,7 @@ fn site_bytes(site: &str, path: &str) -> Result<Vec<u8>, String> {
     r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())
 }
 
-fn text(b: &[u8]) -> String {
+pub(crate) fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 

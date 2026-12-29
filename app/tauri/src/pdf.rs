@@ -53,7 +53,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "addable" {
         return addable(device, action);
     }
-    if ["bared", "flat", "sheets"].iter().any(|a| action["do"] == *a) {
+    if ["bared", "flat", "sheets", "mended"].iter().any(|a| action["do"] == *a) {
         return copied(device, action);
     }
     if action["do"] == "album" {
@@ -241,7 +241,7 @@ fn attachment(device: &Device, action: &Value) -> Result<Value, String> {
 }
 
 /// The actions that write a file: what they wrote is synced soon
-pub const WRITES: [&str; 14] = ["sheets", "save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
+pub const WRITES: [&str; 15] = ["mended", "sheets", "save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
 
 fn is_picture(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, end)| PICTURES.iter().any(|p| end.eq_ignore_ascii_case(p)))
@@ -307,11 +307,17 @@ fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value,
     Ok(json!(names))
 }
 
-/// A copy beside the original: without what its pages do not show ("bared"), with its form made part of them ("flat"), or with `"each"` pages on a sheet ("sheets"; 0: a booklet)
+/// A copy beside the original: without what its pages do not show ("bared"), with its form made part of them ("flat"), with `"each"` pages on a sheet ("sheets"; 0: a booklet), or a damaged one made whole ("mended")
 fn copied(device: &Device, action: &Value) -> Result<Value, String> {
     let (_, viewer, kept) = own(device, action)?;
     let cancel = commonty_pdf::Cancel::new();
+    // what a mended one lacks, and whether it was signed: the damaged one cannot be asked
+    let (mut lost, mut signed) = (Value::Null, None);
     let (bytes, what) = match action["do"].as_str() {
+        Some("mended") => (viewer.made_mended(&cancel).map(|(bytes, says, was)| {
+            (lost, signed) = (json!(says), Some(was));
+            bytes
+        }), "mended".to_string()),
         Some("flat") => (viewer.made_flat(&cancel), "form fixed".to_string()),
         Some("sheets") => {
             let how = action["each"].as_u64().and_then(commonty_shared_pdf::Sheets::each).ok_or("no such sheet")?;
@@ -325,7 +331,11 @@ fn copied(device: &Device, action: &Value) -> Result<Value, String> {
         c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
         Ok(name)
     })?;
-    Ok(json!({ "name": last(&name), "signed": viewer.signed(&cancel) }))
+    let mut out = json!({ "name": last(&name), "signed": signed.unwrap_or_else(|| viewer.signed(&cancel)) });
+    if !lost.is_null() {
+        out["lost"] = lost;
+    }
+    Ok(out)
 }
 
 /// The versions of an open PDF from before the one that is open, the newest first: `[{ version, time }]`
@@ -705,6 +715,35 @@ mod tests {
             assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
             Ok(())
         }).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_one_is_mended_beside_the_original_which_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let ask = |a: Value| handle(&d, &a);
+        let whole = open_file(&d, N.into()).unwrap();
+        assert_eq!(ask(json!({ "do": "info", "session": whole })).unwrap()["damaged"], json!(false));
+        assert!(ask(json!({ "do": "mended", "session": whole })).unwrap_err().contains("not damaged"));
+        const TORN: &str = "Taxes/torn.pdf";
+        let torn = d.with_client_mut(|c| {
+            let f = c.get(N).map_err(|e| e.to_string())?;
+            let at = f.windows(9).rposition(|w| w == b"startxref").unwrap();
+            let torn = f[..at].to_vec();
+            c.put_on(TORN, &torn, None).map_err(|e| e.to_string())?;
+            Ok(torn)
+        }).unwrap();
+        let id = open_file(&d, TORN.into()).unwrap();
+        let info = ask(json!({ "do": "info", "session": id })).unwrap();
+        assert_eq!([&info["damaged"], &info["fixed"]], [&json!(true); 2]);
+        assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save a mended copy"));
+        assert_eq!(ask(json!({ "do": "mended", "session": id })).unwrap(), json!({ "name": "torn (mended).pdf", "signed": false, "lost": "Everything in it could be saved." }));
+        // a second one is not laid over the first
+        assert_ne!(ask(json!({ "do": "mended", "session": id })).unwrap()["name"], json!("torn (mended).pdf"));
+        assert_eq!(d.with_client(|c| c.get(TORN).map_err(|e| e.to_string())).unwrap(), torn);
+        let copy = open_file(&d, "Taxes/torn (mended).pdf".into()).unwrap();
+        assert_eq!(ask(json!({ "do": "info", "session": copy })).unwrap()["damaged"], json!(false));
+        ask(json!({ "do": "arrange", "session": copy })).unwrap();
     }
 
     fn covered(session: &Value) -> Value {

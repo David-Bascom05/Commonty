@@ -400,6 +400,32 @@ fn the_white_edges_are_found_part_by_part_or_on_one_page() {
 }
 
 #[test]
+fn links_are_put_on_changed_and_taken_off_as_the_window_says() {
+    let s = Sessions::new();
+    let v = Viewer::open(file(), &Cancel::new()).unwrap();
+    let change = |v: &Viewer, to: Value| v.changed(&json!({ "links": to }), &Default::default(), &Cancel::new());
+    let told = |v: &Viewer| {
+        let id = s.open(v.document().data().to_vec(), &Cancel::new()).unwrap();
+        s.handle(&json!({ "do": "links", "session": id, "page": 0 })).unwrap()["links"].clone()
+    };
+    let one = change(&v, json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "address": "https://example.org/a" } }])).unwrap();
+    assert_eq!(told(&one), json!([{ "box": [10.0, 20.0, 60.0, 40.0], "address": "https://example.org/a" }]));
+    let to = change(&one, json!([{ "page": 0, "at": 0, "to": { "page": 0, "down": 30 } }])).unwrap();
+    assert_eq!(told(&to), json!([{ "box": [10.0, 20.0, 60.0, 40.0], "page": 0, "down": 30.0 }]));
+    let moved = change(&to, json!([{ "page": 0, "at": 0, "box": [20, 20, 70, 40] }])).unwrap();
+    assert_eq!(told(&moved), json!([{ "box": [20.0, 20.0, 70.0, 40.0], "page": 0, "down": 30.0 }]));
+    assert_eq!(told(&change(&moved, json!([{ "page": 0, "at": 0, "off": true }])).unwrap()), json!([]));
+    for bad in [
+        json!({}), json!([]), json!([{}]), json!([{ "page": 0 }]), json!([{ "page": 0, "off": true }]), json!([{ "page": 0, "at": 7, "off": true }]),
+        json!([{ "page": 0, "box": [10, 20, 60, 40] }]), json!([{ "page": 0, "box": [10, 20, 60], "to": { "page": 0 } }]),
+        json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "page": 99 } }]), json!([{ "page": 99, "box": [10, 20, 60, 40], "to": { "page": 0 } }]),
+        json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "address": "javascript:alert(1)" } }]), json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "address": 5 } }]),
+    ] {
+        assert!(change(&v, bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
@@ -435,6 +461,15 @@ fn a_form_is_made_and_adds_up() {
     for bad in [json!({ "face": "comic", "size": 14, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 1e9, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 14, "color": "blue" }), json!(7)] {
         assert!(dressed(bad.clone()).is_err(), "{bad}");
     }
+    // and of a field that is there
+    let again = |of: Value, l: Value| save(&new, json!({ "make": [], "off": [], "letters": [[of, l]] }));
+    let b = again(of(1), json!({ "face": "serif", "size": 9, "color": "#c81e1e" })).unwrap().fields().unwrap()["pages"][0].clone();
+    assert_eq!([&b[1]["face"], &b[1]["size"], &b[1]["color"]], [&json!("serif"), &json!(9.0), &json!("#c81e1e")]);
+    assert_eq!((&b[0], &b[2]), (&list[0], &list[2]));
+    for (at, l) in [(json!(999_999), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!(null)), (json!("x"), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!({ "face": "comic", "size": 9, "color": "#000000" }))] {
+        assert!(again(at.clone(), l.clone()).is_err(), "{at} {l}");
+    }
+    assert!(save(&new, json!({ "make": [], "off": [], "letters": 5 })).is_err());
     let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
     assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
     for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),

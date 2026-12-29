@@ -462,6 +462,37 @@ fn renamed_while_open(t: &T) {
     mark("Files: a spreadsheet and a PDF renamed while open, each saved into the renamed file");
 }
 
+/// A folder of the computer picked in Files' settings: what is in it comes
+/// into Files, a change there as the next version, and it stops
+fn from_a_folder(t: &T) {
+    const NEW: &str = "Trip/scan of the bill.txt";
+    let at = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("pick").join(NEW);
+    // a file changed in the last minute waits: these were saved an hour ago
+    let saved = |what: &str| {
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::write(&at, what).and_then(|()| std::fs::File::options().write(true).open(&at)?.set_modified(old)).unwrap_or_else(|e| fail(format!("{NEW}: {e}")));
+    };
+    let is = |what: &str, versions: usize| t.device().read_copy().is_ok_and(|c| {
+        c.list().iter().filter(|l| l.name.ends_with("scan of the bill.txt")).count() == 1 && c.heads_of(NEW).len() == 1 && c.versions_of(NEW).len() == versions && c.get(NEW).is_ok_and(|b| b == what.as_bytes())
+    });
+    saved("42");
+    t.click(".fs-act button[aria-label=\"Files settings\"]", "");
+    t.click(".fs-pane c-button button", "On this computer");
+    t.click(".fs-watched c-button button", "Add a folder");
+    t.shows("the folder, by its name", "[...document.querySelectorAll('.fs-watched-line span')].map((s) => s.textContent).join() === 'Trip'");
+    t.wait("what is in it is in Files", 60, || is("42", 1));
+    t.shows("it says so", "document.querySelector('.fs-watched').textContent.includes('Last looked')");
+    saved("42, paid");
+    t.click(".fs-watched c-button button", "Look now");
+    t.wait("changed there: the next version", 60, || is("42, paid", 2));
+    t.click(".fs-watched-stop", "Stop");
+    t.shows("no longer looked through", "!document.querySelector('.fs-watched-line') && document.querySelector('.fs-watched').textContent.includes('No folders yet')");
+    if !is("42, paid", 2) || !commonty_storage::kept::read(&at).is_ok_and(|b| b.as_deref() == Some(&b"42, paid"[..])) { fail("stopping the folder changed a file".into()); }
+    t.click("c-settings .to button", "Files");
+    t.shows("the list", "document.querySelector('.fs-list .fs-row')");
+    mark("Files: a folder of the computer added, its new and changed file came in, and it stopped");
+}
+
 fn steps(t: &T) {
     let bin = commonty_agent::install::bin_dir().unwrap_or_else(|e| fail(e.to_string()));
 
@@ -469,6 +500,7 @@ fn steps(t: &T) {
     t.unlock_in_the_window();
     files_as_a_person(t);
     renamed_while_open(t);
+    from_a_folder(t);
     if Command::new("commonty").env("PATH", &t.path).arg("files").arg("list").output().is_ok_and(|o| o.status.success()) {
         fail("a command answered before Developer settings was on".into());
     }

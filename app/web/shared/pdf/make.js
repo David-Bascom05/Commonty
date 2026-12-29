@@ -1,6 +1,7 @@
 // Making a form: fields put on the pages for others to fill in, and totals that
 // add others up. The person drags where one is to be and says what it asks.
-// Fields the PDF has already are shown, and can be taken off.
+// Fields the PDF has already are shown, and can be taken off or have their answers
+// written in other letters.
 //
 //   pdfMake(root, pages, { ask, onSaved, onDone })
 //     ->  { load(box, page, size), unload(page), open(), holds(), leave(then), close() }
@@ -36,8 +37,8 @@ const round = (v) => Math.round(v * 100) / 100;
 export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   const near = new Map();    // page near the screen -> { layer, size, over }
   let there = [];            // the fields the PDF has, one for each place: { id, of, page, box, name, kind }
-  // what is put on and what is taken off (ids). A value; undo is the one before
-  const nothing = { on: [], off: [] };
+  // what is put on, what is taken off (ids), and the letters of others changed (id -> letters). A value; undo is the one before
+  const nothing = { on: [], off: [], as: {} };
   let now = nothing;
   let before = [];
   let picked = null;         // an id
@@ -54,7 +55,7 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   const undoes = button("Undo", undo);
   const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
-  const changes = button("Change", () => { const f = now.on.find((o) => o.id === picked); if (f) describe(f); });
+  const changes = button("Change", () => { const f = all().find((o) => o.id === picked); if (f) describe(f); });
   const deletes = button("Delete", remove);
   const which = el("c-select", { label: "Field", bare: true, size: "small", options: Object.entries(KINDS).map(([value, { label }]) => ({ value, label })), value: "text" });
   const said = el("span", { className: "pdfv-said", role: "status" });
@@ -68,8 +69,8 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   const called = (f) => [f.name || "no name", f.answer].filter(Boolean).join(": ");
   // the round buttons being put on that answer the same question
   const others = (f, name = f.name) => now.on.filter((o) => o.kind === "one" && o.id !== f.id && o.name === name);
-  const holds = () => now.on.length + now.off.length > 0;
-  const all = () => [...there.filter((f) => !now.off.includes(f.id)), ...now.on];
+  const holds = () => now.on.length + now.off.length + Object.keys(now.as).length > 0;
+  const all = () => [...there.filter((f) => !now.off.includes(f.id)).map((f) => now.as[f.id] ? { ...f, letters: now.as[f.id] } : f), ...now.on];
   const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
 
   function draw(page) {
@@ -91,10 +92,10 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     saves.disabled = saving || !holds();
     leaves.disabled = which.disabled = deletes.disabled = changes.disabled = saving;
     deletes.hidden = !picked;
-    changes.hidden = !now.on.some((f) => f.id === picked);
+    changes.hidden = !all().some((f) => f.id === picked && !(f.of && small(f)));
     const label = holds() ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
-    said.textContent = saving ? "Saving…" : holds() ? [now.on.length ? `${now.on.length} added` : "", now.off.length ? `${now.off.length} taken off` : ""].filter(Boolean).join(", ") : HOW;
+    said.textContent = saving ? "Saving…" : holds() ? [now.on.length ? `${now.on.length} added` : "", now.off.length ? `${now.off.length} taken off` : "", Object.keys(now.as).length ? `${Object.keys(now.as).length} changed` : ""].filter(Boolean).join(", ") : HOW;
     pages.inert = saving;
   }
 
@@ -122,7 +123,8 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
       on = on.filter((o) => !gone.includes(o.id)).map((o) => o.sum ? { ...o, sum: o.sum.filter((id) => !gone.includes(id)) } : o);
       gone = on.filter((o) => o.sum && !o.sum.length).map((o) => o.id);
     }
-    change({ on, off: f.of ? [...now.off, f.id] : now.off });
+    const { [f.id]: _, ...as } = now.as;
+    change({ on, off: f.of ? [...now.off, f.id] : now.off, as });
   }
   // `too`: others changed with it
   const put = (f, too = []) => {
@@ -138,6 +140,18 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     return [...there.filter((o) => !now.off.includes(o.id)), ...own].filter((o) => ["text", "total"].includes(o.kind) && !met.has(o.id) && met.add(o.id));
   }
 
+  // asks how the answer of a field the PDF has is written: the rest of it is the file's
+  function relabel(f, pickers, lettered) {
+    const done = () => {
+      asking.close();
+      change({ ...now, as: { ...now.as, [f.id]: lettered() } }, f.id);
+      near.get(f.page)?.layer.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    };
+    asking = popup({ title: f.name || KINDS[f.kind].label, className: "small", onclose: () => { asking = null; show(); }, body: el("div", { className: "pdfv-ask" }, el("div", { className: "pdfv-letters" }, Object.values(pickers))),
+      foot: [button("Cancel", () => asking.close()), button("Change", done, "primary")] });
+    pickers.face.focus();
+  }
+
   // asks what a field is called, and what it lists or adds up; one that is new is on the page only then
   function describe(f) {
     const { asks, label } = KINDS[f.kind];
@@ -148,7 +162,11 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     const sums = f.kind === "total" ? counted(f).map((o) => [o.id, el("c-check", { label: o.name || "No name", checked: f.sum ? f.sum.includes(o.id) : o.kind === "text" })]) : [];
     const needed = f.kind === "total" ? null : el("c-check", { label: "Must be filled in", checked: Boolean(f.required) });
     const size = f.kind === "lines" ? "lines" : "size", was = f.letters ? { ...f.letters, [size]: String(f.letters.size) } : looks;
-    const pickers = small(f) ? null : { face: el("c-select", { label: "Letters", options: FACES, value: was.face }), size: el("c-select", { label: "Size", options: SIZES, value: was[size] }), color: el("c-select", { label: "Colour", options: INKS, value: was.color }) };
+    // a size or a colour that the file has and the lists have not is one more to choose
+    const having = (list, value) => list.some((o) => o.value === value) ? list : [{ value, label: list === INKS ? "As it is" : value }, ...list];
+    const pickers = small(f) ? null : { face: el("c-select", { label: "Letters", options: FACES, value: was.face }), size: el("c-select", { label: "Size", options: having(SIZES, was[size]), value: was[size] }), color: el("c-select", { label: "Colour", options: having(INKS, was.color), value: was.color }) };
+    const lettered = () => ({ face: pickers.face.value, size: Number(pickers.size.value), color: pickers.color.value });
+    if (f.of) { relabel(f, pickers, lettered); return; }
     const done = () => {
       const is = name.value.trim(), list = options?.value.split("\n").map((o) => o.trim()).filter(Boolean), sum = sums.filter(([, c]) => c.checked).map(([id]) => id), says = answer?.value.trim();
       if (!is) { name.error = "Say what it is called."; name.focus(); return; }
@@ -158,7 +176,7 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
       if (f.kind === "total" && !sum.length) return;
       asking.close();
       const required = Boolean(needed?.checked);
-      const letters = pickers && { face: pickers.face.value, size: Number(pickers.size.value), color: pickers.color.value };
+      const letters = pickers && lettered();
       if (letters) looks = { ...looks, face: letters.face, color: letters.color, [size]: String(letters.size) };
       put({ ...f, name: is, required, ...(letters ? { letters } : {}), ...(options ? { options: list } : {}), ...(f.kind === "total" ? { sum } : {}), ...(answer ? { answer: says } : {}) },
         // what is said of the question is said of all its answers
@@ -288,7 +306,7 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   async function open() {
     const { pages: list } = await ask({ do: "fields" });
     if (closed) return;
-    there = list.flatMap((fields, page) => fields.map((f) => ({ id: `of${f.of}`, of: f.of, page, box: f.box, name: f.name, answer: f.one ? f.state : undefined, kind: f.total ? "total" : f.one ? "one" : f.kind === "text" && f.lines ? "lines" : f.kind })));
+    there = list.flatMap((fields, page) => fields.map((f) => ({ id: `of${f.of}`, of: f.of, page, box: f.box, name: f.name, answer: f.one ? f.state : undefined, letters: { face: f.face, size: Math.round(f.size * 100) / 100, color: f.color }, kind: f.total ? "total" : f.one ? "one" : f.kind === "text" && f.lines ? "lines" : f.kind })));
     making = true;
     wrong.replaceChildren();
     pages.parentElement.before(bars);
@@ -325,11 +343,12 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     picked = null;
     wrong.replaceChildren();
     show();
-    const { on, off } = now, left = all().length;
+    const { on, off, as } = now, left = all().length;
     const of = (id) => id.startsWith("of") ? { there: Number(id.slice(2)) } : { new: on.findIndex((o) => o.id === id) };
     try {
       const { session, beside } = await ask({ do: "save", off: [...new Set(off.map((id) => Number(id.slice(2))))],
-        make: on.map(({ page, box, name, required, kind, options, answer, sum, letters }) => ({ page, box, name, required, kind, options, answer, letters, sum: sum?.map(of) })) });
+        make: on.map(({ page, box, name, required, kind, options, answer, sum, letters }) => ({ page, box, name, required, kind, options, answer, letters, sum: sum?.map(of) })),
+        letters: Object.entries(as).map(([id, letters]) => [Number(id.slice(2)), letters]) });
       if (closed) return;
       stop(`Saved.${on.length ? " Choose Fill in to fill in the form." : ""}${beside ? " Another device changed this file too. Both versions are kept in Files." : ""}`);
       onSaved(session, left > 0);

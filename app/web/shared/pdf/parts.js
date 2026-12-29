@@ -41,3 +41,20 @@ export function byHeadings(headings, count) {
 export function byPages(each, count) {
   return Array.from({ length: Math.ceil(count / each) }, (_, i) => ({ from: i * each, to: Math.min(count, (i + 1) * each) }));
 }
+
+// Where a link goes, as the person wrote it: an address of the web or of mail as a PDF holds it, or null.
+// Without https:// or mailto: it is one still, and it is plain ASCII then
+export function addressOf(text) {
+  const said = text.trim();
+  if (!said || /\s/.test(said)) return null;
+  const mail = said.match(/^(?:mailto:)?([^@:/?]+@[^@:/?]+)$/i);
+  if (mail) { const to = `mailto:${mail[1]}`; return /^[\x21-\x7e]+$/.test(to) ? to : null; }
+  const named = said.match(/^([a-z][a-z0-9+.-]*):(?!\d+(?:[/?#]|$))/i)?.[1].toLowerCase();
+  if (named && named !== "https" && named !== "http") return null;
+  try {
+    const to = new URL(named ? said : `https://${said}`);
+    // one word is no address somebody can go to
+    if (!to.hostname.includes(".") && to.hostname !== "localhost" && !to.hostname.startsWith("[")) return null;
+    return to.href.length <= 2048 ? to.href : null;
+  } catch { return null; }
+}

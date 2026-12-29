@@ -557,6 +557,59 @@ end of a spoken word, median / slowest tenth:
   Up to 1.5, 88% of the words are said faster than 1.3. Nobody has listened to
   that yet, so 1.3 stays the top.
 
+### From the end of a sentence
+
+The listener writes a word only when it has heard on. Built, 2026-12-29: after
+480 ms of silence it is given the silence it still waits for at once, block by
+block until it writes nothing more, and as much is left out when it comes from
+the microphone. Anything near the noise threshold is heard all the same.
+
+Read sentences by turns, 1.6 to 2.6 s of the room's own noise between them
+(LibriSpeech and AISHELL-1). The real listener, translator, cutter and queue
+on a clock with the Pixel 9's computing and voice times. Calculated, not heard.
+Median / slowest tenth, from the end of the sentence:
+
+| | English: before | now | Mandarin: before | now |
+| --- | --- | --- | --- | --- |
+| Its last word is written | 0.79 / 2.01 s | 0.60 / 2.04 s | 0.76 / 1.20 s | 0.65 / 1.00 s |
+| Its translation is final | 1.51 / 1.84 s | 1.27 / 1.45 s | 1.59 / 1.98 s | 1.39 / 1.69 s |
+| Its last word is heard | 2.76 / 3.60 s | 2.76 / 3.78 s | 2.95 / 3.94 s | 2.77 / 3.87 s |
+| Misheard | 3.3% | 3.0% | 4.0% | 3.8% |
+
+(The first and last rows are 72 sentences each way, the others 36.)
+
+- **The words are no worse**: COMET -0.2 (-2.1 to +1.6) into Mandarin and -0.6
+  (-1.6 to +0.4) into English. In four Mandarin meetings (AISHELL-4, two
+  minutes each), against people's transcripts, +1.7 (-0.4 to +3.7), with 17.1%
+  instead of 16.5% of the words not heard right. There the translation is heard
+  6.1 / 13.6 s after a word is written, before 6.3 / 11.2 s.
+- **What is left is speaking.** When a sentence ends, about 2.5 s of its
+  translation is not final, and the voice needs about 2 s for it. Only a faster
+  voice helps: always 1.3 gives 2.60 and 2.58 s, up to 1.5 gives 2.61 and
+  2.55 s, always 1.5 gives 2.33 and 2.32 s. Saying only a sentence's last words
+  at 1.3 gains 0.02 to 0.08 s.
+- **Not built: ending the line then too**, after 640 ms without waiting for
+  480 ms without words. The translation is final 0.1 s sooner, but the meetings
+  fall into 135 lines instead of 91 (101 as built), at COMET 0.0 (-2.4 to +2.5).
+- **Silence after only 160 or 240 ms** falls inside words: Mandarin ones came
+  out twice, and 4.2 to 5.3% were misheard.
+
+### Work in half an hour
+
+What warms the phone, counted in the same replays with its computing times. It
+is not a temperature: only the phone shows that (41.2 C after 30 minutes, "What
+runs where").
+
+| In 30 minutes of | Translator at work: before | now | Listener, minutes of one core: before | now |
+| --- | --- | --- | --- | --- |
+| English by turns | 15.6 min | 15.5 min | 7.1 | 6.7 |
+| Mandarin by turns | 13.0 min | 12.6 min | 7.1 | 6.8 |
+| Meetings | 18.6 min | 18.6 min | 7.1 | 7.6 |
+
+The translator is most of it: about 80 to 110 steps a minute. Fewer steps would
+be cooler and later, so that is for a phone that says it is hot, and is not
+built.
+
 ### Fewer words for the voice
 
 The screen shows the full translation; the voice may be shorter, but may lose

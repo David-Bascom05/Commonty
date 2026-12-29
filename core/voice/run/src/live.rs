@@ -7,6 +7,7 @@ use commonty_ai_runtime::backend::{Backend, Described, Done, Error, Event, Finis
 use commonty_voice::audio::AudioBuffer;
 use commonty_voice::pauses::{Pauses, Piece};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,10 @@ struct State {
     pauses: Pauses,
     /// the piece the engine is asked for now
     asked: Option<Piece>,
+    /// it has the turn: the engine is at it
+    running: bool,
+    /// it is not wanted any more, and the engine had not begun with it
+    unwanted: bool,
     /// what was heard of each piece, the last answer of each
     heard: Vec<(Piece, Vec<Event>)>,
     /// the words after the last sentence that was set apart, until the next answer has them
@@ -78,6 +83,45 @@ impl Sentences {
     }
 }
 
+/// Whose turn it is with the engine. It does one thing at a time, and a pass that is not wanted any more is given up by telling the
+/// engine to hurry (`Backend::hurry`), which ends whatever it does then: so that is said only by whoever has the turn. A recording may
+/// still be worked out while the next one is spoken.
+#[derive(Default)]
+pub(crate) struct Turn {
+    now: Mutex<()>,
+    /// how many wait with the last pass of a recording that has ended: a pass for the words shown lets them go first
+    last: AtomicUsize,
+}
+
+/// An engine that waits for its turn.
+pub(crate) struct InTurn<'a> {
+    pub ears: &'a dyn Backend,
+    pub turn: &'a Turn,
+}
+
+impl Backend for InTurn<'_> {
+    fn describe(&self) -> Described {
+        self.ears.describe()
+    }
+    fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error> {
+        self.ears.load(spec, path, projector)
+    }
+    fn unload(&self) {
+        self.ears.unload();
+    }
+    fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
+        self.turn.last.fetch_add(1, Ordering::Relaxed);
+        let mine = self.turn.now.lock().unwrap_or_else(|e| e.into_inner());
+        self.turn.last.fetch_sub(1, Ordering::Relaxed);
+        let done = self.ears.run(job, out);
+        drop(mine);
+        done
+    }
+    fn clear(&self, slot: u32) -> Result<(), Error> {
+        self.ears.clear(slot)
+    }
+}
+
 /// The hearing of one dictation, from its start to its end.
 #[derive(Default)]
 pub(crate) struct Hearing {
@@ -117,7 +161,7 @@ fn ask(ears: &dyn Backend, pcm: Vec<f32>, from: usize, languages: &[String], con
 impl Hearing {
     /// Begins to listen to `buf`; `heard` is given the words so far. It ends with `finish` or `over`, and by itself on a
     /// computer that is too slow for it.
-    pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, hint: (Vec<String>, Vec<String>)) -> Hearing {
+    pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, hint: (Vec<String>, Vec<String>), turn: Arc<Turn>) -> Hearing {
         let (languages, context) = hint.clone();
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
@@ -133,6 +177,9 @@ impl Hearing {
                     return;
                 }
                 let Some(engine) = engine else { continue };
+                if turn.last.load(Ordering::Relaxed) > 0 {
+                    continue;
+                }
                 // one that begins anew has all of a piece to do again each time: the pieces are short, and it is asked only where the
                 // person stops
                 let anew = engine.anew.as_ref().is_some_and(|a| a(&languages));
@@ -156,13 +203,24 @@ impl Hearing {
                 s.asked = Some(piece);
                 drop(s);
                 last = piece;
+                let mine = turn.now.lock().unwrap_or_else(|e| e.into_inner());
+                {
+                    let mut s = lock(&shared);
+                    if s.unwanted {
+                        s.asked = None;
+                        zero(Job::Transcribe { pcm, languages: vec![], context: vec![] });
+                        return;
+                    }
+                    s.running = true;
+                }
                 let begun = Instant::now();
                 let got = ask(engine.ears.as_ref(), pcm, piece.0, &languages, &context);
                 let most = if engine.warm.is_some() { PASS_MOST_ON } else { PASS_MOST };
                 // the first pass of an engine in its own process may have waited for it to load
                 let loading = engine.warm.is_some() && lock(&shared).heard.is_empty();
                 let mut s = lock(&shared);
-                s.asked = None;
+                (s.asked, s.running) = (None, false);
+                drop(mine);
                 match got {
                     Ok(Some(events)) => {
                         // a later answer takes the place of an earlier one of the same piece
@@ -197,7 +255,7 @@ impl Hearing {
 
     /// The recording has ended and `pcm` is all of it: an engine for its last pass, which is asked only for what was not
     /// heard yet.
-    pub fn finish<'a>(mut self, ears: &'a dyn Backend, pcm: &[f32]) -> Rest<'a> {
+    pub fn finish<'a>(mut self, ears: &dyn Backend, in_turn: &'a dyn Backend, pcm: &[f32]) -> Rest<'a> {
         let pieces = {
             let mut s = lock(&self.state);
             s.pauses.hear(pcm);
@@ -214,16 +272,20 @@ impl Hearing {
             let _ = t.join();
         }
         let heard = std::mem::take(&mut lock(&self.state).heard);
-        Rest { ears, pieces, heard, hint: self.hint }
+        Rest { ears: in_turn, pieces, heard, hint: self.hint }
     }
 }
 
 fn end(s: &mut State, ears: Option<&dyn Backend>, wanted: &[Piece]) {
     s.over = true;
-    if let (Some(asked), Some(ears)) = (s.asked, ears) {
-        if !wanted.contains(&asked) {
-            ears.hurry();
-        }
+    if s.asked.is_none_or(|a| wanted.contains(&a)) {
+        return;
+    }
+    if !s.running {
+        // another recording's last pass may be what runs
+        s.unwanted = true;
+    } else if let Some(ears) = ears {
+        ears.hurry();
     }
 }
 

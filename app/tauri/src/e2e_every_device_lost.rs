@@ -387,7 +387,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     let several = vec![("notes.txt", b"ann's notes".to_vec()), ("films/one/film.mkv", noise(9 << 20)), ("empty", vec![]), ("old letter.txt", b"in Trash".to_vec())];
     for (name, bytes) in several {
         let (to, name) = name.rsplit_once('/').map_or(("".into(), name), |(f, n)| (format!("{f}/"), n));
-        d.upload_bytes(vec![(name.into(), bytes)], &to, None).unwrap();
+        d.upload_picked(vec![commonty_app_device::testing::gave(name, &bytes)], &to, None).unwrap();
     }
     until("not every file is in", || d.things().unwrap().len() == 4);
     files(d, json!({ "do": "delete", "names": ["old letter.txt"] }));
@@ -574,10 +574,10 @@ impl commonty_storage::boxes::PieceStore for Space {
 
 // stock git, through the address the app gives a program with a key
 fn push(d: &Arc<Device>, at: &Path) {
-    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": ["garden"], "write": true, "force": false, "delete": false })).unwrap();
-    let view = commonty_app_git::keys::act(d, 0, key).unwrap();
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let url = format!("http://{}:{}@{address}garden.git", view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": { "names": ["garden"], "write": true } })).unwrap();
+    let view = commonty_app_git::keys::act(d, 0, 0, key).unwrap();
+    let address = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let url = format!("http://{}:{}@{address}garden.git", view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
     let work = at.join("work");
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
@@ -617,7 +617,7 @@ fn fill_released(d: &Device, at: &Path) {
         use sha2::Digest as _;
         let (file, oid) = (at.join(name), hex::encode(sha2::Sha256::digest(bytes)));
         std::fs::write(&file, bytes).unwrap();
-        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64 }, Some(&file));
+        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64, draft: false }, Some(&file));
         ReleaseAsset { name: name.into(), oid, size: bytes.len() as u64 }
     };
     up("aerial.tif", &noise(5_000_000));

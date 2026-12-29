@@ -93,11 +93,14 @@ pub struct Limits {
     /// None: as the model does by itself
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<Level>,
+    /// it may search the web, where the one asked can by itself
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub search: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_output: 4096, temperature: None, top_p: None, seed: None, level: None }
+        Limits { max_output: 4096, temperature: None, top_p: None, seed: None, level: None, search: false }
     }
 }
 
@@ -178,6 +181,10 @@ pub enum Event {
     Text { text: String },
     /// it thinks: what it thinks is not kept
     Thinking,
+    /// it searches the web
+    Searching,
+    /// a page the answer cites
+    Source { url: String, title: String },
     /// the conversation is still being read: tokens, of those not read before
     Reading { read: u32, all: u32 },
     /// a tool call, whole (backends gather the streamed pieces)

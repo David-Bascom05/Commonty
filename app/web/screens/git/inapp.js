@@ -2,16 +2,20 @@
 // member's repositories from the app's `git` command
 "use strict";
 
-import { invoke, status, go, toast, fail } from "../../app.js";
+import { el } from "../../kit/dom.js";
+import { invoke, status, go, toast, fail, when } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace, inOrg } from "../../space.js";
-import { el } from "../../kit/dom.js";
+import { linkedIssues } from "./issues.js";
 import * as device from "../../here.js";
 import { changed } from "../../shared/preview/preview.js";
 import { fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
+import { keyList, keysUse } from "../../shared/keys/keys.js";
+
+keysUse({ invoke, fail, when });
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
 // an answer that changed behind a page draws it again in place, unless
@@ -21,7 +25,7 @@ function redraw() {
   if (!shown?.isConnected) return;
   const typing = document.activeElement;
   if (typing && shown.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit, .line-form")) return;
+  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit, .line-form, .rel-form")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
   const next = redrawn(() => render(at, host));
@@ -29,9 +33,11 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => (action.do === "publicSave" ? invoke("git_save", { action }) : invoke("git", { action })), me, redraw);
-// this device's keys for programs (Keys, a repository's deploy keys)
-own.keys = (action) => invoke("git_keys", { action });
+const own = appData((action) => {
+  if (action.do === "publicSave") return invoke("git_save", { action });
+  if (action.do === "releaseAdd") return invoke("git_add", { action });
+  return invoke("git", { action });
+}, me, redraw);
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
 window.addEventListener("commonty-git-forget", () => own.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again
@@ -84,7 +90,9 @@ const host = {
   get readOnly() { return Boolean(status?.gitReadOnly); },
   me,
   get data() { return own; },
-  go: (href) => go("git", { to: href }),
+  go: (href) => (href === to.keys() ? go("settings", { tab: "keys" }) : go("git", { to: href })),
+  // the keys that reach a repository, with New key
+  keysOf: (repo) => keyList({ repo }),
   // the same page at its canonical address, with no new step back
   redirect: (href) => { walked.replacing(); go("git", { to: href }); },
   canBack: () => walked.length > 0,
@@ -93,6 +101,7 @@ const host = {
   fail,
   opened,
   changed,
+  threadSide: (p, t) => linkedIssues(p, t, p.owner === me()),
   // a private repository of the person's own, kept on this device
   keep: (p, repo) => (repo.public || inOrg() || p.owner !== me() ? []
     : [el("span", { className: "wl", text: "To read without a connection" }), el("div", { className: "row" }, device.button([{ app: "git", id: p.repo, title: p.repo }], { label: "Keep on this device" }))]),
@@ -114,6 +123,11 @@ export const git = {
   sub: (p) => (p.to ?? "/") !== "/",
   render(p) {
     const next = p.to ?? "/";
+    // an address from before the keys were in Settings
+    if (next === to.keys()) {
+      queueMicrotask(() => go("settings", { tab: "keys" }));
+      return el("div", {});
+    }
     const place = walked.arrive(at, next, shown);
     at = next;
     left = false;

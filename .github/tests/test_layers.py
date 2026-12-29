@@ -116,7 +116,7 @@ KEEPS = {
     "app/dictation/src/lib.rs": (["DECODER", "LAYOUT"], "no: the app's own functions that decode a recording's sound and read the keyboard's layout, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
-    "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
@@ -132,6 +132,7 @@ KEEPS = {
     "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
     "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/projects/src/beside.rs": (["BESIDE"], "no: the app's own functions, which read the titles of pages, files and photos"),
     "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
                                "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
                                "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),

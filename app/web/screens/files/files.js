@@ -109,6 +109,8 @@ const OPENS = 16 * 1024 * 1024;
 export const files = {
   frame: "app",
   service: "Files",
+  // a computer's: the folder it shows, and those whose new files are added
+  get settings() { return status.canScan ? "" : "filesSettings"; },
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),
@@ -667,7 +669,7 @@ export const files = {
         toggle.addEventListener("change", (e) => showApps(e.detail));
         pane.replaceChildren(head("Files settings", () => { look.set = false; }),
           el("label", { className: "fs-set" }, el("span", { className: "grow", text: "Show apps' folders" }), toggle),
-          status.filesFolder ? el("c-button", { label: "Show in the file manager", variant: "secondary", size: "small", onclick: () => { look.set = false; go("filesSettings"); } }) : "");
+          !status.canScan ? el("c-button", { label: "On this computer", variant: "secondary", size: "small", onclick: () => { look.set = false; go("filesSettings"); } }) : "");
         return;
       }
       if (!look.details) { pane.replaceChildren(); return; }

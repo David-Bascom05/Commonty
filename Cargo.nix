@@ -1233,6 +1233,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-take" = rec {
+      packageId = "commonty-shared-take";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-take";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-sheets" = rec {
       packageId = "commonty-sheets";
       build = internal.buildRustCrateWithFeatures {
@@ -6577,6 +6587,10 @@ rec {
             packageId = "commonty-shared-pdf";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-sheets";
             packageId = "commonty-sheets";
           }
@@ -6849,6 +6863,10 @@ rec {
             features = [ "http1" "tokio" ];
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -6868,6 +6886,10 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
           }
           {
             name = "commonty-storage";
@@ -6892,6 +6914,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6914,6 +6940,12 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
         devDependencies = [
@@ -7309,6 +7341,10 @@ rec {
           {
             name = "commonty-shared-notify";
             packageId = "commonty-shared-notify";
+          }
+          {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
           }
           {
             name = "commonty-storage";
@@ -7976,6 +8012,10 @@ rec {
           {
             name = "commonty-mail-box";
             packageId = "commonty-mail-box";
+          }
+          {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
           }
           {
             name = "commonty-storage";
@@ -8799,6 +8839,10 @@ rec {
             packageId = "commonty-photos-store";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -8880,6 +8924,22 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8888,8 +8948,16 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+          }
+          {
             name = "commonty-projects";
             packageId = "commonty-projects";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -8925,10 +8993,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-          }
-          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -8936,6 +9000,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
           }
           {
             name = "commonty-storage-net";
@@ -10429,6 +10497,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
@@ -10536,10 +10608,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
@@ -12751,6 +12819,39 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-shared-take" = rec {
+        crateName = "commonty-shared-take";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/take; };
+        libName = "commonty_shared_take";
+        dependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

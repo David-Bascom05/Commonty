@@ -153,8 +153,9 @@ behind the window, each step by step (storage.md, Taking in a large file).
   same.
 - The page looks at the queue by itself, and that counts as nobody's doing.
   A look changes the uploads' own rows and the line below, no other.
-- A phone's picker gives whole files in memory: 500 MB at once. After a lock
-  or a crash those not in yet are named, to be picked again.
+- What a phone's picker gives is opened when its turn comes and read part by
+  part (`app/shared/take`, `picked.rs`), so a film goes in like a photo. After a
+  lock or a crash those not in yet are named, to be picked again.
 
 | What could go wrong | What holds it | Test (`uploads.rs`) |
 |---|---|---|
@@ -165,6 +166,7 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | a sync that an upload waits for brings in a file of its name | it is saved as a new file, beside that, unless a new version was asked for | `a_name_that_comes_in_with_the_sync_it_waits_for_is_not_written_over` |
 | a step that waited past a lock saves in the next sitting | the sitting is compared again once it has the storage | `a_step_that_waited_past_a_lock_does_nothing_in_the_next_sitting` (`e2e_take.rs`) |
 | some of the old and some of the new of a file is saved | its size and time are compared before it is saved | `a_file_that_changes_while_it_is_read_does_not_go_in` |
+| a cloud app on the phone breaks off in the middle of a file | one that ends before the size it was said to have does not go in | `what_a_picker_gave_is_opened_in_its_turn_and_a_stream_cut_short_does_not_go_in` |
 | every file left fails one by one on a full disk | the queue waits at the first | `with_no_room_the_queue_waits_and_goes_on_when_there_is_some` |
 | Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
@@ -177,6 +179,50 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | what was answered or stopped is forgotten | on the disk before the page has its answer | `answers_and_a_stop_stand_after_a_crash` |
 | names of the computer's files are read off the disk | each record is sealed to the device's key | `what_a_picker_gave_is_named_after_a_crash_and_the_list_is_sealed` |
 | a link or an empty folder is left out and nobody knows | they are named at the end | `links_are_named_at_the_end_and_empty_folders_kept_or_named` |
+
+## Watched folders
+
+Folders of this computer whose new files go into Files by themselves
+(`app/device/src/from_folders.rs`), looked through after each unlock and every
+five minutes while unlocked. Photos and Movies share how they are looked
+through (`app/shared/take`, `watched.rs`). Computers only.
+
+- One way: nothing in a folder is changed or deleted. A file deleted there
+  stays in Files; one deleted in Files comes back only once it is changed there.
+- A folder comes in under its own name, with the folders in it. Where one was
+  renamed or moved in Files, what is new goes along: it is followed as an
+  upload's folder is.
+- A file changed on the computer is the next version of the one made from it,
+  on top of the version that was taken: what was changed in Files since stands
+  beside it.
+- Another document saved under an old name is a file of its own (`same.rs`): a
+  scanner calls each one `scan.pdf`. It is the same one when three quarters of
+  what was taken stand in it still, or, in the same file on the disk, half of
+  its lines, or when it is of a kind its program writes anew at each save
+  (Word, Excel, a drawing). Blank areas, the white of a page or the silence of
+  a memo, do not count. In doubt there are two files, also where the old bytes
+  cannot be read within 30 seconds: a scan that waited for a box would be gone
+  with the next one.
+- Hidden files, links, a browser's unfinished downloads and what programs
+  leave for themselves stay out. A file changed in the last minute waits.
+- What the person uploads goes first. With no room the pass ends.
+- What is kept of it (`from-folders`: the folders, what was taken and where it
+  went) is sealed to the device's key and stays on this device. The page gets
+  the folders' names, never a path.
+
+| What could go wrong | What holds it | Test (`from_folders/tests.rs`) |
+|---|---|---|
+| a file in Files is written over | a new file goes beside one of its name, a changed one on the version it came from | `nothing_in_files_is_written_over_and_nothing_comes_twice`, `what_is_new_or_changed_comes_in_once_and_the_folder_is_only_read` |
+| another document under an old name takes the old one's place, or that of what it was renamed to | it is compared with what was taken | `another_document_under_an_old_name_is_a_file_of_its_own`, `a_change_is_told_from_another_document` (`same.rs`) |
+| a scan waits for a box that is away, and the next is saved over it | what cannot be compared is a file of its own | `one_whose_old_bytes_cannot_be_read_comes_in_as_a_file_of_its_own` |
+| two scans are taken for one, as both are mostly white | long runs of the same bytes do not count | `blank_areas_say_nothing` (`same.rs`) |
+| a file comes in twice after a crash | one there of its name with the same bytes is the one | the first of these |
+| something renamed in Files comes back under its old name | the version it became is followed | `what_was_renamed_in_files_is_followed_there` |
+| Commonty's own folder is watched and comes into itself without end | it is refused, and left out inside another | `files_never_comes_into_itself_and_no_file_is_in_two_folders` |
+| a link brings in a file from elsewhere | links are not followed | `what_is_new_or_changed_comes_in_once_and_the_folder_is_only_read` |
+| half a file goes in | it waits a minute, and its size and time are compared at its end | `one_that_changes_while_it_is_read_does_not_go_in` |
+| a file is left out and nobody knows | it is named with why | `one_that_cannot_be_read_is_said_and_the_rest_come` |
+| names of the computer's files are read off the disk | sealed to the device's key | `what_is_known_is_sealed_and_goes_on_after_a_restart` |
 
 ## Opening
 
@@ -218,13 +264,17 @@ system's dialog, several or a folder into the folder chosen.
   is not saved.
 - One that is not saved is told with why, and can be tried again; the rest go on.
 - A lock or Stop ends it; what is saved stays.
-- On a phone: one file at a time, 500 MB at most.
+- On a phone: one file at a time, of any size. Its dialog gives a place without
+  a path, and nothing can be written beside that: a part of a file is there while
+  it comes. One that nobody will finish (Stop, a lock) is taken away again; if the
+  phone ends the app in the middle, it stays.
 
 | What could go wrong | What holds it | Test (`downloads.rs`) |
 |---|---|---|
 | a file's name leads out of the folder chosen | each part is made a plain name | `names_stay_inside_the_folder_chosen` |
 | a file of the computer is written over | the name is held before it is taken | `files_and_folders_are_saved_whole_and_over_nothing` |
 | half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
+| half a file stays on the phone | the place takes it away again unless it is whole | `into_a_place_without_a_path_a_file_is_saved_whole_or_not_at_all` |
 | a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
 | a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |
 

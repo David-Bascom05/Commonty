@@ -233,7 +233,7 @@ impl TipRecord {
             && ref_ok(self.refname.as_bytes())
             && self.seq > 0
             && self.target.as_deref().is_none_or(oid_ok)
-            && signers.accepts(&self.signer)
+            && signers.counts(&self.signer, || id_of(&self.encode()))
             && verify(&self.signer, &m, &self.sig)
     }
 
@@ -416,7 +416,7 @@ impl Meta {
             // a fork names another owner's repository, by a name it can have
             && self.fork_of.as_ref().is_none_or(|f| f.owner != self.owner && repo_ok(f.repo.as_bytes()) && username_shape(&f.username))
             && self.seq > 0
-            && signers.accepts(&self.signer)
+            && signers.counts(&self.signer, || id_of(&self.encode()))
             && verify(&self.signer, &m, &self.sig)
     }
 }
@@ -599,7 +599,7 @@ impl RunRecord {
                     && names.insert(o.name.as_str())
                     && commonty_git_core::lfs::oid_ok(o.oid.as_bytes())
             })
-            && signers.accepts(&self.signer)
+            && signers.counts(&self.signer, || id_of(&self.encode()))
             && verify(&self.signer, &m, &self.sig)
     }
 }

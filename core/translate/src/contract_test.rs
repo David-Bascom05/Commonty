@@ -4,7 +4,7 @@
 use crate::pack::{self, File, Part};
 use crate::engine::{Models, Translator};
 use crate::standin::{Plan, Script, SCRIPT};
-use crate::{Engine, Error, Event, Lang, Talk};
+use crate::{Engine, Error, Event, Lang, Talk, Tongue};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -349,6 +349,10 @@ impl Translator for Halting {
         }
         Ok("Hello there my friend".into())
     }
+
+    fn write(&mut self, _: &Tongue, _: &str, _: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        Err(Error::Unsupported)
+    }
 }
 
 #[test]
@@ -376,23 +380,23 @@ fn written_text_is_translated_between_talks() {
     let engine = engine();
     let (said, translation) = SCRIPT[0];
     let mut told = String::new();
-    assert_eq!(engine.write(Lang::Zh, Lang::En, said, &mut |made| { told = made.into(); true }).as_deref(), Ok(translation));
+    assert_eq!(engine.write(Lang::En.into(), said, &mut |made| { told = made.into(); true }).as_deref(), Ok(translation));
     assert_eq!(told, translation);
-    assert_eq!(engine.write(Lang::En, Lang::En, said, &mut |_| true), Err(Error::Languages));
+    assert_eq!(engine.write(Tongue::of("es").unwrap(), "Where is the station?", &mut |_| true).as_deref(), Ok("¿Dónde está la estación?"));
     let events = engine.start(TALK, &thread).unwrap();
-    assert_eq!(engine.write(Lang::Zh, Lang::En, said, &mut |_| true), Err(Error::Busy));
+    assert_eq!(engine.write(Lang::En.into(), said, &mut |_| true), Err(Error::Busy));
     engine.stop();
     drop(events);
-    assert!(engine.write(Lang::Zh, Lang::En, said, &mut |_| true).is_ok());
+    assert!(engine.write(Lang::En.into(), said, &mut |_| true).is_ok());
 }
 
 #[test]
 fn a_model_that_breaks_at_written_text_is_let_go() {
     for told_panics in [false, true] {
         let engine = Engine::stand_in(Plan { break_after: (!told_panics).then_some(0), ..Plan::default() }).unwrap();
-        let broke = engine.write(Lang::Zh, Lang::En, SCRIPT[0].0, &mut |_| { assert!(!told_panics); true });
+        let broke = engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| { assert!(!told_panics); true });
         assert!(matches!(broke, Err(Error::Broke { .. })));
-        assert_eq!(engine.write(Lang::Zh, Lang::En, SCRIPT[0].0, &mut |_| true), Err(Error::NotLoaded));
+        assert_eq!(engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| true), Err(Error::NotLoaded));
     }
 }
 
@@ -400,7 +404,7 @@ fn a_model_that_breaks_at_written_text_is_let_go() {
 fn a_piece_no_longer_wanted_stops_there_and_gives_the_models_back() {
     let engine = Engine::stand_in(Plan { slow: Duration::from_secs(60), ..Plan::default() }).unwrap();
     let begun = Instant::now();
-    assert!(matches!(engine.write(Lang::Zh, Lang::En, SCRIPT[0].0, &mut |_| false), Err(Error::Broke { .. })));
+    assert!(matches!(engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| false), Err(Error::Broke { .. })));
     assert!(begun.elapsed() < Duration::from_secs(30));
-    assert_eq!(engine.write(Lang::Zh, Lang::En, SCRIPT[0].0, &mut |_| true), Err(Error::NotLoaded));
+    assert_eq!(engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| true), Err(Error::NotLoaded));
 }

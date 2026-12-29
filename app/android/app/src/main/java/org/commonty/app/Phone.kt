@@ -36,7 +36,6 @@ object Phone {
     private const val WAIT_SECONDS = 300L
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
-    private const val NOTE_MOST = 10 * 60 * 1000L
     private const val APP_NOTE = 40
     private const val NOTE_KEY = "org.commonty.note"
     private val keys = AtomicInteger()
@@ -129,15 +128,26 @@ object Phone {
     @Volatile
     private var link: String? = null
 
-    // What a mail's notice was pressed for: {id, act}. Kept in memory, a few
-    // minutes at most, until the unlocked app has taken it (`noteTaken`)
+    // What mails' notices were pressed for: {id, act}. Each waits here until
+    // the app asks, which keeps it until it is done (presses.rs)
     private class Note(val id: String, val act: String, val at: Long)
 
-    @Volatile
-    private var mailNote: Note? = null
+    private val notes = ArrayList<Note>()
+    private val archives = ArrayList<Note>()
 
-    @Volatile
-    private var archive: Note? = null
+    private fun press(list: ArrayList<Note>, n: Note) {
+        synchronized(list) { list.add(n) }
+    }
+
+    // all of them, each once, with how long ago it was pressed
+    private fun pressed(list: ArrayList<Note>): String {
+        val all = org.json.JSONArray()
+        synchronized(list) {
+            list.forEach { all.put(JSONObject().put("id", it.id).put("act", it.act).put("ago", SystemClock.elapsedRealtime() - it.at)) }
+            list.clear()
+        }
+        return JSONObject().put("notes", all).toString()
+    }
 
     // what an intent of the notice's says; another app can send one too, but
     // knows no message's id, and Rust checks the shape of it again
@@ -146,31 +156,13 @@ object Phone {
         return Note(id, intent.getStringExtra(Notify.ACT) ?: "open", SystemClock.elapsedRealtime())
     }
 
-    private fun taken(n: Note?): String =
-        if (n == null || SystemClock.elapsedRealtime() - n.at > NOTE_MOST) ok()
-        else JSONObject().put("id", n.id).put("act", n.act).toString()
-
     @JvmStatic
-    fun openedNote(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = taken(mailNote)
-
-    // It goes to the window now: `note` is its id and what was pressed.
-    // Nothing, when another ask had it or another notice was pressed since
-    @JvmStatic
-    @Synchronized
-    fun noteTaken(@Suppress("UNUSED_PARAMETER") context: Context, note: String): String {
-        val n = mailNote?.takeIf { "${it.id} ${it.act}" == note } ?: return ok()
-        mailNote = null
-        return taken(n)
-    }
+    fun openedNotes(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = pressed(notes)
 
     // Archive pressed in the notice of an app unlocked off the screen: Rust
     // asks each second, as for a push
     @JvmStatic
-    fun archiveNoted(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
-        val n = archive
-        archive = null
-        return taken(n)
-    }
+    fun archivedNotes(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = pressed(archives)
 
     // locked meanwhile, or ended: only the app itself can ask who it is, and
     // a notice's button may not open it. The notice stays and says so
@@ -178,7 +170,7 @@ object Phone {
         override fun onReceive(context: Context, intent: Intent) {
             val n = noted(intent) ?: return
             if (unlocked) {
-                archive = n
+                press(archives, n)
                 Notify.done(context, n.id)
             } else {
                 Notify.unlockFirst(context, n.id)
@@ -188,7 +180,7 @@ object Phone {
 
     fun opened(intent: Intent?) {
         noted(intent)?.let {
-            mailNote = it
+            press(notes, it)
             // taken once: the activity made anew comes with the same intent
             intent?.removeExtra(Notify.ID)
             return
@@ -222,6 +214,39 @@ object Phone {
         }
     }
 
+    // A place for a file, picked in the system's dialog; written to by `writeFile`.
+    // Only Rust sees it, not the window
+    @JvmStatic
+    fun createFile(context: Context, what: String): String {
+        val file = JSONObject(what)
+        val mime = file.getString("mime")
+        val uri = ask(ActivityResultContracts.CreateDocument(mime), file.getString("name")).getOrElse { return failure(it.message) }
+            ?: return failure("not saved")
+        saved = uri to mime
+        return JSONObject().put("uri", uri.toString()).toString()
+    }
+
+    // It, to write from its start; Rust closes it
+    @JvmStatic
+    fun writeFile(context: Context, uri: String): String = descriptor(context, uri, "wt")
+
+    // Half a file nobody will finish
+    @JvmStatic
+    fun deleteFile(context: Context, uri: String): String =
+        try {
+            if (android.provider.DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(uri))) ok() else failure("it stays there")
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
+    private fun descriptor(context: Context, uri: String, mode: String): String =
+        try {
+            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), mode)
+            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
     // the file written last, and what it is
     @Volatile
     private var saved: Pair<Uri, String>? = null
@@ -239,54 +264,35 @@ object Phone {
         }
     }
 
-    // Files to attach, picked in the system's dialog; read one by one by
-    // their place in the last pick
-    @Volatile
-    private var picked: List<Uri> = emptyList()
-
+    // Files the person picks in the system's dialog: where each is, and what
+    // its provider says of it. Only Rust sees the places, not the window
     @JvmStatic
     fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
-        picked = uris
         val files = org.json.JSONArray()
-        uris.forEachIndexed { i, uri ->
-            var name = "file"
-            var size = -1L
-            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
-            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.let { name = it }
-                    if (!c.isNull(1)) size = c.getLong(1)
+        for (uri in uris) {
+            val file = JSONObject().put("uri", uri.toString()).put("name", "file")
+            // one its provider says nothing of is still opened by its place
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use
+                    fun at(column: String) = c.getColumnIndex(column).takeIf { it >= 0 && !c.isNull(it) }
+                    at(android.provider.OpenableColumns.DISPLAY_NAME)?.let { file.put("name", c.getString(it)) }
+                    at(android.provider.OpenableColumns.SIZE)?.let { file.put("size", c.getLong(it)) }
+                    // milliseconds
+                    at(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)?.let { file.put("modified", c.getLong(it)) }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "a picked file's name was not read: ${e.message}")
             }
-            // the size the provider says, or -1: read files are held to it too
-            files.put(JSONObject().put("name", name).put("index", i).put("size", size))
+            files.put(file)
         }
         return JSONObject().put("files", files).toString()
     }
 
-    // The file's bytes, or null past `most`
+    // A picked file, opened to be read: {"fd": n}, Rust's from here on
     @JvmStatic
-    fun read(context: Context, index: Int, most: Long): ByteArray? {
-        val uri = picked.getOrNull(index) ?: return null
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > most) return null
-                    out.write(buf, 0, n)
-                }
-                out.toByteArray()
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
+    fun openFile(context: Context, uri: String): String = descriptor(context, uri, "r")
 
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic

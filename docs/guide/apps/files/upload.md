@@ -29,7 +29,9 @@ If many names are taken, the line at the bottom answers for all of them, with **
 
 ## On a phone
 
-**New** has **Upload files** only, and takes up to 500 MB at once.
+**New** has **Upload files** only. Files of any size go in; keep Commonty open until they are.
+
+- The row says "Only a part of it came": the app that keeps the file, such as a cloud app, broke off. Click **Retry**.
 
 ## If something goes wrong
 
