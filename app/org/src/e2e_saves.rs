@@ -691,7 +691,7 @@ fn files_given_to_a_shared_space_arrive_whole_and_over_nothing() {
 // refused for good: its row says why and stays, the others go; tried again it
 // says so again, given up nothing of it is left
 #[test]
-fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
+fn what_was_given_to_a_shared_space_says_who_has_it() {
     a_shared_save_on_then(Kind::Plain, |ann, id| {
         let ask = |a: serde_json::Value| ann.files(&serde_json::from_value(a).unwrap());
         let org = |a: serde_json::Value| ann.org(&serde_json::from_value(a).unwrap()).unwrap();
@@ -725,13 +725,8 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         org(json!({ "do": "grant", "id": id, "who": { "person": david }, "rung": "write", "at": { "service": "files" }, "pin": "654321" }));
         assert_eq!(who(json!(["c.txt"]))["people"], json!([{ "name": "ann", "change": true }, { "name": "david", "change": true }]));
         assert!(ask(json!({ "do": "who", "items": [{ "thing": lake, "name": "c.txt" }], "space": id })).is_err(), "a name alone does not find it elsewhere");
-        // one file of the folder, then what is left of it
-        let w = who(json!(["lake/a.txt"]));
-        assert_eq!((w["mine"].as_array().unwrap().len(), &w["others"]), (1, &json!(0)));
-        ask(json!({ "do": "takeBack", "files": w["mine"], "space": id })).unwrap();
-        assert!(!there().contains(&"lake/a.txt".to_string()) && there().contains(&"lake/b.txt".to_string()), "{:?}", there());
         // what Pages and Projects keep in the space is theirs: not listed, not said, not
-        // taken back even when asked by its id, and nothing is put among it
+        // deleted even when asked by its id, and nothing is put among it
         let kept = [".commonty/pages/o/1", ".commonty/projects/t/1", ".commonty/computers/c/packs/1"];
         let theirs = ann.create_shared_namespace(id, "files").unwrap();
         ann.with_shared(theirs.clone(), true, |c| { for n in kept { c.put(n, b"theirs", 1)?; } c.commit().map(|_| ()) }).unwrap();
@@ -742,8 +737,7 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         for n in kept.iter().copied().chain([".commonty/", ".commonty/pages/"]) {
             assert!(ask(json!({ "do": "who", "items": [{ "thing": theirs.thing, "name": n }], "space": id })).is_err(), "{n}");
         }
-        let files: Vec<_> = kept.iter().map(|n| json!({ "thing": theirs.thing, "name": n, "size": 6, "time": 1 })).collect();
-        ask(json!({ "do": "takeBack", "files": files, "space": id })).unwrap();
+        for n in kept { assert!(ask(json!({ "do": "bin", "items": [{ "thing": theirs.thing, "name": n }], "space": id })).is_err(), "{n}"); }
         assert!(kept.iter().all(|n| there().iter().any(|t| t == n)), "{:?}", there());
         let up = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(up.path().join(".commonty/pages")).unwrap();
@@ -751,31 +745,15 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         ann.upload(vec![up.path().join(".commonty")], "", Some(id)).unwrap();
         settled();
         assert!(!there().iter().any(|t| t.ends_with("mine.txt")), "{:?}", there());
-        // another file that has the name by then is not the one asked back
-        let mut old = who(json!(["c.txt"]))["mine"].clone();
-        old[0]["size"] = json!(1);
-        ask(json!({ "do": "takeBack", "files": old, "space": id })).unwrap();
-        assert!(there().contains(&"c.txt".to_string()));
-        assert!(ask(json!({ "do": "takeBack", "files": [], "space": id })).is_err(), "nothing of one's own in it");
-        // cut off in the middle of it, it is kept, seen as gone, and goes with a later round
-        let files = who(json!(["lake/", "c.txt"]))["mine"].clone();
-        let (at, aside) = (ann.dir.join("shared/owners.json"), ann.dir.join("shared/owners.aside"));
-        std::fs::rename(&at, &aside).unwrap();
-        std::fs::create_dir(&at).unwrap();
-        ask(json!({ "do": "takeBack", "files": files, "space": id })).unwrap();
-        std::fs::remove_dir(&at).unwrap();
-        std::fs::rename(&aside, &at).unwrap();
-        assert!(there().contains(&"c.txt".to_string()), "not gone there yet");
-        ann.set_setting("space", &json!(id)).unwrap();
+        // the folder deleted there: gone at once, and in the space after its round
+        ask(json!({ "do": "bin", "items": [{ "thing": lake, "name": "lake/" }], "space": id })).unwrap();
         let shown = ask(json!({ "do": "list" })).unwrap();
-        assert!(shown["things"].as_array().unwrap().iter().all(|t| t["name"] != "c.txt" && t["name"] != "lake/b.txt"), "{shown}");
+        assert!(shown["things"].as_array().unwrap().iter().all(|t| !t["name"].as_str().unwrap().starts_with("lake/")), "{shown}");
         ann.shared_maintenance().unwrap();
-        assert!(!there().iter().any(|n| n == "c.txt" || n.starts_with("lake/")), "{:?}", there());
+        assert!(!there().iter().any(|n| n.starts_with("lake/")), "{:?}", there());
         assert!(ann.shared_choices(id).unwrap().iter().all(|c| c["label"] != "lake" && !c["label"].as_str().unwrap().starts_with("Shared item")), "an emptied place is offered to nobody");
-        // one's own stay, nothing is left to do, and the same can be given again
+        // one's own stay, and the same can be given again
         assert_eq!(ann.with_client(|c| c.get("lake/a.txt").map_err(|e| e.to_string())).unwrap(), b"lake/a.txt");
-        let kept: Vec<_> = std::fs::read_dir(ann.dir.join("shared/taken")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != "tmp").collect();
-        assert!(kept.is_empty(), "{kept:?}");
         ask(json!({ "do": "share", "names": ["lake/"], "space": id })).unwrap();
         settled();
         assert!(there().contains(&"lake/a.txt".to_string()), "{:?}", there());

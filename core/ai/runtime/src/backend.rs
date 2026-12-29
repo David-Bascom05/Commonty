@@ -278,6 +278,9 @@ pub trait Backend: Send + Sync {
     fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error>;
     fn unload(&self);
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>;
+    /// The job that runs now is no longer wanted: a backend that can gives it up (`Finish::Stopped`), so that the next one
+    /// need not wait for it. Asked from another thread; one that cannot just finishes
+    fn hurry(&self) {}
     /// Drops a slot's cache before another session uses it
     fn clear(&self, slot: u32) -> Result<(), Error>;
 }
