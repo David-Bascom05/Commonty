@@ -210,9 +210,8 @@ fn a_film_deleted_elsewhere_and_changed_here() {
 fn deleted_elsewhere(waits: bool, person: bool, file: bool) {
     let case = format!("still waiting {waits}, a person's {person}, its file there {file}");
     let (tmp, d, slow) = home();
-    let sends = std::thread::spawn({ let d = d.clone(); move || d.upload_loop() });
     let (title, video) = add(&d, "Alien (1979).mp4", 1);
-    synced(&d);
+    until_whole(&d);
     let (t, v) = (format!("movies/t/{title}"), format!("movies/v/{video}"));
     let mut other = second(&d, &tmp.path().join("other"), &slow);
     other.sync().unwrap();
@@ -220,7 +219,7 @@ fn deleted_elsewhere(waits: bool, person: bool, file: bool) {
     slow.off(true);
     let held = waits.then(|| hold_client(&d));
     change();
-    if waits { assert!(d.saves("movies").waits(), "{case}"); } else { until("it is in storage", || d.saves_waiting().is_empty() || d.with_client(|c| Ok(c.versions_of(&t).len())) == Ok(2)); }
+    assert_eq!(!d.saves_waiting().is_empty(), waits, "{case}");
     slow.off(false);
     // Trash emptied there, as Movies does it
     for name in [&v, &t] {
@@ -232,6 +231,10 @@ fn deleted_elsewhere(waits: bool, person: bool, file: bool) {
     if !file { for l in other.list().into_iter().filter(|l| l.path.starts_with("movies/o/")) { other.delete(&l.path).unwrap(); } }
     other.sync().unwrap();
     drop(held);
+    // the deletion comes first, and only then is what waits given to storage
+    until("the deletion is here", || d.sync_whole() == Ok(true) && !d.with_client(|c| Ok(c.list().iter().any(|l| l.path == v))).unwrap());
+    assert_eq!(!d.saves_waiting().is_empty(), waits, "{case}");
+    let sends = std::thread::spawn({ let d = d.clone(); move || d.upload_loop() });
     synced(&d);
     let mut said = 0;
     let mut shown = Value::Null;
