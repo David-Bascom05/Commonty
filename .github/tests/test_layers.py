@@ -100,7 +100,7 @@ THREADS = {
     "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
     "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),
-    "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
+    "core/music/play/src/output.rs": (1, "yes: it holds the sound output, and tells the system's controls the title, artist and album of the song that plays, after a lock only of the queue kept whole; it ends with the player"),
     "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock. One let go of while a web server owes it an answer ends with that, within a minute: it has no key"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
@@ -116,7 +116,7 @@ KEEPS = {
     "app/dictation/src/lib.rs": (["DECODER", "LAYOUT"], "no: the app's own functions that decode a recording's sound and read the keyboard's layout, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
-    "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
