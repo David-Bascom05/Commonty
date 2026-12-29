@@ -1367,12 +1367,12 @@ impl Stage {
         if file.is_none() && stored_as(tree, &s, Kind::File).is_none() {
             return Ok(out);
         }
-        let at = file.and_then(|n| self.overlay.files.get(&n)).map(|f| f.at.clone());
+        let at = file.and_then(|n| self.overlay.files.get(&n)).map(|f| (f.at.clone(), f.version));
         // a file moved here too: saved by another device since it was
         // opened, that version stays where it was and this one is new
         if !moved {
             self.now_here(&s, base);
-        } else if let Some(at) = at.filter(|at| self.overlay.get(at).is_some_and(|e| e.over == had)) {
+        } else if let Some((at, _)) = at.filter(|(at, now)| self.overlay.get(at).is_some_and(|e| e.over == had || e.over == *now)) {
             self.now_here(&at, base);
         }
         // opened with no file there: a new one, whatever is there now

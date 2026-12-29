@@ -230,3 +230,10 @@ fn a_deletion_keeps_its_file_when_a_save_parts_from_it() {
 fn a_file_under_one_renamed_away_goes_with_its_folder() {
     run_passes(18000000327, false);
 }
+
+// a file renamed here, saved elsewhere meanwhile, and written here on what was
+// seen: the save made elsewhere stays, whatever is put at the name it left
+#[test]
+fn a_save_elsewhere_is_not_replaced_by_what_takes_its_name() {
+    run_passes(28000022002, true);
+}
