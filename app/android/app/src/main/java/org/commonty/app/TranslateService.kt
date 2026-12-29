@@ -34,9 +34,10 @@ class TranslateService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            // the person's Stop, in the notification: the app is told
+            // the person's Stop, in the notification: the app is told. Never
+            // without the id: that ends a start asked for since then too
             ended()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         if (Build.VERSION.SDK_INT >= 26) {
@@ -63,19 +64,19 @@ class TranslateService : Service() {
         } catch (e: Exception) {
             // refused from the background, or the permission taken back
             ended()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val wanted = intent?.getBooleanExtra(ECHO, false) ?: false
         if (thread != null && wanted != echo) quiet()
         echo = wanted
-        if (thread == null) listen()
+        if (thread == null) listen(startId)
         return START_NOT_STICKY
     }
 
     // the permission is asked before the service is started (Phone.translateMic)
     @SuppressLint("MissingPermission")
-    private fun listen() {
+    private fun listen(startId: Int) {
         val format = AudioFormat.CHANNEL_IN_MONO
         val least = AudioRecord.getMinBufferSize(RATE, format, AudioFormat.ENCODING_PCM_16BIT)
         val r = try {
@@ -87,7 +88,7 @@ class TranslateService : Service() {
         if (r == null || r.state != AudioRecord.STATE_INITIALIZED) {
             r?.release()
             ended()
-            stopSelf()
+            stopSelf(startId)
             return
         }
         recorder = r

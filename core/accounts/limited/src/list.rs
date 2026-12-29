@@ -8,6 +8,7 @@
 
 use crate::rules::{Grant, Malformed, MAX_LIFE};
 use crate::token::id_ok;
+use commonty_accounts_core::access::Thing;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -53,6 +54,8 @@ pub enum Change {
     /// One press: `old` stops, and a new id and secret have the same powers
     /// for as long again as `old` was made for.
     Replace { old: String, id: String, auth: Auth },
+    /// The key keeps the rest of what it reaches, or goes with the last of it.
+    Unreach { id: String, service: String, thing: Thing },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +69,8 @@ pub enum Refused {
 }
 
 impl KeyList {
-    /// The only way the list changes. No change alters a key that is there.
+    /// The only way the list changes. No change gives a key that is there
+    /// anything: one only takes a thing away.
     pub fn apply(&mut self, change: &Change, now: u64) -> Result<(), Refused> {
         let number = self.number.checked_add(1).ok_or(Refused::Exhausted)?;
         match change {
@@ -95,6 +99,16 @@ impl KeyList {
                 entry.grant.ends = now.saturating_add(life);
                 entry.auth = auth.clone();
                 self.keys.insert(id.clone(), entry);
+            }
+            Change::Unreach { id, service, thing } => {
+                let entry = self.keys.get_mut(id).ok_or(Refused::Unknown)?;
+                if !entry.grant.names(service, thing) {
+                    return Err(Refused::Unknown);
+                }
+                match entry.grant.without(service, thing) {
+                    Some(left) => entry.grant = left,
+                    None => drop(self.keys.remove(id)),
+                }
             }
         }
         self.number = number;

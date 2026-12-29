@@ -355,7 +355,7 @@ fn release(plain: &[String], named: &std::collections::BTreeMap<String, String>)
         }
         let oid: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
-        let up = Request::GitLfsUpload { repo: repo.clone(), oid: oid.clone(), size };
+        let up = Request::GitLfsUpload { repo: repo.clone(), oid: oid.clone(), size, draft: named.contains_key("draft") };
         up.check()?;
         Client::connect(Service::Git)?.call_with(&up, &mut f)?;
         assets.push(commonty_agent::proto::ReleaseAsset { name, oid, size });

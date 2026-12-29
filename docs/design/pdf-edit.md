@@ -84,6 +84,18 @@ there is named by its place in the list as it was.
 - A list of over 5,000 lines or 16 deep was not read whole, and is refused rather than cut. The window takes 1,000.
 - The list is read back, and each line must have its title, its depth and its goal.
 
+## Links (`linked.rs`)
+
+`link` puts links on a page, moves them, sends them elsewhere and takes them off; the window's half is `app/web/shared/pdf/linked.js`, opened with
+Add or change links. Tests: `tests/linked.rs`.
+
+- A link goes where the viewer would follow it: a page of the same file, or an address `links.rs` accepts. The core checks the address again, so
+  the window cannot write another. `addressOf` (`parts.js`) turns what a person types into one.
+- A link is named by its place in the list the viewer reads. One that starts a program or a script, or opens another file, is not in it, and stays as it is.
+- One changed keeps its colour and frame, and where it is not given a new place, its place. A link that stands on several pages is changed on one alone.
+- An address changed or taken off goes out of the file, as a note's words do; a signed file is not changed.
+- Read back: the links of each page touched must be the ones asked for, in their places.
+
 ## Two PDFs compared (`app/shared/pdf/src/compare.rs`)
 
 `app/web/shared/pdf/compare.js`, under More: the open PDF beside another of the person's, or beside an earlier version of itself, with a
@@ -386,6 +398,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Print | yes | ? | same, not on Android |
 | Several pages on a sheet, booklet | in Print | yes | same, as a copy to print (`sheets.rs`) |
 | Attachments seen, put in, taken out | yes | yes | same, up to 50 MB each (`attached.rs`) |
+| Links put on, changed, taken off | ? | ? | to a page or an address (`linked.rs`) |
 | Pages as pictures, pictures as a PDF | yes | yes | same, PNG and JPEG (`album.rs`) |
 | Blank pages found and taken out | ? | yes | same: they are picked, the person deletes them (`blank.rs`) |
 | A page put in twice, a blank page put in | yes | yes | same |
@@ -409,7 +422,6 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
 | Fonts and colours of a field the PDF has already | ? | not built: a new field has its font, size and colour | small |
-| Links put on a page, changed or taken off | ? | not built: links are followed | middle |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |

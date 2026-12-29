@@ -83,7 +83,7 @@ Two ways a box becomes a member's with nothing typed on it and no admin step
 (David, 2026-12-08); the code on the screen stays only as a fallback.
 
 - **Claim by stick** (`ticket.rs`): the app makes a claim ticket in
-  Settings, Developer settings, Install sticks: fleet, account, device, a
+  Settings, Hardware, Install sticks: fleet, account, device, a
   random id, three days, the digest of a one-time secret, and optionally the
   box's key, signed by this device. The app keeps the ticket sealed and
   writes the ticket with its secret to `~/commonty-claim-<id>.json` (created
