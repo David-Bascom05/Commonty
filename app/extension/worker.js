@@ -309,7 +309,7 @@ async function popup(p) {
   };
   p.onMessage.addListener(async (m) => {
     if (m.do === "make") {
-      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true }),
+      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true, ...m.words && { words: Number(m.words) } }),
         site ? page({ do: "wants", fresh: true }).catch(() => null) : null]);
       say({ ...v, made: m.n, field: wants?.fresh === true });
     } else if (m.do === "copied" || m.do === "put") {
@@ -335,6 +335,13 @@ async function popup(p) {
       const { id } = await chrome.tabs.create({ url: l.site });
       // not without encryption: that takes a press that has been told so
       if (l.site.startsWith("https:")) put(going, id, { id: l.id, code: l.code === true }, 30_000);
+    } else if (m.do === "more" || m.do === "field") {
+      const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
+      if (!of || l.asks || !l.more) return;
+      const v = await ask(m.do === "more" ? { do: "passwords.more", origin: of, id: l.id } : { do: "passwords.copyField", origin: of, id: l.id, at: Number(m.at) });
+      if (v.why === "locked" || v.why === "closed" || v.why === "away") return say(v);
+      if (m.do === "more" && v.ok) return say({ more: l.id, is: v.ok });
+      say({ copy: "field", did: !v.why && !v.error, front: v.why === "front", error: v.error });
     } else if (m.do === "copy") {
       // one the app told of, by the site it told: this one, or the login's own
       const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
