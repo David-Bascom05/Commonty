@@ -78,11 +78,17 @@ fn tile_key(id: &Key, hash: &str) -> String { format!("{}-{}", hex::encode(id), 
 /// keeps up to date; it is read again so often besides, which also finds that
 /// the person no longer manages it. Each time asks the users service.
 const LINK_LOOKS: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 900 });
+/// How long a video that could not be read is not asked for again.
+const UNREAD: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 300 });
 /// The users service's word to one who is not in the organisation.
 const NOT_IN_IT: &str = "the users service refused (409): refused: NotHolder";
 // when each album was last read for a link
 #[derive(Default)]
-struct Looked(HashMap<String, std::time::Instant>);
+struct Looked {
+    albums: HashMap<String, std::time::Instant>,
+    /// Videos whose length could not be read, and when: not asked at every look.
+    unread: HashMap<String, (std::time::Instant, String)>,
+}
 impl OfSitting for Looked {
     const APP: &'static str = "photos";
 }
@@ -629,8 +635,8 @@ impl PhotosAlbumsExt for Device {
         // one kept before links were made says less of each photo
         let kept = self.shared_cache_get(&format!("a/{album}")).filter(|v| v["entries"].as_array().is_some_and(|e| e.iter().all(|e| e["kind"].is_string())));
         let due = s.memory(|l: &mut Looked| {
-            let due = l.0.get(&album).is_none_or(|at| at.elapsed() >= LINK_LOOKS);
-            if due { l.0.insert(album.clone(), std::time::Instant::now()); }
+            let due = l.albums.get(&album).is_none_or(|at| at.elapsed() >= LINK_LOOKS);
+            if due { l.albums.insert(album.clone(), std::time::Instant::now()); }
             due
         }).ok_or("locked")?;
         let Some(kept) = kept else { return self.shared_look(&ns) };
@@ -659,9 +665,14 @@ impl PhotosAlbumsExt for Device {
         let ns = parse(album)?;
         let name = format!("v/{}/{id}", named(&ns));
         if let Some(n) = self.shared_cache_get(&name).and_then(|v| v.as_u64()) { return Ok(n); }
+        let s = self.this_sitting().ok_or("locked")?;
+        if let Some(why) = s.memory(|l: &mut Looked| l.unread.get(&name).filter(|(at, _)| at.elapsed() < UNREAD).map(|(_, why)| why.clone())).ok_or("locked")? { return Err(why); }
         let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such video")?;
-        let (e, boxes) = self.shared_entry(&ns, &id)?;
-        let total = album::video(&e, &reader_of(&boxes, &ns, &e.storage))?.total;
+        let read = || -> Result<u64, String> {
+            let (e, boxes) = self.shared_entry(&ns, &id)?;
+            Ok(album::video(&e, &reader_of(&boxes, &ns, &e.storage))?.total)
+        };
+        let total = read().inspect_err(|e| { s.memory(|l: &mut Looked| l.unread.insert(name.clone(), (std::time::Instant::now(), e.clone()))); })?;
         self.shared_cache_put(&name, &json!(total))?;
         Ok(total)
     }

@@ -112,11 +112,21 @@ pub enum Action {
 pub struct Want {
     pub name: String,
     pub version: String,
+    /// What every version of this one thing begins with, where its name does
+    /// not say which it is: two photos of one second. None: its name says it.
+    pub thing: Option<String>,
     /// Of the whole; about, for one that is made.
     pub size: u64,
     /// What the page shows it by: a size, a length.
     pub about: Value,
     pub from: From,
+}
+
+impl Want {
+    /// Whether this is an older version of it, shown until the newer is there.
+    fn was(&self, o: &One) -> bool {
+        self.name == o.name && self.thing.as_ref().is_none_or(|t| o.version.starts_with(t.as_str()))
+    }
 }
 
 /// By what each is for (`seal::Item::parts`), [`WHOLE`] first.
@@ -143,7 +153,7 @@ pub fn stored(d: &Device, files: &[(String, String)]) -> Result<Vec<Want>, Strin
     let sizes: BTreeMap<String, u64> = c.list().into_iter().map(|l| (l.path, l.size)).collect();
     let want = |(path, name): &(String, String)| {
         let v = c.resolve(path).ok()?;
-        Some(Want { name: name.clone(), version: crate::files::version_said(v.id), size: *sizes.get(path)?, about: Value::Null, from: From::Stored(path.clone()) })
+        Some(Want { name: name.clone(), version: crate::files::version_said(v.id), thing: None, size: *sizes.get(path)?, about: Value::Null, from: From::Stored(path.clone()) })
     };
     Ok(files.iter().filter_map(want).collect())
 }
@@ -176,7 +186,7 @@ impl Seen {
         // what opens so many times is what it was as the link was made: whoever
         // got the link was given that, also once its app is locked or it changed
         if r.opens > 0 && !shown.items.is_empty() && shown.coming == 0 {
-            let same = |i: &One| Want { name: i.name.clone(), version: i.version.clone(), size: i.sealed.size, about: i.about.clone(), from: From::Made(Box::new(|_| Err("it is not made again".into()))) };
+            let same = |i: &One| Want { name: i.name.clone(), version: i.version.clone(), thing: None, size: i.sealed.size, about: i.about.clone(), from: From::Made(Box::new(|_| Err("it is not made again".into()))) };
             return Ok((shown.title.clone(), shown.items.iter().map(same).collect()));
         }
         self.shows(d, &r.app, &r.from)
@@ -269,6 +279,27 @@ struct Making {
     layout: Vec<Sealed>,
 }
 
+/// Why a pack was not made.
+enum Stop {
+    /// These of the group cannot be read: the rest can be sent without them.
+    Unread(Vec<(usize, String)>),
+    All(String),
+}
+
+impl std::convert::From<String> for Stop {
+    fn from(e: String) -> Stop {
+        Stop::All(e)
+    }
+}
+
+/// One thing that could not be read for a link, and when it is tried again.
+struct Unread {
+    name: String,
+    why: String,
+    next: Instant,
+    wait: Duration,
+}
+
 /// How a link stands, for the screen.
 #[derive(Clone, Default)]
 struct Said {
@@ -294,6 +325,8 @@ struct Looking {
     site: Option<Instant>,
     /// Whether the site answered, and when it was asked.
     answers: Option<(Instant, bool)>,
+    /// What could not be read for a link, by the link and the version.
+    unread: BTreeMap<(String, String), Unread>,
     /// Why what was added through a link is not here yet.
     stuck: BTreeMap<String, String>,
     /// What was written and must be sent before something else is done: the
@@ -305,6 +338,16 @@ struct Looking {
 
 impl OfSitting for Looking {
     const APP: &'static str = "files";
+}
+
+impl Looking {
+    /// What of a link could not be read, in words.
+    fn unread_of(&self, id: &str) -> Option<String> {
+        let mut all = self.unread.iter().filter(|((link, _), _)| link == id).map(|(_, u)| u);
+        let first = all.next()?;
+        let more = match all.count() { 0 => String::new(), n => format!(" and {n} more") };
+        Some(format!("“{}”{more} could not be read: {}", first.name, first.why))
+    }
 }
 
 fn path(id: &str, what: &str) -> String {
@@ -427,7 +470,10 @@ impl Device {
     /// Looks at once, whatever is waited for.
     pub fn links_now(&self) {
         if let Some(s) = self.this_sitting() {
-            s.memory(|l: &mut Looking| (l.next, l.wait, l.again) = (None, Duration::ZERO, true));
+            s.memory(|l: &mut Looking| {
+                (l.next, l.wait, l.again) = (None, Duration::ZERO, true);
+                l.unread.values_mut().for_each(|u| u.next = Instant::now());
+            });
         }
         self.links_look();
     }
@@ -496,7 +542,7 @@ impl Device {
                 return Err("locked".into());
             }
             let sent = self.link_send(s, &seen, id, r, beside.is_some());
-            s.memory(|l: &mut Looking| l.said.entry(id.clone()).or_default().failed = sent.as_ref().err().cloned());
+            s.memory(|l: &mut Looking| l.said.entry(id.clone()).or_default().failed = sent.as_ref().map_or_else(|e| Some(e.clone()), |said| said.clone().or(l.unread_of(id))));
             wrong = sent.err().or(wrong);
         }
         wrong.map_or(Ok(()), Err)
@@ -831,47 +877,67 @@ impl Device {
         Ok(Some(space))
     }
 
-    /// Brings one link to what it is to show.
-    fn link_send(&self, s: &Sitting, seen: &Seen, id: &str, r: &Record, beside: bool) -> Result<(), String> {
+    /// Brings one link to what it is to show. What cannot be read is passed
+    /// over, named to the person and tried again later: the rest goes on, and
+    /// what is no more to be shown goes first. Given back: what else is said.
+    fn link_send(&self, s: &Sitting, seen: &Seen, id: &str, r: &Record, beside: bool) -> Result<Option<String>, String> {
         let mut shown = self.link_shown(seen, id)?.unwrap_or_default();
-        let (title, wants) = seen.of(self, r, &shown)?;
-        if wants.len() > MOST_FILES {
-            return Err(format!("A link shows at most {MOST_FILES} files"));
-        }
+        let (title, mut wants) = seen.of(self, r, &shown)?;
         let was_ordered = shown.ordered.is_some();
-        let asked: BTreeMap<&str, &Want> = wants.iter().map(|w| (w.version.as_str(), w)).collect();
         let here: BTreeMap<String, One> = shown.items.iter().map(|i| (i.version.clone(), i.clone())).collect();
+        let mut more = None;
+        if wants.len() > MOST_FILES {
+            more = Some(format!("A link shows at most {MOST_FILES} files"));
+            if !was_ordered {
+                return more.map_or(Ok(None), Err);
+            }
+            // nothing more comes, and what is gone still goes
+            wants.retain(|w| here.contains_key(&w.version));
+        }
+        let asked: BTreeMap<&str, &Want> = wants.iter().map(|w| (w.version.as_str(), w)).collect();
         let mut missing: Vec<&Want> = wants.iter().filter(|w| !here.contains_key(&w.version)).collect();
-        let names: BTreeSet<&str> = wants.iter().map(|w| w.name.as_str()).collect();
-        let left: Vec<One> = shown.items.iter().filter(|i| !asked.contains_key(i.version.as_str()) && !names.contains(i.name.as_str())).cloned().collect();
+        // those that could not be read wait for their time, and go last
+        let all = missing.len();
+        let unread = s.memory(|l: &mut Looking| {
+            l.unread.retain(|(link, version), _| link != id || asked.contains_key(version.as_str()) && !here.contains_key(version));
+            let known = |w: &Want| l.unread.get(&(id.to_string(), w.version.clone()));
+            missing.retain(|w| known(w).is_none_or(|u| u.next <= Instant::now()));
+            missing.iter().filter(|w| known(w).is_some()).map(|w| w.version.clone()).collect::<BTreeSet<String>>()
+        }).ok_or("locked")?;
+        let waiting = (all - missing.len()) as u64;
+        if missing.is_empty() && waiting > 0 && !was_ordered && here.is_empty() {
+            return Ok(more);
+        }
+        let names: BTreeMap<&str, &Want> = wants.iter().map(|w| (w.name.as_str(), w)).collect();
+        let left: Vec<One> = shown.items.iter().filter(|i| !asked.contains_key(i.version.as_str()) && !names.get(i.name.as_str()).is_some_and(|w| w.was(i))).cloned().collect();
         let renamed = shown.items.iter().any(|i| asked.get(i.version.as_str()).is_some_and(|w| w.name != i.name));
         let adds = self.link_adds_now(s, seen, id, r, shown.adds.as_ref())?;
         let chosen = shown.password == r.password && shown.adds == adds && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
-        let same = missing.is_empty() && left.is_empty() && !renamed && shown.coming == 0 && shown.title == title && !wants.is_empty();
+        let same = missing.is_empty() && left.is_empty() && !renamed && shown.coming == waiting && shown.title == title && !wants.is_empty();
         let ordered = shown.parts.as_ref().zip(shown.ordered.as_ref()).is_some_and(|(p, e)| hex::encode(digest(&p.bytes())) == e.parts);
         if same && chosen && ordered || wants.is_empty() && shown.items.is_empty() && ordered {
             s.memory(|l: &mut Looking| l.since.remove(id));
-            return Ok(());
+            return Ok(more);
         }
         // another device's to do, unless it does not
         let since = s.memory(|l: &mut Looking| l.since.entry(id.to_string()).or_insert_with(Instant::now).elapsed()).ok_or("locked")?;
         let me = self.link_device()?;
         let mine = r.by == me;
         if !mine && since < GRACE * 5 {
-            return Ok(());
+            return Ok(more);
         }
         let keep_left = !left.is_empty() && since < GRACE;
-        if keep_left && missing.is_empty() && !renamed && chosen && ordered && shown.coming == 0 {
-            return Ok(());
+        if keep_left && missing.is_empty() && !renamed && chosen && ordered && shown.coming == waiting {
+            return Ok(more);
         }
 
         let total: u64 = missing.iter().map(|w| w.size).sum();
         if beside && total > LONG {
-            return Ok(());
+            return Ok(more);
         }
         if !self.link_newest(seen, id, &mut shown)? {
             s.memory(|l: &mut Looking| l.again = true);
-            return Ok(());
+            return Ok(more);
         }
         if !mine {
             self.keep_link(&path(id, "link"), &Record { by: me, ..r.clone() })?;
@@ -879,7 +945,7 @@ impl Device {
         s.memory(|l: &mut Looking| *l.said.entry(id.to_string()).or_default() = Said { sent: 0, of: total, failed: None });
         // made and not ordered yet, or only its end was changed
         if same && shown.password == r.password && shown.adds == adds && shown.parts.is_some() {
-            return self.link_ordered(s, id, r, &mut shown);
+            return self.link_ordered(s, id, r, &mut shown).map(|_| more);
         }
         // one that was made and whose order failed is ordered first: packs go
         // only when a list in force names them no more
@@ -900,12 +966,13 @@ impl Device {
                     Some(o) => items.push(One { name: w.name.clone(), about: w.about.clone(), ..o.clone() }),
                     None => {
                         coming += 1;
-                        items.extend(old.iter().find(|o| o.name == w.name).cloned());
+                        items.extend(old.iter().find(|o| w.was(o)).cloned());
                     }
                 }
             }
             if keep_left {
-                items.extend(left.iter().cloned());
+                // but for one whose name is another's by now
+                items.extend(left.iter().filter(|o| !names.contains_key(o.name.as_str())).cloned());
             }
             (items, coming)
         };
@@ -916,11 +983,14 @@ impl Device {
             self.link_show(&job, shown)
         };
         // with much to send, the link opens at once and says more is coming
-        if total > TOGETHER && !was_ordered {
+        // and what is gone goes before anything is read
+        let gone = was_ordered && !keep_left && !left.is_empty() && !missing.is_empty();
+        if total > TOGETHER && !was_ordered && unread.len() < missing.len() || gone {
             show(&mut shown, &new)?;
         }
         let mut last = Instant::now();
-        missing.sort_by_key(|w| w.size > SMALL);
+        let mut failing: Option<Instant> = None;
+        missing.sort_by_key(|w| (unread.contains(&w.version), w.size > SMALL));
         while !missing.is_empty() {
             let mut size = 0;
             let most = missing.iter().take_while(|w| { size += w.size; size <= TOGETHER }).count().max(1);
@@ -931,19 +1001,55 @@ impl Device {
                 Some(e) if e.until != r.until => self.link_ordered(s, id, r, shown),
                 _ => Ok(()),
             };
-            let packed = self.link_pack(&job, &group, &mut shown, &mut meanwhile)?;
+            let packed = match self.link_pack(&job, &group, &mut shown, &mut meanwhile) {
+                Ok(packed) => packed,
+                Err(Stop::All(e)) => return Err(e),
+                Err(Stop::Unread(bad)) => {
+                    // locked or ended meanwhile, it is not the file's fault
+                    self.link_stands(s, id)?;
+                    let began = *failing.get_or_insert_with(Instant::now);
+                    s.memory(|l: &mut Looking| {
+                        for (of, why) in &bad {
+                            let w = group[*of];
+                            let u = l.unread.entry((id.to_string(), w.version.clone())).or_insert_with(|| Unread { name: w.name.clone(), why: String::new(), next: Instant::now(), wait: Duration::ZERO });
+                            u.wait = (u.wait * 2).clamp(SOON, LONGEST);
+                            (u.why, u.next) = (why.clone(), Instant::now() + u.wait);
+                        }
+                    });
+                    // nothing can be read, for a minute now: the next look goes on
+                    if began.elapsed() >= SHOW {
+                        break;
+                    }
+                    missing.splice(0..0, group.iter().enumerate().filter(|(i, _)| bad.iter().all(|(of, _)| of != i)).map(|(_, w)| *w));
+                    continue;
+                }
+            };
+            failing = None;
+            s.memory(|l: &mut Looking| packed.iter().for_each(|o| { l.unread.remove(&(id.to_string(), o.version.clone())); }));
             new.extend(packed.into_iter().map(|o| (o.version.clone(), o)));
             if !missing.is_empty() && last.elapsed() >= SHOW {
                 show(&mut shown, &new)?;
                 last = Instant::now();
             }
         }
-        show(&mut shown, &new)?;
-        self.forget_links(&|p| p == path(id, "making"))?;
+        let still = wants.iter().any(|w| !new.contains_key(&w.version));
+        // a link that would show nothing yet is not made: one may open only once
+        if still && new.is_empty() && !was_ordered {
+            return Ok(more);
+        }
+        let (items, coming) = view(&new, &old);
+        let the = |items: &[One]| items.iter().map(|i| (i.name.clone(), i.version.clone())).collect::<Vec<_>>();
+        if !(chosen && shown.ordered.is_some() && shown.title == title && shown.coming == coming && the(&shown.items) == the(&items)) || !ordered {
+            show(&mut shown, &new)?;
+        }
+        // a long one that is half there goes on from where it was
+        if !still {
+            self.forget_links(&|p| p == path(id, "making"))?;
+        }
         if !keep_left {
             s.memory(|l: &mut Looking| l.since.remove(id));
         }
-        Ok(())
+        Ok(more)
     }
 
     /// What the person has chosen by now, if the link still is one and this
@@ -981,14 +1087,26 @@ impl Device {
 
     /// Seals and stores some files as one pack, step by step: read and sealed
     /// first, and the client held only while it is sent.
-    fn link_pack(&self, job: &Job<'_>, group: &[&Want], shown: &mut Shown, meanwhile: &mut dyn FnMut(&Record, &mut Shown) -> Result<(), String>) -> Result<Vec<One>, String> {
+    fn link_pack(&self, job: &Job<'_>, group: &[&Want], shown: &mut Shown, meanwhile: &mut dyn FnMut(&Record, &mut Shown) -> Result<(), String>) -> Result<Vec<One>, Stop> {
         // what is made is made now, and is in memory till the pack is sent
         let mut units: Vec<Unit> = Vec::new();
+        let (mut small, mut unread) = (BTreeMap::new(), Vec::new());
         for (of, w) in group.iter().enumerate() {
-            match &w.from {
-                From::Made(make) => units.extend(make(self)?.into_iter().map(|(what, bytes)| Unit { of, what, size: bytes.len() as u64, made: Some(bytes) })),
-                From::Stored(_) | From::Read(..) => units.push(Unit { of, what: WHOLE.into(), size: w.size, made: None }),
-            }
+            let made = match &w.from {
+                From::Made(make) => make(self).map(|made| units.extend(made.into_iter().map(|(what, bytes)| Unit { of, what, size: bytes.len() as u64, made: Some(bytes) }))),
+                From::Read(_, make) => make(self).map(|made| {
+                    small.insert(of, made);
+                    units.push(Unit { of, what: WHOLE.into(), size: w.size, made: None });
+                }),
+                From::Stored(_) => {
+                    units.push(Unit { of, what: WHOLE.into(), size: w.size, made: None });
+                    Ok(())
+                }
+            };
+            unread.extend(made.err().map(|e| (of, e)));
+        }
+        if !unread.is_empty() {
+            return Err(Stop::Unread(unread));
         }
         let sizes: Vec<u64> = units.iter().map(|u| u.size).collect();
         let mut plan = Layout::plan(0, &sizes).map_err(|e| e.to_string())?;
@@ -1015,7 +1133,9 @@ impl Device {
                 let _ = self.links_send(job.s, Some(job.id));
             }
             let to = (at + step).min(len);
+            let reads = std::cell::Cell::new(None);
             let mut read = |which: usize, from: u64, to: u64| -> std::io::Result<Vec<u8>> {
+                reads.set(Some(units[which].of));
                 let w = group[units[which].of];
                 let stored = match (&units[which].made, &w.from) {
                     (Some(made), _) => return Ok(made[from as usize..to as usize].to_vec()),
@@ -1040,7 +1160,10 @@ impl Device {
                 }
                 Ok(out)
             };
-            let bytes = Layout(&plan).stretch(at, to, &mut read).map_err(|e| e.to_string())?;
+            let bytes = Layout(&plan).stretch(at, to, &mut read).map_err(|e| match reads.get() {
+                Some(of) => Stop::Unread(vec![(of, e.to_string())]),
+                None => Stop::All(e.to_string()),
+            })?;
             let _one = self.linking_packs.lock().unwrap_or_else(|p| p.into_inner());
             // ended while it was sealed: its packs are gone already
             self.link_stands(job.s, job.id)?;
@@ -1082,10 +1205,10 @@ impl Device {
         let mut out: Vec<One> = Vec::new();
         for (i, w) in group.iter().enumerate() {
             let mut parts: BTreeMap<String, Sealed> = units.iter().zip(&plan).filter(|(u, _)| u.of == i).map(|(u, s)| (u.what.clone(), s.clone())).collect();
-            if let From::Read(_, make) = &w.from {
-                parts.extend(self.link_beside(job, make(self)?, shown)?);
+            if let Some(made) = small.remove(&i) {
+                parts.extend(self.link_beside(job, made, shown)?);
             }
-            let sealed = parts.remove(WHOLE).ok_or("nothing of it was made")?;
+            let sealed = parts.remove(WHOLE).ok_or_else(|| Stop::Unread(vec![(i, "nothing of it was made".into())]))?;
             out.push(One { name: w.name.clone(), version: w.version.clone(), sealed, about: w.about.clone(), more: parts });
         }
         Ok(out)

@@ -39,7 +39,7 @@ pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Wa
     let name = format!("{}.txt", title.replace(['/', '\\'], "_"));
     let size = text.len() as u64;
     let made = move |_: &Device| Ok(vec![(WHOLE.to_string(), text.clone().into_bytes()), (ROWS.to_string(), drawn.clone())]);
-    Ok((title, vec![Want { name, version, size, about: Value::Null, from: From::Made(Box::new(made)) }]))
+    Ok((title, vec![Want { name, version, thing: None, size, about: Value::Null, from: From::Made(Box::new(made)) }]))
 }
 
 fn rows(item: &Value) -> Result<Vec<Value>, String> {

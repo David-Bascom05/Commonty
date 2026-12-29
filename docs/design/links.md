@@ -96,6 +96,12 @@ behind the window:
   files are still coming. A long file goes on after a lock where it was: it is
   sealed from one stored version, which never changes, so no key ever seals
   two contents.
+- What is no more to be shown leaves the link before anything new is read. A
+  file that cannot be read is passed over: the rest goes on, the list of links
+  names it, and it is tried again after 15 seconds, then ever later, at most
+  every half hour. A link that would show nothing yet is not made.
+- Until a changed file's new version is there, the one before is shown. For
+  photos that is only ever the same photo, not another that had its name.
 - The device that made the link, or last changed its options, sends it. Another
   takes over when it finds the work undone for ten minutes, and writes that
   down; the first stops at its next step.
@@ -127,6 +133,7 @@ behind the window:
 | What was stored before, or an app of 0.14, is harmed; a link shows what is beside its folder; an end from another device or with the site down does not count; a lock leaves half a file; a device taken away stops the links | `a_link_made_in_files_opens_in_a_browser_until_it_is_ended` (`app/device/src/e2e_links.rs`) |
 | A device's wrong clock, or an old copy of the settings, takes a link's files away early | `a_clock_that_is_ahead_ends_no_link` |
 | A link that is still being sent stays open without the password chosen, and the app says otherwise | `what_is_chosen_while_a_link_is_still_sending_counts_at_once`; `tests/window/states/files.mjs` |
+| One file that cannot be read, or that another member broke, keeps what was taken out on show | `what_cannot_be_read_is_passed_over_and_named_and_the_rest_goes_on`; for a shared album `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
 | A device that was away brings an ended link back | `an_ended_link_stays_ended_whatever_a_device_that_was_away_did` |
 | Two devices that send one link take each other's files away | `two_devices_that_send_one_link_leave_each_others_files` |
 
