@@ -9,7 +9,7 @@ use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::saves::Stamp;
 use commonty_app_device::sitting::Sitting;
-use commonty_movies_store::waits::Change;
+use commonty_movies_store::waits::{Change, Made};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -181,13 +181,15 @@ fn no_room(e: &str) -> bool {
 #[cfg(all(test, unix))]
 use crate::e2e_family::taken;
 #[cfg(not(all(test, unix)))]
-fn taken(_: &Device, b: &dyn commonty_movies_store::Blobs, c: &commonty_movies_store::waits::Carried) -> Result<bool, String> {
-    commonty_movies_store::waits::carry(b, c)
+fn taken(_: &Device, b: &dyn commonty_movies_store::Blobs, c: &commonty_movies_store::waits::Carried) -> Result<Made, String> {
+    commonty_movies_store::waits::carry(b, c, commonty_app_device::device::now() as i64)
 }
 
 enum Came {
     There,
     Gone,
+    // it is kept so first, and carried in the next round
+    Dated(Change),
     Not(String),
 }
 
@@ -248,8 +250,12 @@ fn round(s: &Sitting, fresh: bool) -> Result<bool, String> {
                         return Came::Not("one before it waits".into());
                     }
                     match taken(device, b, c) {
-                        Ok(true) => Came::There,
-                        Ok(false) => Came::Gone,
+                        Ok(Made::There) => Came::There,
+                        Ok(Made::Gone) => Came::Gone,
+                        Ok(Made::Dated(change)) => {
+                            held.insert(w.2.change.id());
+                            Came::Dated(change)
+                        }
                         Err(e) => {
                             held.insert(w.2.change.id());
                             Came::Not(e)
@@ -266,6 +272,13 @@ fn round(s: &Sitting, fresh: bool) -> Result<bool, String> {
                             o.lib.write().unwrap_or_else(|e| e.into_inner()).say_gone(vec![w.2.title.clone()])?;
                         }
                         over.push(w);
+                    }
+                    Came::Dated(change) => {
+                        left = true;
+                        let dated = serde_json::to_vec(&Waiting { change, ..w.2.clone() }).map_err(|e| e.to_string())?;
+                        device.saves("movies").save(&w.0, &dated, Some(w.1)).map_err(|e| e.to_string())?;
+                        show(device, &o, space)?;
+                        s.memory(|m: &mut Mem| m.waits.asked = true);
                     }
                     Came::Not(e) => {
                         left = true;

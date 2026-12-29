@@ -339,6 +339,12 @@ Always per person (M5), never shared, even in a shared library:
   (`movies_waits.rs`). Made twice it is as made once. The device it was made on
   carries it; another of the person's does after a sync that still has it ten
   minutes on. A film added with no connection waits on its cover the same way.
+  A film's days in Trash begin when it gets there, not when it was put there
+  with no connection, for the title and its files; emptying passes over a film
+  whose Trash or restore still waits on the device. Of two names the one that
+  gets there last stands: one typed with no connection weeks ago replaces one
+  somebody else gave since. A start of the app counts as a try of a film to add
+  only once its library was reached (after five it is given up, and said).
   Only a real refusal is told, once, with what was typed there to copy: the
   library is no longer theirs to change (the change goes), or it has no room
   (it stays and goes in later). Starting a library makes keys, so that does

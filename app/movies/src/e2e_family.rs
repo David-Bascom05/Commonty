@@ -15,7 +15,7 @@ use commonty_app_device::signin::Config;
 use commonty_app_device::testing::*;
 use commonty_app_keystore::FileStore;
 use commonty_app_org::prelude::*;
-use commonty_movies_store::waits::{carry, Carried};
+use commonty_movies_store::waits::{carry, Carried, Made};
 use commonty_movies_store::{Adding, Blobs};
 use commonty_storage::catalog::BoxRec;
 use ed25519_dalek::SigningKey;
@@ -236,6 +236,14 @@ fn a_film_added_with_no_connection_waits_and_goes_by_itself() {
     w.ravi.movies_import_run(&json!({ "space": w.home, "titles": [{ "at": 0, "name": "Harbour Lights", "kind": "film", "on": true }] })).unwrap();
     let state = w.ravi.movies_import_state();
     assert_eq!((&state["errors"], &state["adding"][0]["name"]), (&json!([]), &json!("Harbour Lights")), "{state}");
+    // however often the app starts meanwhile: it was never tried there
+    for _ in 0..8 {
+        crate::movies::another_start(&w.ravi);
+        w.ravi.movies_resume();
+        until("it was looked at", || w.ravi.movies_import_state()["running"] == false);
+        let state = w.ravi.movies_import_state();
+        assert_eq!((&state["errors"], &state["waiting"]), (&json!([]), &json!(true)), "{state}");
+    }
     w.line.store(0, SeqCst);
     until("nothing is left to add", || pending(&opened(&w.ravi, ME).unwrap()).unwrap().is_empty());
     let l = w.ask(&w.ann, json!({ "do": "refresh" })).unwrap();
@@ -247,12 +255,12 @@ fn a_film_added_with_no_connection_waits_and_goes_by_itself() {
 static FULL: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 
 /// `carry`, which such a library refuses (movies_waits.rs)
-pub(crate) fn taken(device: &Device, b: &dyn Blobs, c: &Carried) -> Result<bool, String> {
+pub(crate) fn taken(device: &Device, b: &dyn Blobs, c: &Carried) -> Result<Made, String> {
     if let Some(tries) = FULL.lock().unwrap().get_mut(&device.dir) {
         *tries += 1;
         return Err("this shared manifest is full".into());
     }
-    carry(b, c)
+    carry(b, c, commonty_app_device::device::now() as i64)
 }
 
 // The library is full for a while: said once, though it is asked again all that
@@ -282,4 +290,38 @@ fn a_full_library_is_told_once_and_takes_the_change_later() {
     FULL.lock().unwrap().remove(&w.ravi.dir);
     until("it is there", || w.waits() == 0);
     assert_eq!((w.name(&w.ann, &id, true).as_deref(), told()), (Some("Lights over the Harbour"), json!([])));
+}
+
+// A film put in Trash and taken back with no connection, 40 days ago: all of
+// it is back in the library too, and its days in Trash were never over
+#[test]
+fn trash_and_back_that_waited_for_weeks_leave_the_film_whole() {
+    let w = family();
+    let (lights, rope) = (w.film("Harbour Lights (2019).mp4"), w.film("Rope (1948).mp4"));
+    w.line.store(CUT, SeqCst);
+    w.ask(&w.ravi, json!({ "do": "trash", "id": rope })).unwrap();
+    w.ask(&w.ravi, json!({ "do": "trash", "id": lights })).unwrap();
+    w.ask(&w.ravi, json!({ "do": "restore", "id": lights })).unwrap();
+    // the same as if it had been made then
+    let saves = w.ravi.saves("movies");
+    let ago = commonty_app_device::device::now() as i64 - 40 * 86_400;
+    for name in saves.names(".commonty/movies/waits/").unwrap() {
+        let kept = saves.read(&name).unwrap().unwrap();
+        let mut v: Value = serde_json::from_slice(&kept.bytes).unwrap();
+        let day = if v["change"]["do"] == "trash" { "at" } else { "when" };
+        v["change"][day] = json!(ago);
+        saves.save(&name, &serde_json::to_vec(&v).unwrap(), Some(kept.stamp)).unwrap();
+    }
+    w.ravi.lock(Why::Asked);
+    w.ravi.unlock(Some(PIN)).unwrap();
+    w.line.store(0, SeqCst);
+    until("it went by itself", || w.waits() == 0);
+    let _ = w.ask(&w.ann, json!({ "do": "refresh" }));
+    let o = opened(&w.ann, &w.home).unwrap();
+    let m = o.lib.read().unwrap();
+    let lib = m.library();
+    let days = |t: &str| lib.videos.values().filter(|v| v.title == t).map(|v| v.trashed).chain([lib.titles[t].trashed]).collect::<Vec<_>>();
+    assert_eq!(days(&lights), [None, None]);
+    let since = days(&rope);
+    assert!(since[0] == since[1] && since[0].is_some_and(|d| d > ago + 39 * 86_400), "{since:?}");
 }
