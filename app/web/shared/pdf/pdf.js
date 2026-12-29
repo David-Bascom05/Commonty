@@ -739,12 +739,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     looking = true;
     const from = spot(0).i;
     let counted = 0;
+    let worded = 0;   // pages that have any text: a scan has none
     let before = 0;   // how many of the matches are on pages before `from`: they stand first
     try {
       for (const [first, end] of [[from, sizes.length], [0, from]]) {
         for (let page = first; page !== null && page < end && hits.length < KEPT;) {
           const r = await ask({ do: "search", query: q, page });
           if (gone()) return;
+          worded += (r.next ?? sizes.length) - page - r.mute;
           page = r.next;
           const fresh = r.hits.filter((h) => h.page < end);
           if (!fresh.length) continue;
@@ -763,7 +765,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
         }
       }
       looking = false;
-      if (hits.length) say(); else found.textContent = "No match";
+      if (hits.length) say(); else found.textContent = worded ? "No match" : "No text to search";
     } catch (e) { if (!gone()) { looking = false; found.textContent = "Could not search"; } }
   }
   find.addEventListener("keydown", (e) => {
