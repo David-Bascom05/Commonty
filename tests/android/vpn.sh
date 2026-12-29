@@ -129,6 +129,9 @@ settle
 install "$apk"
 allowed() { phone "appops set $own ACTIVATE_VPN allow" >&2; }
 allowed
+# an older Android is on the carrier's network first, and joins the Wi-Fi later
+has_wifi() { phone "svc wifi enable" > /dev/null; [[ $(tell Net servers) == *wlan0=* ]]; }
+most=120 until_ok "the Wi-Fi" has_wifi || { phone "ip -o addr; dumpsys wifi | grep -m5 -iE 'mNetworkInfo|SSID'" >&2; exit 1; }
 own_dns=$(tell Net servers)
 for to in $own_dns; do
   [[ $to != wlan0=*:* && $to == wlan0=* ]] || continue
@@ -254,6 +257,8 @@ root "settings put global private_dns_mode opportunistic"
 is_sealed() { fresh; tell Net passes "$name" > /dev/null; grep -q "^sealed name $name$" "$at/heard"; }
 if most=60 until_ok "names asked encrypted" is_sealed; then
   passes "Private DNS, automatic" sealed
+  fresh; tell Net open "$name" > /dev/null; sleep 1
+  must "one asked in the open is noticed" "$(grep -c "^direct name $name$" "$at/heard")" 1
 else
   wrong=$((wrong + 1)); say "WRONG: names go unencrypted where the phone asks encrypted: $(grep -c gstatic "$at/heard") times tried"
 fi

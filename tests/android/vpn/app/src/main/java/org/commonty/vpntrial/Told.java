@@ -49,17 +49,24 @@ public abstract class Told extends BroadcastReceiver {
             // a question passed on for a name that nobody but this asks for:
             // where it is asked again at our own name server, it came back
             case "passes": {
-                java.io.ByteArrayOutputStream q = new java.io.ByteArrayOutputStream();
-                q.write(new byte[] {7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0});
-                for (String l : with.split("[.]")) {
-                    q.write(l.length());
-                    q.write(l.getBytes(StandardCharsets.UTF_8));
-                }
-                q.write(new byte[] {0, 0, 1, 0, 1});
-                byte[] a = org.commonty.app.Names.ask(context, q.toByteArray());
+                byte[] a = org.commonty.app.Names.ask(context, question(with));
                 Thread.sleep(500);
                 boolean found = a != null && (a[3] & 15) == 0 && a[7] > 0;
                 return (found ? "found" : "not found") + ", came back " + org.commonty.vpntrial.Net.asked.getOrDefault(with + ".", 0);
+            }
+            // the same asked in the open, as Names.java did on Android 9 until it
+            // was mended: so the test is seen to notice it
+            case "open": {
+                android.net.ConnectivityManager m = context.getSystemService(android.net.ConnectivityManager.class);
+                android.net.Network on = org.commonty.app.Names.beside(m);
+                byte[] q = question(with);
+                for (InetAddress to : m.getLinkProperties(on).getDnsServers()) {
+                    try (DatagramSocket s = new DatagramSocket()) {
+                        on.bindSocket(s);
+                        s.send(new DatagramPacket(q, q.length, to, 53));
+                    }
+                }
+                return "sent";
             }
             // each network's interface and its name servers
             case "servers": {
@@ -107,6 +114,18 @@ public abstract class Told extends BroadcastReceiver {
             default:
                 return "no: " + what;
         }
+    }
+
+    // for the IPv4 address of a name
+    private static byte[] question(String name) throws java.io.IOException {
+        java.io.ByteArrayOutputStream q = new java.io.ByteArrayOutputStream();
+        q.write(new byte[] {7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0});
+        for (String l : name.split("[.]")) {
+            q.write(l.length());
+            q.write(l.getBytes(StandardCharsets.UTF_8));
+        }
+        q.write(new byte[] {0, 0, 1, 0, 1});
+        return q.toByteArray();
     }
 
     static String udp(String to, int port, String word) throws java.io.IOException {
