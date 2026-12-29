@@ -617,6 +617,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "backups" => crate::walk_backups::backups(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
@@ -1422,6 +1423,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_people::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
+        crate::walk_backups::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
@@ -3374,7 +3376,7 @@ fn desktop() -> Vec<Step> {
         s("FriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'ben'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Add as a friend'))"),
         s("FriendsSearchGo", "[...document.querySelectorAll('.results .hit')].find((h) => h.textContent.includes('Add as a friend')).click()", "=document.querySelector('.friends .looked-up .name')?.textContent === 'ben' && document.querySelector('#friend-name input').value === 'ben'"),
         // Friends, from the account menu: an ask waits there, counted
-        s("FriendsMenu", "__w.click('c-header .me')", "=!document.querySelector('c-header [role=menu]').hidden && document.querySelector('c-header .me .dot') && [...document.querySelectorAll('c-header [role=menuitem]')].filter((b) => !b.hidden).slice(0, 3).map((b) => b.textContent).join() === 'Friends1,Settings,Docs'"),
+        s("FriendsMenu", "__w.click('c-header .me')", "=!document.querySelector('c-header [role=menu]').hidden && document.querySelector('c-header .me .dot') && [...document.querySelectorAll('c-header [role=menuitem]')].filter((b) => !b.hidden).slice(0, 4).map((b) => b.textContent).join() === 'Friends1,Settings,Backups,Docs'"),
         s("Friends", "__w.click('c-header [role=menuitem]', 'Friends')", "=document.querySelector('.friends [data-part=asks] .name')?.textContent === 'sam' && document.querySelectorAll('.friends [data-part=friends] .who-row').length === 2"),
         s("FriendsAccept", "__w.click('.friends [data-part=asks] c-button button', 'Accept')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length === 3 && !document.querySelector('.friends [data-part=asks]') && !document.querySelector('c-header .me .dot')"),
         // only a whole username finds somebody
@@ -5037,6 +5039,24 @@ fn desktop() -> Vec<Step> {
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over c-button button', 'Cancel')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        // Backups is one page of the account menu with Back (device-backups.md):
+        // the devices on the left in their groups, this computer's backups on the right
+        s("BackupsPage", "__w.menu('Backups')", "=[...document.querySelectorAll('.bk-list .group')].map((g) => g.textContent).join() === 'Computers,Old devices' && document.querySelectorAll('.btable .br[data-id]').length >= 3 && !document.querySelector('c-sidenav')"),
+        s("BackupsSizeFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
+        // browsing one says what it lacks, and a file put back says what it kept
+        s("BackupsBrowse", "__w.click('.panel c-button button', 'Cancel'); setTimeout(() => __w.click('.btable .act', 'Browse'), 200)", "=document.querySelectorAll('.ftab .fr').length === 5 && document.querySelector('.bk-main c-notice')?.textContent.includes('2 items left out')"),
+        s("BackupsPutBack", "[...document.querySelectorAll('.ftab .fr')].find((r) => r.textContent.includes('notes.txt')).click(); setTimeout(() => __w.click('.fbar .act', 'Restore to where it was'), 200)", "=document.querySelector('.fbar c-notice')?.textContent.includes('notes (before restore).txt')"),
+        s("BackupsRecentlyDeleted", "__w.click('.bk-list .dev.small')", "=document.querySelector('.bk-list .dev.small.on')"),
+        s("BackupsFolders", "__w.click('.bk-list .dev', 'This computer'); setTimeout(() => __w.click('.bk c-tabs button', 'Folders'), 200)", "=document.querySelectorAll('.bk .frow').length === 3"),
+        s("BackupsSchedule", "__w.click('.bk c-tabs button', 'Schedule')", "=document.querySelector('.bk-main').textContent.includes('Every backup is kept until you delete it.')"),
+        s("BackupsRuns", "__w.click('.bk c-tabs button', 'Backups'); setTimeout(() => __w.click('button', 'Back up this computer now'), 200); setTimeout(() => __w.click('.panel c-button button', 'Start'), 1200)", "=document.querySelectorAll('#bk-job .bar').length === 2 && [...document.querySelectorAll('#bk-job .act')].map((b) => b.textContent).join() === 'Pause,Stop'"),
+        s("BackupsStopped", "__w.click('#bk-job .act', 'Stop'); setTimeout(() => window.dispatchEvent(new Event('commonty-backups')), 300)", "=document.querySelector('.panel c-notice')?.textContent.includes('What was uploaded is kept')"),
+        s("BackupsClosed", "__w.click('.panel c-button button', 'Close')", "=!document.querySelector('.bk .panel')"),
+        s("BackupsBack", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
+        s("BackupsNoFolders", "__w.world({ backupsFolders: [] }).then(() => { __w.menu('Backups'); setTimeout(() => __w.click('.bk-list .dev', 'This computer'), 500); })", "=document.querySelectorAll('.btable .br[data-id]').length >= 3 && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Back up this computer now'))"),
+        s("BackupsAsksFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Which folders should be backed up?' && document.querySelectorAll('.panel input[type=checkbox]').length === 3 && !document.querySelector('.panel .figs')"),
+        s("BackupsChosen", "document.querySelector('.panel input[type=checkbox]').click(); setTimeout(() => __w.click('.panel c-button button', 'Continue'), 200)", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
+        s("BackupsBackAgain", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
         // every app there is, the network gone: it opens, it shows what it has,
         // and no error stands in its place. The list is the window's own, so a
         // new app is in it (docs/design/storage.md, Kept on this device). After
@@ -5355,7 +5375,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -5376,6 +5396,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
+    ("BackupsPage", "backups"),
     ("OfflineLast", "shell"),
     ("TranslateHome", "translate"),
 ];
@@ -6354,10 +6375,10 @@ mod sections {
     use super::*;
 
     // an app the build lists has steps of its own, and no app is walked that
-    // the build does not list
+    // the build does not list; Backups is a page of the account menu, not an app
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
-        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org"].contains(s)).collect();
+        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org", "backups"].contains(s)).collect();
         // (the walk's build lists the translator on a computer too)
         let listed = super::walk_apps().into_iter().collect();
         assert_eq!(walked, listed);
