@@ -212,6 +212,8 @@
 .pdfv .pdfv-pages { padding: 8px; }
 .pdfv .pdfv-tools { padding: 6px; gap: 2px; }
 .pdfv .pdfv-bar > .pdfv-acts { order: 2; }
+/* a chosen field has five: a second line, never past the edge */
+.pdfv .pdfv-marking .pdfv-acts { flex-wrap: wrap; }
 /* two lines, said or not: the page stays under the finger */
 .pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; min-height: 2lh; }
 }
