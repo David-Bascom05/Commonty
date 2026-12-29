@@ -726,6 +726,13 @@ fn what_only_the_second_box_had_is_made_again_once_it_is_read() {
     found(82300839, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
 }
 
+/// A folder is put back twice. What it wrote in between went out under a log that
+/// a checkpoint of the others then shut out, and that nobody closed
+#[test]
+fn what_was_written_between_two_times_put_back_is_made_again() {
+    found(84002434, &[("BETWEEN_KINDS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_BOXES", 1)]);
+}
+
 fn env(name: &str, or: u64) -> u64 {
     if let Some(set) = SET.with(|s| s.borrow().iter().find(|x| x.0 == name).map(|x| x.1)) {
         return set;

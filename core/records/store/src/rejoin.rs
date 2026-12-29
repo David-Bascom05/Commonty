@@ -722,8 +722,10 @@ impl Syncing<'_> {
         let done = self.made_again();
         let mine: Vec<LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != self.replica.log).map(|x| *x.0).collect();
         for log in mine {
-            let Some((cut, _)) = self.chain.access.cut(&log) else { continue };
-            let from = self.replica.shut_out(&log).map_or(cut, |n| n.min(cut));
+            // one still open may be past counting too: another self of this folder
+            // wrote it, and the folder was put back since
+            let cut = self.chain.access.cut(&log).map(|c| c.0);
+            let Some(from) = [self.replica.shut_out(&log), cut].into_iter().flatten().min() else { continue };
             let before = done.get(&log).cloned().unwrap_or_default();
             let made = |n: u64, sealed: &[u8]| before.contains(&tag(n, sealed));
             // one not gone over yet is made again from its journal
@@ -742,7 +744,7 @@ impl Syncing<'_> {
             // of a count, what was made again before may be in these too, unless
             // it was all written after them
             let last = batches.last().map_or(0, |x| x.0);
-            let whole = old.own_whole_to() >= from && before.iter().all(|x| x.0 > last);
+            let whole = cut.is_some() && old.own_whole_to() >= from && before.iter().all(|x| x.0 > last);
             self.remake(&old, from, whole, false)?;
             drop(old);
             self.note_made(log, batches.iter().filter(|x| x.0 >= from).map(|(n, sealed)| tag(*n, sealed)))?;

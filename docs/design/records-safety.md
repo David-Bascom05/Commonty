@@ -293,7 +293,7 @@ only tested: that some sync does have the batch, that where the log ends is told
 each batch the rule names is then written or asked about, and that just those are noted as
 made. Tested beside that
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` and `between.rs` for
-counts). **Was false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 115, 122, 107, 113, 118 (the last three: asked needlessly). **Known and open**: a
+counts). **Was false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 115, 122, 123, 107, 113, 118 (the last three: asked needlessly). **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does. And where a checkpoint
 settles without a device that joined just then, and that device leaves the account before
@@ -620,6 +620,7 @@ Each was red before its mend.
 | 120 | I1 | A device whose log was closed might not write for a while. Opened anew once it might, its records showed again what it wrote past that end, and the app's read copy did not |
 | 121 | B1 | The mend for 114 had a device refuse a checkpoint that counts more of a log than the list does, even one that went on from its own. All others stood on it, and that device showed less for good |
 | 122 | E1 | Only the second box answered as a tag was sent, its log was closed unheard, and its folder was put back from before the tag. All of that log was noted as made again before the device had read what that box had: the tag was gone everywhere |
+| 123 | E1 | A folder was put back twice. What it wrote in between went out under a log that the others' checkpoint then shut out. That log was still open, and only closed ones were looked at: the note showed nowhere, at least until the log would be closed for silence |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
