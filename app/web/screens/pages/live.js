@@ -13,6 +13,9 @@ export function mayShow(address) {
   return u.href;
 }
 
+// not on Android, where the app refuses it too (HERE in app/tauri/src/live.rs)
+export const showsHere = (agent = navigator.userAgent) => !/android/i.test(agent);
+
 const YT = /^[\w-]{6,20}$/;
 // a site's own address for being shown in another page, where it has one. No key and no
 // account of ours is in any of them

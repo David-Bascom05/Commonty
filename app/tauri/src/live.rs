@@ -33,6 +33,13 @@ impl OfSitting for Waiting {
     const APP: &'static str = "pages";
 }
 
+/// Not on Android until `--frame-test` passes there: its engine runs the framework's
+/// start scripts in every frame, a website's too
+const HERE: bool = shown_on(std::env::consts::OS);
+const fn shown_on(os: &str) -> bool {
+    !matches!(os.as_bytes(), b"android")
+}
+
 const SANDBOX: &str = "allow-scripts allow-same-origin";
 const NONE: &str = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; autoplay 'none'";
 
@@ -41,8 +48,17 @@ fn origin() -> String {
     if cfg!(any(windows, target_os = "android")) { format!("http://{SCHEME}.localhost") } else { format!("{SCHEME}://localhost") }
 }
 
+/// What the window's policy names beside the isolation frame: nothing where none is shown
+fn framed(here: bool) -> String {
+    if here { origin() } else { String::new() }
+}
+
 /// The website's address as the frame is to load it, if it may be shown
 pub fn asked(url: &str) -> Result<String, String> {
+    asked_on(HERE, url)
+}
+fn asked_on(here: bool, url: &str) -> Result<String, String> {
+    if !here { return Err("Websites open in the browser on this device".into()); }
     Ok(Some(url).filter(|u| u.starts_with("https://") && commonty_app_pages::web_address(u)).and_then(commonty_app_pages::preview::at).ok_or("Only a website over https can be shown here")?)
 }
 
@@ -55,6 +71,7 @@ pub fn open(device: &Device, url: &str) -> Result<serde_json::Value, String> {
 
 /// What the window asked for under the scheme
 pub fn answer<R: tauri::Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
+    if !HERE { return page(None); }
     // (those two have no account, so no sitting)
     if crate::frametest::on() || crate::walk::on() {
         return page(crate::frametest::LIVE.lock().unwrap_or_else(|e| e.into_inner()).take(path));
@@ -121,7 +138,7 @@ pub fn allow<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
         return;
     };
     let isolation = if cfg!(any(windows, target_os = "android")) { format!("http://{schema}.localhost") } else { format!("{schema}://localhost") };
-    let line = commonty_app_core::audit::frame_src(&isolation, &origin());
+    let line = commonty_app_core::audit::frame_src(&isolation, &framed(HERE));
     if let Some(Csp::Policy(p)) = &mut context.config_mut().app.security.csp {
         p.push_str(&line);
     }
@@ -144,6 +161,14 @@ mod tests {
         assert!(from[1].contains("isolation") && from[1].contains("localhost"), "{added}");
         assert_eq!(from[2], origin());
         assert!(!from.contains(&"https:"), "{added}");
+    }
+
+    #[test]
+    fn android_shows_no_website_and_lets_no_frame_in_for_one() {
+        assert!(!shown_on("android") && ["linux", "windows", "macos"].iter().all(|os| shown_on(os)));
+        assert_eq!(HERE, !cfg!(target_os = "android"));
+        assert!(asked_on(false, "https://example.com/").is_err() && asked_on(true, "https://example.com/").is_ok());
+        assert_eq!(commonty_app_core::audit::frame_src("http://i.localhost", &framed(false)).split_whitespace().collect::<Vec<_>>(), [";", "frame-src", "http://i.localhost"]);
     }
 
     #[test]

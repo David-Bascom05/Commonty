@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 globalThis.window = { addEventListener(kind, fn, down) { this.heard = { kind, fn, down }; } };
 const frames = { __tauri_isolation__: { contentWindow: { of: "the app's" } }, "mail-html": { contentWindow: { of: "mail" } } };
 globalThis.document = { getElementById: (id) => frames[id] ?? null, createElement: (tag) => ({ tag, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) };
-const { mayShow, showing, shapeOf } = await import("./live.js");
+const { mayShow, showing, showsHere, shapeOf } = await import("./live.js");
 const { liveFrame } = await import("../../shared/live.js");
 
 test("only a website by its name over https is shown", () => {
@@ -61,4 +61,9 @@ test("a site's address for being shown", () => {
   // a name with something else in it is no film
   assert.equal(showing("https://youtu.be/%22%3E"), "https://youtu.be/%22%3E");
   assert.equal(shapeOf(showing("https://youtu.be/dQw4w9WgXcQ")), "film");
+});
+
+test("no website is shown in a page on Android, whatever its address", () => {
+  assert.equal(showsHere("Mozilla/5.0 (Linux; Android 15; Pixel 8; wv) AppleWebKit/537.36"), false);
+  for (const agent of ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"]) assert.equal(showsHere(agent), true);
 });
