@@ -73,6 +73,17 @@ pub(crate) fn with_slow_box(dir: &Path) -> (Alone<Device>, std::sync::Arc<Slow>)
 pub(crate) fn with_parts(dir: &Path, keys: Box<commonty_app_keystore::FileStore>, config: commonty_app_device::signin::Config) -> Alone<Device> {
     with_turn(|| Device::with_parts(dir, keys, config, None, None))
 }
+/// The shared tests that make devices of their own
+#[cfg(unix)]
+pub(crate) fn a_copy_stays_beside_a_write(name: &str, other: &str, put: testing::Put, get: testing::Get) {
+    let _turn = Turn::take();
+    testing::a_copy_stays_beside_a_write("music", name, other, put, get);
+}
+#[cfg(unix)]
+pub(crate) fn ended_at_every_step(before: &dyn Fn(&Device), change: testing::Change, shows: &(dyn Fn(&Device) -> String + Sync)) {
+    let _turn = Turn::take();
+    testing::ended_at_every_step(before, change, shows);
+}
 /// Several devices of one account
 pub(crate) fn world(make: impl FnOnce() -> World) -> Alone<World> { with_turn(make) }
 

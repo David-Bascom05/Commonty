@@ -1036,6 +1036,7 @@ crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<W
 crate::saves: impl Folder :: pub fn waiting_seen(&self, ring: Option<&Ring>) -> (Vec<Waiting>, bool)
 crate::saves: impl Held
 crate::saves: impl Kept
+crate::saves: impl Mark
 crate::saves: impl Of
 crate::saves: impl Saves
 crate::saves: impl Saves :: pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String>
@@ -1071,6 +1072,7 @@ crate::saves: impl Stamp :: pub fn stored(v: VersionId) -> Stamp
 crate::saves: impl Stamp :: pub fn version(&self) -> Option<VersionId>
 crate::saves: impl Stamp :: pub fn waits(&self) -> bool
 crate::saves: impl State
+crate::saves: impl std::fmt::Display for Mark
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
 crate::saves: impl std::str::FromStr for Stamp

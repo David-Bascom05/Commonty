@@ -1585,6 +1585,39 @@ impl Folder {
         self.keep(&file, app, name, bytes, at, base, How::Typed, old).map_err(|e| e.to_string())
     }
 
+    // `mine`, made from the text `seen` tells of and the versions it was read
+    // with, in the place of them all; a version nobody has seen here stays
+    // beside it. That text may be in storage by now. None, and nothing done,
+    // if another is the newest here
+    fn goes_on<C: Deref<Target = Client>>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, seen: &Mark, mine: &[u8]) -> Result<Option<Mark>, String> {
+        let file = file_of(name);
+        self.write_next(&file);
+        let _busy = self.busy(&file);
+        let c = &*copy()?;
+        let Some(mut old) = self.kept(&file).map_err(|e| e.to_string())?.filter(|k| k.at == seen.at && k.kind != Kind::Removed && !k.removed_since(c, name)) else { return Ok(None) };
+        let given = old.given.filter(|g| old.kind != Kind::Text && g.0 == old.at).map(|g| g.1);
+        let mut on: Vec<VersionId> = c.heads_of(name).iter().map(|v| v.id).collect();
+        on.retain(|v| seen.on.contains(v) || given == Some(*v));
+        let live: Vec<VersionId> = on.iter().copied().filter(|v| old.kind != Kind::Text || !old.gone.contains(v)).collect();
+        // storage has the text, and which version it is was not kept
+        if old.kind != Kind::Text && given.is_none() {
+            return Ok(None);
+        }
+        // one replaced since, by nobody here: from that one, so what was taken
+        // off it stays off when the newer one is joined
+        let all = c.versions_of(name);
+        let ours = given.and_then(|g| all.iter().find(|v| v.id == g)?.parent);
+        let replaced = seen.on.iter().copied().find(|v| !on.contains(v) && !old.gone.contains(v) && Some(*v) != ours && all.iter().any(|a| a.id == *v));
+        let base = replaced.or(live.first().copied()).or(given).or(old.base);
+        old.gone.extend(live.iter().copied());
+        old.gone.retain(|v| Some(*v) != base);
+        old.gone.sort();
+        old.gone.dedup();
+        let at = guard(&self.state).stamp(old.at + 1);
+        self.keep(&file, app, name, mine, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
+        Ok(Some(Mark { at, on }))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
         if !under(app, name) {
@@ -1667,6 +1700,27 @@ impl Folder {
         self.keep(&file, app, name, &bytes, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
         *read = Some((Stamp { at, base }, new.clone()));
         Ok(Some(new))
+    }
+}
+
+/// What a listed file is read from while a text of it waits here: when that
+/// was saved, and the versions storage has, so another device's change that
+/// comes meanwhile is another mark
+#[derive(Clone, Debug, PartialEq)]
+struct Mark {
+    at: u64,
+    on: Vec<VersionId>,
+}
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "saved here {} on", self.at)?;
+        self.on.iter().try_for_each(|v| write!(f, " {}", merged::stamp(*v)))
+    }
+}
+impl Mark {
+    fn of(s: &str) -> Option<Mark> {
+        let (at, on) = s.strip_prefix("saved here ")?.split_once(" on")?;
+        Some(Mark { at: at.parse().ok()?, on: on.split_whitespace().map(merged::of_stamp).collect::<Option<_>>()? })
     }
 }
 
@@ -1969,10 +2023,18 @@ impl Saves {
     /// (`merged::stamp`; none when not known), joined with what is there: kept
     /// as `update_joined` keeps it. No box is asked: where another device's
     /// version is not on this one, it is put beside it (`merged::change_on`).
-    /// The record's stamp in storage, none while it waits here, and the record
+    /// The record's stamp in storage, or `overlay`'s mark of it; none while it
+    /// waits here and was joined with what is there. And the record
     pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
         let on = seen.and_then(merged::of_stamp);
         if !self.reads_here(name, on)? {
+            // made from what waits here and was read joined with the others
+            if let Some(mark) = seen.and_then(Mark::of) {
+                self.known().map_err(|e| e.to_string())?;
+                if let Some(mark) = self.told(name, self.folder().goes_on(|| self.device.read_copy(), self.app, name, &mark, mine))? {
+                    return Ok((Some(mark.to_string()), mine.to_vec()));
+                }
+            }
             return self.device.by(self.app).change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now));
         }
         let gone = "another device removed it";
@@ -2129,11 +2191,8 @@ impl Saves {
                 all.remove(&l.name);
             }
             if let Some(s) = top.filter(|_| name.starts_with(prefix)) {
-                let of = |v: VersionId| format!("{}.{}", v.device, v.seq);
-                // while a text waits, with what storage has: another device's
-                // change that comes meanwhile is another mark
-                let there = || c.heads_of(&name).iter().map(|v| of(v.id)).collect::<Vec<_>>().join(" ");
-                let mark = s.base.filter(|_| s.at == 0).map_or_else(|| format!("saved here {} on {}", s.at, there()), of);
+                let there = || Mark { at: s.at, on: c.heads_of(&name).iter().map(|v| v.id).collect() }.to_string();
+                let mark = s.base.filter(|_| s.at == 0).map_or_else(there, merged::stamp);
                 all.insert(name, mark);
             }
         }
@@ -2851,6 +2910,44 @@ mod tests {
         sent(&mut a);
         b.sync().unwrap();
         assert_eq!(change(&b, "", ""), "laptop more x y");
+    }
+
+    // Changed again from what was read joined, the other's version on no disk
+    // here: in the place of all it was read from, given to storage meanwhile or
+    // not, and beside what nobody here has seen
+    #[test]
+    fn a_change_made_from_what_waits_and_anothers_goes_over_both() {
+        for (given, unseen) in [(false, false), (true, false), (false, true), (true, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            change(&a, "one", "");
+            change(&a, "two", "");
+            sent(&mut a);
+            b.sync().unwrap();
+            change(&a, "laptop", "");
+            change(&b, "phone", "one");
+            sent(&mut b);
+            a.sync().unwrap();
+            assert_eq!(record(&a).unwrap(), "laptop phone two");
+            let waits = at(&a).heads(Some("photos"))[0].1.at;
+            let seen = Mark { at: waits, on: a.heads_of("photos/marks").iter().map(|v| v.id).collect() };
+            assert_eq!(Mark::of(&seen.to_string()), Some(seen.clone()));
+            if given { at(&a).give(&mut a, true); }
+            if unseen {
+                change(&b, "new", "");
+                sent(&mut b);
+                a.sync().unwrap();
+            }
+            // the phone's word taken off, then one more
+            let next = at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", &seen, b"laptop two").unwrap().expect("made from it");
+            assert!(at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", &seen, b"old").unwrap().is_none(), "an older one than waits");
+            at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", &next, b"last laptop two").unwrap().expect("made from the last");
+            sent(&mut a);
+            b.sync().unwrap();
+            let want = if unseen { "laptop last new two" } else { "laptop last two" };
+            let words = |c: &Client| { let mut w: Vec<String> = record(c).unwrap().split(' ').map(String::from).collect(); w.sort(); w.join(" ") };
+            assert_eq!((words(&b), words(&a)), (want.into(), want.into()), "given {given}, unseen {unseen}");
+        }
     }
 
     #[test]

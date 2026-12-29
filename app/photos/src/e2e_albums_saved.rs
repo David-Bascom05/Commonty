@@ -449,7 +449,8 @@ fn an_album_of_sixteen_thousand_photos_can_still_be_changed() {
 
 /// What core's saves holds on this device, by file.
 fn save_files(d: &Device) -> std::collections::BTreeSet<std::path::PathBuf> {
-    std::fs::read_dir(d.storage_dir().join("saves")).unwrap().map(|e| e.unwrap().path()).collect()
+    // none yet before the first that waited
+    std::fs::read_dir(d.storage_dir().join("saves")).map(|all| all.map(|e| e.unwrap().path()).collect()).unwrap_or_default()
 }
 
 #[test]
