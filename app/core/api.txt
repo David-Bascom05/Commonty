@@ -401,6 +401,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMe
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub people: People
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub text: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub token: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub unsubscribe: Option<usize>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature :: pub copies: Vec<SignatureCopy>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature :: pub text: String
@@ -774,6 +775,7 @@ crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struc
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub note: Option<String>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub parts: Vec<TextPart>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub text: String
+crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub unsubscribe: Option<usize>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart :: pub emoji: Option<usize>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart :: pub link: Option<usize>

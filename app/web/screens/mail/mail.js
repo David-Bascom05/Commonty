@@ -1040,6 +1040,10 @@ function drawMessage() {
     if (e.label === "unverified") badges.push(el("c-badge", { text: "Unverified", tone: "amber" }));
   }
   const { to = [], cc = [], bcc = [] } = m.people ?? {};
+  // a mailing says itself where it is left. Not offered where nobody vouches for
+  // the sender, nor in Spam: there it tells who sent it that the mail is read
+  if (Number.isInteger(m.unsubscribe) && !e.member && !e.sent && !e.spam && !e.spoofed && e.label === "verified")
+    badges.push(el("c-button", { label: "Unsubscribe", variant: "quiet", size: "tiny", onclick: () => askOpen(m.unsubscribe, m) }));
   // to one, the whole address; to several, their names
   const whom = to.length + cc.length + bcc.length > 1
     ? [to.join(", "), cc.length && `Cc ${cc.join(", ")}`, bcc.length && `Bcc ${bcc.join(", ")}`].filter(Boolean).join(" · ") : full(e.to);

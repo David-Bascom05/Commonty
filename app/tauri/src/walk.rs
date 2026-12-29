@@ -355,6 +355,7 @@ fn entries() -> Vec<Value> {
 // the shop's mail as it arrives, shown the way the inbox shows any HTML mail
 fn shop_mail() -> String {
     "From: Hardware Store <orders@store.example>\r\nTo: shopping.k7d2@commonty.org\r\nSubject: Your order has shipped\r\n\
+     List-Unsubscribe: <https://store.example/unsubscribe/8812>\r\n\
      MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
      <div style=\"font-family:sans-serif\"><a href=\"https://store.example/track/8812\">Track your package</a>\
      <h2>STORE</h2><img src=\"https://track.store.example/open.gif\">\
@@ -374,6 +375,7 @@ fn sent_outside() -> Value {
 
 fn opened(id: &str) -> Result<Value, String> {
     let e = entries().into_iter().chain([sent_outside()]).find(|e| e["id"] == id).ok_or("no such message")?;
+    let mut unsubscribe = None;
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
             "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
@@ -388,6 +390,7 @@ fn opened(id: &str) -> Result<Value, String> {
         ),
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
+            unsubscribe = shown.unsubscribe;
             (shown.text, shown.html, shown.links, shown.blocked, json!([]))
         }
         "m3" => {
@@ -411,7 +414,7 @@ fn opened(id: &str) -> Result<Value, String> {
     }
     let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
         "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
         "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
@@ -2050,7 +2053,8 @@ fn desktop() -> Vec<Step> {
         s("MailPdfTwo", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__two = null; const more = async () => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(200); return [...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join('|'); }, p = document.querySelector('.pdfv-pages'); const seen = [await more()]; __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two, p.children[0].offsetTop === p.children[1].offsetTop); await more(); __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two); window.__two = seen; window.__note = JSON.stringify(seen); })()", "=window.__two && window.__two[0].startsWith('Two pages side by side|Small pages at the side|Full screen') && window.__two[0].split('|').length === 3 && window.__two.slice(1).join() === 'pair,true,'"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
-        s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
+        s("MailLeave", "__w.click('.sender c-button button', 'Unsubscribe')", "=document.querySelector('.ask-open .host')?.textContent === 'store.example'"),
+        s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", "=document.querySelector('.ask-open .host')?.textContent === 'commonty.org'"),
         s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
         // a conversation: one row with its number, the earlier message above
         still("MailConversation", "__w.click('.mail .msg', 'Box is plugged in')", "=[...document.querySelectorAll('.mail .msg .many')].map((n) => n.textContent).join() === '2' && document.querySelector('.turn-head')?.textContent.includes('Did the box arrive?')", "MailLink opened it: a click on the open message keeps it"),

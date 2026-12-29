@@ -1069,6 +1069,8 @@ pub struct MailMessage {
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,
     pub links: Vec<String>,
+    /// which of `links` a mailing is left by (message::Shown)
+    pub unsubscribe: Option<usize>,
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,
