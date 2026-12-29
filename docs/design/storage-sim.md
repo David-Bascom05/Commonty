@@ -141,6 +141,16 @@ never shown on this device, or if it was a conflict copy that storage listed
 under the plain name already, with a change waiting there, when it was removed.
 Tested: `judge_a_file_hidden_under_a_new_one_is_not_removed_with_it`.
 
+**J5. A conflict copy may have another copy's name.** Of several copies from one
+device, all but the first have their version's number in the name, so a rename of
+their folder can name them anew.
+Exactly: a stored conflict copy the folder does not show under that name is
+excused by this rule only if the folder shows copies of the same file with the
+same bytes, as many as storage has. (One that storage itself lists as a conflict
+and the folder does not show was never a failure: a copy too many is a nuisance,
+not a loss.)
+Tested: `judge_a_conflict_copy_may_have_another_copys_name`.
+
 A looser judge must still see a broken drive. Six faults put into the stage by
 hand, 2,000 runs in each of two setups, failures seen before these rules and after:
 

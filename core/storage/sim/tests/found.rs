@@ -210,3 +210,8 @@ fn judge_a_moved_file_that_shows_a_newer_save_is_still_the_moved_file() {
     run_passes(11000056134, true);
     run_passes(12000029901, true);
 }
+
+#[test]
+fn judge_a_conflict_copy_may_have_another_copys_name() {
+    run_passes(11000076504, false);
+}

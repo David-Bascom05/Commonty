@@ -908,7 +908,14 @@ impl<'r> World<'r> {
             // storage's file under a new one of its name goes only by itself:
             // the folder did not show it there when that one was removed
             let under = |s: &Spot, x: Content| !dev.known.contains(&x) || dev.under.iter().any(|(at, c)| at == s && *c == x);
-            let unshown = |s: &Spot, x: &(Content, bool)| !x.1 && !under(s, x.0) && !was_conflict(s, x.0) && covered(s) && !theirs(x.0) && !stayed(s, x.0);
+            // a copy whose name alone is another copy's of the same file: as many
+            // with its bytes in the folder as in storage, not one more or less
+            let named = |s: &Spot, x: Content| unconflicted(s).is_some_and(|b| {
+                let of = |k: &Spot| unconflicted(k).as_ref() == Some(&b);
+                let stored: usize = rows.iter().filter(|(k, _)| of(k)).map(|(_, r)| r.iter().filter(|y| y.0 == x).count()).sum();
+                stored == dev.view.files.iter().filter(|(k, f)| of(k) && f.0 == x).count()
+            });
+            let unshown = |s: &Spot, x: &(Content, bool)| !x.1 && !named(s, x.0) && !under(s, x.0) && !was_conflict(s, x.0) && covered(s) && !theirs(x.0) && !stayed(s, x.0);
             let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| unshown(s, x)));
             wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));
         }
