@@ -1,15 +1,14 @@
 {
   "colour": {
-    "app/web/screens/movies/movies.css": 85
+    "app/web/screens/movies/movies.css": 69
   },
   "dropped": {
-    "app/web/screens/movies/movies.js": 25,
-    "app/web/screens/movies/settings.js": 1
-  },
-  "made": {
     "app/web/screens/movies/movies.js": 25
   },
+  "made": {
+    "app/web/screens/movies/movies.js": 7
+  },
   "size": {
-    "app/web/screens/movies/movies.css": 47
+    "app/web/screens/movies/movies.css": 41
   }
 }
