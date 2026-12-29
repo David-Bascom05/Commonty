@@ -8,6 +8,7 @@ rust-version = "1.92"
 
 [dependencies]
 commonty-app-core = { path = "../core" }
+commonty-shared-notify = { path = "../shared/notify" }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 commonty-agent = { path = "../agent" }
