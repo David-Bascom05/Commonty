@@ -1035,3 +1035,26 @@ fn who_closed_a_log_goes_on_from_the_checkpoint_all_others_have() {
 fn what_only_the_second_box_had_is_made_again_once_it_is_read() {
     found(82300839, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
 }
+
+/// A few long histories, over weeks and with new keys
+const WEEKS: [(&str, u64); 6] = [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_KINDS", 0)];
+
+/// A device's own note stays, or the person is asked
+#[test]
+fn an_own_note_outlasts_a_long_history_over_weeks() {
+    found(19100147, &WEEKS);
+}
+
+/// What the others show reaches a device that was put back
+#[test]
+fn notes_of_others_reach_all_after_a_long_history_over_weeks() {
+    found(19600352, &WEEKS);
+}
+
+/// Plays count once over weeks, with one box and two, and with new keys
+#[test]
+fn plays_count_once_after_long_histories_of_every_kind() {
+    found(19600387, &WEEKS);
+    found(19200499, &TWO_BOXES);
+    found(19500168, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_KINDS", 1)]);
+}
