@@ -289,6 +289,65 @@ pub fn oidc_env(
     Ok(())
 }
 
+/// Where the engine looks for the `action.yml` of a pinned commit before it
+/// asks GitHub (its `WRKFLW_ACTION_CACHE_DIR`), beside the job's workspace
+const ACTION_FILES: &str = "actions";
+
+/// The name it looks for there (upstream's `disk_cache_file_name`)
+fn action_file_name(action: &str, path: &str, commit: &str) -> String {
+    let whole = if path.is_empty() { action.to_string() } else { format!("{action}/{path}") };
+    let readable: String = whole.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(64).collect();
+    format!("{readable}-{}.yml", digest(format!("{action}\n{path}\n{commit}").as_bytes()))
+}
+
+/// The `action.yml` of each action the job uses that is published on Commonty,
+/// from its pinned commit there at `site`, laid where the engine looks first:
+/// it knows no other place to ask than GitHub, which has never heard of them.
+/// The folder, if there is any, else why one cannot be used.
+fn action_files(tools: &Tools, workspace: &Path, document: &yaml_serde::Value, lock: &commonty_ci_workflow::actions::Lock, site: &str) -> Result<Option<PathBuf>, String> {
+    use commonty_ci_workflow::{actions::{all, parse, Source, Uses}, event::SERVER};
+    let folder = workspace.parent().ok_or("guest workspace parent")?.join(ACTION_FILES);
+    let home = workspace.join(".ci-home");
+    let copies = folder.join("copies");
+    // only the settings written for this job count, never the checkout's own
+    let git = |arguments: &[&str]| {
+        let mut command = Command::new(&tools.git);
+        command.env_clear().envs(&tools.env).envs(crate::guest::system_env()).env("PATH", &tools.path).env("HOME", &home)
+            .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig")).env("GIT_TERMINAL_PROMPT", "0").arg("-C").arg(&copies).args(arguments);
+        command.output().map_err(|e| format!("git: {e}"))
+    };
+    let mut made = std::collections::BTreeSet::new();
+    for uses in all(document) {
+        // each is its pinned commit by now (`rewrite`)
+        let Ok(Uses::Remote { owner, repo, path, reference: commit, .. }) = parse(&uses) else { continue };
+        let Some(pin) = lock.pins.values().find(|p| p.source == Source::Commonty && p.owner == owner && p.repo == repo && p.commit == commit) else { continue };
+        if !made.insert(uses.clone()) {
+            continue;
+        }
+        if made.len() == 1 {
+            fs::create_dir_all(&copies).map_err(|e| e.to_string())?;
+            if !git(&["init", "--quiet", "--bare", "."])?.status.success() {
+                return Err("no place for the actions' files".into());
+            }
+        }
+        let url = pin.clone_url().replacen(SERVER, site, 1);
+        let got = git(&["fetch", "--quiet", "--no-tags", "--depth", "1", "--", &url, &commit])?;
+        if !got.status.success() {
+            return Err(format!("{owner}/{repo} could not be fetched from Commonty: {}", String::from_utf8_lossy(&got.stderr).trim()));
+        }
+        let at = if path.is_empty() { String::new() } else { format!("{path}/") };
+        let file = ["action.yml", "action.yaml"].iter().find_map(|name| git(&["show", &format!("{commit}:{at}{name}")]).ok().filter(|o| o.status.success()));
+        let file = file.ok_or_else(|| format!("{uses} has no action.yml"))?.stdout;
+        // one the engine cannot read it would ask GitHub for
+        let runs = yaml_serde::from_slice::<yaml_serde::Value>(&file).ok().and_then(|v| Some(v.get("runs")?.get("using")?.as_str()?.to_ascii_lowercase()));
+        if file.len() > MAX_MANIFEST || !runs.is_some_and(|r| r == "composite" || r == "docker" || r.strip_prefix("node").is_some_and(|n| n.parse::<u8>().is_ok())) {
+            return Err(format!("the action.yml of {uses} says nothing a job can run"));
+        }
+        fs::write(folder.join(action_file_name(&format!("{owner}/{repo}"), &path, &commit)), file).map_err(|e| e.to_string())?;
+    }
+    Ok((!made.is_empty()).then_some(folder))
+}
+
 /// GitHub's API, which the engine gives every job as GITHUB_API_URL
 pub const GITHUB_API: &str = "https://api.github.com";
 /// What a private repository's job gets in its place: a name that is nowhere
@@ -554,7 +613,16 @@ pub fn run(
     oidc_env(&mut executable, &input.job_name, secrets)?;
     let withheld = api_address(&mut executable, &input.job_name, input)?;
     write(&executable)?;
-    let file = fs::File::create(log).map_err(|e| e.to_string())?;
+    let mut file = fs::File::create(log).map_err(|e| e.to_string())?;
+    let files = match input.actions.as_ref().map_or(Ok(None), |lock| action_files(tools, workspace, &executable, lock, commonty_ci_workflow::event::SERVER)) {
+        Ok(files) => files,
+        Err(why) => {
+            use std::io::Write;
+            failing();
+            writeln!(file, "commonty: {why}").map_err(|e| e.to_string())?;
+            return Ok(Verdict::Failed);
+        }
+    };
     let stderr_file = file.try_clone().map_err(|e| e.to_string())?;
     let mut command = base(tools, workspace, secrets, input);
     command
@@ -572,6 +640,9 @@ pub fn run(
         .arg(&derived)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(files) = files {
+        command.env("WRKFLW_ACTION_CACHE_DIR", files);
+    }
     // Every error path terminates the engine before guest shutdown. An invalid
     // event never leaves the engine executing after result handling aborts.
     struct Child(std::process::Child);
@@ -768,6 +839,56 @@ mod tests {
         let env = &doc["jobs"]["deploy"]["env"];
         assert_eq!(env["ACTIONS_ID_TOKEN_REQUEST_URL"], yaml_serde::Value::String(OIDC_URL.into()));
         assert_eq!(env[OIDC_TOKEN], yaml_serde::Value::String("${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}".into()));
+    }
+
+    // the action's own files are the ones at its pin; one that is not there or
+    // cannot be read is said, and never left for the engine to ask GitHub for
+    #[cfg(unix)]
+    #[test]
+    fn an_action_on_commonty_is_read_from_its_pinned_copy() {
+        use commonty_ci_workflow::actions::{rewrite, Lock, Pin, Source};
+        let dir = std::env::temp_dir().join(format!("commonty-action-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (site, workspace) = (dir.join("site"), dir.join("workspace"));
+        let kit = site.join("bob/kit.git");
+        fs::create_dir_all(kit.join("sub")).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+        let git = |arguments: &[&str]| {
+            let o = Command::new("git").arg("-C").arg(&kit).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(arguments).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        fs::write(kit.join("action.yml"), "runs: {using: composite, steps: []} # pinned").unwrap();
+        fs::write(kit.join("sub/action.yaml"), "runs: {using: node20, main: a.js}").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "one"]);
+        let commit = git(&["rev-parse", "HEAD"]);
+        fs::write(kit.join("action.yml"), "runs: {using: something}").unwrap();
+        git(&["commit", "-qam", "two"]);
+        let later = git(&["rev-parse", "HEAD"]);
+        let path = std::env::var("PATH").unwrap();
+        let tools = Tools { engine: "/bin/true".into(), git: "git".into(), path, exporter: "/bin/true".into(), artifacts: "/tmp".into(), env: BTreeMap::new(), homes: BTreeMap::new() };
+        let files = |uses: &str, repo: &str, commit: &str, source: Source| {
+            let pin = Pin { owner: "bob".into(), repo: repo.into(), reference: "v1".into(), source, commit: commit.into(), replaces: None };
+            let lock = Lock::empty([1; 32], "garden").with(false, pin).unwrap();
+            let mut document = yaml_serde::from_str(&format!("steps: [{{uses: {uses}}}]")).unwrap();
+            rewrite(&mut document, &lock).unwrap();
+            action_files(&tools, &workspace, &document, &lock, &format!("file://{}", site.display()))
+        };
+        let folder = files("bob/kit@v1", "kit", &commit, Source::Commonty).unwrap().unwrap();
+        let read = |path: &str| fs::read_to_string(folder.join(action_file_name("bob/kit", path, &commit))).unwrap();
+        assert!(read("").ends_with("# pinned"));
+        files("bob/kit/sub@v1", "kit", &commit, Source::Commonty).unwrap().unwrap();
+        assert!(read("sub").contains("node20"));
+        assert!(files("bob/kit/none@v1", "kit", &commit, Source::Commonty).unwrap_err().contains("has no action.yml"));
+        assert!(files("bob/kit@v1", "kit", &later, Source::Commonty).unwrap_err().contains("nothing a job can run"));
+        assert!(files("bob/gone@v1", "gone", &commit, Source::Commonty).unwrap_err().contains("could not be fetched"));
+        // GitHub's are the engine's to look for
+        assert!(files("bob/kit@v1", "kit", &commit, Source::GitHub { copy: "ann/copy".into() }).unwrap().is_none());
+        // the name is the one upstream makes
+        assert!(action_file_name("bob/kit", "sub", &commit).starts_with("bob_kit_sub-"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

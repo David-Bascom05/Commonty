@@ -54,6 +54,12 @@ Walls hit so far:
   `env:`, which it evaluates, so only values that cannot hold an expression
   (no `${{` or `}}`) go there; every value is in its process environment.
   Upstream: an event-file option.
+- wrkflw reads an action's `action.yml` from GitHub only, except one of a
+  pinned commit it has already on disk. Those of actions published on
+  Commonty are laid there first, from their pinned commit here
+  (`action_files` in `core/ci/executor/src/engine.rs`); one that is missing
+  or cannot be read fails the job, saying so. An action that itself uses
+  another one published on Commonty does not find it yet.
 - wrkflw gives every job the address of GitHub's API (`GITHUB_API_URL`,
   `GITHUB_GRAPHQL_URL`, `github.api_url`). The job of a private repository
   gets one that is nowhere instead (`https://github-api-off.invalid`), unless
