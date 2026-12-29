@@ -5,6 +5,7 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoDisplay
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoKey(char)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLibraries
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoXTest
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Stopped
 crate: impl Drop for Typer
 crate: impl Typer
 crate: impl Typer :: pub fn active_app(&self) -> Option<String>
@@ -14,7 +15,7 @@ crate: impl Typer :: pub fn keys_held(&self) -> bool
 crate: impl Typer :: pub fn open(display: Option<&str>) -> Result<Typer, Error>
 crate: impl Typer :: pub fn pointer_to(&mut self, x: i32, y: i32)
 crate: impl Typer :: pub fn symbol_of(&self, keycode: u32) -> u64
-crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action]) -> Result<(), Error>
+crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub mod hotkey

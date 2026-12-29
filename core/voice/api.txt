@@ -137,19 +137,26 @@ crate::dictator: impl Dictator :: pub fn edge<H: Host>(&mut self, h: &mut H, e: 
 crate::dictator: impl Dictator :: pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration)
 crate::dictator: impl Dictator :: pub fn holding(run: u64, app: Option<String>) -> Dictator
 crate::dictator: impl Dictator :: pub fn run(&self) -> Option<u64>
+crate::dictator: impl Said
+crate::dictator: impl Said :: pub fn deliver<H: Host>(self, h: &mut H)
 crate::dictator: pub const KEYS_HELD: &str
 crate::dictator: pub const LET_GO: std::time::Duration
 crate::dictator: pub struct Dictator
+crate::dictator: pub struct Said
+crate::dictator: pub struct Said :: pub app: Option<String>
+crate::dictator: pub struct Said :: pub run: u64
 crate::dictator: pub trait Host
 crate::dictator: pub trait Host :: fn account(&self) -> Result<Account, String>
 crate::dictator: pub trait Host :: fn active_app(&mut self) -> Option<String>
 crate::dictator: pub trait Host :: fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String>
+crate::dictator: pub trait Host :: fn hand_over(&mut self, said: Said) where Self: Sized,
 crate::dictator: pub trait Host :: fn keys_held(&mut self) -> bool
 crate::dictator: pub trait Host :: fn microphone(&self) -> Option<String>
 crate::dictator: pub trait Host :: fn note(&mut self, what: &str)
 crate::dictator: pub trait Host :: fn paste_text(&mut self, text: &str) -> Result<(), String>
 crate::dictator: pub trait Host :: fn recording(&self, run: u64) -> bool
 crate::dictator: pub trait Host :: fn start(&mut self, microphone: Option<&str>) -> Result<u64, String>
+crate::dictator: pub trait Host :: fn talking(&self) -> bool
 crate::dictator: pub trait Host :: fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>
 crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field
 crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field :: pub keep_history: bool
@@ -464,6 +471,7 @@ crate::typing: pub fn on_one_line(text: &str) -> String
 crate::typing: pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() -> bool) -> bool
 crate::typing: pub fn plan(text: &str, mode: Mode) -> Vec<Action>
 crate::typing: pub fn strategy(layer: &Layer, text: &str) -> Option<Strategy>
+crate::typing: pub fn while_still<K, E>(keys: impl IntoIterator<Item = K>, still: &dyn Fn() -> bool, stopped: E, mut press: impl FnMut(K) -> Result<(), E>) -> Result<(), E>
 crate::typing: pub struct Layer
 crate::typing: pub struct Layer :: pub ascii_keys: bool
 crate::typing: pub struct Layer :: pub clipboard: bool

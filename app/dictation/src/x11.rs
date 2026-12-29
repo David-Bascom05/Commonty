@@ -3,7 +3,7 @@
 //! (`XGrabKey`) and hands its press and release to the dictator. The thread
 //! ends with the sitting, and the grab with it. Wayland sessions have no X11
 //! grab: the portal layer (wayland.rs) is theirs.
-use super::host::{Hosted, Platform};
+use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
@@ -26,11 +26,12 @@ pub fn start_hotkey(device: &Device) {
     shortcut(device, run);
 }
 
-struct X {
+struct X<'a> {
+    sitting: &'a Sitting,
     typer: Option<Typer>,
 }
 
-impl Platform for X {
+impl Platform for X<'_> {
     fn active_app(&mut self) -> Option<String> {
         self.typer.as_ref().and_then(|t| t.active_app())
     }
@@ -42,9 +43,9 @@ impl Platform for X {
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
         let t = self.typer.as_mut().ok_or_else(|| TypeError::Refused("there is no X display to type into".into()))?;
-        t.type_plan(&typing::plan(text, mode)).map_err(|e| match e {
+        t.type_plan(&typing::plan(text, mode), &|| working(self.sitting)).map_err(|e| match e {
             XError::NoKey(_) => TypeError::Unsuitable,
-            XError::KeysHeld => TypeError::Refused(format!("{e}: what you said is in your history")),
+            XError::KeysHeld | XError::Stopped => TypeError::Refused(format!("{e}: what you said is in your history")),
             other => TypeError::Refused(other.to_string()),
         })
     }
@@ -59,7 +60,8 @@ fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut held: Option<(String, Hotkey)> = None;
-    let mut platform = X { typer: None };
+    let mut platform = X { sitting, typer: None };
+    let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut X { sitting, typer: Typer::open(None).ok() }));
     let mut dictator = Dictator::default();
     while working(sitting) {
         let chord = Own::new(device);
@@ -86,7 +88,7 @@ fn run(sitting: &Sitting) {
             Some(XEdge::Up) => Edge::Up,
             None => continue,
         };
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
     }
     // locked or turned off: a recording in the air is thrown away with its audio
     if let Some(rec) = sitting_recorder(device) {

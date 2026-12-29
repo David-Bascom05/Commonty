@@ -102,13 +102,18 @@ function recordBar(redraw, more) {
     paint();
   };
   const problem = el("c-notice", { tone: "warn", hidden: true });
-  // the engine could not recognise the recording, which is kept in memory: one more try
-  const again = el("c-button", { label: "Try again", size: "small", variant: "secondary", hidden: true, onclick: async () => {
+  // the engine could not recognise a recording, which is kept in memory until it is tried again, thrown away, or Commonty locks
+  const again = el("c-button", { label: "Try again", size: "small", variant: "secondary", onclick: async () => {
     again.disabled = true;
     try { const r = await ask({ do: "retry" }); if (r?.text) toast("Saved"); redraw(); } catch (e) { fail(e); }
     again.disabled = false;
     told();
   } });
+  const drop = el("c-button", { label: "Throw away", size: "small", variant: "quiet", onclick: async () => {
+    try { await ask({ do: "dropKept" }); } catch (e) { fail(e); }
+    told();
+  } });
+  const failed = el("div", { className: "dic-tools", hidden: true }, again, drop);
   const live = el("p", { className: "dic-heard", role: "status", ariaLive: "polite", hidden: true });
   const hear = async () => {
     if (recording?.mode !== "dictate") { live.hidden = true; return; }
@@ -122,15 +127,15 @@ function recordBar(redraw, more) {
     try {
       const s = await ask({ do: "status" });
       // the shortcut's own state, or what last went wrong with a recording it started
-      const text = s.notice ?? (s.hotkey && s.hotkey !== "on" ? s.hotkey : "");
+      const text = s.notice ?? (s.kept ? "A recording could not be written down. It is kept until Commonty locks" : s.hotkey && s.hotkey !== "on" ? s.hotkey : "");
       put(problem, "text", text);
       problem.hidden = !text;
-      again.hidden = !s.kept;
+      failed.hidden = !s.kept;
       if (kept !== undefined && s.said !== kept) more();
       kept = s.said;
     } catch { /* locked meanwhile: the page goes */ }
   };
-  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, problem, again, note);
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, problem, failed, note);
   watchers.add(paint);
   every(bar, 500, paint, () => watchers.delete(paint));
   every(bar, 2000, told);

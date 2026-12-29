@@ -35,6 +35,18 @@ pub trait Host {
     fn recording(&self, run: u64) -> bool;
     /// Stops that recording, recognises and keeps in history; the text to type
     fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String>;
+    /// The chord let go of this recording. Working it out takes seconds, and what the person says next is said meanwhile: a host with a
+    /// thread for it closes the microphone, gives this to the thread, which calls `Said::deliver`, and returns at once
+    fn hand_over(&mut self, said: Said)
+    where
+        Self: Sized,
+    {
+        said.deliver(self)
+    }
+    /// Whether the person dictates again by now: the keys that are held may be the shortcut's
+    fn talking(&self) -> bool {
+        false
+    }
     /// Whether Ctrl, Alt, Shift or Super is held down now, also where the system cannot say
     fn keys_held(&mut self) -> bool;
     /// Types it, or refuses where the sitting the recording began in is over by now, or Dictation is off; so does `paste_text`
@@ -49,6 +61,13 @@ const UNREAD: &str = "Dictation's settings can't be read now. Nothing was heard 
 pub const LET_GO: std::time::Duration = std::time::Duration::from_secs(2);
 /// What the person is told then
 pub const KEYS_HELD: &str = "Ctrl, Alt, Shift or Super was held down, so nothing was typed: what you said is in your history";
+
+/// A recording the chord has let go of
+pub struct Said {
+    pub run: u64,
+    /// the app the chord was pressed in
+    pub app: Option<String>,
+}
 
 pub struct Dictator {
     /// the recording the chord began: the only one it ends. A meeting, or a dictation begun in the window, is not the chord's
@@ -140,7 +159,16 @@ impl Dictator {
 
     fn finish<H: Host>(&mut self, h: &mut H) {
         let app = self.target.take();
-        let Some(run) = self.run.take() else { return };
+        if let Some(run) = self.run.take() {
+            h.hand_over(Said { run, app });
+        }
+    }
+}
+
+impl Said {
+    /// Works it out and types it where the chord was pressed.
+    pub fn deliver<H: Host>(self, h: &mut H) {
+        let Said { run, app } = self;
         let text = match h.finish(run, app.as_deref()) {
             Ok(t) => t,
             Err(e) => {
@@ -153,8 +181,11 @@ impl Dictator {
         }
         // a letter typed while Ctrl is held is a shortcut, and in a terminal two of them are Return. Before the app in front is
         // looked at: it may change while this waits
-        let until = std::time::Instant::now() + LET_GO;
+        let mut until = std::time::Instant::now() + LET_GO;
         while h.keys_held() {
+            if h.talking() {
+                until = std::time::Instant::now() + LET_GO;
+            }
             if std::time::Instant::now() >= until {
                 return h.note(KEYS_HELD);
             }
