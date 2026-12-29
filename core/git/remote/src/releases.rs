@@ -124,7 +124,8 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
         return Err(format!("{}: not stored yet", missing.name));
     }
     let seq = before.get(&new.tag).map_or(0, |r| r.seq) + 1;
-    let created = before.get(&new.tag).map_or(new.now, |r| r.created);
+    // a draft's day is the one it is published on
+    let created = before.get(&new.tag).filter(|r| !r.deleted && (new.draft || !r.draft)).map_or(new.now, |r| r.created);
     let r = Release {
         owner,
         repo: repo.into(),
@@ -158,6 +159,48 @@ pub fn upload(c: &mut dyn Storage, repo: &str, name: &str, path: &Path) -> Resul
     Ok(Asset { name: name.into(), oid, size })
 }
 
+/// Files added to a release that is there, each already stored (`upload`);
+/// one of the same name takes the place of the file before.
+pub fn add(c: &mut dyn Storage, repo: &str, tag: &str, files: Vec<Asset>, now: u64, fresh: &Fresh) -> Result<Release, String> {
+    let names: BTreeSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    if names.len() != files.len() {
+        return Err("two of the files have the same name".into());
+    }
+    change_files(c, repo, tag, now, fresh, |old| {
+        let mut all: Vec<Asset> = old.iter().filter(|a| files.iter().all(|f| f.name != a.name)).cloned().collect();
+        all.extend(files.iter().cloned());
+        Ok(all)
+    })
+}
+
+/// A file taken out of a release.
+pub fn remove(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, now: u64, fresh: &Fresh) -> Result<Release, String> {
+    change_files(c, repo, tag, now, fresh, |old| {
+        let left: Vec<Asset> = old.iter().filter(|a| a.name != name).cloned().collect();
+        if left.len() == old.len() { Err("no such file in this release".into()) } else { Ok(left) }
+    })
+}
+
+// The release with other files, the rest as it was; then the bytes of those
+// nothing names any more
+fn change_files(c: &mut dyn Storage, repo: &str, tag: &str, now: u64, fresh: &Fresh, to: impl Fn(&[Asset]) -> Result<Vec<Asset>, String>) -> Result<Release, String> {
+    let old = list(c, repo)?.into_iter().find(|r| r.tag == tag).ok_or("no such release")?;
+    let new = New {
+        tag: old.tag.clone(),
+        name: old.name.clone(),
+        notes: old.notes.clone(),
+        draft: old.draft,
+        prerelease: old.prerelease,
+        assets: to(&old.assets)?,
+        now,
+    };
+    let leaving: Vec<Asset> = old.assets.iter().filter(|a| new.assets.iter().all(|n| n.oid != a.oid)).cloned().collect();
+    let elsewhere = if leaving.is_empty() { BTreeSet::new() } else { named_elsewhere(c, repo)? };
+    let r = publish(c, repo, new, fresh)?;
+    drop_files(c, repo, &leaving, elsewhere, fresh)?;
+    Ok(r)
+}
+
 /// A release file's bytes into `dest`, checked against its oid and size.
 pub fn asset(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, dest: &Path) -> Result<u64, String> {
     let r = list(c, repo)?.into_iter().find(|r| r.tag == tag).ok_or("no such release")?;
@@ -177,20 +220,35 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
     }
     let all = list(c, repo)?;
     let old = all.iter().find(|r| r.tag == tag).ok_or("no such release")?.clone();
+    let elsewhere = named_elsewhere(c, repo)?;
     let gone = Release { seq: old.seq + 1, deleted: true, assets: vec![], ..old.clone() };
-    let mut kept: BTreeSet<String> = all
-        .iter()
-        .filter(|r| r.tag != tag)
-        .flat_map(|r| r.assets.iter().map(|a| a.oid.clone()))
-        .collect();
-    kept.extend(crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())));
-    kept.extend(crate::packages::named(c, repo)?);
-    kept.extend(crate::repo::named_objects(c, repo)?);
     let key = c.device_key();
     let mut a = area(c, repo, public);
-    let mut drops = Vec::new();
     signed::put(a.as_mut(), &gone, key.as_ref())?;
-    for asset in &old.assets {
+    a.done()?;
+    drop(a);
+    drop_files(c, repo, &old.assets, elsewhere, fresh)
+}
+
+// The objects a run, a package or a pointer in the commits names. Asked for
+// before a record changes: what cannot be read is an error, and nothing has
+// changed or gone
+fn named_elsewhere(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String> {
+    let mut named: BTreeSet<String> = crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())).collect();
+    named.extend(crate::packages::named(c, repo)?);
+    named.extend(crate::repo::named_objects(c, repo)?);
+    Ok(named)
+}
+
+// Of `files`, once a newer record no longer names them: the bytes, but none
+// a release or anything `elsewhere` still names
+fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], elsewhere: BTreeSet<String>, fresh: &Fresh) -> Result<(), String> {
+    let (_, public) = locate(c, repo);
+    let mut kept = elsewhere;
+    kept.extend(list(c, repo)?.iter().flat_map(|r| r.assets.iter().map(|a| a.oid.clone())));
+    let mut a = area(c, repo, public);
+    let mut drops = Vec::new();
+    for asset in files {
         if !kept.contains(&asset.oid) {
             if public {
                 drops.extend(crate::repo::lfs_versions(a.as_mut(), &asset.oid));

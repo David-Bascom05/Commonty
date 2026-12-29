@@ -320,7 +320,11 @@ c-repohead .forked a { color: var(--link); }
 .git .rrow .del:hover, .git .rel-head .del:hover, .git .tools .del:hover { background: var(--del-bg); }
 .git .rels { display: flex; flex-direction: column; gap: 16px; }
 .git .rel { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
-.git .rel-head { display: flex; align-items: center; gap: 12px; }
+.git .rel-form { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; margin-bottom: 16px; }
+.git .rel .rel-form { padding: 0; margin: 0; border: 0; box-shadow: none; }
+.git .rel-form .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.git .rel .asset .ask { overflow-wrap: anywhere; }
+.git .rel-head { flex-wrap: wrap; display: flex; align-items: center; gap: 12px; }
 .git .rel-head h2 { margin: 0; font-size: 18px; }
 .git .rel-head .tag { color: var(--link); }
 .git .rel-head .when { color: var(--ink-2); }

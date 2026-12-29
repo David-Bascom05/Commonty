@@ -134,6 +134,7 @@ fn handler() -> Handler {
         commands::buckets,
         commands::git_keys,
         commands::git_save,
+        commands::git_add,
         commands::projects,
         commands::passwords,
         commands::explain,

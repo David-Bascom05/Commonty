@@ -78,6 +78,7 @@ crate::pages: pub async fn releases_feed(State(app): State<App>, Path((o, r)): P
 crate::pages: pub async fn robots(State(app): State<App>) -> Response
 crate::pages: pub async fn site_file(State(app): State<App>, Path(file): Path<String>) -> Response
 crate::pages: pub async fn sitemap(State(app): State<App>) -> Response
+crate::pages: pub fn encoded(s: &str) -> String
 crate::pages: pub fn esc(s: &str) -> String
 crate::pages: pub fn rfc3339(secs: i64) -> String
 crate::public: #[derive(Deserialize, Default)] pub struct File

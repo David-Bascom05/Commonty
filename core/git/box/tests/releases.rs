@@ -222,6 +222,15 @@ fn releases_and_caches_in_storage() {
     assert_eq!(v["releases"][0]["tag"], "v1.0", "{v}");
     let url = v["releases"][0]["assets"][0]["url"].as_str().unwrap().to_string();
     assert_eq!(get(&url).1, payload);
+    // and at addresses that stay: by its tag, and as the newest's
+    for at in ["download/v1.0", "latest/download"] {
+        let r = ureq::get(&format!("{site}/ann/tool/releases/{at}/tool.tar.gz")).call().unwrap();
+        assert_eq!(r.headers()["content-disposition"], "attachment; filename*=UTF-8''tool.tar.gz");
+        assert_eq!(r.into_body().read_to_vec().unwrap(), payload);
+    }
+    for none in ["download/v1.0/other", "download/v9/tool.tar.gz", "download/tool.tar.gz", "latest/download/other"] {
+        assert_eq!(get(&format!("{site}/ann/tool/releases/{none}")).0, 404, "{none}");
+    }
     // the app saves it by its hash; one that is not there writes nothing
     let app = commonty_git::app::Local::new(&w.p("app"), "bo").with_site(&site);
     let mut got = Vec::new();
@@ -284,6 +293,93 @@ fn releases_and_caches_in_storage() {
     releases::asset(&mut c, "tools", "v1.0", "tool.tar.gz", &back).unwrap();
     assert_eq!(std::fs::read(&back).unwrap(), payload);
     assert_eq!(caches::list(&mut c, "tools").unwrap().len(), 1);
+}
+
+// Files added and taken out one at a time, a file of the same name taking the
+// other's place, and the bytes nothing names any more gone from the boxes; a
+// draft and its files are nobody's to read, and it counts as made on the day
+// it is published. The newest address passes over drafts and pre-releases.
+#[test]
+fn a_releases_files_change_and_the_newest_is_found() {
+    use commonty_git::releases;
+    let w = World::new();
+    let owner = devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "# Tool\n").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    for tag in ["v1", "v2", "beta/3"] {
+        w.ok("laptop", &a, &["git", "tag", tag]);
+    }
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/tool", "main", "v1", "v2", "beta/3"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "tool"]).unwrap();
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let file = |n: &str, seed: u64| {
+        let p = w.p(n);
+        let b = noise(9_000, seed);
+        std::fs::write(&p, &b).unwrap();
+        (p, b)
+    };
+    let new = |tag: &str, draft: bool, prerelease: bool, now: u64| releases::New { tag: tag.into(), name: tag.into(), notes: "n".into(), draft, prerelease, assets: vec![], now };
+    let f = fresh(&mut c);
+    releases::publish(&mut c, "tool", new("v1", false, false, 100), &f).unwrap();
+    let ((one, one_b), (two, two_b), (shared, shared_b)) = (file("one", 1), file("two", 2), file("shared", 3));
+    // the same bytes under two names, and a name that needs encoding
+    let up = |c: &mut Client, n: &str, p: &Path| releases::upload(c, "tool", n, p).unwrap();
+    let files = vec![up(&mut c, "tool.zip", &one), up(&mut c, "a b#ü.txt", &shared), up(&mut c, "again.txt", &shared)];
+    releases::add(&mut c, "tool", "v1", files, 110, &f).unwrap();
+    // two of one name in one go, and a release that is not there: refused
+    let twice = vec![up(&mut c, "x", &one), up(&mut c, "x", &shared)];
+    assert!(releases::add(&mut c, "tool", "v1", twice, 111, &f).is_err());
+    let file = up(&mut c, "x", &one);
+    assert!(releases::add(&mut c, "tool", "v2", vec![file], 111, &f).is_err());
+    assert!(releases::remove(&mut c, "tool", "v1", "x", 111, &f).is_err());
+    // another file of the same name: the first one's bytes go
+    let file = up(&mut c, "tool.zip", &two);
+    let r = releases::add(&mut c, "tool", "v1", vec![file], 120, &f).unwrap();
+    assert_eq!((r.assets.len(), r.created, r.notes.as_str()), (3, 100, "n"));
+    assert!(!boxes_hold(&w, &one_b[100..164]));
+    assert!(boxes_hold(&w, &two_b[100..164]));
+    // one of two names for the same bytes: they stay for the other
+    let r = releases::remove(&mut c, "tool", "v1", "again.txt", 130, &f).unwrap();
+    assert_eq!(r.assets.len(), 2);
+    assert!(boxes_hold(&w, &shared_b[100..164]));
+
+    let f = fresh(&mut c);
+    releases::publish(&mut c, "tool", new("beta/3", false, true, 300), &f).unwrap();
+    let file = up(&mut c, "tool.zip", &shared);
+    releases::add(&mut c, "tool", "beta/3", vec![file], 300, &f).unwrap();
+    releases::publish(&mut c, "tool", new("v2", true, false, 200), &f).unwrap();
+    let file = up(&mut c, "tool.zip", &one);
+    releases::add(&mut c, "tool", "v2", vec![file], 200, &f).unwrap();
+    drop(c);
+    let names = w.p("names");
+    std::fs::write(&names, format!("ann {}\n", hex(&owner))).unwrap();
+    let (l, site) = listen();
+    let shared_box = Arc::new(Shared::new(&w.p("state"), &site));
+    let mut s = Scanner::new(&w.p("box1"), shared_box.clone(), Box::new(NameFile::new(names))).unwrap();
+    s.scan();
+    serve(l, shared_box.clone());
+    let at = |what: &str| get(&format!("{site}/ann/tool/releases/{what}"));
+    assert_eq!(at("latest/download/tool.zip").1, two_b, "not the draft, nor the pre-release");
+    assert_eq!(at("download/beta/3/tool.zip").1, shared_b);
+    assert_eq!(at("download/v1/a%20b%23%C3%BC.txt").1, shared_b);
+    assert_eq!(at("download/v2/tool.zip").0, 404, "a draft is the owner's alone");
+    let oid = commonty_git::area::sha256_file(&one).unwrap().0;
+    assert_eq!(get(&format!("{site}/ann/tool.git/info/lfs/objects/{oid}")).0, 404, "nor by its hash");
+    let jump = ureq::get(&format!("{site}/ann/tool/releases/latest")).config().max_redirects(0).build().call().unwrap();
+    assert_eq!((jump.status().as_u16(), jump.headers()["location"].to_str().unwrap()), (302, "/ann/tool/releases#v1"));
+
+    // the draft published: made that day, and the newest
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    let kept = releases::list(&mut c, "tool").unwrap().into_iter().find(|r| r.tag == "v2").unwrap().assets;
+    let r = releases::publish(&mut c, "tool", releases::New { assets: kept, ..new("v2", false, false, 400) }, &f).unwrap();
+    assert_eq!(r.created, 400);
+    drop(c);
+    s.scan();
+    assert_eq!(at("latest/download/tool.zip").1, one_b);
 }
 
 // Actions (docs/design/ci.md): a workflow's GitHub action copied into the
