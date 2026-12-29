@@ -47,7 +47,7 @@ pub(crate) struct Undo {
 /// opening it too, how a list is shown), timers, and a new team
 fn passes(what: &str, a: &Value) -> bool {
     let read = what == "note" && a.get("action").and_then(|x| x.as_str()) == Some("read");
-    read || matches!(what, "home" | "inbox" | "alarms" | "previews" | "newTeam" | "moveTeam" | "followGit" | "mergedHere" | "timerStart" | "shape" | "draft")
+    read || matches!(what, "home" | "inbox" | "alarms" | "previews" | "newTeam" | "moveTeam" | "followGit" | "mergedHere" | "timerStart" | "shape" | "draft" | "remind")
 }
 
 /// Actions that change the person's own file

@@ -72,6 +72,8 @@ struct Open {
     seats: BTreeMap<String, Arc<Seats>>,
     // the day and the teams' state that what is due was last looked at
     due_seen: Option<(commonty_projects::date::Date, u64)>,
+    // a thread waits for the next reminder
+    waiting: bool,
     // moves on with every action: what was read beside one is read again
     turn: u64,
 }
@@ -410,6 +412,9 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
             carry(device);
         }
         beside::after(device, action);
+        if action["do"] == "remind" {
+            tell::wait(device);
+        }
         return done.0;
     };
     let (me, seats) = together::begin(device, &who, space)?;

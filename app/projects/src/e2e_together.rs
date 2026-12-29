@@ -241,6 +241,36 @@ fn two_people_change_one_issue_of_a_shared_team_and_both_changes_stay() {
 }
 
 #[test]
+fn a_moved_issue_takes_the_pictures_of_its_texts_along_and_no_others() {
+    let p = people("member");
+    let new = |name: &str, prefix: &str, space: Value| id(ask(&p.ann, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": space })));
+    let (house, garden, own) = (new("House", "HM", json!(p.family)), new("Garden", "GD", json!(p.family)), new("Mine", "MI", Value::Null));
+    let door = id(ask(&p.ann, json!({ "do": "create", "team": house, "title": "Paint the door" })));
+    let hers = pictured(&p.ann, &house, &door, "green");
+    let note = id(ask(&p.ann, json!({ "do": "create", "team": own, "title": "Diary" })));
+    let private = pictured(&p.ann, &own, &note, "secret");
+    round(&p.ann);
+    round(&p.ravi);
+    let his = pictured(&p.ravi, &house, &door, "red");
+    // he names one she shows nobody, in a comment and in the description
+    ask(&p.ravi, json!({ "do": "comment", "id": door, "text": format!("![give]({private})") }));
+    ask(&p.ravi, json!({ "do": "set", "id": door, "field": "description", "value": format!("![it]({his}) ![give]({private})") }));
+    round(&p.ravi);
+    round(&p.ann);
+    let moved = id(ask(&p.ann, json!({ "do": "moveIssue", "id": door, "team": garden })));
+    for d in [&p.ann, &p.ravi, &p.ann, &p.ravi] {
+        round(d);
+    }
+    let v = ask(&p.ravi, json!({ "do": "issue", "id": door }));
+    assert_eq!(v["issue"]["id"], json!(moved));
+    let there = super::together::pictures_of(&p.ravi, &garden);
+    assert!(there.contains(&hers) && there.contains(&his), "{there:?}");
+    assert!(!there.contains(&private));
+    assert_eq!((seen(&p.ravi, &hers), seen(&p.ann, &his)), (Ok(b"green".to_vec()), Ok(b"red".to_vec())));
+    assert!(seen(&p.ravi, &private).is_err());
+}
+
+#[test]
 fn a_member_sets_no_status_of_anothers_team_and_a_guest_sees_none_until_added() {
     let p = people("guest");
     let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
@@ -314,8 +344,9 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     assert!(ask(&p.ravi, json!({ "do": "issue", "id": hinge })).to_string().contains("Olive"));
     assert_eq!(issue(&p.ravi, &squeak)["key"], issue(&p.ann, &squeak)["key"]);
 
-    // once, and never to who gave it
-    assert_eq!(to_ann.try_recv().ok(), None);
+    // once, and never to who gave it, who hears of his answers
+    let told: Vec<_> = to_ann.try_iter().map(|n| (n.title, n.text)).collect();
+    assert_eq!(told, [("ravi commented on HM-1", "Picture"), ("ravi commented on HM-1", "Which oil?")].map(|(a, b)| (a.to_string(), b.to_string())));
     assert!(!to_ravi.try_iter().any(|n| n.title.contains("shared")));
 
     // taken out again: what comes after does not reach him

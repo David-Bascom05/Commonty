@@ -101,7 +101,7 @@ pub struct Note {
     pub id: String,
     pub kind: NoteKind,
     /// "assigned", "unassigned", "mentioned", "comment", "status", "subIssue",
-    /// "blocker", "update", "triage"
+    /// "blocker", "update", "triage", "reminder", "passed"
     pub what: String,
     pub team: String,
     pub project: Option<String>,
@@ -159,7 +159,9 @@ impl Settings {
 
     pub fn reach_of(&self, k: NoteKind) -> Reach {
         self.reach.get(&k).copied().unwrap_or(match k {
-            NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due => Reach::Popup,
+            // the last two only of issues they follow: what they made, were
+            // given or spoke on
+            NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due | NoteKind::Comments | NoteKind::Status => Reach::Popup,
             _ => Reach::Inbox,
         })
     }
@@ -196,6 +198,14 @@ pub const MAX_SHAPES: usize = 500;
 /// name of its own among what an app may not know, as `[at, words]`: one that
 /// does not know of it keeps it, and takes the later of two
 pub const DRAFTS: &str = "drafts";
+/// When the person asked to be told of an issue again: the issue -> `[when it
+/// was chosen, the time]`, none once it is taken back. Kept as drafts are
+pub const REMINDERS: &str = "reminders";
+pub const MAX_REMINDERS: usize = 200;
+/// How long after its time one is still told: longer, and its note may be gone
+/// from a full inbox, and would come again
+const REMIND_FOR: i64 = 30 * 86_400;
+
 /// The most of them, words or not, and the most bytes: past either the oldest go
 pub const MAX_DRAFTS: usize = 200;
 pub const MAX_DRAFT_BYTES: usize = 200_000;
@@ -350,6 +360,41 @@ impl Personal {
         }
     }
 
+    /// Each reminder that stands: the issue and its time
+    pub fn reminders(&self) -> impl Iterator<Item = (&str, i64)> {
+        let all = self.more.get(REMINDERS).and_then(|d| d.as_object());
+        all.into_iter().flatten().filter_map(|(k, d)| Some((k.as_str(), d.get(1)?.as_i64()?)))
+    }
+
+    /// To be told of `issue` at `at`, or not any more
+    pub fn set_reminder(&mut self, issue: &str, at: Option<i64>, now: i64) {
+        let all = self.more.entry(REMINDERS).or_insert_with(|| serde_json::json!({}));
+        if !all.is_object() {
+            *all = serde_json::json!({});
+        }
+        if let Some(all) = all.as_object_mut() {
+            let chosen = all.get(issue).and_then(|d| d.get(0)?.as_i64()).map_or(now, |was| after(was, now));
+            all.insert(issue.into(), serde_json::json!([chosen, at]));
+        }
+        self.few_reminders();
+    }
+
+    // those of the longest ago go, one that is still to come last
+    fn few_reminders(&mut self) {
+        let Some(all) = self.more.get_mut(REMINDERS).and_then(|d| d.as_object_mut()) else { return };
+        let mut each: Vec<(i64, String)> = all.iter().map(|(k, d)| (d.get(1).and_then(|t| t.as_i64()).unwrap_or(0), k.clone())).collect();
+        each.sort();
+        for (_, k) in each.iter().take(each.len().saturating_sub(MAX_REMINDERS)) {
+            all.remove(k);
+        }
+    }
+
+    /// Those whose time has come and that are not in the inbox yet
+    pub(crate) fn due_reminders(&self, now: i64) -> Vec<(String, i64)> {
+        let has: HashSet<&str> = self.inbox.iter().map(|n| n.id.as_str()).collect();
+        self.reminders().filter(|(i, at)| *at <= now && *at > now - REMIND_FOR && !has.contains(reminder_id(i, *at).as_str())).map(|(i, at)| (i.to_string(), at)).collect()
+    }
+
     fn few_shapes(&mut self) {
         let mut all: Vec<(i64, String)> = self.shapes().map(|(k, at, _)| (at, format!("{SHAPE}{k}"))).collect();
         if all.len() > MAX_SHAPES {
@@ -367,6 +412,11 @@ impl Personal {
             return false;
         }
         n.popup = reach == Reach::Popup;
+        self.add(n);
+        true
+    }
+
+    pub(crate) fn add(&mut self, n: Note) {
         self.inbox.push(n);
         if self.inbox.len() > MAX_NOTES {
             let gone: Vec<String> = self.inbox.drain(..self.inbox.len() - MAX_NOTES).map(|n| n.id).collect();
@@ -374,7 +424,6 @@ impl Personal {
                 self.state.remove(&g);
             }
         }
-        true
     }
 
     /// The inbox, newest first: what is not archived and not snoozed past
@@ -491,6 +540,7 @@ impl Personal {
         self.few_shapes();
         both(&mut self.more, &other.more);
         self.few_drafts(MAX_DRAFT_BYTES, None);
+        self.few_reminders();
     }
 
     /// A preview note a writer's device sealed, as this person's phone
@@ -548,6 +598,9 @@ struct Was {
 /// the person what they were given and where they were mentioned
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
+    /// issues that moved to a team that is here: what is said of one is told
+    /// where it is now
+    pub(crate) away: HashSet<String>,
     ready: bool,
     pub(crate) given: bool,
     version: u64,
@@ -560,6 +613,11 @@ fn note_id(kind: &str, team: &str, about: &str, at: &str) -> String {
     made_id("commonty projects note v1", &[kind, team, about, at])
 }
 
+/// The note of a reminder, one on all of the person's devices
+pub(crate) fn reminder_id(issue: &str, at: i64) -> String {
+    note_id("reminder", "", issue, &at.to_string())
+}
+
 fn stamp_of(team: &Team, entity: Entity, id: &str, field: &str) -> (String, i64) {
     team.reg(&Key::new(entity, id, field)).map_or((String::new(), 0), |r| (r.author.clone(), r.at))
 }
@@ -568,7 +626,20 @@ fn stamp_str(team: &Team, id: &str, field: &str) -> String {
     team.reg(&Key::new(Entity::Issue, id, field)).map_or(String::new(), |r| format!("{}.{}", r.stamp.lamport, r.stamp.peer))
 }
 
+// a picture in a text is said, and not its address
+fn no_pictures(text: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find("![") {
+        let Some(end) = rest[at..].find("](").and_then(|m| Some(at + m + rest[at + m..].find(')')? + 1)) else { break };
+        out.push_str(&rest[..at]);
+        out.push_str("Picture");
+        rest = &rest[end..];
+    }
+    out + rest
+}
+
 fn excerpt(text: &str) -> String {
+    let text = no_pictures(text);
     let mut s: String = text.chars().take(140).collect();
     if text.chars().count() > 140 {
         s.push('…');
@@ -620,7 +691,9 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         if mentions.iter().any(means_me) {
             p.auto_sub(&i.id, i.updated);
         }
-        if !first || given && !closed {
+        // one that moved was told of before, here or where it came from
+        let quiet = seen.away.contains(&i.id) || was.is_none() && team.val(Entity::Issue, &i.id, "created").is_some_and(|v| v.get("from").is_some());
+        if !quiet && (!first || given && !closed) {
             let (a_by, a_at) = stamp_of(team, Entity::Issue, &i.id, "assignee");
             let before = was.and_then(|w| w.assignee.as_deref());
             if i.assignee.as_deref() == Some(me) && before != Some(me) && a_by != me && !(was.is_none() && i.creator == me) {
@@ -628,6 +701,10 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
             }
             if before == Some(me) && i.assignee.as_deref() != Some(me) && a_by != me {
                 made.push(note(NoteKind::Assigned, "unassigned", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), String::new()));
+            }
+            // whoever has an issue this person made hands it back, or on to another
+            if i.creator == me && a_by != me && before == Some(a_by.as_str()) && i.assignee.as_deref() != before && i.assignee.as_deref() != Some(me) && p.subscribed(&i.id) {
+                made.push(note(NoteKind::Status, "passed", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), i.assignee.clone().unwrap_or_default()));
             }
             let (d_by, d_at) = stamp_of(team, Entity::Issue, &i.id, "description");
             if mentions.iter().any(means_me) && !was.is_some_and(|w| w.mentions.iter().any(means_me)) && d_by != me && !d_by.is_empty() {
@@ -687,6 +764,13 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         for c in team.comments(&i.id) {
             comments_now.insert(c.id.clone());
             if seen.comments.contains(&c.id) || c.deleted {
+                continue;
+            }
+            if seen.away.contains(&i.id) {
+                continue;
+            }
+            // said before its issue came here
+            if c.at <= i.created && team.val(Entity::Comment, &c.id, "created").is_some_and(|v| v.get("from").is_some()) {
                 continue;
             }
             let mentioned = words::mentions(&c.text).iter().any(means_me);
@@ -798,7 +882,9 @@ pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&c
         let Some(i) = team.issue(issue_id) else { return };
         out.push(Preview { who: who.clone(), what: what.into(), team: team.id.clone(), project: i.project.clone(), issue: i.id.clone(), label: label(&i), by: writer.into() });
     };
-    for c in changes.iter().filter(|c| c.author == writer && team.allowed(c)) {
+    // what came with an issue moved here was told where it was
+    let carried: HashSet<&str> = changes.iter().filter(|c| c.key.field == "created" && c.value.get("from").is_some()).map(|c| c.key.id.as_str()).collect();
+    for c in changes.iter().filter(|c| c.author == writer && !carried.contains(c.key.id.as_str()) && team.allowed(c)) {
         match (c.key.entity, c.key.field.as_str()) {
             (Entity::Issue, "assignee") => {
                 if let Some(a) = c.value.as_str().filter(|a| !a.is_empty()) {
@@ -868,10 +954,19 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_said_and_not_its_address() {
+        assert_eq!(excerpt("See ![door](.commonty/a) and ![](b)!"), "See Picture and Picture!");
+        assert_eq!(excerpt("Wow![x] (y) and ![half](z"), "Wow![x] (y) and ![half](z");
+    }
+
+    #[test]
     fn settings_decide() {
         let mut s = Settings::default();
         assert_eq!(s.decide(NoteKind::Assigned, "t", None, Some("i")), Reach::Popup);
-        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Inbox);
+        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Popup);
+        assert_eq!(s.decide(NoteKind::SubIssues, "t", None, Some("i")), Reach::Inbox);
+        s.reach.insert(NoteKind::Comments, Reach::Inbox);
+        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Inbox, "what they chose stands");
         s.off.insert((Scope::Project("p".into()), NoteKind::Comments));
         assert_eq!(s.decide(NoteKind::Comments, "t", Some("p"), Some("i")), Reach::Off);
         assert_eq!(s.decide(NoteKind::Comments, "t", Some("q"), Some("i")), Reach::Inbox);

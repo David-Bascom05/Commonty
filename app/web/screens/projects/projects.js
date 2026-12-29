@@ -23,7 +23,7 @@ import { forgetGuests, guestsButton } from "./guests.js";
 import { draft, draftOf, forgetDrafts, sendDraft, takeDrafts } from "./drafts.js";
 import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
-import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol, thisMonday } from "./symbols.js";
+import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, nearDay, priorityMark, projectIcon, shortDate, sign, statusMark, symbol, thisMonday } from "./symbols.js";
 import { finder } from "./finder.js";
 import { CYCLE_LENGTHS, act, addLine, backLink, choice, dayChoice, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
@@ -59,7 +59,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; resumed = null; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); unfolded.clear(); news = null; gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -174,7 +174,19 @@ async function refresh() {
       place = { kind: "mine" };
       return refresh();
     }
-    if (p.kind === "issue") issues.set(p.id, await ask({ do: "issue", id: p.id }));
+    if (p.kind === "issue") {
+      const v = await ask({ do: "issue", id: p.id }), to = v.issue.id;
+      issues.set(to, v);
+      // it moved to another team: read on where it is now
+      if (to !== p.id) {
+        issues.delete(p.id);
+        trail = trail.map((x) => (x === p.id ? to : x));
+        if (place !== p) return;
+        place = { ...p, id: to };
+        if (resumed === p) resumed = place;
+        return refresh();
+      }
+    }
     else if (["roadmap", "initiatives"].includes(p.kind)) roadmapAns = await ask({ do: "roadmap" });
     else if (p.kind === "projects") await Promise.all((home?.teams ?? []).filter((t) => !p.team || t.id === p.team).map((t) => ask({ do: "team", team: t.id }).then((m) => metas.set(t.id, m))));
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
@@ -275,6 +287,8 @@ function moveTo(p, saved = null) {
   const was = place;
   place = p;
   takeShape(p);
+  const at = besideInbox() ? inbox.since(p.id) : Infinity;
+  news = at < Infinity ? { id: p.id, at, shown: false } : null;
   if (besideInbox()) inbox.seen(p.id);
   visited(p);
   selected = new Set();
@@ -287,6 +301,17 @@ function moveTo(p, saved = null) {
   if (was.kind === "project") stopAt(was.project);
   if (p.kind === "cycles" && was.scope?.startsWith("cycle:")) stopAt(was.scope.slice(6));
   if (saved) behindPage(saved); else refresh();
+}
+
+// What was said on an issue since the person last looked, opened from the
+// inbox: marked, and gone to once it is here
+let news = null;
+const isNew = (issue, c) => news?.id === issue && !c.mine && !c.deleted && c.at >= news.at;
+function toNews() {
+  const c = news && !news.shown && place.id === news.id && root.querySelector(".pj-comment.new");
+  if (!c) return;
+  news.shown = true;
+  c.scrollIntoView({ block: "center" });
 }
 
 // an issue opened from the inbox stands beside it, and is read on through it
@@ -342,6 +367,7 @@ function draw() {
   held = null;
   for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
   if (noted) root.querySelector(".pj-inbox")?.scrollTo(0, noted);
+  toNews();
   showPicked(pickedPanel(), down);
   stopAt(stop);
   liftToast();
@@ -506,6 +532,7 @@ function issueMenu(e) {
   return [...(one ? [{ label: "Open", icon: "issue", hint: "Enter", onpick: () => openIssue(id) }] : []),
     ...issueActions(ids).map(([label, onpick, hint]) => ({ label, icon: PROPERTY_ICON[label], onpick, hint })), "-",
     ...(one ? copies(id) : [{ label: "Copy as a list", icon: "list", hint: "Ctrl .", onpick: () => copyKeys(ids) }]),
+    ...(one ? [{ label: "Remind me", icon: "clock", hint: "Shift H", onpick: () => remind(id) }, ...goes(id)] : []),
     { label: selected.has(id) ? "Do not pick" : "Pick", icon: "check", hint: "X", onpick: () => toggle(id, false) },
     { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues(ids) }];
 }
@@ -514,10 +541,56 @@ function issueMenu(e) {
 const copies = (id) => [{ label: "Make a copy", icon: "copy", onpick: () => copyIssue(id) }, { label: "Copy key", icon: "text", hint: "Ctrl .", onpick: () => copyKeys([id]) },
   { label: "Copy branch name", icon: "branch", hint: "Ctrl B", onpick: () => copyBranch(id) }];
 
+// told of an issue again at a time of the person's own choosing
+const atNine = (d) => { const [y, m, day] = d.split("-").map(Number); return Math.floor(new Date(y, m - 1, day, 9) / 1000); };
+const timeWord = (at) => { const d = new Date(at * 1000); return `${nearDay(dayFrom(0, d))} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; };
+const REMINDER = { hot: "Shift H", mark: () => icon("clock", 16), word: (m, at) => timeWord(at) };
+async function remind(id) {
+  const r = shownRow(id);
+  if (!r) return;
+  let has = issues.get(id)?.reminder;
+  if (has === undefined) try { has = (await ask({ do: "issue", id })).reminder; } catch (e) { fail(e); return; }
+  const now = Math.floor(Date.now() / 1000), days = new Date().getDay();
+  const set = async (at) => {
+    try { await ask({ do: "remind", id, at }); } catch (e) { fail(e); return; }
+    const v = issues.get(id);
+    if (v) { v.reminder = at; draw(); }
+    toast(at ? `Reminder: ${timeWord(at)}` : "Reminder removed", "", at ? () => set(has ?? null) : undefined);
+  };
+  openList(() => root.querySelector(".pj-remind") ?? root.querySelector(".pj-issue-more") ?? root.querySelector(`.pj-row[data-id="${id}"], .pj-card[data-id="${id}"]`) ?? root, { label: "Remind me", value: has ?? undefined, items: [
+    { value: now + 3600, label: "In an hour", icon: "clock" }, { value: atNine(dayFrom(1)), label: "Tomorrow morning", icon: "calendar" }, { value: atNine(dayFrom((8 - days) % 7 || 7)), label: "Next week", icon: "calendar" },
+    { value: OTHER_DAY, label: "Another day", icon: "calendar" }, ...(has ? [{ value: null, label: "No reminder", icon: "minus" }] : [])],
+    onpick: (at) => (at === OTHER_DAY ? askDay(null, (d) => d && set(atNine(d)), "Remind me") : set(at)) });
+}
+
+// the other teams an issue can go to: those the person may write in
+const elsewhere = (id) => { const r = shownRow(id); return r && !r.deleted ? home.teams.filter((t) => t.id !== r.team && ["write", "manage", "owner"].includes(meta(t.id)?.rung)) : []; };
+const goes = (id) => (elsewhere(id).length ? [{ label: "Move to team", icon: "team", hint: "Ctrl Shift M", onpick: () => toTeam(id) }] : []);
+function toTeam(id) {
+  const teams = id ? elsewhere(id) : [], r = shownRow(id);
+  if (!teams.length) return;
+  openList(() => root.querySelector(".pj-issue-more") ?? root.querySelector(`.pj-row[data-id="${id}"], .pj-card[data-id="${id}"]`) ?? root, { label: "Move to team", items: teams.map((t) => ({ value: t.id, label: t.name, icon: "team" })),
+    onpick: async (team) => {
+      const open = place.kind === "issue" && place.id === id;
+      if (!open) paintGone([id]);
+      selected = new Set();
+      draw();
+      try {
+        const now = await ask({ do: "moveIssue", id, team }), half = draftOf(`say ${id}`);
+        if (half) { draft(`say ${now.id}`, half); draft(`say ${id}`, null); }
+        trail = trail.map((x) => (x === id ? now.id : x));
+        const at = (from, to) => { if (place.kind === "issue" && place.id === from) moveTo({ ...place, id: to }); };
+        at(id, now.id);
+        toast(`${r.key} is now ${now.key}`, "", [["Open", () => { if (place.id !== now.id) openIssue(now.id); }], ["Undo", async () => { await undoLast(); at(now.id, id); }]]);
+      } catch (e) { fail(e); }
+      refresh();
+    } });
+}
+
 // what an open issue's page has no symbol of its own for
 function pageMenu(button, r) {
   import("../../kit/menu.js").then(({ menu }) => menu(button, [...copies(r.id), "-",
-    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, "-",
+    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, { label: "Remind me", icon: "clock", hint: "Shift H", onpick: () => remind(r.id) }, ...goes(r.id), "-",
     { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues([r.id]) }], { label: r.key, align: "end" }), fail);
 }
 
@@ -1400,6 +1473,7 @@ function onKey(e) {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && shownRows.length) { e.preventDefault(); selected = new Set(shownRows); draw(); return; }
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ".") { e.preventDefault(); copyKeys(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") { e.preventDefault(); const ids = targets(); if (ids.length === 1) toTeam(ids[0]); return; }
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // Caps Lock turns no key into another: with it on, Shift alone makes a capital
@@ -1427,7 +1501,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => setByKey("Assignee"), i: () => toMe(targets()), s: () => setByKey("Status"),
     p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
-    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])),
+    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])), H: () => { const ids = targets(); if (ids.length === 1) remind(ids[0]); },
     f: () => filterButton() && filterMenu(shape(listAt())), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
@@ -1566,8 +1640,8 @@ function peek() {
 
 const KEYS = [
   ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["1 2 3 4", "In triage: accept, decline, duplicate, snooze"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Space", "Look at it from the list"], ["Esc", "Back"],
-  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
-  ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
+  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"], ["Shift H", "Remind me"],
+  ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Shift M", "Move to team"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -2165,8 +2239,11 @@ function drawIssue() {
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
     line("Cycle", r.carried ? sign("redo", "Carried over") : null),
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
+    v.reminder ? el("div", { className: "pj-prop sym", dataset: { name: "Reminder" } }, symbol("Reminder", m, v.reminder, { p: REMINDER, words: "always", cls: "pj-remind", onclick: () => remind(r.id) })) : null,
     ...ex.issueProps(v, prop, ids),
-    el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
+    el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: v.came ? `${v.came.name}, ${when(v.came.at)}` : `${v.creatorName}, ${when(r.created)}` })),
+    // (where the person cannot follow it)
+    v.went ? el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Moved" }), el("span", { className: "plain", text: "To a team you are not in" })) : null);
   const list = trailNow(), at = list.indexOf(place.id);
   const to = (d, label, key) => el("c-iconbutton", { icon: "down", className: d < 0 ? "before" : "", label: `${label} (${key})`, size: "small", disabled: !beside(d), onclick: () => onward(d) });
   const head = el("div", { className: "pj-issue-head" },
@@ -2313,6 +2390,7 @@ function editComment(where, m, c, item) {
 }
 
 // a comment not sent yet is kept as "say <issue>", an answer as "say <issue> <comment>"
+const unfolded = new Set(); // settled threads that are being read
 const answering = new Set(); // comments and updates an answer is being written to
 
 // one more emoji on a comment, or taken back; shown at once. `of`: what it is
@@ -2325,6 +2403,19 @@ function react(v, c, emoji, of = { issue: v.issue.id }) {
     : [...was, { emoji, mine: true, names: [me] }];
   draw();
   ask({ do: "react", ...of, id: c.id, emoji, on }).then(refresh, (e) => { c.reactions = was; draw(); fail(e); });
+}
+
+// how a text begins, in one line without its marks
+const firstWords = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1").replace(/[*_`#>~]/gu, "").split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? "";
+
+// a thread is settled and folds to a line, or is open again; shown at once
+function settleThread(v, c) {
+  const was = c.resolved, on = !was;
+  c.resolved = on ? personName(v.team, meIn(v.team.id)) : null;
+  unfolded.delete(c.id);
+  if (on) answering.delete(c.id);
+  draw();
+  ask({ do: "resolve", issue: v.issue.id, id: c.id, on }).then(refresh, (e) => { c.resolved = was; draw(); fail(e); });
 }
 
 // used last, for the picker: this window's only
@@ -2344,24 +2435,32 @@ const reactions = (v, c, of) => (c.reactions?.length ? el("div", { className: "p
 function drawThread(v) {
   const m = v.team;
   const items = [
+    ...(v.came ? [{ at: v.issue.created, el: el("li", { className: "pj-act-line" }, el("span", { className: "mark", ariaHidden: "true" }, icon("arrow", 14)), el("span", {}, el("strong", { text: v.creatorName }), ` moved it here from ${v.came.key} `, el("time", { text: when(v.issue.created) }))) }] : []),
     ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("span", { className: "mark", ariaHidden: "true" }, activityMark(a, m)), el("span", {}, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) }))) })),
     ...v.comments.filter((c) => !c.to).map((c) => ({ at: c.at, el: one(c, v.comments.filter((a) => a.to === c.id)) })),
   ].sort((a, b) => a.at - b.at);
   return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)), writeComment(v));
 
   function one(c, answers = null) {
-    const saved = c.id !== "new" && !c.deleted;
-    return el("li", { className: "pj-comment", dataset: { id: c.id } },
-      el("div", { className: "who" }, face(c.name), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
-        el("span", { className: "gap" }),
-        saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
-        saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
-        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
-        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
-      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
+    const saved = c.id !== "new" && !c.deleted, done = Boolean(answers && c.resolved && !c.deleted);
+    if (done && !news?.shown && [c, ...answers].some((a) => isNew(v.issue.id, a))) unfolded.add(c.id);
+    const shut = done && !unfolded.has(c.id);
+    const fold = () => { if (shut) unfolded.add(c.id); else unfolded.delete(c.id); draw(); };
+    return el("li", { className: `pj-comment${done ? " done" : ""}${isNew(v.issue.id, c) ? " new" : ""}`, dataset: { id: c.id } },
+      // (written by another in the team it came from: on the word of who moved it)
+      el("div", { className: "who" }, face(c.copied ?? c.name), el("strong", { text: c.copied ?? c.name }), c.copied ? el("span", { className: "copied", text: `copied by ${c.name}` }) : null, el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
+        shut ? el("span", { className: "first", text: firstWords(c.text) }) : null,
+        el("span", { className: "acts" }, done ? el("c-iconbutton", { className: `pj-unfold${shut ? "" : " open"}`, icon: "down", label: shut ? "Show thread" : "Hide thread", size: "small", onclick: fold }) : null,
+        saved && answers ? el("c-iconbutton", { className: "pj-settle", icon: "check", pressed: done, label: done ? "Resolved: open again" : "Resolve thread", size: "small", onclick: () => settleThread(v, c) }) : null,
+        saved && !shut ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
+        saved && answers && !shut ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
+        c.mine && !c.deleted && !c.copied && !shut ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
+        c.mine && !c.deleted && !shut ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null)),
+      done ? el("p", { className: "settled" }, icon("status-done", 14), el("span", { text: `Resolved by ${c.resolved}${shut && answers.length ? ` · ${answers.length} ${answers.length === 1 ? "reply" : "replies"}` : ""}` })) : null,
+      ...(shut ? [] : [c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
       c.deleted ? null : reactions(v, c),
       answers?.length ? el("ol", { className: "pj-answers" }, ...answers.map((a) => one(a))) : null,
-      answers && answering.has(c.id) ? writeComment(v, c.id) : null);
+      answers && answering.has(c.id) ? writeComment(v, c.id) : null]));
   }
 }
 
@@ -2369,6 +2468,8 @@ function drawThread(v) {
 function writeComment(v, to = null) {
   const m = v.team;
   return writeSaid(m, to ? `say ${v.issue.id} ${to}` : `say ${v.issue.id}`, to, (t) => {
+    const first = to && v.comments.find((c) => c.id === to);
+    if (first) first.resolved = null; // answered, it is open again
     v.comments.push({ id: "new", text: t, by: meIn(m.id), name: personName(m, meIn(m.id)), at: Math.floor(Date.now() / 1000), mine: true, to, reactions: [] });
     return { do: "comment", id: v.issue.id, text: t, ...(to ? { to } : {}) };
   });
@@ -2733,7 +2834,7 @@ function find(text, first) {
   const to = (label, p, hint, ic) => c(`Go to ${label}`, () => moveTo(p), hint, ic);
   const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => toMe(ids), "I", "person"),
     ...(ids.length === 1 ? [c("Make a copy", () => copyIssue(ids[0]), undefined, "copy")] : []), c(ids.length > 1 ? "Copy as a list" : "Copy key", () => copyKeys(ids), "Ctrl .", "text"), c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
-    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
+    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), ...(ids.length === 1 ? [c("Remind me", () => remind(ids[0]), "Shift H", "clock")] : []), ...(ids.length === 1 && elsewhere(ids[0]).length ? [c("Move to team", () => toTeam(ids[0]), "Ctrl Shift M", "team")] : []), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0])), undefined, "bell"), c("Delete", () => deleteIssues(ids), undefined, "trash")] : [];
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),
