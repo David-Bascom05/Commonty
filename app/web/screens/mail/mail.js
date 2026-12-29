@@ -4,6 +4,7 @@
 // after the person says yes to its real host
 "use strict";
 
+import { speaksOfFile } from "./forgotten.js";
 import { el, icon } from "../../kit/dom.js";
 import { copyDetails, failure } from "../../kit/failure.js";
 import { drawn, ownEmoji, ownImage } from "../../shared/emoji/own.js";
@@ -1794,6 +1795,9 @@ function writer(p, over, under = null) {
     // what was said of the people before is not so of these
     for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
     body.addEventListener("input", drawOwn);
+    // it was asked whether a file was forgotten: not said of other words
+    let forgot = false;
+    body.addEventListener("input", () => { if (forgot && !busy) forgot = !(problem.hidden = confirm.hidden = true); });
 
     const drawAttached = () => {
       attached.replaceChildren(...files.map((f, i) => el("span", { className: "chip" }, `${f.name} (${size(f.size)})`,
@@ -2002,8 +2006,16 @@ function writer(p, over, under = null) {
       // said once, before the first such mail
       if (outside.length && !outward.known) {
         say(`${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside Commonty. Mail to other providers can be read on its way, and by them.`, "wait");
-        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; sendAs({}, then); } }));
+        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; press(then); } }));
         confirm.hidden = false;
+        return;
+      }
+      // "I've attached the plan", and nothing is
+      if (!files.length && !adding && !filesOf && speaksOfFile(body.value, signature)) {
+        say("You wrote that a file is attached, and there is none.", "wait");
+        confirm.replaceChildren(el("c-button", { label: "Send without a file", size: "tiny", onclick: () => sendAs({}, then) }));
+        confirm.hidden = false;
+        forgot = true;
         return;
       }
       sendAs({}, then);
@@ -2034,6 +2046,8 @@ function writer(p, over, under = null) {
       }
     };
     const addFiles = (how, from, pasted) => {
+      // there is one now
+      if (forgot) forgot = !(problem.hidden = confirm.hidden = true);
       const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files };
       const these = adding = Promise.all([adding, adds(ask, from ? 0 : files.length, from)]).then((all) => {
         if (adding === these) adding = null;

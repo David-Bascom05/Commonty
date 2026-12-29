@@ -1336,6 +1336,25 @@ await look({
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // it speaks of a file and has none: asked once, and not once there is one or it speaks of none
+      const forgets = `document.querySelector(".compose").innerText.includes("there is none")`, bodyIs = (t) => p.run(`(() => { const b = document.querySelector(".compose textarea"); b.value = ${JSON.stringify(t)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const sendsIt = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`, wentTo = `window.__mail.some((a) => (a.do === "send" || a.do === "checkSend") && a.to === "carol" && a.body.includes("plan"))`;
+      await p.run(`document.querySelector("#compose-to").value = "carol"`);
+      await bodyIs("The plan is attached.");
+      await p.run(sendsIt);
+      await see(`${forgets} && !${wentTo}`, "a mail that speaks of a file goes without one, and nothing is asked");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/forgotten-${width}.png`, await p.shot());
+      await bodyIs("The plan is attached. Or not");
+      if (await p.run(forgets)) found.push("what was asked of other words stays");
+      await p.run(sendsIt);
+      await see(forgets, "it is not asked again");
+      await clicksIn(".compose .confirm", "Send without a file");
+      await see(wentTo, "a mail does not go without the file it speaks of");
+      await see(tells("Sending"), "it does not say that it sends without the file");
+      await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-to")?.value === "carol"`, "it is not taken back");
+      await bodyIs("");
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"`);
       // where mail to people outside can be sent: said once that it can be read on its way, then sent
       await p.run(`window.__outside = { on: true, stopped: null, most: 2, known: false, mails: [] }`);
       const sends = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`;

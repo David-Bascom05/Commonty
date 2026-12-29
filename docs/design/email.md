@@ -175,6 +175,10 @@ appears. Replies to outside addresses are not built yet; the message says so.
   held by the app no longer than its last piece or the lock.
 - Files are attached from the system's dialog or dropped on the window while a
   mail is written; the app keeps their paths, the window never names one.
+- A mail whose own words say that a file is attached, and that has none, is
+  asked about once before it goes (`screens/mail/forgotten.js`): English words
+  only, on the device, and rather silent than wrong. What is quoted, forwarded
+  or in the signature is not asked about.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
