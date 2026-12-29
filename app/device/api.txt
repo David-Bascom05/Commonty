@@ -1068,6 +1068,7 @@ crate::saves: impl Saves :: pub fn record<T: Mergeable + Send + Sync + 'static>(
 crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self, name: Option<&str>) -> (usize, Option<String>)
+crate::saves: impl Saves :: pub fn set_aside_damaged_here(&self, name: &str) -> Result<bool, String>
 crate::saves: impl Saves :: pub fn set_aside_here(&self, name: &str) -> Result<(), String>
 crate::saves: impl Saves :: pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String>
 crate::saves: impl Saves :: pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String>

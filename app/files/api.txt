@@ -24,9 +24,11 @@ crate::fs: impl Held
 crate::fs: impl OfSitting for Held
 crate::kept: impl Journal
 crate::kept: impl Journal :: pub fn add(&mut self, line: &Line)
+crate::kept: impl Journal :: pub fn again(found: &Found, lines: usize) -> Journal
 crate::kept: impl Journal :: pub fn keep(&mut self, d: &Device, unsaved: bool) -> Result<(), String>
 crate::kept: impl Journal :: pub fn let_go(&mut self, d: &Device) -> Result<(), String>
 crate::kept: impl Journal :: pub fn new(name: &str, base: Option<VersionId>) -> Journal
+crate::kept: impl Journal :: pub fn stands(&mut self, d: &Device, unsaved: bool, short: bool, typing: Option<Typing>) -> Result<(), String>
 crate::kept: impl Journal :: pub fn typed(&mut self, d: &Device, typing: Option<Typing>) -> Result<(), String>
 crate::mount: impl Here
 crate::search: impl OfSitting for Last

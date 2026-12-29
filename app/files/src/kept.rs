@@ -61,7 +61,12 @@ pub(crate) struct Journal {
 pub(crate) struct Found {
     pub name: String,
     pub base: Option<VersionId>,
+    /// of the opening that kept it
+    id: u64,
     pub lines: Vec<Line>,
+    /// the same as they are on the disk, and where each of them ends there
+    raw: Vec<u8>,
+    ends: Vec<usize>,
     /// lines that this version of the app can't read, or that are damaged
     pub short: bool,
     pub typing: Option<Typing>,
@@ -78,8 +83,10 @@ const LIST: &str = "files/typed";
 type Opened = (String, Option<VersionId>);
 
 fn list(d: &Device) -> Result<Vec<Opened>, String> {
-    let Some(b) = d.saves(APP).read_here(LIST)? else { return Ok(vec![]) };
-    let all: Vec<(String, Option<String>)> = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+    d.saves(APP).read_here(LIST)?.map_or(Ok(vec![]), |b| list_of(&b))
+}
+fn list_of(b: &[u8]) -> Result<Vec<Opened>, String> {
+    let all: Vec<(String, Option<String>)> = serde_json::from_slice(b).map_err(|e| e.to_string())?;
     Ok(all.into_iter().map(|(n, v)| (n, v.as_deref().and_then(parse_version))).collect())
 }
 fn listed(d: &Device, name: &str, base: Option<VersionId>, on: bool) -> Result<(), String> {
@@ -100,9 +107,9 @@ fn listed(d: &Device, name: &str, base: Option<VersionId>, on: bool) -> Result<(
     d.saves(APP).keep_here(LIST, &serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 // what is kept of the file that has this name now, the last one opened
-fn of(d: &Device, name: &str) -> Result<Option<Opened>, String> {
+fn of(d: &Device, name: &str, all: Vec<Opened>) -> Result<Option<Opened>, String> {
     let c = d.read_copy()?;
-    Ok(list(d)?.into_iter().rfind(|(n, b)| b.map_or(n == name, |b| c.followed(n, b).0 == name)))
+    Ok(all.into_iter().rfind(|(n, b)| b.map_or(n == name, |b| c.followed(n, b).0 == name)))
 }
 fn head_of(b: &[u8]) -> Option<(Head, &[u8])> {
     let end = b.iter().position(|b| *b == b'\n')?;
@@ -113,60 +120,80 @@ fn head_of(b: &[u8]) -> Option<(Head, &[u8])> {
 pub(crate) fn any(d: &Device, name: &str) -> Result<bool, String> {
     d.read_copy()?;
     // (what does not open is said when the file is)
-    Ok(!matches!(of(d, name), Ok(None)))
+    Ok(!matches!(list(d).and_then(|all| of(d, name, all)), Ok(None)))
 }
 
+/// What is kept of the file of this name. An error where it can't be read now,
+/// for a lock or a disk that does not answer: it stays as it is, and the file is
+/// not opened without it
 pub(crate) fn find(d: &Device, name: &str) -> Result<Option<Found>, String> {
-    d.read_copy()?;
     let saves = d.saves(APP);
     // damaged ones are put aside: the file can be changed, and they are said to be missing
-    let aside = |place: &str, e: String| {
-        eprintln!("files: what was not saved does not open: {e}");
-        saves.set_aside_here(place)
-    };
-    let (name, base) = match of(d, name) {
-        Ok(None) => return Ok(None),
-        Ok(Some(o)) => o,
-        Err(e) => {
-            aside(LIST, e)?;
-            return Ok(Some(Found { name: name.into(), base: None, lines: vec![], short: true, typing: None }));
+    let damaged = std::cell::Cell::new(false);
+    let read = |place: &str| match saves.read_here(place) {
+        Ok(b) => Ok(b),
+        Err(e) if saves.set_aside_damaged_here(place)? => {
+            eprintln!("files: what was not saved does not open: {e}");
+            damaged.set(true);
+            Ok(None)
         }
+        Err(e) => Err(e),
     };
-    let mut damaged = false;
-    let mut read = |part: &str| {
-        let place = at(&name, base, part);
-        saves.read_here(&place).or_else(|e| { damaged = true; aside(&place, e).map(|()| None) })
+    let none = |name: &str, base, short| Found { name: name.into(), base, id: 0, lines: vec![], raw: vec![], ends: vec![], short, typing: None };
+    let all = match read(LIST)? {
+        None if damaged.get() => return Ok(Some(none(name, None, true))),
+        None => return Ok(None),
+        Some(b) => match list_of(&b) {
+            Ok(all) => all,
+            Err(e) => {
+                eprintln!("files: the list of what was not saved is none: {e}");
+                saves.set_aside_here(LIST)?;
+                return Ok(Some(none(name, None, true)));
+            }
+        },
     };
-    let typing = read("cell")?.and_then(|b| serde_json::from_slice::<Cell>(&b).ok());
-    let first = read("0")?;
-    let Some(first) = first else {
-        return Ok(Some(Found { base, name, lines: vec![], short: damaged, typing: typing.map(|t| t.typing) }));
+    let Some((name, base)) = of(d, name, all)? else { return Ok(None) };
+    let typing = read(&at(&name, base, "cell"))?.and_then(|b| serde_json::from_slice::<Cell>(&b).ok());
+    let Some(first) = read(&at(&name, base, "0"))? else {
+        let id = typing.as_ref().map_or(0, |t| t.id);
+        return Ok(Some(Found { id, typing: typing.map(|t| t.typing), ..none(&name, base, damaged.get()) }));
     };
-    let Some((head, lines)) = head_of(&first) else { return Ok(Some(Found { base, name, lines: vec![], short: true, typing: None })) };
-    let mut all = lines.to_vec();
+    let Some((head, lines)) = head_of(&first) else {
+        saves.set_aside_here(&at(&name, base, "0"))?;
+        return Ok(Some(none(&name, base, true)));
+    };
+    let mut raw = lines.to_vec();
     let mut n = 1;
-    while all.len() < head.len && all.len() % PART == 0 {
-        let part = saves.read_here(&at(&name, base, &n.to_string())).ok().flatten();
+    while raw.len() < head.len && raw.len() % PART == 0 {
+        let part = read(&at(&name, base, &n.to_string()))?;
         let Some((_, more)) = part.as_deref().and_then(head_of).filter(|(h, _)| h.id == head.id) else { break };
-        all.extend_from_slice(more);
+        raw.extend_from_slice(more);
         n += 1;
     }
-    let mut short = damaged || all.len() < head.len;
-    let mut out = vec![];
+    let mut short = damaged.get() || raw.len() < head.len;
+    let (mut lines, mut ends, mut end) = (vec![], vec![], 0);
     // the last one has its end only if it was written whole
-    for line in all.split_inclusive(|b| *b == b'\n') {
+    for line in raw.split_inclusive(|b| *b == b'\n') {
         match serde_json::from_slice(line) {
-            Ok(l) if line.ends_with(b"\n") => out.push(l),
+            Ok(l) if line.ends_with(b"\n") => lines.push(l),
             _ => { short = true; break }
         }
+        end += line.len();
+        ends.push(end);
     }
-    Ok(Some(Found { base, name, lines: out, short, typing: typing.filter(|t| t.id == head.id).map(|t| t.typing) }))
+    Ok(Some(Found { base, name, id: head.id, lines, raw, ends, short, typing: typing.filter(|t| t.id == head.id).map(|t| t.typing) }))
 }
 
 impl Journal {
     pub fn new(name: &str, base: Option<VersionId>) -> Journal {
         let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_micros() as u64);
         Journal { id, name: name.into(), base, lines: vec![], there: None, typing: None }
+    }
+    /// Gone on with where it was kept, with the first `lines` of it: nothing of
+    /// it is written again, so that nothing is lost if the app ends right here
+    pub fn again(found: &Found, lines: usize) -> Journal {
+        let to = lines.checked_sub(1).map_or(0, |i| found.ends[i]);
+        Journal { id: found.id, name: found.name.clone(), base: found.base, lines: found.raw[..to].to_vec(), there: (!found.raw.is_empty()).then_some(found.raw.len()), typing: None }
     }
     pub fn add(&mut self, line: &Line) {
         // (a map of numbers and texts: nothing in it can't be written)
@@ -180,9 +207,6 @@ impl Journal {
     /// itself is made
     pub fn keep(&mut self, d: &Device, unsaved: bool) -> Result<(), String> {
         let saves = d.saves(APP);
-        if self.typing.take().is_some() {
-            saves.let_go_here(&at(&self.name, self.base, "cell"))?;
-        }
         if !unsaved {
             return self.let_go(d);
         }
@@ -191,7 +215,7 @@ impl Journal {
         }
         listed(d, &self.name, self.base, true)?;
         // the parts that are full stay, and the first, which says how much there is, goes last
-        let from = self.there.map_or(0, |n| n / PART);
+        let from = self.there.map_or(0, |n| n.min(self.lines.len()) / PART);
         for n in (from..self.lines.len().div_ceil(PART)).filter(|n| *n > 0).chain([0]) {
             let head = Head { id: self.id, len: self.lines.len() };
             let mut part = serde_json::to_vec(&head).map_err(|e| e.to_string())?;
@@ -200,6 +224,24 @@ impl Journal {
             saves.keep_here(&at(&self.name, self.base, &n.to_string()), &part).map_err(|e| e.to_string())?;
         }
         self.there = Some(self.lines.len());
+        // what was typed in the cell is in the lines now, or let go of
+        if self.typing.take().is_some() {
+            saves.let_go_here(&at(&self.name, self.base, "cell"))?;
+        }
+        Ok(())
+    }
+    /// The file came back with this: on the disk it is what it has to be when
+    /// this returns, `typing` too, and at no moment less than it was
+    pub fn stands(&mut self, d: &Device, unsaved: bool, short: bool, typing: Option<Typing>) -> Result<(), String> {
+        if unsaved && (short || self.there != Some(self.lines.len())) {
+            self.keep(d, true)?;
+        } else if !unsaved && typing.is_some() {
+            drop_lines(d, &self.name, self.base)?;
+            self.there = None;
+        } else if !unsaved {
+            self.let_go(d)?;
+        }
+        self.typing = typing;
         Ok(())
     }
     /// What stands in the cell being typed in, None: in none
@@ -234,12 +276,15 @@ impl Journal {
 /// Everything kept of a file goes, the list's line last: cut short, the rest is
 /// found again and goes then
 pub(crate) fn drop_of(d: &Device, name: &str, base: Option<VersionId>) -> Result<(), String> {
-    let saves = d.saves(APP);
-    saves.let_go_here(&at(name, base, "cell"))?;
+    d.saves(APP).let_go_here(&at(name, base, "cell"))?;
+    drop_lines(d, name, base)?;
+    listed(d, name, base, false)
+}
+fn drop_lines(d: &Device, name: &str, base: Option<VersionId>) -> Result<(), String> {
     // from the first on: without it the others are nothing
     let mut n = 0;
-    while saves.let_go_here(&at(name, base, &n.to_string()))? || n == 0 {
+    while d.saves(APP).let_go_here(&at(name, base, &n.to_string()))? || n == 0 {
         n += 1;
     }
-    listed(d, name, base, false)
+    Ok(())
 }

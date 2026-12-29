@@ -332,6 +332,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
         if (!(await of.edit({ do: "kept" }))) return;
         await opened();
         if (!back) return;
+        if (back.waits) { tells = "What you did here last time is kept, but the version of the file it was done on can't be reached now. Open the file again when you are online to have it back."; note_stale(); return; }
         const { typing, ...out } = back, sheets = view.names();
         if (out.file) { const laid_out = new Promise((got) => { drawn_now = got; }); heard(out, false); await laid_out; } else { state = out; unkept = out.unkept ?? null; }
         if (out.unsaved || typing || out.short) {

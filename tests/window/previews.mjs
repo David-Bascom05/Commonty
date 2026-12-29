@@ -416,6 +416,19 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run("p.discard(), p.end()");
   await p.until("window.asked.at(-1).do === 'close'", "left");
   hold(await p.run("window.asked.slice(-2).map((a) => a.do).join()") === "discard,close", `let go of, it is kept no more ${at}`);
+  // the version they were done on is out of reach: it is said that they wait, and the file can be changed
+  await p.run(`(${APP})()`);
+  await p.run("window.back = { waits: true }, 0");
+  await p.show("budget2.xlsx");
+  await p.until("p.querySelector('.pv-line-said').textContent.startsWith('What you did here last time is kept, but')", "that they wait");
+  hold(await p.run("!p.holds() && p.querySelector('.pv-tools c-button').disabled"), `nothing of it is there to be saved ${at}`);
+  await p.run("p.querySelector('.over').focus()");
+  await p.key("ArrowDown", 40);
+  await p.until("p.querySelector('.pv-line .name').textContent !== '' && !p.querySelector('.pv-line textarea').readOnly", "a cell chosen");
+  await p.key("z", 90, "z");
+  await p.key("Enter", 13);
+  await p.until("window.asked.some((a) => a.do === 'set') && p.holds()", "a cell typed meanwhile");
+  await p.run("p.discard(), p.end()");
   });
   piece("cells changed", async (p, tab) => {
   await p.run(`(${APP})()`);

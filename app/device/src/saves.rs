@@ -1056,6 +1056,28 @@ impl Folder {
         }
     }
 
+    // one kept here that does not open, looked at as `look_at` does a save:
+    // only what is damaged for certain is put beside itself
+    fn set_aside_damaged_here(&self, ring: &Ring, app: &str, name: &str) -> std::io::Result<Found> {
+        let path = self.dir.join(here_of(name));
+        let Some(bytes) = kept::read(&path)? else { return Ok(Found::Whole) };
+        if Kept::newer(&bytes) {
+            return Ok(Found::Newer);
+        }
+        let damaged = match Kept::decode(&bytes) {
+            Err(_) => true,
+            Ok(k) if k.app != app => true,
+            // a key this device has not got yet is no damage, one that never was is
+            Ok(k) if ring.gen(k.gen).is_err() => inbox::newest_gen(&self.dir).is_ok_and(|g| k.gen > g),
+            Ok(k) => k.open(ring).map_or(true, |(n, _)| n != name),
+        };
+        if !damaged {
+            return Ok(Found::Whole);
+        }
+        std::fs::rename(&path, path.with_extension(format!("damaged-{}", now_ms())))?;
+        Ok(Found::Damaged)
+    }
+
     // the text waiting for this file, if one is, written by whoever comes first
     fn write_next(&self, file: &str) {
         if guard(&self.state).turns.get(file).is_none_or(|t| t.next.is_none()) {
@@ -1828,8 +1850,22 @@ impl Saves {
         self.folder().keep_here(self.app, name, bytes)
     }
 
-    /// One kept here that does not open is put beside itself, never deleted,
-    /// so that its name can be kept again
+    /// One kept here that `read_here` did not open is put beside itself if it is
+    /// damaged for certain; whether it was. A lock, a disk that does not answer
+    /// and a newer version's are no damage: it stays as it is
+    pub fn set_aside_damaged_here(&self, name: &str) -> Result<bool, String> {
+        if !under(self.app, name) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        match self.folder().set_aside_damaged_here(self.device.read_copy()?.ring(), self.app, name).map_err(|e| e.to_string())? {
+            Found::Whole => Ok(false),
+            Found::Damaged => Ok(true),
+            Found::Newer => Err("Something on this device was saved by a newer version of Commonty. Update to open it.".into()),
+        }
+    }
+
+    /// One kept here that opens and makes no sense to its app is put beside
+    /// itself, never deleted, so that its name can be kept again
     pub fn set_aside_here(&self, name: &str) -> Result<(), String> {
         if !under(self.app, name) {
             return Err(format!("not a name of {}'s", self.app));
@@ -2193,6 +2229,37 @@ mod tests {
     fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
         for (i, b) in bs.iter().enumerate() {
             c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), b.clone());
+        }
+    }
+
+    #[test]
+    fn only_what_is_damaged_here_is_put_aside() {
+        const Q: &str = "music/p/queue";
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        let aside = |ring: &Ring, app: &str| f.set_aside_damaged_here(ring, app, Q).unwrap();
+        assert!(matches!(aside(a.ring(), "music"), Found::Whole), "none is there");
+        f.keep_here("music", Q, b"one").unwrap();
+        assert!(matches!(aside(a.ring(), "music"), Found::Whole));
+        assert_eq!(f.read_here(a.ring(), "music", Q).unwrap().as_deref(), Some(&b"one"[..]));
+        let path = f.dir.join(here_of(Q));
+        let whole = std::fs::read(&path).unwrap();
+        // of a newer version: as it was
+        let mut other = whole.clone();
+        other[7] += 1;
+        std::fs::write(&path, &other).unwrap();
+        assert!(matches!(aside(a.ring(), "music"), Found::Newer) && std::fs::read(&path).unwrap() == other);
+        // a letter of it another, cut short, another file's: beside itself, with all it had
+        let mut turned = whole.clone();
+        *turned.last_mut().unwrap() ^= 1;
+        f.keep_here("music", "music/p/other", b"two").unwrap();
+        for bad in [turned, whole[..whole.len() / 2].to_vec(), std::fs::read(f.dir.join(here_of("music/p/other"))).unwrap()] {
+            std::fs::write(&path, &bad).unwrap();
+            assert!(f.read_here(a.ring(), "music", Q).is_err() && matches!(aside(a.ring(), "music"), Found::Damaged));
+            assert_eq!(f.read_here(a.ring(), "music", Q), Ok(None));
+            assert!(std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().any(|e| std::fs::read(e.path()).is_ok_and(|b| b == bad) && e.path() != f.dir.join(here_of("music/p/other"))));
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 

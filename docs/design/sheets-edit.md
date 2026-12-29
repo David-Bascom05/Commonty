@@ -77,10 +77,18 @@ there again, not saved, and Undo goes back over it.
   file with changes nobody saved on two devices would be two files at once, and
   Excel keeps them on the one computer too.
 - If the file was changed elsewhere meanwhile, Save keeps both versions. If the version they
-  were made on can't be had any more, those since the last save are done on the
-  file as it is, which is said.
+  were made on is gone for good, those since the last save are done on the
+  file as it is, which is said; the old ones go once the file is open and the new
+  ones are on the disk. If it is only out of reach (offline), they stay as they are
+  and it is said that they wait; what is done meanwhile is kept beside them, and
+  they are back at a later opening.
+- Opening a file writes nothing of them again unless something of them changed, so
+  that the app may end at any moment of it.
 - Save, Discard and Undo back to what is saved let go of them; a file closed does not.
-- One that is damaged is put beside itself, not deleted, and it is said.
+- One that is damaged is put beside itself, not deleted, and it is said. Damaged is
+  only what no key opens or names something else (`set_aside_damaged_here`): a lock
+  while the file opens, a disk that does not answer and what a newer version kept
+  are not. Then the file does not open for changes, and all stays as it is.
 - They are kept by the name and version the file was opened as, and found by
   following it from there: a file renamed since brings them along, and another
   file under its old name does not get them.
@@ -257,6 +265,7 @@ as any other.
 | a hostile file: endless tags, a package that swells, cells out of order, a formula in formulas without end | the package is read with limits, no outside names, no entities; two million cells; formulas nest 100 deep; safe Rust | `a_damaged_or_hostile_file_is_refused` |
 | another cell is changed than the one seen: the file was replaced since it was drawn, or two sheets have one name | the bytes changed must have the sum of the bytes shown; a sheet is named, and two of one name refuse the file | `what_another_device_saved_meanwhile_is_kept_beside_it` (app/files) |
 | what is typed is lost: the app is killed, the computer goes off, a lock, an update | it is on the disk before it is answered, each part written whole or not at all | `what_was_typed_outlives_an_app_that_is_killed`, `half_a_cell_every_step_and_undo_come_back`, `a_lock_keeps_it_and_letting_go_does_not` |
+| what is kept goes while the file opens: its version can't be had, the file does not open, a lock or the app's end in the middle | the old ones go last, once the new are on the disk; only what is damaged for certain is put aside | `changes_of_a_version_that_is_gone_stay_until_the_file_is_open`, `changes_of_a_version_out_of_reach_wait_for_it`, `a_lock_while_the_file_opens_loses_nothing`, `one_of_a_newer_version_is_left_as_it_is`, app/device `only_what_is_damaged_here_is_put_aside` |
 | what was kept is done to another file than the one it was done to | the version is kept with it, and it is done on that one | `a_file_changed_meanwhile_is_kept_beside_it`, `saved_as_the_app_ended_it_is_not_saved_twice`, `undone_past_a_save_it_comes_back_so`, `a_renamed_file_brings_it_along_and_another_does_not_get_it` |
 | part of it is lost in silence | how much there is stands in the first part; what is missing is said | `many_changes_go_into_parts_and_a_damaged_one_is_said`, `a_damaged_one_is_put_aside_and_the_file_still_opens` |
 | what is not saved can be read on the disk | sealed to the account's key as every save is, its name too | `a_lock_keeps_it_and_letting_go_does_not` |
