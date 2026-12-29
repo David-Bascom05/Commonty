@@ -15,7 +15,7 @@ fn with(f: &[u8], password: &str) -> Result<Document, Error> {
 }
 /// A file with strings and streams of its own: a field and a note
 fn told(f: Vec<u8>) -> Document {
-    let field = Made { page: 0, bounds: [20.0, 20.0, 140.0, 40.0], name: "Zebra name".into(), required: false, kind: Making::Text { lines: false } };
+    let field = Made { page: 0, bounds: [20.0, 20.0, 140.0, 40.0], name: "Zebra name".into(), required: false, kind: Making::Text { lines: false }, letters: None };
     let d = make(&open(f), &[field], &[], &Cancel::new()).unwrap();
     let note = Mark { shape: Shape::Note([50.0, 60.0]), color: [255, 200, 0], text: "Zebra note".into() };
     open(mark(&d, &[(1, Change::On(note))], &Cancel::new()).unwrap().data().to_vec())

@@ -512,6 +512,9 @@ crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub name: String
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub version: String
 crate::files: #[derive(Deserialize)] pub enum Action
+crate::files: #[derive(Deserialize)] pub enum Action :: Across { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: AcrossBack { ids: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: AcrossReaders { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Answer { id: Option<u64>, how: crate::uploads::How }
 crate::files: #[derive(Deserialize)] pub enum Action :: Bin { space: String, items: Vec<crate::given::Binned> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Copy { names: Vec<String>, to: String }
@@ -1046,6 +1049,14 @@ crate::shared: pub fn sections(a: &commonty_accounts_core::access::Access, k: &K
 crate::shared: pub type Readers = (String, Vec<(String, bool)>)
 crate::shared: pub use names::Rename
 crate::shared: pub use placed::To
+crate::shared::across: #[cfg(any(test, feature = "testing"))] impl Device
+crate::shared::across: impl Device
+crate::shared::across: impl Device :: pub fn across_readers(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String>
+crate::shared::across: impl Device :: pub fn space_across(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String>
+crate::shared::across: impl Device :: pub fn space_across_back(&self, ids: &[String]) -> Result<Value, String>
+crate::shared::across: impl Device :: pub fn space_across_between(&self, to: &str, thing: &str, name: &str, then: &dyn Fn())
+crate::shared::across: impl OfSitting for Known
+crate::shared::across: impl std::io::Read for Parts
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename :: pub from: String
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename :: pub thing: Option<String>
@@ -1055,7 +1066,11 @@ crate::shared::names: impl Device :: pub fn space_bin(&self, space: &str, items:
 crate::shared::names: impl Device :: pub fn space_binned(&self, space: &str) -> Result<Value, String>
 crate::shared::names: impl Device :: pub fn space_rename(&self, space: &str, names: &[Rename]) -> Result<Value, String>
 crate::shared::names: impl Device :: pub fn space_unbin(&self, space: &str, items: &[Binned]) -> Result<Value, String>
+crate::shared::names: impl Named
 crate::shared::names: impl OfSitting for Known
+crate::shared::opened: impl Device
+crate::shared::opened: impl Index
+crate::shared::opened: impl Pin
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Again
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Mine

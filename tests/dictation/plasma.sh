@@ -54,4 +54,4 @@ fi
 echo "as an AppImage, which installs nothing:"
 mkdir -p "$root/root/My Apps"
 ln -sf /root/dictation-session "$root/root/My Apps/Commonty.AppImage"
-scene BUTTON=1 APPIMAGE="/root/My Apps/Commonty.AppImage"
+scene BUTTON=1 APPIMAGE="/root/My Apps/Commonty.AppImage" APPDIR=/root

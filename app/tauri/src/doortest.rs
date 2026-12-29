@@ -11,7 +11,8 @@
 //! - every call answers within CALL_MOST.
 //!
 //! Between the two, the device is unlocked with its PIN and the marker is
-//! read back, so the two locked rounds cannot pass on an empty device.
+//! read back, so the two locked rounds cannot pass on an empty device; a
+//! backup is made and put back too (backupstest.rs).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_core::commands::WHILE_LOCKED;
@@ -234,6 +235,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "place", "id": "x", "to": "again" } })),
         ("files", json!({ "action": { "do": "name", "space": "00", "names": [{ "thing": "00", "from": "notes.txt", "to": "x" }] } })),
         ("files", json!({ "action": { "do": "bin", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }] } })),
+        ("files", json!({ "action": { "do": "acrossReaders", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }], "to": "00" } })),
+        ("files", json!({ "action": { "do": "across", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }], "to": "00" } })),
+        ("files", json!({ "action": { "do": "acrossBack", "ids": ["00"] } })),
         ("files", json!({ "action": { "do": "unbin", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }] } })),
         ("here", json!({ "action": { "do": "list" } })),
         ("here", json!({ "action": { "do": "size", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
@@ -412,7 +416,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
             "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "blanks", "edges", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
@@ -440,6 +444,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
+        ("backups", &[
+            "view", "estimate", "start", "pause", "resume", "cancel", "dismiss", "browse", "search", "versions", "restore",
+            "delete", "undelete", "settings", "suggest", "chooseFolders", "addFolders",
+        ]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
@@ -798,6 +806,12 @@ pub fn run(app: tauri::AppHandle) {
         match ask(&window, n, "list_things", &json!({})) {
             Some((true, t)) if t.contains(MARKER) => {}
             other => bad.push(format!("unlocked, the marked file is not listed: {other:?}")),
+        }
+        // the one place with a real device in a real window: a backup through it
+        #[cfg(desktop)]
+        if let Err(e) = crate::backupstest::whole(&app) {
+            eprintln!("door test: {e}");
+            bad.push(e);
         }
         n += 1;
         match ask(&window, n, "lock", &json!({})) {

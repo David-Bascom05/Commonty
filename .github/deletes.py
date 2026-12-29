@@ -22,7 +22,7 @@ CALL = re.compile(
     r"|\.\s*delete\s*\.\s*(?:push|extend|insert)\s*\(|\bDELETE FROM |\"destroy\""
 )
 # what only tests and the app's own walks through itself run
-TRIES = re.compile(r"/(?:testing|careless|agenttest|doortest|livecheck|walk\w*)\.rs$|/e2e_\w+/|/build\.rs$")
+TRIES = re.compile(r"/(?:testing|careless|agenttest|backupstest|doortest|livecheck|walk\w*)\.rs$|/e2e_\w+/|/build\.rs$")
 FN = re.compile(r"\bfn\s+(\w+)")
 
 
