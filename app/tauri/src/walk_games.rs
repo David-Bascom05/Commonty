@@ -586,7 +586,7 @@ impl Source for Stand {
     fn sleep(&self, _: Duration) {}
 }
 
-/// The walk's covers, made here so the walk never reaches Steam: a picture
+/// The walk's and the other UI tests' covers, made here so none reaches Steam: a picture
 /// for every store id, so the covers fade in over the games' name tiles.
 pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let id = crate::games_covers::store_id(path).ok_or("no such cover")?;

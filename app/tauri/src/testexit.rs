@@ -26,6 +26,14 @@ pub fn stopping() -> bool {
 pub fn end(code: i32) -> ! {
     use std::io::Write;
     commonty_app_device::hooks::stop();
+    // a test that asked another host is red, whatever else it saw
+    let asked = commonty_app_device::outside::asked();
+    let code = if code == 0 && !asked.is_empty() {
+        eprintln!("asked for {} addresses outside, the first {}", asked.len(), asked[0]);
+        1
+    } else {
+        code
+    };
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     if let Some(app) = APP.get() {

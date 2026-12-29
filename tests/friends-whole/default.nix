@@ -19,21 +19,26 @@ let
     dontStrip = true;
     installPhase = "install -Dm755 bin/workerd $out/bin/workerd";
   };
-  member = (rust.workspace { }).workspaceMembers.commonty-app-people;
+  programs = rust.testPrograms (rust.workspace { }) "commonty-app-people";
 in
-((rust.tested member).override {
-  testInputs = [
-    pkgs.nodejs
-    pkgs.openssh
-    pkgs.util-linux
-  ];
-  # the crate's other tests run with the app's (app/package.nix)
-  testCrateFlags = [ "--list" ];
-  testPreRun = ''
-    set -o pipefail
-    export HOME=$(mktemp -d) SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-    export WHOLE=${./.} WORKER=${pkgs.callPackage ../../core/accounts/worker.nix { }} WORKERD=${workerd}/bin/workerd
+# (the crate's other tests run with the app's, app/package.nix)
+pkgs.runCommand "friends-whole"
+  {
+    nativeBuildInputs = [
+      pkgs.nodejs
+      pkgs.openssh
+      pkgs.util-linux
+    ];
+  }
+  ''
+    export HOME=$(mktemp -d) SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt RUST_BACKTRACE=1
+    export WHOLE=${./.} WORKER=${
+      pkgs.callPackage ../../core/accounts/worker.nix { }
+    } WORKERD=${workerd}/bin/workerd
     export CLOCK=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
-    bash ${./run.sh} "$f" 2>&1 | tee -a $out
-  '';
-}).test
+    set -o pipefail
+    for f in ${programs}/tests/*; do
+      bash ${./run.sh} "$f" 2>&1 | tee -a log
+    done
+    mv log $out
+  ''

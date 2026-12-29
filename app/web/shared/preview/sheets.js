@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/tabs.js";
 import { editing } from "./sheets-edit.js";
@@ -14,6 +15,7 @@ const HEAD = 26, ROWS = 64, COLUMNS = 32; // px of the letters over the columns;
 const KEPT = 60; // of those kept
 const LONGEST = 20_000; // ms its worker may take for the next cells
 const PT = 13 / 11; // px of our letters for a point: Excel's 11 are the page's 13
+const NEAR = 4; // px from the side of a row or column, where it is pulled
 const CELL = 3; // px beside a cell's words
 
 adopt("preview-sheets", `
@@ -28,6 +30,7 @@ adopt("preview-sheets", `
 /* each from the pane's corner, by its left and top: part of the sheet that scrolls, not something laid over the page */
 .pv-sheet .pane > * { grid-area: 1 / 1; place-self: start; position: relative; box-sizing: border-box; min-width: 0; }
 .pv-sheet .h { display: grid; place-items: center; background: var(--bar); color: var(--ink-4); font: 12px var(--sans); border: 0 solid var(--line); border-width: 0 1px 1px 0; overflow: hidden; user-select: none; }
+.pv-sheet.may .h { cursor: pointer; }
 .pv-sheet .l { background: var(--line-soft); }
 .pv-sheet .found { background: var(--mark); }
 .pv-sheet .c { display: flex; align-items: flex-end; padding: 0 ${CELL}px 1px; line-height: 1.25; }
@@ -45,7 +48,7 @@ function letters(c) { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n -
 function find(a, x) { let lo = 0, hi = a.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid] <= x) lo = mid; else hi = mid - 1; } return lo; }
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {
-  let books = null, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
+  let books = null, files = 0, by = 1, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
   const looks = { old: new Map(), now: new Map() }, kept = new Map(), used = new Set(), chosen = {}, places = new Map();
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
@@ -58,6 +61,30 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     rect(r, c, r2, c2) {
       const [fr, fc] = frozen, x = first + lefts[c] - (c < fc ? 0 : over.scrollLeft), y = HEAD + at.tops[r] - (r < fr ? 0 : over.scrollTop);
       return { x, y, w: lefts[c2 + 1] - lefts[c], h: at.tops[r2 + 1] - at.tops[r] };
+    },
+    // the column whose right side the pointer is at, up among the letters, or the row whose bottom: [which, whether it is a column, its px]
+    edge(e) {
+      const h = this.head(e), b = over.getBoundingClientRect();
+      if (!h) return null;
+      const [n, column] = h, a = column ? lefts : at.tops, still = frozen[column ? 1 : 0], scrolled = column ? over.scrollLeft : over.scrollTop;
+      const p = (column ? e.clientX - b.left - first : e.clientY - b.top - HEAD) + (n < still ? 0 : scrolled);
+      if (a[n + 1] - p <= NEAR) return [n, column, a[n + 1] - a[n]];
+      let k = n - 1;
+      while (k >= 0 && a[k + 1] === a[k]) k--;
+      return k >= 0 && p - a[n] < NEAR ? [k, column, a[k + 1] - a[k]] : null;
+    },
+    // px here for one of the file's, across
+    by: () => by,
+    // how wide a cell must be for these words, in the file's px
+    needs: (text, l) => Math.ceil((wide(text, fontOf(l)) + 2 * CELL + 2 + (l.indent ?? 0) * 9) / by) + 1,
+    // the row whose number is pressed, or the column whose letter: [which, whether it is a column]
+    head(e) {
+      const b = over.getBoundingClientRect(), { tops, shown } = at, [fr, fc] = frozen;
+      let x = e.clientX - b.left - first, y = e.clientY - b.top - HEAD;
+      if (x >= over.clientWidth - first || y >= over.clientHeight - HEAD || (x < 0) === (y < 0)) return null;
+      if (y < 0) { if (x >= lefts[fc]) x += over.scrollLeft; return x < lefts[at.lefts.length - 1] ? [find(lefts, x), true] : null; }
+      if (y >= tops[fr]) y += over.scrollTop;
+      return y < tops[shown] ? [find(tops, y), false] : null;
     },
     hit(e) {
       const b = over.getBoundingClientRect(), { tops, shown } = at, columns = at.lefts.length - 1, [fr, fc] = frozen;
@@ -81,7 +108,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     },
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
-  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell)] : [over]), tabs);
+  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide)] : [over]), tabs);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
 
   // its worker answers one after the other: each has its time from the last
@@ -112,7 +139,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   // more than half the window that stands still leaves too little that moves
   const told = (sheet) => {
     const rows = count(sheet.rows, "row", "rows"), less = sheet.shown < sheet.rows ? `, the first ${sheet.shown.toLocaleString("en")} shown` : "";
-    size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
+    size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.filtered?.length ? `. Filtered by ${sheet.filtered.map(letters).join(", ")}` : ""}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
   };
   const still = ({ tops, frozen: [r, c] }) => [tops[r] > (over.clientHeight || 500) * 0.6 ? 0 : r, lefts[c] > (over.clientWidth || 700) * 0.6 ? 0 : c];
   function lay(sheet) {
@@ -121,7 +148,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     drawnAs = "";
     family = getComputedStyle(over).fontFamily;
     // widths are told in the digits of Excel's letters, 7 px each: as many of ours
-    const by = Math.max(1, wide("0", `13px ${family}`) / 7);
+    by = Math.max(1, wide("0", `13px ${family}`) / 7);
     lefts = Float64Array.from(sheet.lefts, (x) => Math.round(x * by));
     first = Math.max(34, String(sheet.shown).length * 8 + 14);
     const { tops } = sheet;
@@ -134,7 +161,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     // the row a search found, a third down
     if (found?.no === sheet.no && !found.been) { found.been = true; over.scrollTop = tops[Math.min(found.r, sheet.shown)] - tops[frozen[0]] - over.clientHeight / 3; }
     root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon; } };
-    edit?.laid();
+    edit?.laid(sheet.files);
     draw();
   }
 
@@ -277,6 +304,14 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         for (const key of kept.keys()) again(...key.split(" ").map(Number));
         return false;
       }
+      // the file read anew: no look of the one before is one of its
+      if (data.is === "sheet" && data.sheet.files > files) {
+        ({ files } = data.sheet);
+        looks.now.clear();
+        due(1);
+        if (at?.no === data.sheet.no) places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
+        if (wants !== `now ${data.sheet.no}`) { due(1); ask({ side, no: chosen[side] }); }
+      }
       if (data.is === "sheet") { due(-1); if (wants === `${data.sheet.side} ${data.sheet.no}`) lay(data.sheet); return false; }
       books = data;
       side = data.sheet.side;
@@ -287,7 +322,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       if (no >= 0) found = { no, r: of.found.row - 1 };
       lay(data.sheet);
       if (no >= 0 && no !== data.sheet.no) pick(no);
-      sized = new ResizeObserver(() => {
+      sized = watchSizes(() => {
         if (!at || !over.clientWidth) return;
         if (still(at).join() === frozen.join()) { later(); return; }
         places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
