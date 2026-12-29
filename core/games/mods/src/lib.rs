@@ -53,6 +53,8 @@ pub enum Error {
     NotFromTheSource,
     HashMismatch,
     TooLarge,
+    /// the source has nothing there
+    NotThere,
     /// no Workshop item by that id, or a hidden one
     NoItem,
     /// a Workshop item of another game
@@ -70,6 +72,7 @@ impl std::fmt::Display for Error {
             Error::NotFromTheSource => f.write_str("a download from somewhere other than the mod source"),
             Error::HashMismatch => f.write_str("the file is not the one the mod source lists"),
             Error::TooLarge => f.write_str("the file is too large for a mod"),
+            Error::NotThere => f.write_str("the mod source has nothing by that name"),
             Error::NoItem => f.write_str("Steam has no Workshop item by that id that everyone may see"),
             Error::OtherGame => f.write_str("that Workshop item is for another game"),
         }
@@ -155,17 +158,33 @@ pub mod modrinth {
         loader.zip(game).map(|(l, g)| (l.into(), g.into())).ok_or(Error::Answer("no loader or game version"))
     }
 
+    /// The version a file is of, by its sha512
+    pub fn file_url(sha512: &str) -> String {
+        format!("{MODRINTH}/version_file/{}?algorithm=sha512", enc(sha512))
+    }
+
+    // the newest for the loader and game version, a release before a beta
+    fn best<'a>(versions: &'a Value, loader: &str, game_version: &str) -> Option<(usize, &'a Value)> {
+        let has = |v: &Value, k: &str, x: &str| v[k].as_array().is_some_and(|a| a.iter().any(|y| y == x));
+        let fit = || versions.as_array().into_iter().flatten().enumerate().filter(|(_, v)| has(v, "loaders", loader) && has(v, "game_versions", game_version));
+        fit().find(|(_, v)| v["version_type"] == "release").or_else(|| fit().next())
+    }
+
+    /// How the version by the id `held` stands to the one `pick` takes: older
+    /// than it (or not for this loader and game version), it, or newer
+    pub fn against(versions: &Value, loader: &str, game_version: &str, held: &str) -> std::cmp::Ordering {
+        let at = versions.as_array().into_iter().flatten().position(|v| v["id"] == held);
+        match (at, best(versions, loader, game_version)) {
+            (Some(at), Some((n, _))) => n.cmp(&at),
+            _ => std::cmp::Ordering::Less,
+        }
+    }
+
     /// The newest listed version for the loader and game version: its primary
     /// file, and the projects it requires.
     pub fn pick(project: &str, versions: &Value, loader: &str, game_version: &str) -> Result<(File, Vec<String>), Error> {
-        let list = versions.as_array().ok_or(Error::Answer("no versions"))?;
-        let v = list
-            .iter()
-            .find(|v| {
-                let has = |k: &str, x: &str| v[k].as_array().is_some_and(|a| a.iter().any(|y| y == x));
-                has("loaders", loader) && has("game_versions", game_version)
-            })
-            .ok_or(Error::NoMatchingVersion)?;
+        versions.as_array().ok_or(Error::Answer("no versions"))?;
+        let (_, v) = best(versions, loader, game_version).ok_or(Error::NoMatchingVersion)?;
         let files = v["files"].as_array().ok_or(Error::Answer("no files"))?;
         let f = files.iter().find(|f| f["primary"] == true).or(files.first()).ok_or(Error::Answer("no files"))?;
         let url = s(f, "url");
@@ -226,8 +245,13 @@ pub mod thunderstore {
         let mut p = stem.split('-');
         let (ns, name, version) = (p.next()?, p.next()?, p.next()?);
         let word = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        let v: Vec<u32> = version.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-        (p.next().is_none() && word(ns) && word(name)).then_some((format!("{ns}/{name}"), v.try_into().ok()?))
+        let v = numbers(version)?;
+        (p.next().is_none() && word(ns) && word(name)).then_some((format!("{ns}/{name}"), v))
+    }
+
+    /// A version's three numbers
+    pub fn numbers(version: &str) -> Option<[u32; 3]> {
+        version.split('.').map(|n| n.parse().ok()).collect::<Option<Vec<u32>>>()?.try_into().ok()
     }
 
     /// What a profile's file says inside, as r2modman reads it (YAML)
@@ -381,7 +405,10 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, Error> {
         .into();
     let mut at = url.to_string();
     for _ in 0..4 {
-        let r = agent.get(&at).header("User-Agent", USER_AGENT).call().map_err(|e| Error::Network(e.to_string()))?;
+        let r = agent.get(&at).header("User-Agent", USER_AGENT).call().map_err(|e| match e {
+            ureq::Error::StatusCode(404) => Error::NotThere,
+            e => Error::Network(e.to_string()),
+        })?;
         if r.status().is_redirection() {
             let to = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or(Error::Answer("a redirect to nowhere"))?;
             at = onward(&at, to)?;

@@ -1,12 +1,15 @@
 //! Mods a person picks or drops on a server's page (docs/design/games.md,
 //! Mods): each file as it is, a folder as a zip of it, to the server's box,
 //! which checks and unpacks them itself.
-use crate::games::{Games, Source};
+use crate::games::{node_ask, Games, Known, Source, LOOK_WAIT};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_games_core::catalogue::{Lies, ModSource, NOT_OURS};
+use commonty_games_core::catalogue::{Lies, ModSource, Mods, NOT_OURS};
+use commonty_games_mods::File;
 use serde_json::{json, Value};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -15,6 +18,49 @@ const MOST_FILES: usize = 10_000;
 const DROP_KEPT: Duration = Duration::from_secs(60);
 // while the person is asked
 const ASKED_KEPT: Duration = Duration::from_secs(600);
+
+/// One mod on a server whose source is known. `version`: Modrinth's id of it,
+/// or Thunderstore's three numbers
+pub(crate) struct Held {
+    pub name: String,
+    pub project: String,
+    pub version: String,
+}
+
+/// A server's mods: each name with whether it is on, those whose source is
+/// known, and whether its runner takes a new one in the place of an old in one
+#[derive(Default)]
+pub(crate) struct OnServer {
+    pub all: BTreeMap<String, bool>,
+    pub known: Vec<Held>,
+    pub whole: bool,
+}
+
+// a mod's name on the server: a package's folder has no .zip
+fn own_name(file: &str) -> &str {
+    file.strip_suffix(".zip").unwrap_or(file)
+}
+
+impl OnServer {
+    pub(crate) fn of<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a Held> {
+        self.known.iter().filter(move |h| h.project == project)
+    }
+
+    /// The older versions `f` takes the place of; None: it, or a newer one,
+    /// is there alone, and nothing goes. `stands`: how Modrinth's versions there
+    /// stand to `f`
+    pub(crate) fn place_for(&self, f: &File, stands: Option<&BTreeMap<String, Ordering>>) -> Option<Vec<String>> {
+        use commonty_games_mods::thunderstore::numbers;
+        let stand = |h: &Held| match stands.and_then(|s| s.get(&h.version)) {
+            Some(o) => *o,
+            None => numbers(&h.version).cmp(&numbers(&f.version)),
+        };
+        let old: Vec<String> = self.of(&f.project).filter(|h| stand(h) == Ordering::Less).map(|h| h.name.clone()).collect();
+        let there = self.of(&f.project).any(|h| stand(h) != Ordering::Less) || (old.is_empty() && self.all.contains_key(own_name(&f.file_name)));
+        // two versions side by side are one again; a newer one than the source's stays
+        if there && (old.is_empty() || self.of(&f.project).any(|h| stand(h) == Ordering::Greater)) { None } else { Some(old) }
+    }
+}
 
 /// What a mod may take the place of
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,6 +187,126 @@ impl Games {
         }
         self.look_soon(src, id)?;
         Ok(json!({ "restart": true, "leftOut": left_out }))
+    }
+
+    /// The mods on the server whose source is known, with their versions there
+    pub(crate) fn mods_held(&self, src: &dyn Source, k: &Known, m: &Mods, on: &Value) -> Result<OnServer, String> {
+        use commonty_games_mods::{modrinth, thunderstore, Error};
+        let mut held = OnServer { whole: on["updates"] == true, all: on["mods"].as_array().into_iter().flatten().filter_map(|x| Some((x["name"].as_str()?.to_string(), x["on"] == true))).collect(), ..OnServer::default() };
+        if held.all.is_empty() || !matches!(m.source, ModSource::Modrinth | ModSource::Thunderstore) {
+            return Ok(held);
+        }
+        if m.source == ModSource::Thunderstore {
+            held.known = held.all.keys().filter_map(|n| thunderstore::named(n).map(|(project, [a, b, c])| Held { name: n.clone(), project, version: format!("{a}.{b}.{c}") })).collect();
+            return Ok(held);
+        }
+        // a server from before this cannot say them
+        if !held.whole {
+            return Ok(held);
+        }
+        let sums = self.ask(src, k, node_ask(&k.node, json!({ "do": "mod-sums" })), LOOK_WAIT)?["sums"].clone();
+        for (name, sum) in sums.as_object().into_iter().flatten().filter_map(|(n, s)| Some((n, s.as_str()?))) {
+            let said = match self.mod_file(src, sum)? {
+                Some(is) => is,
+                None => {
+                    let is = match src.mods_get(&modrinth::file_url(sum)) {
+                        Ok(b) => serde_json::from_slice::<Value>(&b).ok().and_then(|v| Some((v["project_id"].as_str()?.to_string(), v["id"].as_str()?.to_string()))),
+                        Err(e) if e == Error::NotThere.to_string() => None,
+                        Err(e) => return Err(e),
+                    };
+                    self.keep_mod_file(src, sum, is.clone())?;
+                    is
+                }
+            };
+            held.known.extend(said.map(|(project, version)| Held { name: name.clone(), project, version }));
+        }
+        Ok(held)
+    }
+
+    /// Which of the server's mods have a newer version for it: `modInstall`
+    /// of its project puts that in the old one's place
+    pub fn mods_newer(&self, src: &dyn Source, id: &str) -> Result<Value, String> {
+        use commonty_games_mods::{ficsit, modrinth, thunderstore, Error};
+        let (k, m, on) = self.mods_open(src, id)?;
+        let get = |url: &str| -> Result<Value, String> { serde_json::from_slice(&src.mods_get(url)?).map_err(|_| "the mod source said something else".to_string()) };
+        let mut newer = vec![];
+        if m.source == ModSource::Ficsit {
+            let Some(build) = on["build"].as_str() else { return Ok(json!({ "newer": [] })) };
+            let held: Vec<(String, String)> = on["mods"].as_array().into_iter().flatten().filter_map(|m| Some((m["name"].as_str()?.into(), m["version"].as_str()?.into()))).collect();
+            let names: Vec<String> = held.iter().map(|h| h.0.clone()).collect();
+            let mut known = ficsit::Mods::new();
+            for some in names.chunks(50) {
+                known.append(&mut ficsit::read(&get(&ficsit::mods_url(some))?).map_err(|e| e.to_string())?);
+            }
+            for (name, version) in &held {
+                let files = ficsit::choose(name, &held, build, &mut |r| {
+                    let away: Vec<String> = r.iter().filter(|r| !known.contains_key(*r)).cloned().collect();
+                    if !away.is_empty() {
+                        known.append(&mut ficsit::read(&get(&ficsit::mods_url(&away)).map_err(Error::Network)?)?);
+                    }
+                    Ok(known.iter().filter(|(k, _)| r.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect())
+                });
+                match files {
+                    Ok(files) => newer.extend(files.iter().find(|f| f.project == *name && f.version != *version).map(|f| json!({ "name": name, "project": name, "version": f.version }))),
+                    Err(Error::Network(e)) => return Err(e),
+                    // none that fits beside the others
+                    Err(_) => {}
+                }
+            }
+            return Ok(json!({ "newer": newer }));
+        }
+        let held = self.mods_held(src, &k, m, &on)?;
+        let runs = match m.source {
+            ModSource::Modrinth if !held.known.is_empty() => {
+                let (g, _) = self.mods_of(src, &k)?;
+                Some(self.mods_run_on(src, id, g, m)?)
+            }
+            _ => None,
+        };
+        let projects: std::collections::BTreeSet<&str> = held.known.iter().map(|h| h.project.as_str()).collect();
+        for p in projects {
+            let mut stands = BTreeMap::new();
+            let url = match &runs {
+                Some((loader, gv)) => modrinth::versions_url(p, loader, gv),
+                None => thunderstore::package_url(p).ok_or("a package name")?,
+            };
+            let said = match get(&url) {
+                Ok(v) => v,
+                Err(e) if e == Error::NotThere.to_string() => continue,
+                Err(e) => return Err(e),
+            };
+            let picked = match &runs {
+                Some((loader, gv)) => {
+                    stands = held.of(p).map(|h| (h.version.clone(), modrinth::against(&said, loader, gv, &h.version))).collect();
+                    modrinth::pick(p, &said, loader, gv)
+                }
+                None => thunderstore::pick(&said),
+            };
+            // one with no version for this server's game any more stays as it is
+            let Ok((f, _)) = picked else { continue };
+            for name in held.place_for(&f, Some(&stands)).unwrap_or_default() {
+                newer.push(json!({ "name": name, "project": p, "version": f.version }));
+            }
+        }
+        Ok(json!({ "newer": newer }))
+    }
+
+    /// One mod to the server's box in the place of its older versions `old`
+    pub(crate) fn mod_update(&self, src: &dyn Source, k: &Known, (f, bytes): (&File, &[u8]), how: (bool, Over), (old, held): (&[String], &OnServer)) -> Result<(), String> {
+        if old.is_empty() || held.whole {
+            return self.mod_send_instead(src, k, &f.file_name, bytes, how, old).map(|_| ());
+        }
+        // a server from before `instead`: the new one is in whole before the old one goes
+        self.mod_send(src, k, &f.file_name, bytes, how.0, how.1)?;
+        let req = |r: Value| self.ask(src, k, node_ask(&k.node, r), LOOK_WAIT).map_err(|e| format!("the new version is in, and the old one could not be taken out: {e}"));
+        let own = own_name(&f.file_name);
+        if !old.iter().any(|n| held.all.get(n) == Some(&true)) {
+            req(json!({ "do": "mod-switch", "name": own, "on": false }))?;
+        }
+        for n in old.iter().filter(|n| *n != own) {
+            req(json!({ "do": "mod-remove", "name": n }))?;
+        }
+        Ok(())
     }
 
     /// A code for the mods that are on, which a player's mod manager

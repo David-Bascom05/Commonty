@@ -979,6 +979,19 @@ Built:
   the sources' own hosts, capped in size, and checked against the sha512
   Modrinth lists. For a modpack's server the loader and game version are
   those of the pack its settings name. Tested on recorded answers.
+- Updating a mod from its source: the Mods tab says "1.10.0 is out" beside one
+  with a newer version for this server, and Update puts it in, with the newer
+  versions of what it requires. The old one goes in the same change that puts
+  the new one in, once all of that is on the disk; cut off anywhere, one of
+  the two is there (`swap`, test
+  `an_update_takes_the_old_ones_place_whole_or_not_at_all`). It stays on or
+  off as it was. A backup from before brings no old version back beside the
+  new one. Thunderstore's mods are known by their folder's name, ficsit.app's
+  by what they say themselves, Modrinth's by the file's sha512, which the
+  server tells (`mod-sums`): one made before that has no updates for them, and
+  for Thunderstore's the new one goes in and then the old one out. A beta is
+  offered only where there is no release. What a mod requires and is there
+  already, and no older, stays as it is. Not told: a file from anywhere else.
 - The runner in the VM image (`core/games/runner`,
   `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
   install script once (again only with "update on start"), with `apt`,

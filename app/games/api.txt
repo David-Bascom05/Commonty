@@ -125,8 +125,10 @@ crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
 crate::games_mods: #[derive(Default)] pub struct Dropped
 crate::games_mods: impl Games
 crate::games_mods: impl Games :: pub fn mod_code(&self, src: &dyn Source, id: &str) -> Result<Value, String>
+crate::games_mods: impl Games :: pub fn mods_newer(&self, src: &dyn Source, id: &str) -> Result<Value, String>
 crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf], over: bool) -> Result<Value, String>
 crate::games_mods: impl OfSitting for Dropped
+crate::games_mods: impl OnServer
 crate::games_mods: pub fn dropped(device: &Device, paths: Vec<PathBuf>)
 crate::games_moves: impl Games
 crate::games_moves: pub fn carried(g: &Game, shown: &Value) -> Result<Value, String>

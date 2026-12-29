@@ -59,8 +59,9 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModId { id: St
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModInstall { name: String, bytes_b64: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModOrder { names: Vec<String> }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModRemove { name: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSums
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSwitch { name: String, on: bool }
-crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool, over: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool, over: bool, instead: Vec<String> }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Mods
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: MoveIn { save: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Players
@@ -178,6 +179,7 @@ crate::mods: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<Stri
 crate::mods: pub fn heavy(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
 crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Put>
 crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
+crate::mods: pub fn install_instead<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, (replace, over): (bool, bool), instead: &[String]) -> std::io::Result<Put>
 crate::mods: pub fn install_over<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put>
 crate::mods: pub fn is_mod_name(s: &str) -> bool
 crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
@@ -185,6 +187,7 @@ crate::mods: pub fn on(server: &Folder, m: &Mods) -> Vec<String>
 crate::mods: pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()>
 crate::mods: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
+crate::mods: pub fn sums(server: &Folder, m: &Mods) -> std::io::Result<std::collections::BTreeMap<String, String>>
 crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>
 crate::mods: pub fn undo(server: &Folder) -> std::io::Result<bool>
 crate::packs: impl Pack

@@ -297,6 +297,8 @@ struct State {
     taking: bool,
     passed: u64,
     took: BTreeMap<String, String>,
+    // what Modrinth said a file is, by its sha512: project and version, or none of its own
+    files: BTreeMap<String, Option<(String, String)>>,
     // a roll back under way, or why the last failed
     rolling: BTreeMap<String, Option<String>>,
 }
@@ -576,7 +578,7 @@ fn res(v: &Value) -> Value {
     json!({ "memory_mib": v["memory"].as_u64().unwrap_or(0) >> 20, "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0 })
 }
 
-fn node_ask(node: &str, req: Value) -> Value {
+pub(crate) fn node_ask(node: &str, req: Value) -> Value {
     json!({ "node": node, "req": req })
 }
 
@@ -814,7 +816,7 @@ impl Games {
         self.known(src, id).ok().filter(|k| k.entry.is_some()).map(|k| k.name)
     }
 
-    fn ask(&self, src: &dyn Source, k: &Known, ask: Value, wait: Duration) -> Result<Value, String> {
+    pub(crate) fn ask(&self, src: &dyn Source, k: &Known, ask: Value, wait: Duration) -> Result<Value, String> {
         let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         src.ask(&carrier, &ask, wait)
     }
@@ -1298,6 +1300,7 @@ impl Games {
                 self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "say", "text": a["text"].as_str().unwrap_or_default() })), LOOK_WAIT)
             }
             "modSearch" => self.mod_search(&*src, id, a["q"].as_str().unwrap_or_default()),
+            "modNewer" => self.mods_newer(&*src, id),
             "modInstall" => self.mod_install(&*src, id, a["mod"]["project"].as_str().unwrap_or_default()),
             "modAdd" => self.mod_add(&*src, id, a["mod"].as_str().unwrap_or_default()),
             "modCode" => self.mod_code(&*src, id),
@@ -1725,21 +1728,45 @@ impl Games {
             .ok_or_else(|| "set the server's game version in Settings first".into())
     }
 
+    /// The loader and Minecraft version a server's mods are for
+    pub(crate) fn mods_run_on(&self, src: &dyn Source, id: &str, g: &Game, m: &Mods) -> Result<(String, String), String> {
+        let form = self.at(src, |st| st.form_heard(id))?;
+        match m.loader.clone() {
+            Some(l) => Ok((l, self.game_version(src, g, &form)?)),
+            None => self.pack_runs_on(src, &form),
+        }
+    }
+
+    /// What Modrinth said a file is; None: not asked yet
+    #[allow(clippy::option_option)]
+    pub(crate) fn mod_file(&self, src: &dyn Source, sum: &str) -> Result<Option<Option<(String, String)>>, String> {
+        self.at(src, |st| st.files.get(sum).cloned())
+    }
+
+    pub(crate) fn keep_mod_file(&self, src: &dyn Source, sum: &str, is: Option<(String, String)>) -> Result<(), String> {
+        self.at(src, |st| { st.files.insert(sum.into(), is); })
+    }
+
     /// A mod and what it requires, from its source, checked, and put in the
-    /// server's mod folder; the server asks to be restarted
+    /// server's mod folder; the server asks to be restarted. An older version
+    /// of one of them that is there already gives its place to the new one; a
+    /// required one that is there and no older stays
     fn mod_install(&self, src: &dyn Source, id: &str, project: &str) -> Result<Value, String> {
         use commonty_games_mods::{check, ficsit, modrinth, thunderstore, with_dependencies, Error};
         let (k, m, on) = self.mods_open(src, id)?;
+        let held = self.mods_held(src, &k, m, &on)?;
+        let mut lists = BTreeMap::new();
         let (g, _) = self.mods_of(src, &k)?;
-        let form = self.at(src, |st| st.form_heard(id))?;
         let get = |url: &str| -> Result<Value, Error> { serde_json::from_slice(&src.mods_get(url).map_err(Error::Network)?).map_err(|_| Error::Answer("not JSON")) };
-        let files = match m.source {
+        let mut files = match m.source {
             ModSource::Modrinth => {
-                let (loader, gv) = match m.loader.clone() {
-                    Some(l) => (l, self.game_version(src, g, &form)?),
-                    None => self.pack_runs_on(src, &form)?,
-                };
-                with_dependencies(project, &mut |p| modrinth::pick(p, &get(&modrinth::versions_url(p, &loader, &gv))?, &loader, &gv))
+                let (loader, gv) = self.mods_run_on(src, id, g, m)?;
+                with_dependencies(project, &mut |p| {
+                    let all = get(&modrinth::versions_url(p, &loader, &gv))?;
+                    let picked = modrinth::pick(p, &all, &loader, &gv);
+                    lists.insert(p.to_string(), held.of(p).map(|h| (h.version.clone(), modrinth::against(&all, &loader, &gv, &h.version))).collect::<BTreeMap<_, _>>());
+                    picked
+                })
             }
             ModSource::Thunderstore => with_dependencies(project, &mut |p| thunderstore::pick(&get(&thunderstore::package_url(p).ok_or(Error::Answer("a package name"))?)?)),
             ModSource::Ficsit => {
@@ -1752,6 +1779,17 @@ impl Games {
             ModSource::Ids => return Err("this game's mods are added by id".into()),
         }
         .map_err(|e| e.to_string())?;
+        // each with the older ones it takes the place of
+        let mut instead: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        if m.source != ModSource::Ficsit {
+            files.retain(|f| match held.place_for(f, lists.get(&f.project)) {
+                Some(old) => instead.insert(f.file_name.clone(), old).is_none(),
+                None => false,
+            });
+        }
+        if files.is_empty() {
+            return Err("it is on this server already, and there is no newer version for it".into());
+        }
         // all of it is here before any of it goes
         let mut whole = vec![];
         for f in &files {
@@ -1762,20 +1800,23 @@ impl Games {
             }
             whole.push(bytes);
         }
-        let mut installed = vec![];
+        let (mut installed, mut updated) = (vec![], vec![]);
         for (f, bytes) in files.iter().zip(&whole) {
-            // only ficsit.app's take the place of an older one of their name
-            if let Err(e) = self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, if m.source == ModSource::Ficsit { Over::Added } else { Over::None }) {
+            // ficsit.app's take the place of an older one by its name
+            let old = instead.get(&f.file_name).map(Vec::as_slice).unwrap_or_default();
+            let over = if m.source == ModSource::Ficsit || !old.is_empty() { Over::Added } else { Over::None };
+            if let Err(e) = self.mod_update(src, &k, (f, bytes), (on["pieces"] == true, over), (old, &held)) {
+                self.at(src, |st| st.look_again(id))?;
                 // what came along for one the box refuses does not stay alone
                 for name in installed.iter().map(|n: &String| n.trim_end_matches(".zip")).filter(|n| !on["mods"].as_array().into_iter().flatten().any(|m| m["name"] == *n)) {
                     let _ = self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-remove", "name": name })), LOOK_WAIT);
                 }
                 return Err(e);
             }
-            installed.push(f.file_name.clone());
+            if old.is_empty() { &mut installed } else { &mut updated }.push(f.file_name.clone());
         }
         self.at(src, |st| st.look_again(id))?;
-        Ok(json!({ "restart": true, "installed": installed }))
+        Ok(json!({ "restart": true, "installed": installed, "updated": updated }))
     }
 
     /// A mod the game's server fetches itself, by its id or its page's address
@@ -1820,6 +1861,11 @@ impl Games {
 
     /// One mod file to the server's box, in pieces where it takes them
     pub(crate) fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, over: Over) -> Result<Value, String> {
+        self.mod_send_instead(src, k, name, bytes, (pieces, over), &[])
+    }
+
+    /// The same, in the place of the mods named
+    pub(crate) fn mod_send_instead(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], (pieces, over): (bool, Over), instead: &[String]) -> Result<Value, String> {
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         if !pieces {
             if bytes.len() > MOD_MOST {
@@ -1836,6 +1882,9 @@ impl Games {
             let mut ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": over != Over::None });
             if over == Over::Laid {
                 ask["over"] = json!(true);
+            }
+            if !instead.is_empty() {
+                ask["instead"] = json!(instead);
             }
             said = self.ask(src, k, node_ask(&k.node, ask), CHANGE_WAIT)?;
         }
@@ -2341,6 +2390,8 @@ mod tests {
         // what the box says of its mods, and the mods sent to it
         mods: Mutex<Option<Result<Value, String>>>,
         sent: Mutex<Vec<Value>>,
+        // each mod file's sha512; None: a server from before it says them
+        sums: Mutex<Option<Value>>,
         // the lists of mods given to Thunderstore
         shared: Mutex<Vec<String>>,
         waits: Mutex<Option<(String, Vec<std::path::PathBuf>)>>,
@@ -2418,6 +2469,8 @@ mod tests {
         }
         fn ask(&self, _: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
             self.at("ask");
+            // what a box passes on, and nothing else
+            assert!(commonty_storage_net::game::needs(ask).is_some(), "a box refuses {ask}");
             if let Some(what) = ask["req"]["do"].as_str() {
                 self.waited.lock().unwrap().push((what.into(), wait));
                 if what == "status" {
@@ -2430,6 +2483,7 @@ mod tests {
                 if what == "mods" {
                     if let Some(m) = self.mods.lock().unwrap().clone() { return m; }
                 }
+                if let Some(sums) = self.sums.lock().unwrap().clone().filter(|_| what == "mod-sums") { return Ok(json!({ "sums": sums })); }
                 if what == "mod-write" && ask["req"]["name"].as_str().is_some_and(|n| n.starts_with("laid")) && ask["req"]["over"] != true {
                     return Err(format!("mine {}", commonty_games_core::catalogue::NOT_OURS));
                 }
@@ -2505,6 +2559,25 @@ mod tests {
             if url == "https://thunderstore.io/api/experimental/package/denikson/BepInExPack_Valheim/" {
                 return Ok(json!({ "namespace": "denikson", "name": "BepInExPack_Valheim", "full_name": "denikson-BepInExPack_Valheim", "latest": {
                     "version_number": "5.4.2202", "download_url": "https://thunderstore.io/package/download/denikson/BepInExPack_Valheim/5.4.2202/", "dependencies": [] } }).to_string().into_bytes());
+            }
+            // Thunderstore's Big 1.10.0, which requires Lib 2.0.0
+            if let Some(name) = url.strip_prefix("https://thunderstore.io/api/experimental/package/A/") {
+                let (name, version, needs) = match name { "Big/" => ("Big", "1.10.0", json!(["A-Lib-1.0.0"])), "Lib/" => ("Lib", "2.0.0", json!([])), _ => return Err(commonty_games_mods::Error::NotThere.to_string()) };
+                return Ok(json!({ "namespace": "A", "name": name, "full_name": format!("A-{name}"), "latest": {
+                    "version_number": version, "download_url": format!("https://thunderstore.io/package/download/A/{name}/{version}/"), "dependencies": needs } }).to_string().into_bytes());
+            }
+            if url.starts_with("https://thunderstore.io/package/download/A/") { return Ok(b"PK".to_vec()); }
+            // Modrinth's map: three versions, the newest a beta; its older one's file is known by its hash
+            match url.strip_prefix("https://api.modrinth.com/v2/") {
+                Some("version_file/aa?algorithm=sha512") => return Ok(json!({ "project_id": "map", "id": "v1" }).to_string().into_bytes()),
+                Some("version_file/bb?algorithm=sha512") => return Ok(json!({ "project_id": "map", "id": "v3" }).to_string().into_bytes()),
+                Some(w) if w.starts_with("version_file/") => return Err(commonty_games_mods::Error::NotThere.to_string()),
+                Some(w) if w.starts_with("project/map/version?") => {
+                    let v = |id: &str, kind: &str| json!({ "id": id, "name": "Map", "version_number": id, "version_type": kind, "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+                        "files": [{ "primary": true, "url": format!("https://cdn.modrinth.com/data/map-{id}.jar"), "hashes": {} }] });
+                    return Ok(json!([v("v3", "beta"), v("v2", "release"), v("v1", "release")]).to_string().into_bytes());
+                }
+                _ => {}
             }
             // two of ficsit.app's mods, SML larger than one piece
             let file = |r: &str| if r == "SML" { vec![7u8; 5 << 20] } else { b"smart".to_vec() };
@@ -2755,6 +2828,86 @@ mod tests {
             let e = r.unwrap_err();
             assert!(e.contains(why) && sent.is_empty(), "{e}");
         }
+    }
+
+    // a newer version is named, and goes in the old one's place with what it
+    // requires; what is there and no older stays, and stops nothing
+    #[test]
+    fn a_mod_is_updated_in_the_old_ones_place() {
+        let (g, f, src) = fake(1);
+        let id = "00000000000000a1";
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": id, "name": "midgard", "game": "valheim-bepinex", "boxKey": hex::encode([2u8; 32]) }] })));
+        let on = |names: &[(&str, bool)], sums: bool| {
+            *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": names.iter().map(|(n, on)| json!({ "name": n, "on": on })).collect::<Vec<_>>(), "pieces": true, "updates": sums })));
+            f.sent.lock().unwrap().clear();
+            f.did.lock().unwrap().clear();
+        };
+        let sent = || f.sent.lock().unwrap().iter().map(|s| (s["name"].as_str().unwrap().to_string(), s["replace"] == true, s["instead"].clone())).collect::<Vec<_>>();
+        // 1.9 is older than 1.10; one of its own, and one Thunderstore has no more, are left alone
+        on(&[("A-Big-1.9.0", true), ("A-Lib-2.0.0", true), ("Own.dll", true), ("A-Gone-1.0.0", true)], true);
+        assert_eq!(g.mods_newer(&*src, id).unwrap(), json!({ "newer": [{ "name": "A-Big-1.9.0", "project": "A/Big", "version": "1.10.0" }] }));
+        assert_eq!(g.mod_install(&*src, id, "A/Big").unwrap(), json!({ "restart": true, "installed": [], "updated": ["A-Big-1.10.0.zip"] }));
+        assert_eq!(sent(), [("A-Big-1.10.0.zip".into(), true, json!(["A-Big-1.9.0"]))]);
+        // an older one it requires goes along, first; two versions side by side are one again
+        on(&[("A-Big-1.9.0", true), ("A-Big-1.10.0", true), ("A-Lib-1.0.0", true)], true);
+        assert_eq!(g.mods_newer(&*src, id).unwrap()["newer"].as_array().unwrap().iter().map(|n| n["name"].as_str().unwrap()).collect::<Vec<_>>(), ["A-Big-1.9.0", "A-Lib-1.0.0"]);
+        g.mod_install(&*src, id, "A/Big").unwrap();
+        assert_eq!(sent(), [("A-Lib-2.0.0.zip".into(), true, json!(["A-Lib-1.0.0"])), ("A-Big-1.10.0.zip".into(), true, json!(["A-Big-1.9.0"]))]);
+        // a new one whose required mod is there already
+        on(&[("A-Lib-2.0.0", true)], true);
+        assert_eq!(g.mod_install(&*src, id, "A/Big").unwrap()["installed"], json!(["A-Big-1.10.0.zip"]));
+        assert_eq!(sent(), [("A-Big-1.10.0.zip".into(), false, Value::Null)]);
+        // the newest is there, or a newer one than Thunderstore's: nothing goes
+        for there in ["A-Big-1.10.0", "A-Big-2.0.0"] {
+            on(&[(there, true), ("A-Lib-2.0.0", true)], true);
+            assert_eq!(g.mods_newer(&*src, id).unwrap(), json!({ "newer": [] }));
+            assert!(g.mod_install(&*src, id, "A/Big").unwrap_err().contains("no newer version") && sent().is_empty());
+        }
+        // a server from before: the new one is in before the old one goes, and off as that was
+        on(&[("A-Big-1.9.0", false), ("A-Lib-2.0.0", true)], false);
+        g.mod_install(&*src, id, "A/Big").unwrap();
+        assert_eq!(sent(), [("A-Big-1.10.0.zip".into(), true, Value::Null)]);
+        let did: Vec<String> = f.did.lock().unwrap().iter().filter(|d| d.starts_with("game mod-") && *d != "game mod-sums").cloned().collect();
+        assert_eq!(did, ["game mod-write", "game mod-switch", "game mod-remove"]);
+    }
+
+    #[test]
+    fn a_minecraft_mods_version_is_known_by_its_file() {
+        let (g, f, src) = fake(1);
+        let id = "00000000000000a1";
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft-fabric", "boxKey": hex::encode([2u8; 32]) }] })));
+        g.at(&*src, |st| { st.heard.insert(id.into(), Heard { settings: json!({ "settings": { "MC_VERSION": "1.21.1" } }), ..Heard::default() }); }).unwrap();
+        let on = |sum: Option<&str>| {
+            *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": [{ "name": "renamed.jar", "on": true }, { "name": "own.jar", "on": true }], "pieces": true, "updates": sum.is_some() })));
+            *f.sums.lock().unwrap() = sum.map(|s| json!({ "renamed.jar": s, "own.jar": "cc" }));
+            f.sent.lock().unwrap().clear();
+        };
+        // the newest release, not the beta
+        on(Some("aa"));
+        assert_eq!(g.mods_newer(&*src, id).unwrap(), json!({ "newer": [{ "name": "renamed.jar", "project": "map", "version": "v2" }] }));
+        g.mod_install(&*src, id, "map").unwrap();
+        let sent = f.sent.lock().unwrap().clone();
+        assert_eq!((sent.len(), &sent[0]["name"], &sent[0]["instead"]), (1, &json!("map-v2.jar"), &json!(["renamed.jar"])));
+        // whoever has the beta is not taken back to the release
+        on(Some("bb"));
+        assert_eq!(g.mods_newer(&*src, id).unwrap(), json!({ "newer": [] }));
+        assert!(g.mod_install(&*src, id, "map").is_err() && f.sent.lock().unwrap().is_empty());
+        // a server that can't say them: none is offered
+        on(None);
+        assert_eq!(g.mods_newer(&*src, id).unwrap(), json!({ "newer": [] }));
+    }
+
+    #[test]
+    fn a_satisfactory_mod_has_a_newer_version() {
+        let (g, f, src) = fake(1);
+        let id = "00000000000000a1";
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": id, "name": "plant", "game": "satisfactory", "boxKey": hex::encode([2u8; 32]) }] })));
+        let at = |version: &str, build: Value| {
+            *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": [{ "name": "SML", "on": true, "version": version }], "build": build, "pieces": true })));
+            g.mods_newer(&*src, id).unwrap()["newer"].clone()
+        };
+        assert_eq!(at("3.12.0", json!("520140")), json!([{ "name": "SML", "project": "SML", "version": "3.12.1" }]));
+        assert_eq!((at("3.12.1", json!("520140")), at("3.12.0", Value::Null)), (json!([]), json!([])));
     }
 
     #[test]

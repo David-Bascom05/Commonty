@@ -225,6 +225,13 @@ pub fn set(value: &Value) {
         let _ = games(&json!({ "do": "start", "id": "00000000000000a1" }));
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
     }
+    // Midgard has an older version of a mod (`gamesOldMod`), or that one no more
+    if let Some(on) = value["gamesOldMod"].as_bool() {
+        if let Some(s) = world().boxes.get_mut("midgard.david") {
+            s.mods.retain(|m| !m["name"].as_str().is_some_and(|n| n.starts_with("walk-Torch-")));
+            if on { s.mods.push(json!({ "name": "walk-Torch-0.9.0", "on": true })); }
+        }
+    }
     if value["gamesPlan"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.plan = Some(json!({ "restarts": [], "down": [], "warn": [30, 10, 1], "zone": [] })); }
     }
@@ -420,7 +427,7 @@ impl Source for Stand {
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
             "mods" if s.old => return Err("this game takes no mods".into()),
-            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true, "ids": true }),
+            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true, "ids": true, "updates": true }),
             "console" => {
                 let after = req["after"].as_u64().unwrap_or(0) as usize;
                 json!({ "lines": s.console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect::<Vec<_>>(), "next": s.console.len() })
@@ -446,11 +453,12 @@ impl Source for Stand {
                 }
                 if req["end"] == true {
                     let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
-                    s.mods.retain(|m| m["name"] != name);
+                    s.mods.retain(|m| m["name"] != name && !req["instead"].as_array().is_some_and(|i| i.contains(&m["name"])));
                     s.mods.push(json!({ "name": name, "on": true, "version": match name { "SML" => Some("3.12.1"), "SmartFoundations" => Some("35.1.8"), _ => None } }));
                 }
                 json!({ "restart": true })
             }
+            "mod-sums" => json!({ "sums": {} }),
             "mod-order" => {
                 let names = req["names"].as_array().cloned().unwrap_or_default();
                 s.mods.sort_by_key(|m| names.iter().position(|n| *n == m["name"]));

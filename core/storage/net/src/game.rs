@@ -52,7 +52,7 @@ pub fn needs(ask: &Value) -> Option<Action> {
             "save" | "saves" | "restore" | "backups" | "backup-read" | "backup-write" | "rollback" => Action::Worlds,
             // the world of a server on its way to another box
             "move-in" => Action::Delete,
-            "mod-install" | "mod-write" | "mod-switch" | "mod-remove" | "mod-order" | "mod-id" => Action::Mods,
+            "mod-install" | "mod-write" | "mod-sums" | "mod-switch" | "mod-remove" | "mod-order" | "mod-id" => Action::Mods,
             _ => return None,
         });
     }
@@ -273,6 +273,7 @@ mod tests {
             r#"{"node":"craft.alice","req":{"do":"mod-install","name":"a.jar","bytes_b64":""}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-write","name":"a.jar","offset":0,"bytes_b64":"","end":true}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-order","names":["a"]}}"#,
+            r#"{"node":"craft.alice","req":{"do":"mod-sums"}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-id","mod":"123"}}"#,
             r#"{"node":"craft.alice","req":{"do":"rollback","save":3}}"#,
             r#"{"node":"craft.alice","req":{"do":"backup-read","save":3,"offset":0}}"#,

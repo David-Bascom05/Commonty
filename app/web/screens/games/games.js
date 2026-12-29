@@ -883,8 +883,35 @@ function modsSection(s, again) {
       kept.show();
     } catch (err) { fail(err); }
   });
+  // which have a newer version: asked behind the page once the box has said
+  // its mods, anew when they change, and each hour the page stays open
+  const rows = el("ul", { className: "plist" });
+  const sources = ["modrinth", "thunderstore", "ficsit"];
+  const has = JSON.stringify(s.mods.map((m) => [m.name, m.version]));
+  if (s.can.modsNow && s.mods.length && sources.includes(g.mods) && (kept.has !== has || Date.now() > kept.next)) {
+    kept.has = has; kept.next = Date.now() + 3600e3;
+    ask({ do: "modNewer", id: s.id }).then((r) => { if (kept.has === has) { kept.newer = r.newer; kept.mark(); } })
+      .catch(() => { kept.next = Date.now() + 300e3; }); // its source is away: the mods stay as they are, and it is asked again
+  }
+  const update = (n) => doing("Update", { do: "modInstall", id: s.id, mod: n }, (r) => {
+    kept.newer = kept.newer.filter((x) => x.project !== n.project);
+    toast(`Updated: ${[...(r.updated ?? []), ...(r.installed ?? [])].map((f) => f.replace(/\.zip$/, "")).join(", ")}`);
+    changed();
+  });
   const names = s.mods.map((m) => m.name);
   const earlier = (i) => doing("Earlier", { do: "modOrder", id: s.id, names: names.with(i, names[i - 1]).with(i - 1, names[i]) }, changed);
+  // drawn once more when the source has answered, and nothing else of the tab
+  const row = (m, i) => {
+    const n = s.can.modsNow ? kept.newer?.find((x) => x.name === m.name) : null;
+    return el("li", {}, ...modName(m), ...(n ? [el("span", { className: "kind newer", text: `${n.version} is out` }), update(n)] : []),
+      s.can.modsNow && g.modOrdered && i ? earlier(i) : null,
+      s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
+      s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null,
+      m.parts ? el("ul", { className: "plist parts" }, ...m.parts.map((p) => el("li", {}, el("span", { text: p.name }),
+        s.can.modsNow ? doing(p.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: `${m.name}/${p.name}`, on: !p.on }, changed) : el("span", { className: "kind", text: p.on ? "" : "off" })))) : null);
+  };
+  kept.mark = () => rows.replaceChildren(...s.mods.map(row));
+  kept.mark();
   return el("div", {},
     g.modSay ? el("p", { className: "spec", text: g.modSay }) : null,
     s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
@@ -892,12 +919,7 @@ function modsSection(s, again) {
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
     s.can.modCode && s.mods.length ? packCode(s, kept) : null,
-    el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),
-      s.can.modsNow && g.modOrdered && i ? earlier(i) : null,
-      s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
-      s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null,
-      m.parts ? el("ul", { className: "plist parts" }, ...m.parts.map((p) => el("li", {}, el("span", { text: p.name }),
-        s.can.modsNow ? doing(p.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: `${m.name}/${p.name}`, on: !p.on }, changed) : el("span", { className: "kind", text: p.on ? "" : "off" })))) : null))));
+    rows);
 }
 
 const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;
