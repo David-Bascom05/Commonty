@@ -251,7 +251,7 @@ impl Store {
             // noted lower than it need be where all that was known is that it
             // parted: what a box holds the same is not made again. Not so what can
             // never count, wherever it is
-            let shut = self.replica.shut_out(&self.replica.log).unwrap_or(u64::MAX);
+            let shut = self.replica.own_shut_out().unwrap_or(u64::MAX);
             let log = self.replica.log;
             let on_box = |n: u64| there.batches.iter().filter(move |x| x.0 == log && x.1 == n);
             let same = |n: u64| self.replica.batches().any(|(l, m, mine)| l == log && m == n && on_box(n).any(|x| x.2 == mine));

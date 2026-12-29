@@ -894,10 +894,26 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         // folder was put back. All who hold the same say the same
         b.seen.iter().all(|(log, c)| {
             let c = (*c).min(self.upto(log)).min(self.lacking.get(log).copied().unwrap_or(u64::MAX));
-            let head = fold.applied.get(log).copied().unwrap_or_default();
-            let last = || if head.count == c { Some(head.num) } else { self.chosen(log, c - 1).map(|h| h.batch.num) };
-            head.count >= c && (c == 0 || last().is_none_or(|num| num < b.num))
+            count(&fold.applied, log) >= c && !self.saw_another(fold, b, log, c)
         })
+    }
+
+    /// Whether another batch than the one its writer saw counts as the last of
+    /// the first `c` of `log`
+    fn saw_another(&self, fold: &Fold, b: &Batch, log: &LogId, c: u64) -> bool {
+        let head = fold.applied.get(log).copied().unwrap_or_default();
+        let last = || if head.count == c { Some(head.num) } else { self.chosen(log, c - 1).map(|h| h.batch.num) };
+        c > 0 && head.count >= c && last().is_some_and(|num| num >= b.num)
+    }
+
+    /// From where on this log can never count: shut out, or written on a batch
+    /// of another in whose place another one counts now, as where that folder
+    /// was put back from a copy and its log closed
+    pub fn own_shut_out(&self) -> Option<u64> {
+        let n = count(&self.fold.applied, &self.log);
+        let b = self.held.get(&(self.log, n)).filter(|v| v.len() == 1).map(|v| &v[0].batch);
+        let astray = b.filter(|b| b.seen.iter().any(|(log, c)| self.access.cut(log).is_some() && self.saw_another(&self.fold, b, log, (*c).min(self.upto(log))))).map(|_| n);
+        self.shut_out(&self.log).into_iter().chain(astray).min()
     }
 
     /// Applies every batch that can be, up to `limit` for each log

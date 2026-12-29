@@ -1055,7 +1055,7 @@ impl Syncing<'_> {
             // count: made again in a new log, on top of that. So where an earlier
             // self of this folder sent it
             let left = self.tried() > 0 || self.signed_to.contains_key(&self.replica.log);
-            if let Some(counts) = self.replica.shut_out(&self.replica.log).filter(|_| listed && left) {
+            if let Some(counts) = self.replica.own_shut_out().filter(|_| listed && left) {
                 self.note_fork(counts)?;
             }
             // a later checkpoint settled meanwhile, and what it covers went off
