@@ -50,8 +50,6 @@ pub enum Action {
     Readers { names: Vec<String>, space: String },
     /// who has what stands in a shared space, and what they may do
     Who { items: Vec<crate::given::Item>, space: String },
-    /// what one gave to it, gone from there
-    TakeBack { files: Vec<crate::given::Given>, space: String },
     /// a copy given to a shared space
     Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
@@ -509,7 +507,6 @@ impl Device {
             Action::Readers { names, space } => return self.share_readers(names, space),
             Action::Share { names, space } => return self.share(names, space),
             Action::Who { items, space } => return self.space_who(items, space),
-            Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Name { space, names } => return self.space_rename(space, names),
             Action::Bin { space, items } => return self.space_bin(space, items),
@@ -530,7 +527,7 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
+                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
                 Action::Trash {} => self.space_binned(space),
                 _ => Err("Only in your own files".into()),
             };
