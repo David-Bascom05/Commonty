@@ -243,7 +243,10 @@ or not, so nothing changes hands at a lock.
   networks' records, the boxes' addresses, the forwards. On Linux the kernel
   holds it to that (Landlock, `app/network/src/limits.rs`), from before it
   reads anything: it opens no file of the app's or the person's, reads no other
-  program's memory and starts no program. A system whose kernel cannot do that
+  program's memory and starts no program. The files' limits say nothing of
+  local sockets, so once its own is open it can make no other (seccomp,
+  `app/network/src/limits/calls.rs`): no systemd or message bus acts for it.
+  A system whose kernel cannot do that
   runs no service, and the network ends at a lock as before. (A systemd unit's
   limits would not do: many systems do not let a person's own unit have them.)
   On Android it is the VPN service in a process of its own. That process is the
@@ -263,7 +266,10 @@ or not, so nothing changes hands at a lock.
   uses and which ends with the app's side of it, so at a lock; end. It cannot ask for the key.
 - **How it is started, on Linux.** The unlocked app starts it at the
   change-over, as a scope of the person's systemd session (`systemd-run --user
-  --scope`), so it outlives the app and ends at the logout. No unit file is
+  --scope`), so it outlives the app and ends at the logout. Where
+  systemd is told to let a person's programs run on after it (linger), the
+  service sees that they have no session left and ends by itself, within some
+  10 seconds; its key stays with the hardware. No unit file is
   installed: after a restart of the computer the app, which starts at login
   and stays locked, starts it again where hardware kept the key
   (`Drive::begin`). A person who turned the app's own start at login off has
@@ -409,6 +415,10 @@ chain, so it does not wait.
 | the sealed key copied to another machine | the TPM | `a_key_kept_alone_opens_on_this_tpm_and_while_secure_boot_is_as_it_was` |
 | the service reads the app's data, or holds another key | its own folder, the kernel's limits (Linux) | `it_reaches_no_file_of_the_apps_and_starts_no_program`; by its own code alone, as on Android: `its_own_code_opens_nothing_of_the_apps_where_the_kernel_would_let_it`, `the_services_code_has_no_other_way_to_a_file` |
 | the app starts the service with something of its own still open: the TPM, a file | it is handed its standard input and nothing else | `it_is_handed_nothing_the_app_has_open` |
+| somebody who took over the service asks another program to act for them: the person's systemd starts any program without limits, their message bus reaches the rest | once its own socket is open the service makes no other local socket (seccomp), has no way round that (io_uring), and no use of keys the kernel keeps for others | `it_reaches_no_file_of_the_apps_and_starts_no_program`: a socket beside its folder answers under the files' limits alone, and is refused after |
+| Commonty opened from inside another AppImage starts that one with the key | an AppImage's own path counts only where the running program lies in its mount | `it_starts_itself_again_and_no_appimage_it_was_opened_from` |
+| the person signs out, and systemd is told to let their programs linger | the service looks every 10 seconds whether they still have a session | `network-locked` |
+| what works in a test does not in a person's real session | a real login, systemd and TPM: locked, closed, signed out, restarted, removed | `network-locked` (`tests/network/locked.py`) |
 | another user of the computer talks to the service | the kernel's word on the peer | the socket is `commonty_agent::ipc`'s, tested there |
 | the records read by a network key tell of others' things | only its own networks' | `a_box_tells_a_network_key_of_its_networks_and_of_its_removal` |
 | a box says nothing of a removal | the other boxes and the users log's signed head; a hostile box alone cannot restore a key elsewhere | two boxes, one silent |

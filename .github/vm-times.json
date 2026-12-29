@@ -31,6 +31,7 @@
  "movies-convert-vm": [49, 42],
  "nas-image": [40, 450],
  "network-home": [40, 450],
+ "network-locked": [150, 450],
  "network-mixed-feed": [186, 455],
  "network-vm": [165, 474],
  "private-ci-vm": [30, 432],
