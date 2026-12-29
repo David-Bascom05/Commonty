@@ -1,6 +1,8 @@
 // Saves what a link shows: one thing, or all of it as a ZIP written here
 "use strict";
 
+import { far } from "./opens.js";
+
 const HOLD = 32 << 20; // a browser may move a Blob to its disk, and not loose pieces
 const STRAIGHT = 200 << 20; // from here on straight to the disk, where the browser can
 const words = new TextEncoder();
@@ -34,8 +36,7 @@ async function sink(name, size) {
 export async function saveOne(opened, item, signal, told) {
   const part = item.parts.whole, to = await sink(base(item.name), part.size);
   try {
-    let n = 0;
-    for await (const piece of opened.pieces(part, signal)) { await to.write(piece); told(n += piece.length); }
+    for await (const piece of opened.pieces(part, signal, far(part, told))) await to.write(piece);
     signal.throwIfAborted();
     await to.done();
   } catch (e) { await to.drop(); throw e; }

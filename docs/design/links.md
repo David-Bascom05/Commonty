@@ -310,6 +310,19 @@ The rest is `links.rs`'s. Its tests run against the door's own program with
   one the sender said; HTML and scripts are shown as text, an SVG is only
   downloaded.
 
+On a poor line and a phone (`tests/links/page.mjs`, `phone`):
+
+- `index.html` names every script, so they are fetched side by side and not
+  one after another, and something moves from the first answer on.
+- A photo is shown by its small picture until the large one is here, in the
+  same place. The next photo is fetched meanwhile.
+- A film's picture comes first, then 256 KiB of the film, then twice as much
+  each time.
+- What is fetched whole before it is shown says how much of it is here.
+- The browser's Back goes from a photo to its album, where it was left, and
+  from a folder to the one above. The history holds the folder and the file's
+  name for this, in the visitor's own browser only.
+
 ## What ending a link does, and what it cannot
 
 A door serves only while the Worker said, at most 10 seconds ago, that the
