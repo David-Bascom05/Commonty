@@ -80,7 +80,7 @@ impl Boxed {
             "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [uid, uid],
             "state": dir.join("state"), "run": dir.join("run"), "qemu": qemu, "qemu_img": tool("qemu-img"), "images": dir.join("offered"), "nested": false,
             "attach": "/a", "systemd_run": run, "systemctl": ctl, "mkfs_fat": mkfs, "mcopy": tool("true"),
-            "save_speed": 4 * GIB, "save_spare": GIB, "save_left": 3, "cpu_millis": 8000, "memory": 64 * GIB,
+            "save_speed": 4 * GIB, "save_spare": GIB, "cpu_millis": 8000, "memory": 64 * GIB,
         })).unwrap();
         Boxed { dir, host: Arc::new(Mutex::new(Host::open(c).unwrap())), now: Default::default(), saves: Default::default(), frozen: Default::default() }
     }
@@ -169,11 +169,18 @@ impl Boxed {
 
     /// Every QEMU of it killed, as by a power cut
     fn cut(&self) {
+        let mut pids = Vec::new();
         for f in std::fs::read_dir(self.dir.join("units")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "service")) {
             let pid = std::fs::read_to_string(f.path()).unwrap();
             let _ = Command::new(tool("bash")).args(["-c", &format!("kill -9 {}", pid.trim())]).stderr(std::process::Stdio::null()).status();
+            pids.push(pid.trim().to_string());
         }
-        std::thread::sleep(Duration::from_millis(300));
+        // gone once the kernel says so, however busy this machine is
+        for pid in pids {
+            while std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }
 
@@ -238,6 +245,15 @@ impl App {
         f();
         self.read.get() - was
     }
+    /// The next look, once its box has heard nothing for so long that the app
+    /// before counts as gone: that time is set, not waited for
+    fn resume_later(&self, id: &str) -> Result<saves::Left, String> {
+        let left = |s| self.boxed(id, |b| lock(&b.host).config.save_left = s);
+        left(Some(0));
+        let r = saves::resume(self, id);
+        left(None);
+        r
+    }
     fn a_day_later(&self) {
         self.clock.set(self.clock.get() + saves::EVERY);
     }
@@ -259,15 +275,24 @@ impl Source for App {
             return Err("locked".into());
         }
         let id_ = id.to_string();
-        if what == "stop" {
-            // no system runs in it to end when it is asked to
-            let (at, uid) = self.boxed(id, |b| (b.vm(id).join("qmp.sock"), lock(&b.host).uid(id).unwrap()));
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(1));
-                let _ = qmp::qmp(&at, uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"quit"}"#));
-            });
+        if what == "start" {
+            return self.boxed(id, |b| b.order(Order::Start { id: id_ }));
         }
-        self.boxed(id, |b| b.order(if what == "start" { Order::Start { id: id_ } } else { Order::Stop { id: id_ } }))
+        // no system runs in it to end when it is asked to: ended here, tried
+        // until the stop is through and never after it, so no later start is hit
+        let (at, uid) = self.boxed(id, |b| (b.vm(id).join("qmp.sock"), lock(&b.host).uid(id).unwrap()));
+        let through = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !through.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = qmp::qmp(&at, uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"quit"}"#));
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+            let r = self.boxed(id, |b| b.order(Order::Stop { id: id_ }));
+            through.store(true, std::sync::atomic::Ordering::SeqCst);
+            r
+        })
     }
     fn ask(&self, id: &str, ask: &Value, _: Duration) -> Result<Value, String> {
         let what = ask["do"].as_str().unwrap();
@@ -520,12 +545,10 @@ fn saved_and_brought_back() {
     app.locked.set(false);
     assert!(!app.mine(A).unwrap().running);
     assert_eq!(saves::resume(&app, A), Ok(saves::Left::Busy), "another device may be at it");
-    std::thread::sleep(Duration::from_secs(5));
-    assert!(saves::resume(&app, A).unwrap_err().contains("runs again as it was"));
+    assert!(app.resume_later(A).unwrap_err().contains("runs again as it was"));
     app.boxed(A, |b| assert!(b.is(A, "home", 40, 12)));
     app.change(A, "stop").unwrap();
-    std::thread::sleep(Duration::from_secs(5));
-    assert_eq!(saves::resume(&app, A), Ok(saves::Left::Nothing), "its owner's stop stands");
+    assert_eq!(app.resume_later(A), Ok(saves::Left::Nothing), "its owner's stop stands");
     app.change(A, "start").unwrap();
 
     step("a pack gone from the storage: the next save is whole, and so is every one after it");
@@ -549,8 +572,7 @@ fn saved_and_brought_back() {
     saves::put_back(&app, A, second.0, &second.1, B, false).unwrap_err();
     *app.locks.borrow_mut() = None;
     app.locked.set(false);
-    std::thread::sleep(Duration::from_secs(5));
-    assert_eq!(saves::resume(&app, B), Ok(saves::Left::Mended), "cut short by a lock, it gets its save at the next look");
+    assert_eq!(app.resume_later(B), Ok(saves::Left::Mended), "cut short by a lock, it gets its save at the next look");
     app.boxed(B, |b| {
         assert!(b.is(B, "home", 0, 1) && b.is(B, "home", 1, 6) && b.is(B, "home", 7, 1) && b.is(B, "home", 255, 0));
         assert!(b.is(B, "root", 100, 4) && b.is(B, "root", 2047, 5));
@@ -703,6 +725,22 @@ pub fn main() {
         println!("the saves of a computer skipped: no QEMU here (COMMONTY_QEMU_TEST=1 requires it)");
         return;
     }
-    saved_and_brought_back();
-    println!("test result: ok");
+    if args == ["run"] {
+        saved_and_brought_back();
+        println!("test result: ok");
+        return;
+    }
+    // from a copy of its own: the box's code runs the program it is in all
+    // the time, and a build beside this test takes that file away
+    let dir = std::env::temp_dir().join(format!("computer-saves-program-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let own = dir.join("saves");
+    std::fs::copy("/proc/self/exe", &own).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ended = Command::new(&own).arg("run").status();
+    let _ = std::fs::remove_dir_all(&dir);
+    if !ended.unwrap().success() {
+        std::process::exit(1);
+    }
 }

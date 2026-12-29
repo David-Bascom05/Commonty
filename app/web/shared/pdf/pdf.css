@@ -3,26 +3,37 @@
 .pdfv .pdfv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .pdfv .pdfv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--navy); }
 .pdfv .pdfv-acts { display: flex; flex-wrap: wrap; gap: 4px; }
-.pdfv .pdfv-tools, .pdfv .pdfv-group { display: flex; align-items: center; }
-.pdfv .pdfv-tools { flex: 1 1 420px; flex-wrap: wrap; gap: 6px 20px; }
-.pdfv .pdfv-group { gap: 6px; }
+/* the viewer's one row of tools */
+.pdfv .pdfv-tools { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.pdfv .pdfv-tools .line { margin: 0 4px; }
+.pdfv[data-row="small"] .line, .pdfv[data-row="search"] .line, .pdfv[data-row="search"] .fill { display: none; }
+.pdfv .pdfv-tools .pdfv-name { flex: 0 1 auto; max-width: 260px; margin-right: 8px; }
+.pdfv .pdfv-group { display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-group .pdfv-count { margin: 0 4px 0 2px; }
 .pdfv .pdfv-where { width: 56px; }
 .pdfv .pdfv-where input { height: 36px; padding: 0 6px; text-align: center; font-variant-numeric: tabular-nums; }
 .pdfv .pdfv-count, .pdfv .pdfv-found { color: var(--ink-3); font-size: var(--t-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pdfv .pdfv-pages { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-anchor: none; display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+/* laid out by itself: the bar's changes lay out none of its pages, of which there may be hundreds */
+.pdfv .pdfv-pages { position: relative; contain: size layout style; flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-anchor: none; padding: 16px 16px 2px; } /* plain blocks: hundreds of pages in a flex column take twice as long to lay out */
 .pdfv .pdfv-pages.pdfv-quiet { outline: none; }
 .pdfv .pdfv-pages:focus-visible:not(.pdfv-quiet) { outline: 2px solid var(--navy); outline-offset: -2px; }
 /* the auto margins: a page wider than the view can be scrolled to its left edge */
-.pdfv .pdfv-page { flex: none; width: 100%; max-width: calc(var(--w) * 1.5px); margin: 0 auto; background: var(--paper); box-shadow: var(--shadow-card); }
+.pdfv .pdfv-page { width: 100%; max-width: calc(var(--w) * 1.5px); margin: 0 auto 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); } /* no soft shadow: without a graphics card it takes longer to paint than the page */
 .pdfv .pdfv-note { padding: 40px 20px; color: var(--ink-3); text-align: center; }
+.pdfv .pdfv-locked { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 340px; margin: 0 auto; }
+.pdfv .pdfv-locked c-field { text-align: left; }
+.pdfv .pdfv-locked c-button { align-self: center; }
 .pdfv [data-zoom="page"] .pdfv-page { width: min(100%, var(--tall) * var(--w) / var(--h)); max-width: none; }
-.pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); max-width: none; }
-.pdfv .pdfv-search { flex: 1 1 200px; max-width: 420px; display: flex; align-items: center; gap: 4px; }
+.pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px); max-width: none; }
+.pdfv .pdfv-search { flex: 0 1 auto; min-width: 110px; display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-search c-field { flex: 0 1 170px; min-width: 0; }
+.pdfv[data-row="search"] .pdfv-search { flex: 1; min-width: 0; }
+.pdfv[data-row="search"] .pdfv-search c-field { flex: 1; width: auto; min-width: 0; }
 .pdfv .pdfv-search input { height: 36px; }
 .pdfv .pdfv-found:not(:empty) { margin: 0 4px; }
 .pdfv .pdfv-up .icon { transform: rotate(180deg); }
-.pdfv .pdfv-page { position: relative; }
 .pdfv .pdfv-tile { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+.pdfv .pdfv-flown { position: absolute; top: 24px; left: 0; right: 0; color: var(--ink-3); font: 600 var(--t-lg) var(--sans); text-align: center; user-select: none; }
 .pdfv .pdfv-bad { outline: 1px dashed var(--line); }
 /* the text over the picture: invisible, there to select and to mark a hit */
 .pdfv .pdfv-text { position: absolute; inset: 0; overflow: hidden; }
@@ -47,13 +58,26 @@
 .pdfv .pdfv-side > * { display: block; width: 100%; padding: 8px 8px 8px calc(8px + var(--deep) * 16px); border: 0; border-radius: var(--r); background: none; color: var(--ink-2); font: 400 var(--t-sm)/1.4 var(--sans); text-align: left; overflow-wrap: anywhere; }
 .pdfv .pdfv-side button { cursor: pointer; }
 .pdfv .pdfv-side button:hover { background: var(--ground); }
+.pdfv .pdfv-side .pdfv-remark { --deep: 0; }
+.pdfv .pdfv-remark > * { display: block; white-space: pre-wrap; }
+.pdfv .pdfv-remark small { color: var(--ink-3); font-size: var(--t-xs); }
+.pdfv .pdfv-remark .pdfv-answer { display: block; margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line); }
 .pdfv .pdfv-side [aria-current] { background: var(--picked); color: var(--navy); font-weight: 600; }
+/* a comment's words and the answers to it, in their popup */
+.pdfv-line { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdfv-answer { display: flex; align-items: flex-start; gap: 8px; }
 /* the marks (marks.js): ink on the page's picture, under the text; over it while the person marks */
-.pdfv .pdfv-page { isolation: isolate; }
+/* a page with its picture (pdf.js) is a layer of its own, laid out by itself: what comes into it does not lay out the
+   others. Only those near the view: hundreds of layers make each zoom and scroll slow */
+.pdfv .pdfv-near { position: relative; isolation: isolate; contain: layout; }
 .pdfv .pdfv-marks { position: absolute; inset: 0; pointer-events: none; }
 .pdfv .pdfv-marks i { position: absolute; display: block; mix-blend-mode: multiply; }
+.pdfv .pdfv-lined b { position: absolute; left: 0; right: 0; }
 .pdfv .pdfv-marks .pdfv-sign { z-index: 1; display: grid; place-items: center; border: 1px solid var(--ink-3); mix-blend-mode: normal; color: var(--ink); }
 .pdfv .pdfv-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pdfv .pdfv-marks .pdfv-framed { mix-blend-mode: normal; }
+.pdfv .pdfv-photo { display: block; width: 100%; height: 100%; }
+.pdfv .pdfv-marks .pdfv-end { position: absolute; z-index: 1; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid var(--navy); border-radius: 50%; background: var(--paper); cursor: move; }
 .pdfv .pdfv-marks text { font-family: var(--sans); white-space: pre; }
 .pdfv .pdfv-draws .pdfv-held i { touch-action: none; cursor: move; }
 .pdfv .pdfv-sign .icon { width: 70%; height: 70%; }
@@ -62,11 +86,31 @@
 .pdfv .pdfv-draws .pdfv-marks { pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-inks .pdfv-marks { cursor: crosshair; touch-action: none; }
 .pdfv .pdfv-draws .pdfv-mark { cursor: pointer; }
-.pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i { outline: 2px solid var(--navy); outline-offset: 1px; }
+.pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i, .pdfv .pdfv-told i { outline: 2px solid var(--navy); outline-offset: 1px; }
 .pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
 .pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
 /* what is to be redacted (redact.js): dark, and seen through until it is gone */
+.pdfv .pdfv-crop { position: absolute; inset: 0; z-index: 2; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* what will not show is dimmed by the frame's own shadow, cut at the page */
+.pdfv .pdfv-frame { position: absolute; outline: 2px solid var(--navy); outline-offset: -2px; box-shadow: 0 0 0 9999px color-mix(in srgb, var(--ink) 55%, transparent); cursor: move; }
+.pdfv .pdfv-frame .pdfv-end { position: absolute; width: 14px; height: 14px; border: 2px solid var(--navy); border-radius: 50%; background: var(--paper); }
+.pdfv .pdfv-frame .pdfv-end:nth-child(odd) { left: 0; }
+.pdfv .pdfv-frame .pdfv-end:nth-child(even) { right: 0; }
+.pdfv .pdfv-frame .pdfv-end:nth-child(-n+2) { top: 0; }
+.pdfv .pdfv-frame .pdfv-end:nth-child(n+3) { bottom: 0; }
+.pdfv .pdfv-frame .pdfv-end:focus-visible { outline: 3px solid var(--amber); }
+.pdfv .pdfv-shows { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; font-weight: 600; color: var(--ink); pointer-events: none; }
+.pdfv .pdfv-whole { background: color-mix(in srgb, var(--paper) 80%, transparent); }
+.pdfv .pdfv-make { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-make:focus-visible { outline: 2px solid var(--navy); }
+.pdfv .pdfv-field { position: absolute; display: flex; align-items: center; overflow: hidden; border: 1px solid var(--navy); border-radius: 2px; background: color-mix(in srgb, var(--picked) 75%, transparent); color: var(--ink); font: 500 var(--t-xs)/1.2 var(--sans); cursor: pointer; }
+.pdfv .pdfv-field span { min-width: 0; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdfv .pdfv-fresh { border-style: dashed; cursor: move; }
+.pdfv .pdfv-field[aria-pressed="true"], .pdfv .pdfv-field:focus-visible { outline: 2px solid var(--amber); }
+.pdfv .pdfv-field .pdfv-end { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: var(--navy); cursor: nwse-resize; }
+.pdfv-ask { display: grid; gap: 12px; }
+.pdfv-sums { display: grid; gap: 2px; max-height: 40vh; overflow: auto; }
 .pdfv .pdfv-cover { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-cover:focus-visible { outline: 2px solid var(--navy); }
 .pdfv .pdfv-cover i { position: absolute; background: var(--ink); opacity: .72; }
@@ -121,9 +165,7 @@
 .pdfv .pdfv-side { position: absolute; inset: 0; z-index: 2; border: 0; }
 .pdfv .pdfv-side > * { padding-block: 12px; }
 .pdfv .pdfv-pages { padding: 8px; }
-.pdfv .pdfv-tools { display: contents; }
-.pdfv .pdfv-by { display: none; }
-.pdfv .pdfv-search { order: 1; max-width: none; flex: 1 1 150px; }
+.pdfv .pdfv-tools { padding: 6px; gap: 2px; }
 .pdfv .pdfv-bar > .pdfv-acts { order: 2; }
 /* two lines, said or not: the page stays under the finger */
 .pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; min-height: 2lh; }

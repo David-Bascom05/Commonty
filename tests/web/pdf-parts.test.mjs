@@ -1,0 +1,33 @@
+// Printing a PDF in parts (app/web/shared/pdf/parts.js)
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parts, scale } from "../../app/web/shared/pdf/parts.js";
+
+const of = (n, w = 595, h = 842) => Array.from({ length: n }, () => ({ w, h }));
+const pixels = (sizes, [a, b]) => sizes.slice(a, b).reduce((sum, s) => sum + s.w * s.h, 0) * scale(sizes.slice(a, b)) ** 2;
+
+test("every page is in one part, in order, and none is left out", () => {
+  for (const [sizes, a, b] of [[of(1), 0, 1], [of(500), 0, 500], [of(501), 3, 498], [of(90, 842, 1191), 0, 90], [of(7, 14400, 14400), 1, 6], [of(301, 300, 400), 0, 301]]) {
+    const all = parts(sizes, a, b);
+    assert.equal(all[0][0], a);
+    assert.equal(all.at(-1)[1], b);
+    all.forEach(([from, to], i) => {
+      assert.ok(to > from);
+      if (i) assert.equal(from, all[i - 1][1]);
+      // a sheet's two sides are not in two parts
+      if (i < all.length - 1) assert.equal((to - from) % 2, 0);
+      assert.ok(pixels(sizes, [from, to]) <= 440e6 * 1.001, `${from} to ${to}`);
+    });
+  }
+});
+
+test("a long PDF goes in few parts, sharp enough; a short one goes whole and sharper", () => {
+  assert.deepEqual(parts(of(500), 0, 500), [[0, 200], [200, 400], [400, 500]]);
+  assert.deepEqual(parts(of(200), 0, 200), [[0, 200]]);
+  assert.equal(Math.round(scale(of(200)) * 72), 150);
+  assert.equal(Math.round(scale(of(20)) * 72), 200);
+  // twice as large, half as many
+  assert.equal(parts(of(200, 842, 1191), 0, 200).length, 2);
+});
+
+test("nothing to print is no part", () => assert.deepEqual(parts(of(3), 2, 2), []));

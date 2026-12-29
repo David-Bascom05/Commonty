@@ -102,7 +102,13 @@ pub enum Action {
         #[serde(default)]
         default_branch: Option<String>,
     },
-    Visibility { repo: String, public: bool },
+    Visibility {
+        repo: String,
+        public: bool,
+        /// going private, without what no box gives back
+        #[serde(default)]
+        lose_missing: bool,
+    },
     Last {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -131,7 +137,12 @@ pub enum Action {
         #[serde(default)]
         public: bool,
     },
-    Rename { repo: String, to: String },
+    Rename {
+        repo: String,
+        to: String,
+        #[serde(default)]
+        lose_missing: bool,
+    },
     Delete { repo: String },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
@@ -1741,9 +1752,9 @@ impl Local {
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
-            Action::Rename { repo, to } => {
+            Action::Rename { repo, to, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::rename(c, &repo, &to, &fresh)?;
+                let m = repo::rename_with(c, &repo, &to, &fresh, lose_missing)?;
                 self.forget(&repo);
                 crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
@@ -2163,9 +2174,9 @@ impl Local {
             Action::ActionUpdates { repo } => to_json(crate::actions::updates(c, self, &repo)?),
             Action::ActionUpdate { repo, uses, to } => to_json(crate::actions::take(c, self, &repo, &uses, &to)?),
             Action::ActionAdd { repo, uses } => to_json(crate::actions::add(c, self, &repo, &uses)?),
-            Action::Visibility { repo, public } => {
+            Action::Visibility { repo, public, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::move_to(c, &repo, public, &fresh)?;
+                let m = repo::move_to_with(c, &repo, public, &fresh, lose_missing)?;
                 let m = with_id(c, m, &fresh);
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
