@@ -297,9 +297,9 @@ impl crate::keys::Door for Live<'_> {
     fn now(&self) -> u64 {
         now()
     }
-    fn login(&self, id: &str, key: &ed25519_dalek::SigningKey, script: &str) -> Result<(), crate::keys::No> {
+    fn login(&self, id: &str, keys: &[ed25519_dalek::SigningKey], script: &str) -> Result<(), crate::keys::No> {
         let door = self.on().and_then(|d| d.computer_door(id, &self.mine(id)?.name)).map_err(crate::keys::No::Else)?;
-        door.by(std::slice::from_ref(key)).run(script)
+        door.by(keys).run(script)
     }
 }
 
