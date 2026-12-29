@@ -11,20 +11,29 @@ modes. The tile is there only on a phone with 11 GB of reported memory or
 more; a computer has none until the translator works there. On a phone with
 less it is neither on Home nor in Settings, and nothing is downloaded.
 
-- **Before a talk.** Your language and theirs, with one button to swap them;
+- **Before a talk.** The two as they sit: Them above ("Top half, turned to
+  them"), You below ("Bottom half"), each with its language, by its own name and
+  in English; one button swaps them. Under Them the list also has the languages
+  that nobody listens for yet, as "To type": picking one opens Type text with it.
   Listen only; Speak; Start. The choices are remembered. The first time, a
   line says to tell the other person.
 - **Talking.** While a talk runs the screen is the talk's: no header and no
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
-  original. Listen only has one pane. Stop, text size, Speak; once stopped,
+  original. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close.
+- **Turn.** Two people opposite each other read with the top half turned round;
+  side by side, Turn makes it face the same way as the bottom half. Kept for
+  the next talk.
 - **Type text.** Text typed or pasted, up to 5,000 characters, in any
   language, into the one picked from a list of 16 (Languages for typed text).
   It is translated when nothing was
   typed for 0.4 s, whole sentences at a time and its lines kept, and a change
-  translates again only the piece it is in. Copy takes the translation. The
+  translates again only the piece it is in. Copy takes the translation, Turn
+  to them turns it round for the person opposite. Swap is for their answer: the
+  translation is now the text, marked to be typed over, and goes back into the
+  first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
@@ -37,12 +46,14 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   data is chosen; a cut download goes on from where it stopped; a lock cuts it,
   and it goes on by itself when Translate is next opened; each file is
   checked against the pack's sha256 before it is used. Translate settings,
-  deletes them. The address is one constant, `apps::TRANSLATE_FILES`
+  deletes them. Without a network, or on mobile data that was not allowed, it says
+  so and waits; it looks again every 3 s and goes on by itself, until Cancel. A
+  full phone is told how much room is missing. The address is one constant, `apps::TRANSLATE_FILES`
   (app/core): a release of this repository, which sends on to another host, so
   a cut download asks anew and goes on there by a Range request. No answer is
   read for more than 20 s: a connection that went silent is asked anew by
   itself.
-- **The other way in.** Choose folder takes the files from a folder the person
+- **The other way in.** Add from a folder takes the files from a folder the person
   picks, and holds each to the same sha256. It needs no address.
 
 Pictures, from the walk with scripted words and two small made-up files (so
@@ -207,7 +218,9 @@ closed the translator.
 ## On the phone
 
 A foreground service of the microphone type, with its notification and Stop.
-The permission is asked at the first Start; the service starts only while the
+The permission is asked at the first Start, before the models are read. Refused,
+the screen says where to allow it, with a button to that page of the phone's
+settings: after two refusals Android asks no more. The service starts only while the
 app is in front; the screen stays awake. A lock closes the microphone, drops
 the engine and wipes every word.
 
@@ -215,6 +228,13 @@ While a talk runs and the app is on the screen, the talk counts as use: the
 idle time does not end it. With the screen off or the app left, the lock's
 rules are as they are everywhere else
 (`contract::a_running_talk_counts_as_use_and_nothing_else_of_it_does`).
+
+**A call.** Android gives an answered call the microphone, and any other app
+silence. The service sees that (`isClientSilenced`, Android 10 and later): the
+voice falls silent, the screen says "A call or another app has the microphone.
+This goes on after it.", and the talk goes on when the sound is back. The words
+stay, unless the lock's idle time (30 minutes at first) passes with the app off
+the screen. A microphone that fails ends the talk, and the screen says so.
 
 A release carries no scripted words: the engine's stand-in is in the
 emulator's build alone (the `stand-in` feature).
@@ -238,7 +258,10 @@ our own voice can take its place. Off until the person turns Speak on.
   uses the speaker.
 - Earbuds gone: their voice stops and does not move to the speaker.
 - Falling behind: what waits is said together and faster, from the voice's own
-  speed up to 1.3 times it for what has waited a second or takes 1.5 s to say. The screen
+  speed up to 1.3 times it for what has waited a second or takes 1.5 s to say,
+  and on to 1.5 times it for what has waited 2 to 4 s: dense talk has more words
+  than 1.3 can say. Voice speed in the settings, Normal at first, and Faster in the
+  talk's bar: up to 1.5 times it at once. A change reaches what is being said. The screen
   keeps every word; the voice leaves out only what means nothing (`unsaid.rs`:
   "um", "you know" between commas, words said twice in a row);
   pauses inside what it says are cut to 0.3 s, and to 0.1 s at its fastest;
@@ -286,9 +309,11 @@ write down what is said and translate nothing. The voice is the phone's own,
 and nothing is downloaded for it here.
 
 Until they are there the screen has no Start. It says "Translation files:
-1.2 GB to download.", with Use mobile data (off), Download and Choose folder.
-While it downloads: how much of the 1.2 GB is here, a bar, Cancel. Cut off, it
-says how much is left, and Resume.
+1.2 GB to download.", with Use mobile data (off), Download and Add from a folder.
+While it downloads: how much of the 1.2 GB is here, a bar, Cancel. With the
+network gone: "No connection. It goes on by itself.", or "Waiting for Wi-Fi."
+where only mobile data is left. After Cancel it says how much is left, and
+Resume.
 
 ## Trying the engine alone
 

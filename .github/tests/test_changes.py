@@ -79,7 +79,7 @@ class Shared(unittest.TestCase):
                 mock.patch.object(changes, "between", lambda *a: [*edits, *more]), \
                 mock.patch.object(changes, "units_of", changes.units_of.__wrapped__):
             out = changes.app(BASE, NOW, "test", "workflow_dispatch")
-        walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")}
+        walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")} - {"shell"}
         return {**out, "linux": out["linux"].split(), "walk": walk, "platforms": json.loads(out["platforms"])}
 
     def everything(self, out):

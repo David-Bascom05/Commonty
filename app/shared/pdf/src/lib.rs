@@ -112,6 +112,8 @@ pub struct PageInfo {
     pub height: f64,
     /// there is more of it than shows
     pub cut: bool,
+    /// how many times 1/72 inch a point of it is (`/UserUnit`, for very large sheets): 1 but for few
+    pub unit: f64,
 }
 
 /// What the window needs before it draws anything
@@ -126,8 +128,24 @@ pub struct Info {
 impl Info {
     /// The pages' sizes as the window reads them
     pub fn sizes(&self) -> Value {
-        self.pages.iter().map(|p| if p.cut { json!({ "w": p.width, "h": p.height, "cut": true }) } else { json!({ "w": p.width, "h": p.height }) }).collect()
+        let size = |p: &PageInfo| {
+            let mut size = json!({ "w": p.width, "h": p.height });
+            if p.cut {
+                size["cut"] = json!(true);
+            }
+            if p.unit != 1.0 {
+                size["unit"] = json!(p.unit);
+            }
+            size
+        };
+        self.pages.iter().map(size).collect()
     }
+}
+
+// what a page makes of its points; one that is no size at all is as if it were not there
+fn unit(doc: &Document, page: &commonty_pdf::Page) -> f64 {
+    let said = page.dict.get(&commonty_pdf::Name::new("UserUnit")).and_then(|u| doc.resolve(u).as_f64());
+    said.filter(|u| u.is_finite() && *u > 0.0 && *u <= 75_000.0).unwrap_or(1.0)
 }
 
 // a page's PNG
@@ -249,7 +267,7 @@ impl Viewer {
         let pages = doc.pages(cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
         let info = Info {
             title: doc.title(),
-            pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height, cut: p.crop_box != p.media_box } }).collect(),
+            pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height, cut: p.crop_box != p.media_box, unit: unit(&doc, p) } }).collect(),
             warnings: doc.warnings().len(),
         };
         Ok(Viewer { doc, pages, info, places: OnceLock::new(), begun: Mutex::new(None), photos: Mutex::default() })
@@ -651,6 +669,33 @@ impl Viewer {
             e => e.into(),
         })?;
         Viewer::of(new, cancel)
+    }
+
+    /// It with `text` as a watermark on every page
+    pub fn watermarked(&self, text: &str, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        Ok(self.run(Runs::Watermark, &json!({ "text": text }), cancel)?.document().data().to_vec())
+    }
+
+    /// Whether its pages can be numbered, told before any of several PDFs is: how many it has
+    pub fn numberable(&self, cancel: &Cancel) -> Result<usize, Failure> {
+        if self.damaged(cancel).1 {
+            return Err(Refused::Damaged("").into());
+        }
+        if self.may_delete(cancel)? {
+            return Err(Failure::Fixed("This PDF is signed. A line on its pages would break the signature."));
+        }
+        Ok(self.pages.len())
+    }
+
+    /// It with numbers on every page (`{ "text", "top", "side", "size", "first" }`, see `run`), and the number after its last
+    pub fn numbered(&self, to: &Value, cancel: &Cancel) -> Result<(Vec<u8>, u64), Failure> {
+        let mut to = to.clone();
+        to["from"] = json!(0);
+        if !to["text"].as_str().is_some_and(|t| t.contains("{n}") || t.contains("{n:6}")) {
+            return Err(Refused::TooMuch.into());
+        }
+        let new = self.run(Runs::Numbers, &to, cancel)?;
+        Ok((new.document().data().to_vec(), to["first"].as_u64().unwrap_or(0) + self.pages.len() as u64))
     }
 
     /// The lines and paragraphs of page `n` that can be changed: `[{ "box", "text", "lines" }]`

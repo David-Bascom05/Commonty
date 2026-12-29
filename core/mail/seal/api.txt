@@ -45,6 +45,7 @@ crate::index: impl Entry :: pub fn folder<'a>(&self, folders: &'a BTreeSet<Strin
 crate::index: impl Entry :: pub fn from_removed_device(&self) -> bool
 crate::index: impl Entry :: pub fn matches(&self, f: &Filter) -> bool
 crate::index: impl Entry :: pub fn new(o: &Opened, username: Option<&str>) -> Entry
+crate::index: impl Entry :: pub fn starred(&self) -> bool
 crate::index: impl Entry :: pub fn trashed(&self) -> bool
 crate::index: impl Index
 crate::index: impl Index :: pub fn add(&mut self, e: Entry) -> bool
@@ -57,6 +58,7 @@ crate::index: impl Index :: pub fn merge3(base: Option<&Index>, a: &Index, b: &I
 crate::index: impl Index :: pub fn unread(&self) -> usize
 crate::index: pub const ARCHIVED: &str
 crate::index: pub const REMOVED_DEVICE: &str
+crate::index: pub const STARRED: &str
 crate::index: pub const TRASHED: &str
 crate::keys: pub fn mail_public(g: &GenKeys) -> Key
 crate::keys: pub fn mail_secret(g: &GenKeys) -> Key

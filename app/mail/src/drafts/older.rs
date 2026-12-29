@@ -1,7 +1,14 @@
 //! What the first versions with drafts save and read (main at f94176fd5, their
 //! code word for word): a draft of today's is theirs to open whole or not at all
-use commonty_app_core::commands::DraftFile;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct DraftFile {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub hash: String,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

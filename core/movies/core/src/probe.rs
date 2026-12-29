@@ -108,7 +108,7 @@ pub(crate) fn moov(f: &dyn At) -> Option<Vec<u8>> {
     None
 }
 
-fn language(code: u16) -> String {
+pub(crate) fn language(code: u16) -> String {
     // ISO 639-2/T packed in three five-bit letters; "und" says nothing
     let l: String = [(code >> 10) & 31, (code >> 5) & 31, code & 31].iter().map(|c| char::from(b'`' + *c as u8)).collect();
     if l == "und" || !l.chars().all(|c| c.is_ascii_lowercase()) { String::new() } else { l }

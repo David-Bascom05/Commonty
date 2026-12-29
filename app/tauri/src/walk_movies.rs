@@ -68,9 +68,14 @@ static BOX_LINK: AtomicBool = AtomicBool::new(false);
 const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
+// the film as one added before its subtitles could be read, and how long reading them takes
+static WORDLESS: AtomicBool = AtomicBool::new(false);
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
 // the subtitle language the person chose, as the app keeps it
 static LANGUAGE: Mutex<String> = Mutex::new(String::new());
+// the soundtrack chosen, and the one the last conversion was asked for
+static SPOKEN: Mutex<String> = Mutex::new(String::new());
+static SOUNDTRACK: AtomicU64 = AtomicU64::new(0);
 
 /// The walk's world changed by a step (`__w.world`).
 pub fn set(v: &Value) {
@@ -86,6 +91,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesRtt"].as_u64() { RTT_MS.store(ms, Ordering::SeqCst); }
     if let Some(n) = v["convertFails"].as_u64() { CONVERT_FAILS.store(n, Ordering::SeqCst); }
+    if let Some(on) = v["wordless"].as_bool() { WORDLESS.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["subtitleLag"].as_u64() { SUBTITLE_LAG.store(ms, Ordering::SeqCst); }
     if let Some(on) = v["subtitleRefused"].as_bool() { SUBTITLE_REFUSED.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
@@ -95,6 +101,8 @@ pub fn set(v: &Value) {
 // and its subtitles from its own text tracks
 struct Film {
     path: std::path::PathBuf,
+    // mkv, or mp4 played as it is (jumps.py)
+    container: &'static str,
     // its name and year as the file's name says (Import's parse)
     name: String,
     year: u32,
@@ -115,12 +123,19 @@ fn film() -> Option<&'static Film> {
         let path = std::path::PathBuf::from(std::env::var_os("WALK_MOVIE")?);
         let f = commonty_app_movies::movies::LocalFile::open(&path)?;
         let size = std::fs::metadata(&path).ok()?.len();
-        let found = commonty_movies_core::probe::probe("mkv", &f)?;
-        let subs = commonty_movies_core::subtitles::mkv_text(&f).into_iter().filter(|t| !t.cues.is_empty())
+        let container = if path.extension().is_some_and(|e| e == "mp4") { "mp4" } else { "mkv" };
+        let found = commonty_movies_core::probe::probe(container, &f)?;
+        let subs = commonty_movies_core::subtitles::texts(container, &f).into_iter().filter(|t| !t.cues.is_empty())
             .map(|t| (t.language, commonty_movies_core::subtitles::vtt(&t.cues))).collect();
         let parsed = commonty_movies_core::name::parse(&path.file_name()?.to_string_lossy());
-        Some(Film { path, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })
+        Some(Film { path, container, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })
     }).as_ref()
+}
+
+/// The film itself, when it is one played as it is (an MP4) and `path` is its.
+pub fn direct(path: &str) -> Option<&'static std::path::Path> {
+    if path.strip_prefix("/walk/mv/")? != id(200 + FILM) { return None; }
+    film().filter(|f| f.container == "mp4").map(|f| f.path.as_path())
 }
 
 fn id(n: u32) -> String { format!("{n:032x}") }
@@ -160,13 +175,20 @@ fn film_video(f: &Film) -> Value {
     let mut v = video(200 + FILM, FILM, None, None, &f.name, Value::Null);
     v["size"] = json!(f.size);
     v["file"] = json!(f.path.file_name().map(|n| n.to_string_lossy().to_string()));
-    v["container"] = json!("mkv");
+    v["container"] = json!(f.container);
     v["ms"] = json!(f.ms);
-    v["mime"] = json!(commonty_movies_core::probe::mime(&f.tracks, false));
+    // WALK_MOVIE_CONVERT: a film whose kind the window is not told, so all of it is converted
+    v["mime"] = if std::env::var_os("WALK_MOVIE_CONVERT").is_some() { Value::Null } else { json!(commonty_movies_core::probe::mime(&f.tracks, false)) };
     v["subs"] = json!(f.subs.iter().map(|(l, _)| l).collect::<Vec<_>>());
+    v["sounds"] = json!(commonty_app_movies::movies::sounds_of(&f.tracks));
     v["burn"] = json!([]);
     // a French track the file holds and this cannot read (the Subtitles menu says so)
     v["unread"] = json!([{ "lang": "fre", "why": "bzip2 compression" }]);
+    if WORDLESS.load(Ordering::SeqCst) {
+        v["subs"] = json!([]);
+        v["unread"] = json!([{ "lang": "eng", "why": "tx3g subtitles in a .mp4 file" }]);
+        v["wordless"] = json!(true);
+    }
     v
 }
 
@@ -193,7 +215,7 @@ fn library() -> Value {
     json!({ "token": "walk", "titles": titles, "continuing": going.into_iter().map(|g| g.1).collect::<Vec<_>>(),
         "recent": films.clone(), "shows": [id(SHOW)], "films": films,
         "listed": [], "next": { id(SHOW): ep }, "film": file, "credit": true, "converts": film().is_some(),
-        "sound": { "volume": volume, "muted": muted }, "subtitles": { "language": LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()).clone(), "size": "" } })
+        "sound": { "volume": volume, "muted": muted, "language": SPOKEN.lock().unwrap_or_else(|e| e.into_inner()).clone() }, "subtitles": { "language": LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()).clone(), "size": "" } })
 }
 
 // a library nobody has imported into, as the app answers it
@@ -251,8 +273,14 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let mut s = SOUND.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(v) = action["volume"].as_u64() { s.0 = v.min(100) as u8; }
             if let Some(m) = action["muted"].as_bool() { s.1 = m; }
+            if let Some(l) = action["sound"].as_str() { *SPOKEN.lock().unwrap_or_else(|e| e.into_inner()) = l.to_string(); }
             if let Some(l) = action["language"].as_str() { *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = l.to_string(); }
             Ok(json!({ "ok": true }))
+        }
+        "words" => {
+            std::thread::sleep(std::time::Duration::from_millis(4500));
+            let f = film().ok_or("no film")?;
+            Ok(json!({ "read": f.subs.iter().map(|(l, t)| json!({ "lang": l, "vtt": t })).collect::<Vec<_>>(), "unread": [], "subs": [], "kept": false }))
         }
         "subtitle" => {
             let f = film().ok_or("no such video")?;
@@ -291,7 +319,9 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
             if CONVERT_FAILS.load(Ordering::SeqCst) > 0 { CONVERT_FAILS.fetch_sub(1, Ordering::SeqCst); return Err("the walk's conversion failed".into()); }
             let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
-            let copied = action["copy"].as_str().and_then(|how| commonty_app_movies::movies::copy_of(&f.tracks, how));
+            let sound = action["sound"].as_u64().map_or(0, |n| n as u32);
+            let copied = action["copy"].as_str().and_then(|how| commonty_app_movies::movies::copy_of(&f.tracks, how, sound));
+            SOUNDTRACK.store(u64::from(sound), Ordering::SeqCst);
             let path = f.path.clone();
             let dies = CONVERT_DIES.load(Ordering::SeqCst);
             let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(move |at, len| {
@@ -305,11 +335,10 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             });
             let target = commonty_movies_convert::plan::Target::for_link(12_000);
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
-            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
+            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, f.container, read, target, from, copy, commonty_app_movies::movies_convert::Tracks { sound, burn: None })?;
             let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone());
-            let held = std::time::Instant::now();
-            while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
+            held();
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
         }
@@ -325,7 +354,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             .filter_map(|t| FILMS.iter().find(|f| id(f.0) == *t)).map(|(n, name, year)| json!({ "id": id(*n), "kind": "film", "name": name, "year": year, "trashed": 1_764_000_000 })).collect::<Vec<_>>() })),
         "walkFrame" => frame_psnr(action),
         // the conversions running now and the ones asked for in all
-        "convertCounts" => Ok(json!({ "running": LIVE.lock().unwrap_or_else(|e| e.into_inner()).len(), "asked": ASKED.load(Ordering::SeqCst) })),
+        "convertCounts" => Ok(json!({ "running": LIVE.lock().unwrap_or_else(|e| e.into_inner()).len(), "asked": ASKED.load(Ordering::SeqCst), "sound": SOUNDTRACK.load(Ordering::SeqCst) })),
         "convertStop" => {
             if let Some(s) = action["session"].as_str() { sessions().end(s); LIVE.lock().unwrap_or_else(|e| e.into_inner()).remove(s); }
             Ok(json!({ "ok": true }))
@@ -342,6 +371,13 @@ fn sessions() -> std::sync::MutexGuard<'static, commonty_app_movies::movies_conv
     S.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// While `convertHold` is on, no conversion answers and none sends a piece: the
+// stream that plays ran on, and landed a jump meant to wait by itself
+fn held() {
+    let since = std::time::Instant::now();
+    while CONVERT_HOLD.load(Ordering::SeqCst) && since.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
+}
+
 /// A piece of the walk's conversion ("/walk/mc/<session>/<n>").
 pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     let mut parts = path.trim_start_matches('/').split('/');
@@ -349,6 +385,7 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
     let pieces = sessions().pieces(session)?;
     let p = commonty_app_movies::movies_convert::piece_of(&pieces, n)?;
+    held();
     std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
     if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
     Ok(p)

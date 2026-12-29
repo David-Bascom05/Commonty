@@ -5,7 +5,7 @@
 //! may
 #![cfg(unix)]
 use commonty_app_translate::models::Manifest;
-use commonty_app_translate::voice::{Out, Utterance, Voice};
+use commonty_app_translate::voice::{self, Out, Utterance, Voice};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::testing::{alone, PIN};
@@ -22,13 +22,19 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Phone {
     memory: u64,
+    metered: AtomicBool,
     refuse: AtomicBool,
+    /// it is allowed, and does not open
+    broken: AtomicBool,
     mic: AtomicBool,
     earbuds: AtomicBool,
     missing: Option<Lang>,
     /// what the folder a person picks holds as `m`; none: they pick none
     folder: Option<Vec<u8>>,
     said: Mutex<Vec<Utterance>>,
+    /// the first piece is said until this is false
+    slow: AtomicBool,
+    paced: Mutex<Vec<(u64, u32)>>,
     /// its work is this device's `behind`; none: threads
     device: Option<Device>,
     used: std::sync::atomic::AtomicU64,
@@ -39,8 +45,12 @@ struct Phone {
     kept: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     /// the person is still being asked for the microphone
     asked: AtomicBool,
+    /// opening the microphone takes until this is false
+    opening: AtomicBool,
+    /// the talk it was opened for last
+    talk: std::sync::atomic::AtomicU64,
     /// closing the microphone takes the phone a moment
-    slow: AtomicBool,
+    slow_mic: AtomicBool,
     // the voice's answers go back to the translator
     to: OnceLock<std::sync::Weak<Translate>>,
 }
@@ -52,25 +62,36 @@ impl Host for Shared {
         Some(self.0.memory)
     }
     fn metered(&self) -> bool {
-        false
+        self.0.metered.load(Ordering::SeqCst)
     }
     fn pick(&self, into: &Path, _: &[File]) -> Result<bool, String> {
         let Some(bytes) = &self.0.folder else { return Ok(false) };
         std::fs::write(into.join("m.picked"), bytes).map_err(|e| e.to_string())?;
         Ok(true)
     }
-    fn mic_start(&self, _: bool) -> Result<(), String> {
+    fn mic_ask(&self) -> Result<(), String> {
         if self.0.refuse.load(Ordering::SeqCst) {
             return Err("Allow the microphone to translate.".into());
         }
         while self.0.asked.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
         }
+        Ok(())
+    }
+    fn mic_settings(&self) {}
+    fn mic_start(&self, _: bool, talk: u64) -> Result<(), String> {
+        self.0.talk.store(talk, Ordering::SeqCst);
+        while self.0.opening.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if self.0.broken.load(Ordering::SeqCst) {
+            return Err("no microphone".into());
+        }
         self.0.mic.store(true, Ordering::SeqCst);
         Ok(())
     }
     fn mic_stop(&self) {
-        if self.0.slow.load(Ordering::SeqCst) {
+        if self.0.slow_mic.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(300));
         }
         self.0.mic.store(false, Ordering::SeqCst);
@@ -109,12 +130,18 @@ impl Voice for Phone {
     }
     fn say(&self, u: &Utterance) {
         self.said.lock().unwrap().push(u.clone());
+        if self.slow.load(Ordering::SeqCst) {
+            return;
+        }
         let (to, id) = (self.to.get().cloned(), u.id);
         std::thread::spawn(move || {
             if let Some(t) = to.and_then(|t| t.upgrade()) {
                 t.said(id);
             }
         });
+    }
+    fn pace(&self, id: u64, speed: u32) {
+        self.paced.lock().unwrap().push((id, speed));
     }
     fn hush(&self) {}
     fn settings(&self) {}
@@ -366,9 +393,56 @@ fn a_microphone_refused_once_is_no_talk_for_the_next_start() {
     p.refuse.store(true, Ordering::SeqCst);
     assert_eq!(t.handle(&json!({ "do": "start" })).unwrap_err(), "Allow the microphone to translate.");
     assert!(!t.running());
+    assert_eq!(state(&t)["refused"], true);
     p.refuse.store(false, Ordering::SeqCst);
+    p.broken.store(true, Ordering::SeqCst);
+    assert_eq!(t.handle(&json!({ "do": "start" })).unwrap_err(), "no microphone");
+    assert!(!t.running());
+    p.broken.store(false, Ordering::SeqCst);
+    ask(&t, json!({ "do": "start" }));
+    assert_eq!(state(&t)["refused"], false);
+    hear_lines(&t, 1);
+}
+
+// the person is asked at once, not after the seconds the models take
+#[test]
+fn a_refused_microphone_is_known_before_the_models_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let load = Box::new(|_: &Path| -> Result<Engine, commonty_translate::Error> { panic!("read") });
+    let t = Arc::new(Translate::new(dir.path().into(), manifest(), load, Box::new(Shared(Arc::new(Phone { refuse: true.into(), ..phone() })))));
+    assert!(t.start().unwrap_err().contains("microphone"));
+}
+
+#[test]
+fn a_call_silences_the_voice_and_the_talk_goes_on_after_it() {
+    let (_dir, t, p) = spoken(phone(), json!({ "do": "set", "ownSpeaker": true }));
+    assert_eq!(state(&t)["held"], false);
+    let of = p.talk.load(Ordering::SeqCst);
+    t.held(of, true);
+    std::thread::sleep(Duration::from_millis(100));
+    let (before, had) = (p.said.lock().unwrap().len(), lines(&t).len());
+    hear_lines(&t, had + 2);
+    assert_eq!((&state(&t)["held"], &state(&t)["running"]), (&json!(true), &json!(true)));
+    assert_eq!(p.said.lock().unwrap().len(), before);
+    t.held(of, false);
+    assert_eq!(state(&t)["held"], false);
+    hear_until(&t, "a piece after the call", || p.said.lock().unwrap().len() > before);
+}
+
+#[test]
+fn a_microphone_that_fails_ends_the_talk_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
     ask(&t, json!({ "do": "start" }));
     hear_lines(&t, 1);
+    t.mic_lost(p.talk.load(Ordering::SeqCst));
+    hear_until(&t, "the reason", || state(&t)["error"] != json!(null));
+    let s = state(&t);
+    assert_eq!((&s["running"], &s["error"]), (&json!(false), &json!("The microphone stopped. Press Start to go on.")));
+    assert!(!lines(&t).is_empty());
+    assert_eq!(ask(&t, json!({ "do": "start" }))["error"], json!(null));
 }
 
 #[test]
@@ -381,6 +455,19 @@ fn no_files_or_no_microphone_means_no_start() {
     let (t, _) = translator(dir.path(), Plan::default(), Phone { refuse: true.into(), ..phone() });
     assert!(t.handle(&json!({ "do": "start" })).unwrap_err().contains("microphone"));
     assert!(!t.running());
+}
+
+#[test]
+fn the_languages_are_named_in_both_and_how_the_two_sit_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    let s = state(&t);
+    assert_eq!(s["choices"]["beside"], false);
+    assert!(s["typed"]["tongues"].as_array().unwrap().contains(&json!(["es", "Español", "Spanish"])));
+    ask(&t, json!({ "do": "set", "beside": true }));
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["choices"]["beside"], true);
 }
 
 #[test]
@@ -463,6 +550,25 @@ fn listening_only_never_speaks_on_the_speaker() {
 }
 
 #[test]
+fn a_faster_voice_is_kept_and_changes_what_is_being_said() {
+    let slow = phone();
+    slow.slow.store(true, Ordering::SeqCst);
+    let (dir, t, p) = spoken(slow, json!({ "do": "set", "ownSpeaker": true }));
+    assert_eq!(state(&t)["choices"]["faster"], false);
+    hear_until(&t, "a piece", || !p.said.lock().unwrap().is_empty());
+    let u = p.said.lock().unwrap()[0].clone();
+    assert!(u.speed <= voice::NORMAL);
+    ask(&t, json!({ "do": "set", "faster": true }));
+    let paced = p.paced.lock().unwrap().clone();
+    assert!(matches!(paced[..], [(id, speed)] if id == u.id && speed >= u.speed), "{paced:?}");
+    // another choice leaves the voice alone
+    ask(&t, json!({ "do": "set", "textSize": 2 }));
+    assert_eq!(p.paced.lock().unwrap().len(), 1);
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["choices"]["faster"], true);
+}
+
+#[test]
 fn a_language_with_no_voice_on_the_phone_is_named_and_not_spoken() {
     let (_dir, t, p) = spoken(Phone { missing: Some(Lang::Zh), ..phone() }, json!({ "do": "set", "ownSpeaker": true }));
     assert_eq!(state(&t)["voice"]["missing"], json!(["zh"]));
@@ -497,9 +603,46 @@ fn not_downloaded_half_downloaded_and_offline_are_each_said() {
     assert_eq!(state(&t)["models"]["here"], 2);
     assert!(t.start().unwrap_err().contains("Download"));
     ask(&t, json!({ "do": "download" }));
+    hear_until(&t, "no connection", || state(&t)["models"]["problem"] == "No connection. It goes on by itself.");
+    // it waits, until Cancel
+    assert_eq!(state(&t)["models"]["downloading"], true);
+    ask(&t, json!({ "do": "cancel" }));
     let m = settled(&t);
-    assert_eq!(m["problem"], "No connection. What is here is kept.");
-    assert_eq!(m["here"], 2);
+    assert_eq!((&m["here"], &m["problem"]), (&json!(2), &json!(null)));
+}
+
+// the Wi-Fi gone in the middle, then only mobile data, then Wi-Fi again
+#[test]
+fn a_download_goes_on_by_itself_when_the_network_is_back() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut list = manifest();
+    list.address = format!("http://{}/", listener.local_addr().unwrap());
+    // sha256 of "abc"
+    list.files[0].sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into();
+    let p = Arc::new(phone());
+    let net = p.clone();
+    std::thread::spawn(move || {
+        for (n, mut stream) in listener.incoming().flatten().enumerate() {
+            let mut ask = BufReader::new(stream.try_clone().unwrap()).lines();
+            while ask.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+            if n == 0 {
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nab").unwrap();
+                net.metered.store(true, Ordering::SeqCst);
+            } else {
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nConnection: close\r\n\r\nc").unwrap();
+            }
+        }
+    });
+    let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+    let t = Arc::new(Translate::new(dir.path().into(), list, load, Box::new(Shared(p.clone()))));
+    ask(&t, json!({ "do": "download" }));
+    hear_until(&t, "Wi-Fi is waited for", || state(&t)["models"]["problem"] == "Waiting for Wi-Fi.");
+    assert_eq!((&state(&t)["models"]["downloading"], &state(&t)["models"]["here"]), (&json!(true), &json!(2)));
+    p.metered.store(false, Ordering::SeqCst);
+    let m = settled(&t);
+    assert_eq!((&m["ready"], &m["problem"]), (&json!(true), &json!(null)));
 }
 
 #[test]
@@ -547,7 +690,7 @@ fn a_start_while_a_stop_is_still_closing_the_microphone_is_a_whole_talk() {
     let dir = tempfile::tempdir().unwrap();
     with_files(dir.path());
     let (t, p) = translator(dir.path(), Plan::default(), phone());
-    p.slow.store(true, Ordering::SeqCst);
+    p.slow_mic.store(true, Ordering::SeqCst);
     t.start().unwrap();
     hear_lines(&t, 1);
     let stopping = std::thread::spawn({
@@ -621,6 +764,79 @@ fn a_microphone_the_phone_closed_ends_its_own_talk_and_no_later_one() {
     p.asked.store(false, Ordering::SeqCst);
     starting.join().unwrap().unwrap();
     assert!(!t.running() && !p.mic.load(Ordering::SeqCst), "it runs with no microphone");
+}
+
+// the microphone of the talk before fails late: while the new start still asks
+// for its own, and once the new talk is on
+#[test]
+fn a_microphone_that_fails_late_leaves_a_new_start_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    t.start().unwrap();
+    let old = p.talk.load(Ordering::SeqCst);
+    t.stop();
+    // after the person's own Stop there is nothing to say
+    t.mic_lost(old);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(state(&t)["error"], json!(null));
+    p.asked.store(true, Ordering::SeqCst);
+    let starting = std::thread::spawn({
+        let t = t.clone();
+        move || t.start()
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    t.mic_lost(old);
+    t.held(old, true);
+    std::thread::sleep(Duration::from_millis(100));
+    p.asked.store(false, Ordering::SeqCst);
+    starting.join().unwrap().unwrap();
+    assert!(t.running() && p.mic.load(Ordering::SeqCst), "the old microphone ended the new start");
+    t.mic_lost(old);
+    t.held(old, true);
+    hear_lines(&t, 1);
+    let s = state(&t);
+    assert_eq!((&s["running"], &s["held"], &s["error"]), (&json!(true), &json!(false), &json!(null)));
+}
+
+// the new start's own microphone fails before the talk is on
+#[test]
+fn a_microphone_that_fails_as_it_opens_ends_that_start_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    p.opening.store(true, Ordering::SeqCst);
+    let starting = std::thread::spawn({
+        let t = t.clone();
+        move || t.start()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    t.mic_lost(p.talk.load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(100));
+    p.opening.store(false, Ordering::SeqCst);
+    starting.join().unwrap().unwrap();
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst), "it runs with no microphone");
+    assert_eq!(state(&t)["error"], "The microphone stopped. Press Start to go on.");
+    assert_eq!(ask(&t, json!({ "do": "start" }))["error"], json!(null));
+    assert!(t.running());
+}
+
+// a call that was on before Start
+#[test]
+fn a_call_already_on_when_the_microphone_opens_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    p.opening.store(true, Ordering::SeqCst);
+    let starting = std::thread::spawn({
+        let t = t.clone();
+        move || t.start()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    t.held(p.talk.load(Ordering::SeqCst), true);
+    p.opening.store(false, Ordering::SeqCst);
+    starting.join().unwrap().unwrap();
+    assert_eq!(state(&t)["held"], true);
 }
 
 #[test]

@@ -115,7 +115,7 @@ fn heads(c: &Client) -> String {
 
 fn read(s: &Sitting) -> Option<Arc<Words>> {
     let at = s.device().with_client(|c| Ok(heads(c))).ok()?;
-    match crate::records::record::<Words>(s.device(), WORDS) {
+    match crate::drafts::saves(s.device()).record::<Words>(WORDS) {
         Ok(words) => {
             let words = words.unwrap_or_default();
             s.memory(|r: &mut Last| r.0 = Some((at, words.clone())));
@@ -243,7 +243,7 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
         d.tell_page("mail");
     }
     if all {
-        let list = crate::records::record::<List>(d, INDEX)?.unwrap_or_default();
+        let list = crate::drafts::saves(d).record::<List>(INDEX)?.unwrap_or_default();
         let no_text = texts::unknown(d, list.0.entries.iter().map(|e| e.id.as_str()));
         d.with_client(|c| {
             for e in &list.0.entries {
@@ -305,7 +305,7 @@ fn save(d: &Device, found: BTreeMap<String, String>, deleted: &BTreeSet<String>)
     if found.is_empty() && deleted.is_empty() {
         return Ok(());
     }
-    crate::records::update(d, WORDS, |now: Option<&Words>| {
+    crate::drafts::saves(d).update(WORDS, |now: Option<&Words>| {
         let mut all = now.cloned().unwrap_or_default();
         all.words.extend(found);
         all.words.retain(|id, _| !deleted.contains(id));

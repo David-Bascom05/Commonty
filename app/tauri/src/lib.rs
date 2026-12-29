@@ -16,6 +16,8 @@ mod page_export;
 mod page_own;
 mod doortest;
 // the test device and its boxes are Unix's alone
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;
@@ -32,6 +34,8 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(desktop)]
+mod print;
 mod smoke;
 mod tell;
 mod testexit;
@@ -181,6 +185,9 @@ fn handler() -> Handler {
     real
 }
 
+/// How often the idle lock is looked at
+const IDLE_ROUND: Duration = Duration::from_secs(15);
+
 /// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
 /// first, so no command has to remember to ask
 fn gated(real: Handler) -> Handler {
@@ -257,6 +264,11 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.try_state::<Device>().is_none() {
         return;
     }
+    // one for printing goes when it is closed, and nothing else with it
+    #[cfg(desktop)]
+    if print::is_one(window.label()) {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
@@ -275,9 +287,9 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
-            // a phone's page saves what it has not (Mail's draft) on this; a
-            // desktop's is asked for it below (leaving.rs)
-            #[cfg(not(desktop))]
+            #[cfg(desktop)]
+            print::close(&app);
+            // the page saves what it has not (Mail's draft)
             if let Some(page) = app.get_webview_window("main") {
                 let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
             }
@@ -292,8 +304,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     }
                     let _ = window.hide();
                 }
-                // a phone has no one to ask: the save is on disk before
-                // anything is let go
+                // the save is on disk before anything is let go (on computers `asks` waits for it)
                 #[cfg(not(desktop))]
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
@@ -312,7 +323,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         // other phones: off the screen is closed, as far as the lock goes
         // (Android keeps it for the idle window while the phone is unlocked)
         #[cfg(all(mobile, not(target_os = "android")))]
-        WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+        WindowEvent::Focused(false) => {
+            let app = window.app_handle().clone();
+            std::thread::spawn(move || leaving::lock(&app, Why::WindowClosed));
+        }
         // behind other windows, nothing reads storage on a timer
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
@@ -408,7 +422,11 @@ pub fn run() {
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
-    let builder = background::plugins(tauri::Builder::default())
+    let builder = background::plugins(tauri::Builder::default());
+    // a message's page on its way to paper, to its own window alone (print.rs)
+    #[cfg(desktop)]
+    let builder = builder.register_uri_scheme_protocol("print", |ctx, request| print::scheme(ctx.app_handle(), ctx.webview_label(), request.uri().path()));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
@@ -582,14 +600,15 @@ pub fn run() {
             } else {
                 commonty_app_files::start(&app.state::<Device>());
             }
-            // Photos' watched folders, looked through every few minutes while
-            // unlocked (photos_backup.rs), and an import that did not finish
-            // gone on with (photos_import.rs), and Files' (from_folders.rs); not during the walk or tests
+            // Photos', Music's and Files' watched folders, looked through every few
+            // minutes while unlocked (photos_backup.rs, music_folders.rs, from_folders.rs),
+            // and an import that did not finish gone on with (photos_import.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
                     let device = handle.state::<Device>();
+                    device.music_folders_look();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
                     // device backups' schedule, and one a lock stopped (backups.rs)
@@ -727,12 +746,17 @@ pub fn run() {
             let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
+                std::thread::sleep(IDLE_ROUND);
                 // an ending app takes no new work here (testexit.rs)
                 if testexit::stopping() {
                     return;
                 }
                 let device = handle.state::<Device>();
+                // idle by the next round: what the window holds is saved
+                // while it still can be
+                if device.idle_within(IDLE_ROUND) {
+                    leaving::hand_over(&handle, leaving::HAND_OVER);
+                }
                 device.tick();
                 // buckets' S3 address (buckets.rs): up while unlocked, so a
                 // program's key works with no screen open

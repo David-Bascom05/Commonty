@@ -205,8 +205,9 @@ fn split(labels: &str) -> Vec<String> {
     all.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
-/// The label of a message with a star: no folder
-pub const STAR: &str = "Starred";
+/// The label of a message with a star, Mail's own (commonty-mail's index.rs,
+/// STARRED): no folder
+pub const STAR: &str = " starred";
 
 /// Where an old message goes in Mail
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -318,7 +319,7 @@ mod tests {
     fn labels_say_where_a_message_goes() {
         let at = |labels: &[&str]| place(&Marks { labels: Some(labels.iter().map(|l| l.to_string()).collect()), ..Marks::default() }, Some("All mail"));
         assert_eq!(at(&["Inbox", "Unread", "Important", "Category Updates", "Clients/Acme"]), Place { inbox: true, unread: true, labels: vec!["Clients/Acme".into()], ..Place::default() });
-        assert_eq!(at(&["Gesendet", "Geöffnet", "Markiert"]), Place { sent: true, labels: vec!["Starred".into()], ..Place::default() });
+        assert_eq!(at(&["Gesendet", "Geöffnet", "Markiert"]), Place { sent: true, labels: vec![STAR.into()], ..Place::default() });
         assert_eq!(at(&["Archived", "Opened"]), Place::default());
         for out in ["Spam", "Trash", "Entwürfe", "Corbeille"] {
             assert!(at(&[out, "Inbox"]).left_out, "{out}");

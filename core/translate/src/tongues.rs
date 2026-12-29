@@ -10,8 +10,8 @@ pub struct Tongue {
     pub code: &'static str,
     /// in itself
     pub name: &'static str,
-    /// as the model is asked for it
-    english: &'static str,
+    /// in English, as the model is asked for it
+    pub english: &'static str,
     /// written with spaces between sentences
     pub spaced: bool,
 }
