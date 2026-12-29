@@ -540,6 +540,18 @@ impl Store {
                 let named = names.entry(&op.member).or_insert_with(|| mine.iter().flat_map(|log| (0..=old.own_whole_to()).map(|n| part(&op.member, log, n))).collect());
                 let there = self.replica.cells().record(&op.table, &op.record);
                 let told = there.iter().filter(|(key, _)| key.kind == Kind::Counter && *key.field == *op.field && named.contains(&key.member)).find_map(|(_, v)| v.last().map(|v| (v.time, v.bytes.clone())));
+                // or the first of all counts by now, in the log it was written in
+                let first = || mine.iter().filter(|_| op.member.len() == 32).find_map(|log| {
+                    let from = (0..applied(log)).find(|n| part(&log[..], &old.log, *n)[16..] == op.member[16..])?;
+                    let v = there.iter().find(|(key, _)| key.kind == Kind::Counter && *key.field == *op.field && key.member == log[..])?.1.last()?;
+                    match v.time.cmp(&op.time) {
+                        std::cmp::Ordering::Equal => Some((op.time, op.value.clone()?)),
+                        // it holds what was counted before that too
+                        std::cmp::Ordering::Less if from > 0 => None,
+                        _ => Some((v.time, v.bytes.clone())),
+                    }
+                });
+                let told = told.or_else(first);
                 // or it may be in what of such a log is not here, or not readable
                 told.or_else(|| lacking.then(|| (0, Vec::new())))
             })

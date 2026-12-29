@@ -748,22 +748,22 @@ fn notes_reach_all_and_stay_over_long_histories_with_new_keys() {
 /// stay
 #[test]
 fn own_notes_outlast_a_long_history_with_two_boxes() {
-    found(13200496, &TWO_BOXES);
+    found(13200496, &ONE_BOX);
 }
 
-const TWO_BOXES: [(&str, u64); 7] = [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_KINDS", 1), ("BETWEEN_BOXES", 1)];
+const ONE_BOX: [(&str, u64); 7] = [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_KINDS", 1), ("BETWEEN_BOXES", 1)];
 
 /// A value kept beside others in a shared record stays, or is asked about
 #[test]
 fn a_kept_value_outlasts_a_long_history_with_new_keys() {
-    found(13201244, &TWO_BOXES);
+    found(13201244, &ONE_BOX);
 }
 
 /// Plays made again under the new keys, and counted later by a checkpoint of
 /// those who lack them, are counted once
 #[test]
 fn a_play_made_again_and_settled_after_that_is_counted_once() {
-    found(13700965, &TWO_BOXES);
+    found(13700965, &ONE_BOX);
 }
 
 /// The app's copy shows what the records give as a device opens with new keys
@@ -1057,7 +1057,7 @@ fn notes_of_others_reach_all_after_a_long_history_over_weeks() {
 fn plays_count_once_after_long_histories_of_every_kind() {
     found(19600387, &WEEKS);
     found(22600142, &WEEKS);
-    found(19200499, &TWO_BOXES);
+    found(21300681, &[("BETWEEN_STEPS", 60), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 0), ("BETWEEN_KINDS", 1)]);
     found(19500168, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_KINDS", 1)]);
 }
 
@@ -1084,5 +1084,13 @@ fn notes_reach_a_device_that_was_long_away_whatever_ids_are_drawn() {
 fn an_own_page_outlasts_a_long_history_over_weeks() {
     for _ in 0..12 {
         found(20600284, &WEEKS);
+    }
+}
+
+/// The same with one box, whatever ids are drawn
+#[test]
+fn plays_count_once_over_long_histories_with_one_box() {
+    for _ in 0..12 {
+        found(19200499, &ONE_BOX);
     }
 }

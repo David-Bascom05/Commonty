@@ -7374,3 +7374,61 @@ fn an_older_line_made_again_does_not_replace_a_newer() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// How often one record was played, as `db` shows it, and how much is asked
+fn played(db: &Db) -> (u64, usize) {
+    (db.total(&T, [7; 16], PLAYS), db.unsent().iter().filter(|u| u.field == "plays").count())
+}
+
+/// A folder is put back from a copy while the first box is away, and makes its
+/// play again in a new log, as the list it knows does not name the old one. The
+/// first box does, and has the play: it counts there, and is not made again
+#[test]
+fn a_play_that_counts_after_all_is_not_made_again() {
+    let mut wrong = Vec::new();
+    for (way, call) in (0..8).flat_map(|w| (10..60).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&place, &second];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
+        let play = |db: &mut Db| db.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(0));
+        play(&mut a);
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        add(&mut a, "gone on");
+        let going = Going(&place, call.into());
+        let also = Going(&second, (call + if on(0) { 1000 } else { 0 }).into());
+        let _ = a.syncer().unwrap().sync_at(&[&going, &also], days(0));
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        let mut plays = 1;
+        if on(1) {
+            play(&mut a);
+            plays += 1;
+        }
+        let away = Going(&place, 0.into());
+        let _ = a.syncer().unwrap().sync_at(&[&away, &second], days(0));
+        a.refresh().unwrap();
+        if on(2) {
+            play(&mut a);
+            plays += 1;
+        }
+        for _ in 0..3 {
+            sync(&mut a, &boxes, days(0));
+            sync(&mut b, &boxes, days(0));
+        }
+        let shown = (played(&a), played(&b));
+        if shown.0 .1 == 0 && (shown.0 .0 != plays || shown.1 .0 != plays) || shown.0 .0 > plays {
+            wrong.push(format!("way {way:03b}, cut at {call}: {plays} plays show as {shown:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
