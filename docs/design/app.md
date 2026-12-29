@@ -127,8 +127,9 @@ Decided 2026-12-08 (David): most people will not want every app.
   when two devices change it.
 - A choice's time is held to at most five minutes past the reading
   device's clock, so a device whose clock runs fast cannot pin it.
-- An organisation hides apps in its space for everyone in it (Files and
-  Git today; Mail and Photos are each person's own). It is one of its
+- An organisation hides apps in its space for everyone in it (the
+  names the users Worker takes, `HIDEABLE`; Mail is each person's own). All
+  eight names of the setting's one byte are given: a ninth needs a new form. It is one of its
   settings, in its signed record (accounts.md, Organisations): a `hide`
   change, which only its owners and admins may make, as with its other
   settings; a member or someone with a grant, even Write on everything, is

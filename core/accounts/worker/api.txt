@@ -684,7 +684,7 @@ crate::orgs: pub const ATTEST_DOMAIN: &[u8]
 crate::orgs: pub const AT_SLACK: u64
 crate::orgs: pub const DAY: u64
 crate::orgs: pub const DAY_CHANGES: usize
-crate::orgs: pub const HIDEABLE: [&str; 7]
+crate::orgs: pub const HIDEABLE: [&str; 8]
 crate::orgs: pub const INDEX: &str
 crate::orgs: pub const KEYSET_BYTES: usize
 crate::orgs: pub const LATER: [&str; access::SERVICES - 4]

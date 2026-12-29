@@ -325,7 +325,7 @@ pub fn service_from(s: &str) -> Option<Service> {
 
 /// The apps an organisation may hide in its space, by bit (org::Settings's
 /// `hidden`; the app's apps.rs names them the same)
-pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
+pub const HIDEABLE: [&str; 8] = ["files", "photos", "git", "games", "computers", "sites", "movies", "pages"];
 
 /// A hidden mask as the apps' names
 pub fn hidden_names(mask: u8) -> Vec<&'static str> {
@@ -1239,6 +1239,7 @@ mod hiding {
         assert!(matches!(op_from(r#"{"do":"open","service":"movies"}"#), Ok(Parsed::Op(Op::Open(Service::Movies)))));
         assert!(op_from(r#"{"do":"open","service":"music"}"#).is_err());
         assert!(matches!(op_from(r#"{"do":"hide","apps":["movies"]}"#), Ok(Parsed::Op(Op::Hide(0b100_0000)))));
+        assert!(matches!(op_from(r#"{"do":"hide","apps":["pages"]}"#), Ok(Parsed::Op(Op::Hide(0b1000_0000)))));
         assert!(op_from(r#"{"do":"hide","apps":["mail"]}"#).is_err());
         assert!(op_from(r#"{"do":"hide"}"#).is_err());
     }
@@ -1254,7 +1255,20 @@ mod hiding {
         old.as_object_mut().unwrap().remove("hidden");
         assert_eq!(crate::snapshot::from_json(&old).unwrap().org.settings.hidden, 0);
         let mut bad = v;
-        bad["hidden"] = json!(255);
-        assert!(crate::snapshot::from_json(&bad).is_none());
+        for no in [json!(256), json!(-1), json!("files")] {
+            bad["hidden"] = no.clone();
+            assert!(crate::snapshot::from_json(&bad).is_none(), "{no}");
+        }
+    }
+
+    #[test]
+    fn every_app_that_can_be_hidden_is_read_back() {
+        // the mask is one byte, and all eight of its bits have a name
+        for mask in 0..=u8::MAX {
+            assert_eq!(hidden_mask(&hidden_names(mask)), Some(mask));
+            let mut a = commonty_accounts_core::access::new_access([1; 32], commonty_accounts_core::access::Kind::Work, 0);
+            a.org.settings.hidden = mask;
+            assert_eq!(crate::snapshot::from_json(&crate::snapshot::to_json(&a)).unwrap().org.settings.hidden, mask);
+        }
     }
 }
