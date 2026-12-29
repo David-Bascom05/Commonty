@@ -61,6 +61,12 @@ pub fn esc(s: &str) -> String {
     out
 }
 
+// a name as part of an address: anything but plain letters, digits and -._~
+// as its bytes in hex
+pub fn encoded(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 // one part of an address, decoded; None when it is not UTF-8
 fn decode(s: &str) -> Option<String> {
     let b = s.as_bytes();

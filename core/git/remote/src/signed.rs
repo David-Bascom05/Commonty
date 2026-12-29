@@ -53,22 +53,46 @@ pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String> 
 }
 
 pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R> {
-    if bytes.len() > 1 << 20 {
-        return None;
-    }
+    by_its_signer(bytes, owner, repo).ok().filter(|(_, k)| signers.counts(k, || crate::record::id_of(bytes))).map(|(r, _)| r)
+}
+
+/// Why bytes are no record here
+pub enum Not {
+    /// not a record as this version reads one
+    Read,
+    /// another repository's, or not signed by the key it names
+    Signed,
+}
+
+/// The key that says it signed these bytes, if they are a record of this form
+pub fn signer_named(bytes: &[u8]) -> Option<Key> {
     let e: Envelope = serde_json::from_slice(bytes).ok()?;
-    let body = e.body.into_bytes();
-    let r: R = serde_json::from_slice(&body).ok()?;
-    let signer: Key = hex_bytes(&e.signer)?.try_into().ok()?;
-    let sig: [u8; 64] = hex_bytes(&e.sig)?.try_into().ok()?;
+    hex_bytes(&e.signer)?.try_into().ok()
+}
+
+/// Whether these bytes have a signed record's shape, whatever is in it
+pub fn is_signed(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Envelope>(bytes).is_ok()
+}
+
+/// The repository's record with the key that signed it, whoever's that is
+pub fn by_its_signer<R: Record>(bytes: &[u8], owner: &Key, repo: &str) -> Result<(R, Key), Not> {
+    let read = || {
+        let e: Envelope = serde_json::from_slice(bytes).ok().filter(|_| bytes.len() <= 1 << 20)?;
+        let body = e.body.into_bytes();
+        let r: R = serde_json::from_slice(&body).ok()?;
+        let signer: Key = hex_bytes(&e.signer)?.try_into().ok()?;
+        let sig: [u8; 64] = hex_bytes(&e.sig)?.try_into().ok()?;
+        Some((r, body, signer, sig))
+    };
+    let (r, body, signer, sig) = read().ok_or(Not::Read)?;
     let ok = r.owner() == *owner
         && commonty_git_core::name::same_repo(r.repo(), repo)
         && r.shape_ok()
-        && signers.accepts(&signer)
         && VerifyingKey::from_bytes(&signer)
             .and_then(|k| k.verify_strict(&message(R::DIR, &body), &Signature::from_bytes(&sig)))
             .is_ok();
-    ok.then_some(r)
+    if ok { Ok((r, signer)) } else { Err(Not::Signed) }
 }
 
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
@@ -123,9 +147,22 @@ pub fn for_move<R: Record>(
     to: &str,
     key: &dyn KeySigner,
 ) -> Result<Moved, String> {
+    for_move_of::<R>(a, owner, repo, signers, to, key, |_| true)
+}
+
+/// The same, of the records `which` picks.
+pub fn for_move_of<R: Record>(
+    a: &mut dyn Area,
+    owner: &Key,
+    repo: &str,
+    signers: &Signers,
+    to: &str,
+    key: &dyn KeySigner,
+    which: impl Fn(&R) -> bool,
+) -> Result<Moved, String> {
     let mut files = Vec::new();
     let mut objects = BTreeMap::new();
-    for r in newest::<R>(a, owner, repo, signers).into_values() {
+    for r in newest::<R>(a, owner, repo, signers).into_values().filter(|r| which(r)) {
         let moved = r.renamed(to);
         for (oid, size) in moved.objects() {
             objects.insert(oid, size);

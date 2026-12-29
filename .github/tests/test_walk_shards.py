@@ -45,11 +45,12 @@ class Shards(unittest.TestCase):
             self.assertEqual([x["agent"] for x in ws.shards(asked)].count(True), 1, asked)
 
     def test_what_a_section_needs_is_walked_with_it(self):
-        needs = dict(re.findall(r'\("([a-z]+)", "([a-z]+)"\)', WALK[WALK.index("const NEEDS"):].split("\n")[0]))
-        self.assertEqual(needs, ws.TOGETHER)
+        needs = re.findall(r'\("([a-z]+)", "([a-z]+)"\)', WALK[WALK.index("const NEEDS"):].split("\n")[0])
+        self.assertIn(("org", "home"), needs)
+        self.assertEqual({s for pair in needs for s in pair}, {s for pair in ws.TOGETHER.items() for s in pair})
         for shard in ws.shards(""):
             have = shard["sections"].split(",")
-            for section, needed in needs.items():
+            for section, needed in needs:
                 if section in have:
                     self.assertIn(needed, have)
 

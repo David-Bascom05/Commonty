@@ -2,7 +2,7 @@
 // (app/web/screens/projects/order.js)
 import test from "node:test";
 import assert from "node:assert/strict";
-const { landing, moved, nudge, stays } = await import("../../app/web/screens/projects/order.js");
+const { landing, moved, movedCards, nudge, stays } = await import("../../app/web/screens/projects/order.js");
 
 // a, b with b1 and b2 under it, c
 const rows = () => [["a", 0], ["b", 0], ["b1", 1], ["b2", 1], ["c", 0]];
@@ -51,4 +51,23 @@ test("the list painted: sub-issues go along in their group and stay behind from 
   const empty = { rows: [], count: 0 };
   moved([g, empty], empty, ["c"]);
   assert.equal(names(empty), "c");
+});
+
+test("a move in the list is made on its board: in each lane, at its place, counted", () => {
+  const make = () => ({ columns: [{ key: "a", count: 3 }, { key: "b", count: 2, wip: 3 }], lanes: [["x", "X", [["1", "2"], ["4"]]], ["y", "Y", [["3"], ["5"]]]] });
+  const cells = (b) => b.lanes.map((l) => l[2].map((c) => c.join(" ")));
+  const b = make();
+  movedCards(b, "b", ["1", "3"], [["4", 0], ["1", 0], ["3", 0], ["5", 0]]);
+  assert.deepEqual(cells(b), [["2", "4 1"], ["", "3 5"]], "each stays in its lane");
+  assert.deepEqual(b.columns.map((c) => [c.count, c.over]), [[1, false], [4, true]], "and is over its limit at once");
+  const c = make();
+  movedCards(c, "a", ["2"], [["2", 0], ["9", 1], ["1", 0], ["3", 0]]);
+  assert.deepEqual(cells(c)[0], ["2 1", "4"], "in its own column the order alone, a sub-issue under it no place");
+  assert.deepEqual(c.columns.map((x) => x.count), [3, 2]);
+  const d = { columns: [{ key: "a", count: 2 }, { key: "b", count: 1 }], lanes: [["", "", [["1", "2"], ["2"]]]] };
+  movedCards(d, "a", ["2"], [["2", 0], ["1", 0]], true);
+  assert.deepEqual(cells(d), [["2 1", "2"]], "with many labels it stays in the other columns");
+  const e = make();
+  movedCards(e, "z", ["1"], [["1", 0]]);
+  assert.deepEqual(e, make(), "no such column");
 });
