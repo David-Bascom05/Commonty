@@ -55,6 +55,8 @@ pub(crate) struct Shelf {
     // until when a source is left alone, and whether it asked for that itself: one that did not answer
     // is still asked for what a person opens or plays
     rest: Mutex<HashMap<&'static str, (u64, bool)>>,
+    // when a followed podcast's feed was last asked, whether it answered or not (podcast_news.rs)
+    feeds: Mutex<HashMap<String, u64>>,
     // the newest search typed
     turn: AtomicU64,
     refreshing: AtomicBool,
@@ -110,7 +112,7 @@ fn list(all: &[Found]) -> Vec<Value> { all.iter().map(found_json).collect() }
 impl Shelf {
     pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf {
         let gates = sources.iter().map(|_| Mutex::new(())).collect();
-        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), shown: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
+        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), feeds: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), shown: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
             mine: Mutex::new(()), known: Mutex::new(None), index: Mutex::new(None), made: AtomicU64::new(0) }
     }
 
@@ -493,6 +495,26 @@ impl Shelf {
     fn mine<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Vec<T>, String> {
         match self.keep.bytes(What::Mine, name)? { Some((_, b)) => serde_json::from_slice(&b).map_err(|e| e.to_string()), None => Ok(Vec::new()) }
     }
+    /// Whether a feed was asked less than `wait` seconds ago.
+    pub fn feed_asked(&self, feed: &str, now: u64, wait: u64) -> bool { held(&self.feeds).get(feed).is_some_and(|at| now.saturating_sub(*at) < wait) }
+    /// The feed is asked now, by whoever is told true: by one at a time.
+    pub fn ask_feed(&self, feed: &str, now: u64, wait: u64) -> bool {
+        let mut all = held(&self.feeds);
+        if all.get(feed).is_some_and(|at| now.saturating_sub(*at) < wait) { return false; }
+        all.insert(feed.into(), now);
+        true
+    }
+    /// The podcasts followed, as they were last read (podcast_news.rs).
+    pub fn podcasts(&self) -> Vec<crate::podcast_news::Seen> { self.mine("podcasts").unwrap_or_default() }
+    /// One read now, beside the others still followed; whether it has other episodes than before.
+    pub fn podcast_seen(&self, seen: crate::podcast_news::Seen, followed: &[String]) -> bool {
+        let _one = held(&self.mine);
+        let mut all = self.podcasts();
+        let new = all.iter().find(|s| s.feed() == seen.feed()).is_none_or(|was| was.news() != seen.news());
+        all.retain(|s| s.feed() != seen.feed() && followed.iter().any(|f| f == s.feed()));
+        all.push(seen);
+        self.keep.put(What::Mine, "podcasts", self.now(), &all).is_ok() && new
+    }
     pub fn recent(&self) -> Result<Vec<String>, String> { self.mine("searches") }
     fn played(&self) -> Result<Vec<Found>, String> { self.mine("played") }
 
@@ -554,9 +576,14 @@ impl Shelf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::Table;
     use super::*;
+
+    /// A shelf with no source, for what else it keeps
+    pub(crate) fn alone() -> Shelf {
+        Shelf::new(Keep::new(tempfile::tempdir().unwrap().keep(), [3; 32]), Vec::new(), Box::new(Arc::new(Table::new([]))), Box::new(|| 1))
+    }
     use std::sync::atomic::AtomicUsize;
 
     // a source of made-up records, that is down when the table says so

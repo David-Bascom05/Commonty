@@ -748,6 +748,13 @@ As Movies' TMDB, from the device only:
   would learn every subscription. RSS read with `quick-xml` (no DTDs, no
   entities, size capped), Podcasting 2.0 chapters and transcripts kept.
   Episode places synced in the person's storage; OPML import and export.
+  Built: a description is shown as plain lines (its tags left out, no
+  picture or address in it asked), two lines of it in the list and the whole
+  on the episode's own page. Home has "New episodes": up to three of each
+  podcast followed, none older than 30 days or heard to its end. It is drawn
+  from what the device kept, sealed; a feed is asked behind it when that is
+  three hours old, and one that does not answer at a visit ten minutes
+  later (`podcast_news.rs`).
 - **Free catalogues.** Jamendo (stream only, credit and link per track;
   the client id handed by the users Worker), the Internet Archive with the
   Live Music Archive (search and metadata, honouring stream-only files),
@@ -1502,7 +1509,11 @@ Beside Spotify alone, looked at as a new person with no music of their own
     - State: built.
 13. **Podcasts as Spotify has them**: speed, chapters, an episode's
     description, new episodes on Home.
-    - State: not begun. A podcast is found by its name or followed by its address, and goes on where it was left.
+    - State: built. The speed (0.5 to 3) is this device's, for all episodes and
+      never for songs, at the voice's own pitch (`play/src/stretch.rs`).
+      Chapters come from the feed (Podlove) or the file it names (Podcasting
+      2.0), asked when the episode's page or the player is opened; those
+      written into the sound's own file are not read. A podcast is found by its name or followed by its address, and goes on where it was left.
 14. **Finding and sorting within a playlist.** State: not begun.
 15. **A playlist several people add to.**
     - Stands on: shared content, as the family library.

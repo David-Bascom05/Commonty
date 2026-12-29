@@ -510,7 +510,7 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         .map(|w| crate::music_podcast::look(&w));
     json!({
         "podcast": podcast,
-        "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
+        "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing, "speed": s.speed,
         "radio": ready.and_then(|s| s.memory(|r: &mut Going| r.0.as_ref().is_some_and(|r| r.of.is()))).unwrap_or(false),
         // a song put in by hand is not of what the rest plays from
         "from": ready.filter(|_| !s.by_hand).and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
@@ -1542,6 +1542,17 @@ impl MusicExt for Device {
                 let (songs, more) = shelf.songs();
                 home["songs"] = json!(songs);
                 home["asking"] = json!(shelf.is_filling());
+                // new episodes of what the person follows, their feeds asked behind the page
+                let followed: Vec<crate::podcast_news::Followed> = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().active().map(|(f, s)| (f.clone(), s.played.clone())).collect();
+                let (episodes, stale) = crate::podcast_news::home(&shelf, &followed, now());
+                home["episodes"] = json!(episodes);
+                if stale && action["kept"] != true {
+                    let shelf = shelf.clone();
+                    self.behind("music", move |s| {
+                        let feeds: Vec<String> = followed.into_iter().map(|f| f.0).collect();
+                        crate::podcast_news::refresh(&shelf, &crate::music_podcast::Web, &feeds, now(), &|| s.now(), &|| s.device().tell_page("music"));
+                    });
+                }
                 // `kept`: only drawn again, as after a row came
                 if (home["old"] == true || more) && action["kept"] != true {
                     home["asking"] = json!(self.behind("music", move |s| {
@@ -1737,6 +1748,17 @@ impl MusicExt for Device {
                 v["followed"] = json!(m.subscriptions().active().any(|(u, _)| *u == url));
                 Ok(v)
             }
+            Some("podcastEpisode") => {
+                let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
+                let show = crate::music_podcast::lately(&crate::music_podcast::Web, &sitting, url)?;
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                crate::music_podcast::episode(url, &show, episode, m.subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)))
+            }
+            Some("podcastChapters") => {
+                let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
+                let show = crate::music_podcast::lately(&crate::music_podcast::Web, &sitting, url)?;
+                crate::music_podcast::chapters(&crate::music_podcast::Web, &show, episode)
+            }
             Some("podcastUnfollow") => {
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).unsubscribe(&Mine(&store), action["url"].as_str().ok_or("no address")?, now() as i64)?;
@@ -1760,7 +1782,9 @@ impl MusicExt for Device {
                 // from where the person left it, when they did
                 let at = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)).filter(|p| !p.done).map(|p| p.ms);
                 let p = play_ready(std::slice::from_ref(&r), 0)?;
-                if let Some(ms) = at.filter(|ms| *ms > 5_000) { let _ = p.seek(ms); }
+                // a chapter pressed is where it begins
+                let at = action["ms"].as_u64().or(at.filter(|ms| *ms > 5_000));
+                if let Some(ms) = at { let _ = p.seek(ms); }
                 Ok(status_json(&p, Some(&sitting)))
             }
             // where the person has got to in the episode playing, kept in their storage

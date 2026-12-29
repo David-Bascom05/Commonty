@@ -29,7 +29,9 @@ crate::catalogue::shelf: impl Shelf
 crate::catalogue::shelf: impl Shelf :: pub fn after_played(&self, dice: &mut Dice) -> (Vec<Found>, Vec<String>)
 crate::catalogue::shelf: impl Shelf :: pub fn album(&self, source: &str, id: &str, kept: bool) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn artist(&self, source: &str, name: &str, kept: bool) -> Result<Value, String>
+crate::catalogue::shelf: impl Shelf :: pub fn ask_feed(&self, feed: &str, now: u64, wait: u64) -> bool
 crate::catalogue::shelf: impl Shelf :: pub fn cover(&self, source: &str, id: &str) -> Result<Vec<u8>, String>
+crate::catalogue::shelf: impl Shelf :: pub fn feed_asked(&self, feed: &str, now: u64, wait: u64) -> bool
 crate::catalogue::shelf: impl Shelf :: pub fn filling(&self) -> impl Drop + '_
 crate::catalogue::shelf: impl Shelf :: pub fn forget_played(&self) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn forget_search(&self, words: &str) -> Result<(), String>
@@ -42,6 +44,8 @@ crate::catalogue::shelf: impl Shelf :: pub fn near(&self, f: &Found, kept: bool,
 crate::catalogue::shelf: impl Shelf :: pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf
 crate::catalogue::shelf: impl Shelf :: pub fn of_genres(&self, names: &[String], dice: &mut Dice) -> Vec<Found>
 crate::catalogue::shelf: impl Shelf :: pub fn own_played(&self, id: &str) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn podcast_seen(&self, seen: crate::podcast_news::Seen, followed: &[String]) -> bool
+crate::catalogue::shelf: impl Shelf :: pub fn podcasts(&self) -> Vec<crate::podcast_news::Seen>
 crate::catalogue::shelf: impl Shelf :: pub fn press(&self) -> u64
 crate::catalogue::shelf: impl Shelf :: pub fn recent(&self) -> Result<Vec<String>, String>
 crate::catalogue::shelf: impl Shelf :: pub fn refresh(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn())
@@ -162,4 +166,5 @@ crate::music_server: impl Reach for DeviceReach
 crate::music_servers: impl Ask for Web
 crate::music_servers: impl commonty_app_device::sitting::OfSitting for Lines
 crate::music_sound: impl commonty_app_device::sitting::OfSitting for Turn
+crate::podcast_news: impl Seen
 crate::prelude: pub use crate::music::MusicExt
