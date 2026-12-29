@@ -255,6 +255,11 @@ fn file_of(name: &str) -> String {
     format!("{FOLDER}/{}", hex::encode(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
 }
 
+// a save's own name (`file_of`), no leftover of a write
+fn names_a_save(file: &std::ffi::OsStr) -> bool {
+    file.len() == 32 && file.to_string_lossy().bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn here_of(name: &str) -> String {
     file_of(name).replacen(FOLDER, HERE, 1)
 }
@@ -376,8 +381,8 @@ impl Folder {
             .filter_map(|e| e.inspect_err(|_| whole = false).ok())
             .collect::<Vec<_>>()
             .into_iter()
-            // one set aside as damaged is kept, and no save any more
-            .filter(|e| !e.file_name().to_string_lossy().contains(".unreadable-"))
+            // one set aside as damaged is kept, and no save any more; nor is the folder that was written through
+            .filter(|e| names_a_save(&e.file_name()))
             .filter_map(|e| {
                 let file = format!("{FOLDER}/{}", e.file_name().to_str()?);
                 let read = std::fs::read(e.path());
@@ -413,8 +418,7 @@ impl Folder {
         };
         for entry in rd {
             let one = entry.and_then(|e| {
-                // a save's own name (`file_of`), no leftover of a write
-                if e.file_name().to_string_lossy().bytes().filter(u8::is_ascii_hexdigit).count() != 32 || e.file_name().len() != 32 {
+                if !names_a_save(&e.file_name()) {
                     return Ok(false);
                 }
                 let file = format!("{FOLDER}/{}", e.file_name().to_string_lossy());
@@ -1094,9 +1098,10 @@ mod tests {
         assert_eq!(seen(), (1, true));
         let folder = a.dir().join(FOLDER);
         // nor is one set aside a save
-        std::fs::write(folder.join(format!("{}.unreadable-1", "ab".repeat(16))), b"damaged").unwrap();
-        assert_eq!(seen(), (1, true));
         let damaged = folder.join("ab".repeat(16));
+        kept::set_aside(&damaged, b"damaged").unwrap();
+        assert!(folder.join("tmp").is_dir());
+        assert_eq!(seen(), (1, true), "nor what setting it aside leaves there");
         std::fs::write(&damaged, b"damaged").unwrap();
         assert_eq!(seen(), (1, false));
         std::fs::remove_file(&damaged).unwrap();
