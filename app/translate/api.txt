@@ -53,6 +53,7 @@ crate: pub trait Host: Send + Sync :: fn mic_settings(&self)
 crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool, talk: u64) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_stop(&self)
 crate: pub trait Host: Send + Sync :: fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>
+crate: pub trait Host: Send + Sync :: fn short(&self) -> bool
 crate: pub trait Host: Send + Sync :: fn used(&self)
 crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>

@@ -23,6 +23,7 @@ let typing = null; // the typed text's box and what it means, while they show
 let phrases = null; // the built-in phrases, while they show
 let late = 0;
 let warm = false; // the models were asked for since the screen came up
+let warms = 0; // or are about to be: somebody after a phrase needs none
 let far = ""; // the other language of typed text, not the person's own: Swap goes back to it
 
 async function call(action) {
@@ -352,7 +353,15 @@ function phraseList() {
       el("span", { text: p[0] }), el("span", { lang: other(), text: p[1] }))));
   } };
 }
-const openPhrases = () => { phrases = phraseList(); drawn = ""; draw(); };
+const openPhrases = () => { phrases = phraseList(); cool(); drawn = ""; draw(); };
+
+// nothing here needs the models now: not read, or their memory given back
+function cool() {
+  clearTimeout(warms);
+  warms = 0;
+  warm = false;
+  ask({ do: "leave" }).catch(() => {}); // a lock gives them back too
+}
 
 function draw() {
   if (!page || !seen) return;
@@ -365,11 +374,8 @@ function draw() {
   if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
   if (talking || !able) typing = null;
   if (!talking || talked?.id !== seen.talk) talked = null;
-  if (able && !warm) {
-    // read while the languages are chosen: Start then waits for less, or nothing
-    warm = true;
-    ask({ do: "warm" }).catch(() => {}); // Start says what is wrong
-  }
+  // read while the languages are chosen: Start then waits for less, or nothing
+  if (able && !warm && !phrases && !warms) warms = setTimeout(() => { warms = 0; warm = true; ask({ do: "warm" }).catch(() => {}); }, 1000); // Start says what is wrong
   if (talking) phrases = null;
   if (phrases) {
     page.className = `tr-screen size-${seen.choices.textSize}`;
@@ -398,9 +404,8 @@ document.addEventListener("visibilitychange", () => {
   if (!page || !seen) return;
   if (!document.hidden) { act(); return; }
   if (seen.running) return;
-  warm = false;
   drawn = "";
-  ask({ do: "leave" }).catch(() => {}); // a lock gives them back too
+  cool();
 });
 
 const translate = {
@@ -418,12 +423,11 @@ const translate = {
     clearTimeout(timer);
     clearTimeout(late);
     page = null;
-    warm = false;
     talked = null;
     typing = null;
     phrases = null;
     // an idle engine gives its memory back; a running talk goes on
-    ask({ do: "leave" }).catch(() => {}); // the screen is gone, and a lock gives the engine back too
+    cool();
     // the words stay in the app, not in the page
     seen = null;
     lines = new Map();

@@ -18,9 +18,12 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   Listen only; Speak; Start. The choices are remembered. The first time, a
   line says to tell the other person. The models are read as soon as this
   screen opens (7.8 to 10.0 s on the Pixel 9), so that Start and the first typed
-  text wait only for what is left of that. They stay in memory between talks
-  while the screen is open, and are given back when it is left, the app goes
-  out of sight with no talk on, the device locks or the files are deleted.
+  text wait only for what is left of that; a second later, so that somebody who
+  opens Phrases reads none. They stay in memory between talks while the screen
+  is open, and are given back when it is left or Phrases is opened, the app goes
+  out of sight with no talk on, the phone says its memory is short (asked every
+  2 s while they lie idle; then none are read ahead either), the device locks or
+  the files are deleted. A talk going on keeps them.
 - **Talking.** While a talk runs the screen is the talk's: no header and no
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
