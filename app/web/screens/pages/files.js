@@ -68,7 +68,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
     const text = whys.get(name) ?? "", had = card.querySelector(".funstored");
     if (!text) had?.remove(); else if (had) had.textContent = text; else card.append(el("p", { className: "funstored", role: "status", text }));
   };
-  let at = null; // the page looked at, looked at again after a file came in
+  let at = null; // the page looked at: { page, body }
   const forget = () => {
     for (const s of seen.values()) if (s.address) URL.revokeObjectURL(s.address);
     seen.clear();
@@ -130,7 +130,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
     const empty = Boolean(line) && line.type === "text" && (!line.text || line.text.startsWith("/"));
     // (the person writes on under them)
     if (b) mirror.v.under = list.at(-1).name;
-    return Promise.resolve(put(mirror, putEdits(line?.id ?? null, empty, list, undefined, line && mirror.v.ed.columnOf(line, mirror)))).finally(() => at?.());
+    return put(mirror, putEdits(line?.id ?? null, empty, list, undefined, line && mirror.v.ed.columnOf(line, mirror)));
   }
   return {
     add,
@@ -159,9 +159,13 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
       under(row, b.name);
       return row;
     },
+    // the lines were drawn anew: a file that came in with them is looked at
+    drawn() {
+      if (at?.body.isConnected && [...at.body.querySelectorAll("[data-own]")].some((c) => !whys.has(c.dataset.own))) this.look(at.page, at.body);
+    },
     // a file that is not to be had now is said on its card
     async look(page, body) {
-      at = () => { this.tries = 0; if (body.isConnected) this.look(page, body); };
+      at = { page, body };
       const turn = this.turn = (this.turn ?? 0) + 1;
       if (!body.querySelector("[data-own], [data-photo], .filecard, .photocard")) { body.parentElement?.querySelector(":scope > .punseen")?.remove(); return; }
       const r = await ask({ do: "files", page }).catch(() => null); // the cards stay as they are: opening one says what is wrong

@@ -2177,7 +2177,7 @@ const hostOf = (v, aside) => ({
     removeLine(b, mirror);
     return true;
   },
-  drawn: () => v.marked?.(),
+  drawn: () => { v.marked?.(); v.own.drawn(); },
   // "@" or "[[" and a page's name
   offers(text, at, of) {
     const q = asked(text, at);
