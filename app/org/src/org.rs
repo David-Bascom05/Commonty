@@ -1057,6 +1057,7 @@ mod tests {
         assert_eq!(summary_view(&ID, "acme", &a, &DAVID, true)["canHide"], true);
         hide(&DAVID, json!(["git", "pages"])).unwrap();
         assert_eq!(summary_view(&ID, "acme", &mem.read(&ID).unwrap().access, &SAM, false)["hidden"], json!(["git", "pages"]));
+        hide(&DAVID, json!(["git", "photos"])).unwrap();
         // the other settings leave them hidden
         change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &mem, &DAVID, &names, &ok).unwrap();
         assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0b110);
