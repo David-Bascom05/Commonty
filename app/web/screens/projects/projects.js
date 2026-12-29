@@ -1397,7 +1397,9 @@ function onKey(e) {
   if (["ArrowDown", "ArrowUp", "Enter", "x", "X"].includes(k) && !shownRows.length) return;
   if (["ArrowLeft", "ArrowRight"].includes(k)) { if (stepAcross(k === "ArrowLeft" ? -1 : 1)) e.preventDefault(); return; }
   if (e.shiftKey && ["ArrowDown", "ArrowUp"].includes(k)) { e.preventDefault(); pickOn(k === "ArrowDown" ? 1 : -1); return; }
-  if (k === "Enter" && e.target.closest?.("button, a, summary")) return;
+  if ([" ", "Enter"].includes(k) && e.target.closest?.("button, a, summary")) return;
+  // with no list Space scrolls, as anywhere
+  if (k === " ") { const at = shownRows[cursor]; if (place.kind !== "issue" && at && !at.startsWith("new-")) { e.preventDefault(); peek(); } return; }
   if (pendingG && Date.now() - pendingG < 1200) {
     pendingG = 0;
     const to = { i: { kind: "inbox" }, m: { kind: "mine" }, t: firstTeamPlace("triage"), r: { kind: "roadmap" } }[k.toLowerCase()];
@@ -1513,8 +1515,42 @@ function backTo() {
   return to ? backLink(BACK_WORD[to.kind] ?? "Back", () => moveTo(to)) : null;
 }
 
+// Space: the issue at hand looked at over the list, the ones beside it an
+// arrow away, and the list still there behind it
+function peek() {
+  let id = null;
+  const inside = el("div", { className: "pj-peek" });
+  const show = async (to) => {
+    id = to;
+    const draw = () => {
+      const v = issues.get(id), r = v?.issue ?? rowOf(id), m = v?.team ?? meta(r?.team);
+      if (!r || !m) return;
+      const set = Object.entries(SYMBOLS).filter(([name, p]) => p.word(m, r[p.key]) || name === "Status");
+      p.el.querySelector("h2").textContent = p.el.ariaLabel = r.key;
+      inside.replaceChildren(el("h3", { text: r.title }),
+        el("div", { className: "pj-peek-props" }, ...set.map(([name, p]) => symbol(name, m, r[p.key], { still: true }))),
+        !v ? el("div", { className: "pj-loading", ariaBusy: "true" }) : v.description?.trim() ? written(v.description, { open: openSite, people: m.people }) : "");
+    };
+    draw();
+    // read before or not: another may have written since
+    try { const v = await ask({ do: "issue", id: to }); if (!root?.isConnected) return; issues.set(to, v); metas.set(v.team.id, v.team); if (id === to && inside.isConnected) draw(); } catch (e) { if (inside.isConnected) { p.close(); fail(e); } }
+  };
+  const p = popup({ title: rowOf(shownRows[cursor])?.key ?? "", className: "pj-peeking", body: inside, foot: el("c-button", { label: "Open", onclick: () => { p.close(); openIssue(id); } }), onclose: () => { if (root?.isConnected) markCursor(); } });
+  p.el.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === " ") { e.preventDefault(); p.close(); }
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      const next = Math.max(0, Math.min(shownRows.length - 1, cursor + (e.key === "ArrowDown" ? 1 : -1)));
+      if (next === cursor || shownRows[next].startsWith("new-")) return;
+      cursor = next; markCursor(false); show(shownRows[cursor]);
+    }
+  });
+  show(shownRows[cursor]);
+}
+
 const KEYS = [
-  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["1 2 3 4", "In triage: accept, decline, duplicate, snooze"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["1 2 3 4", "In triage: accept, decline, duplicate, snooze"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Space", "Look at it from the list"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];

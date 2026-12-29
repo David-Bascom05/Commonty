@@ -196,6 +196,10 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-form:not(.row) > select { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pj-form.row { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
 .pj-prefix { font-family: var(--mono); text-transform: uppercase; }
+.pj-peek { display: grid; gap: var(--s3); min-height: 180px; align-content: start; }
+.pj-peek h3 { margin: 0; font-size: var(--t-lg); overflow-wrap: anywhere; }
+.pj-peek > .pj-written h3 { font-size: var(--t); }
+.pj-peek-props { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); }
 .pj-keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s4); margin: 0; }
 .pj-keys dt { text-align: right; }
 .pj-keys dd { margin: 0; }

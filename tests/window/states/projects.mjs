@@ -303,6 +303,13 @@ async function reading(p) {
     for (const at of [{ kind: "issue", id: "i9", from: { kind: "list", team: "T", scope: "" } }, { kind: "project", team: "T", project: "Z", from: { kind: "list", team: "T", scope: "" } }]) {
       window.__gone = at.id ?? at.project; m.go("projects", { place: at }); await wait(250); no("a gone " + at.kind + " that was pressed is not said", $(".pj-broken") || $(".c-toast")); document.querySelectorAll(".c-toast").forEach((t) => t.remove());
       m.go("home"); await wait(60); m.go("projects"); await wait(300); no("Projects opens at a gone " + at.kind, !$(".pj-broken") && !$(".c-toast") && $(".pj-list:not(.away) .pj-row")); window.__gone = null; } $(".pj-main").scrollTop = top;
+    { const view = () => $(".pj-peek"), name = () => view()?.querySelector("h3")?.textContent, title = (id) => [...document.querySelectorAll('.pj-list:not(.away) .pj-row')].find((r) => r.dataset.id === id)?.querySelector('.title .t')?.textContent, at = () => $(".pj-row.cursor")?.dataset.id;
+      key("ArrowDown"); const first = at(), e = key(" ");
+      no("Space shows no issue, or scrolls", view() && e.defaultPrevented && name() === title(first)); await wait(200); no("its text and symbols are not in it", view()?.querySelector(".pj-written") && view().querySelectorAll(".pj-sym").length > 1);
+      key("ArrowDown", {}, document.activeElement); no("an arrow does not go to the next in it", at() !== first && name() === title(at())); await wait(200);
+      key(" ", {}, document.activeElement); await wait(60); no("Space does not close it", !view() && $(".pj-list:not(.away)"));
+      key(" "); await wait(200); $(".c-popup-foot button")?.click(); await wait(200); no("Open does not open it", !view() && $(".pj-issue-title")); (await import("./screens/projects/projects.js")).forgetSession();
+      m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(200); $(".pj-main").scrollTop = 40; }
     document.querySelectorAll(".pj-list:not(.away) .pj-row")[0].click(); await wait(200);
     const asked = () => window.__sent.filter((a) => a.do === "issue").at(-1)?.id, n = () => $(".pj-walk .n")?.textContent;
     no("where it is in the list: " + n(), n() === "1 of " + rows.length && $(".pj-walk .before button").disabled);
