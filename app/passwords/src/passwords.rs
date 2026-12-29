@@ -8,13 +8,14 @@ use commonty_app_device::devkey::DEVICE_KEY;
 use commonty_app_device::sitting::OfSitting;
 use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
-use commonty_passwords::vault::{attachment_of, names, Store, Stored};
+use commonty_passwords::vault::{attachment_of, names, Away, Store, Stored};
 use commonty_passwords::Passwords;
 use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_BYTES};
 use commonty_storage::client::Client;
+use commonty_storage::{Version, VersionId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 /// Where the records live in the member's storage
@@ -104,7 +105,7 @@ impl PwHost {
 impl Host for PwHost {
     fn store(&self) -> Option<Arc<dyn Store>> {
         let unlocked = self.with(|d| d.session().is_some())?;
-        unlocked.then(|| Arc::new(DeviceStore(self.0.clone())) as Arc<dyn Store>)
+        unlocked.then(|| Arc::new(DeviceStore(self.0.clone(), Mutex::default())) as Arc<dyn Store>)
     }
 
     fn member(&self) -> Option<(String, String)> {
@@ -128,6 +129,14 @@ impl Host for PwHost {
         self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
     }
 
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) {
+        self.with(|d| d.behind("passwords", move |_| work()));
+    }
+
+    fn arrived(&self) {
+        self.0.tell("window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['passwords'] } }));");
+    }
+
     fn icons_on(&self) -> bool {
         self.with(|d| d.settings().passwords_icons).unwrap_or(true)
     }
@@ -141,12 +150,13 @@ impl Host for PwHost {
     }
 }
 
-/// The member's storage, as the server's records see it
-pub struct DeviceStore(Arc<dyn Shell>);
+/// The member's storage, as the server's records see it, and what `fetch` read
+/// and the device could not keep
+pub struct DeviceStore(Arc<dyn Shell>, Mutex<Fetched>);
 
 impl DeviceStore {
     #[cfg(all(test, unix))]
-    pub(crate) fn new(shell: Arc<dyn Shell>) -> DeviceStore { DeviceStore(shell) }
+    pub(crate) fn new(shell: Arc<dyn Shell>) -> DeviceStore { DeviceStore(shell, Mutex::default()) }
     fn with<R>(&self, f: impl FnOnce(&Device) -> Result<R, String>) -> Result<R, String> {
         let mut f = Some(f);
         let mut out = Err("the device is not there".to_string());
@@ -166,26 +176,70 @@ impl DeviceStore {
 // The records, every one told by its stamp (saves.rs): a conflict copy's
 // listed name can pass to another copy
 
-fn load(d: &Device) -> Result<Vec<Stored>, String> {
+fn load(d: &Device, fetched: &Fetched) -> Result<Vec<Stored>, String> {
     let s = d.saves("passwords");
     // what is not in storage yet is read as it is there and here
     let here = s.here(FOLDER)?;
-    let (mut out, devices): (_, HashMap<u64, String>) = d.with_client(|c| Ok((read_all(c)?, c.devices().into_iter().map(|(id, name, ..)| (id, name)).collect())))?;
+    let (mut out, devices): (_, HashMap<u64, String>) = d.with_client(|c| Ok((read_all(c, fetched)?, c.devices().into_iter().map(|(id, name, ..)| (id, name)).collect())))?;
     out.retain(|r| !here.contains(&format!("{FOLDER}{}", r.name)));
     for name in here {
         let Some(rest) = name.strip_prefix(FOLDER).filter(|r| !r.starts_with("files/")) else { continue };
-        let Some(t) = s.read(&name)? else { continue };
-        let stored = |bytes, stamp: Stamp, conflict| Stored { name: rest.to_string(), bytes, conflict, version: Some(stamp.to_string()) };
-        out.push(stored(t.bytes, t.stamp, None));
-        for o in t.others {
-            let device = o.stamp.version().and_then(|v| devices.get(&v.device)).cloned().unwrap_or_else(|| "another device".into());
-            out.push(stored(s.read_other(&name, o.stamp)?, o.stamp, Some(device)));
+        for (i, stamp) in s.stamps(&name)?.into_iter().enumerate() {
+            let conflict = (i > 0).then(|| stamp.version().and_then(|v| devices.get(&v.device)).cloned().unwrap_or_else(|| "another device".into()));
+            if stamp.waits() {
+                out.push(Stored { name: rest.to_string(), bytes: s.read_other(&name, stamp)?, conflict, version: Some(stamp.to_string()), away: None });
+                continue;
+            }
+            out.push(d.with_client(|c| {
+                let v = c.versions_of(&name).into_iter().find(|v| Some(v.id) == stamp.version()).ok_or("a record changed while it was read")?;
+                Ok(stored(c, rest, conflict, &v, fetched))
+            })?);
         }
     }
     Ok(out)
 }
 
-fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
+// one text in storage as a record: named and not read, where it is not on this
+// device
+fn stored(c: &Client, rest: &str, conflict: Option<String>, v: &Version, fetched: &Fetched) -> Stored {
+    let version = Stamp::stored(v.id).to_string();
+    let here = fetched.get(&version).cloned().or_else(|| c.version_here(v).then(|| c.read_version(v).ok()).flatten());
+    let away = here.is_none().then(|| Away { name: known_as(c, &format!("{FOLDER}{rest}")), at: v.time as i64 * 1000 });
+    Stored { name: rest.to_string(), bytes: here.unwrap_or_default(), conflict, version: Some(version), away }
+}
+
+/// Bytes that are not kept on the device, by their version
+type Fetched = BTreeMap<String, Vec<u8>>;
+
+// what is not on this device yet, read (and so kept, storage's `keep_always`)
+// from the boxes; with none that answers it ends at the first
+fn fetch_all(c: &Client) -> Fetched {
+    use commonty_storage::Error;
+    let mut out = Fetched::new();
+    for l in c.list_under(FOLDER).into_iter().filter(|l| !l.path[FOLDER.len()..].starts_with("files/")) {
+        for v in c.heads_of(&l.path).into_iter().filter(|v| v.id == l.version && !c.version_here(v)) {
+            match c.read_version(&v) {
+                Ok(b) if !c.version_here(&v) => {
+                    out.insert(Stamp::stored(v.id).to_string(), b);
+                }
+                // this one alone: the others are asked for
+                Ok(_) | Err(Error::Tampered(_) | Error::Corrupt(_) | Error::NotUploaded(_) | Error::OnItsWay(_)) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+    out
+}
+
+// the name an earlier version on this device gives a record
+fn known_as(c: &Client, path: &str) -> Option<String> {
+    let mut all = c.versions_of(path);
+    all.retain(|v| !v.deleted && c.version_here(v));
+    all.sort_by_key(|v| std::cmp::Reverse(v.time));
+    all.iter().find_map(|v| serde_json::from_slice::<serde_json::Value>(&c.read_version(v).ok()?).ok()?["name"].as_str().map(str::to_string))
+}
+
+fn read_all(c: &Client, fetched: &Fetched) -> Result<Vec<Stored>, String> {
     let mut out = Vec::new();
     for l in c.list() {
         let Some(rest) = l.path.strip_prefix(FOLDER) else { continue };
@@ -194,8 +248,10 @@ fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
             continue;
         }
         let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("a record changed while it was read")?;
-        let bytes = c.read_version(&v).map_err(|e| e.to_string())?;
-        out.push(Stored { name: rest.to_string(), bytes, conflict: l.conflict.then(|| written_by(&l.name)), version: Some(Stamp::stored(l.version).to_string()) });
+        out.push(stored(c, rest, l.conflict.then(|| written_by(&l.name)), &v, fetched));
+        if c.is_revoked() {
+            return Err("locked".into());
+        }
     }
     Ok(out)
 }
@@ -204,6 +260,26 @@ fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
 fn written_by(listed: &str) -> String {
     let from = listed.rsplit_once(" (conflict from ").map_or(listed, |(_, f)| f);
     from.rsplit_once(')').map_or(from, |(d, _)| d).to_string()
+}
+
+// a file's versions before the ones there are now, those that can be read;
+// `over`: the one that a text still waiting here was typed on is one of them
+fn earlier_of(c: &Client, name: &str, most: usize, over: Option<VersionId>) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+    let p = path(name)?;
+    let now: Vec<_> = c.heads_of(&p).iter().map(|v| v.id).filter(|v| Some(*v) != over).collect();
+    let mut all = c.versions_of(&p);
+    all.retain(|v| !v.deleted && !now.contains(&v.id) && !c.is_forgotten(v.id));
+    all.sort_by_key(|v| std::cmp::Reverse((v.time, v.id.seq)));
+    let mut out = Vec::new();
+    for v in all.into_iter().take(most) {
+        match c.read_version(&v) {
+            Ok(b) => out.push((Stamp::stored(v.id).to_string(), v.time as i64 * 1000, b)),
+            // no box answers: what is here is shown
+            Err(_) if !c.version_here(&v) => {}
+            Err(e) => eprintln!("an earlier version of {p} does not read: {e}"),
+        }
+    }
+    Ok(out)
 }
 
 fn write_from(c: &mut Client, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
@@ -237,7 +313,14 @@ fn path(name: &str) -> Result<String, String> {
 
 impl Store for DeviceStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        self.with(load)
+        let fetched = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        self.with(|d| load(d, &fetched))
+    }
+
+    fn fetch(&self) {
+        if let Ok(f) = self.with(|d| d.with_client(|c| Ok(fetch_all(c)))) {
+            *self.1.lock().unwrap_or_else(|e| e.into_inner()) = f;
+        }
     }
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
@@ -245,10 +328,35 @@ impl Store for DeviceStore {
         self.saves(|s| s.save(&p, bytes, on).map_err(|e| e.to_string())).map(|stamp| Some(stamp.to_string()))
     }
 
+    // Kept here as any save, and told to storage as one: this in the place of both
+    fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+        let (p, on, with) = (path(name)?, made_from.map(str::parse::<Stamp>).transpose()?, with.parse::<Stamp>()?);
+        self.saves(|s| {
+            let there = s.stamps(&p)?;
+            if there.first().copied() != on || !there.iter().skip(1).any(|o| *o == with) {
+                return Err(NotSaved::Changed.to_string());
+            }
+            let new = s.save(&p, bytes, on).map_err(|e| e.to_string())?;
+            // (it stands: the other, still shown beside it, can be joined again)
+            if let Err(e) = s.remove(&p, with) { eprintln!("passwords: a version joined into another stays beside it: {e}"); }
+            Ok(Some(new.to_string()))
+        })
+    }
+
+    fn earlier(&self, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+        let p = path(name)?;
+        let over = self.saves(|s| s.stamp(&p))?.filter(Stamp::waits).and_then(|s| s.version());
+        self.with(|d| d.with_client(|c| earlier_of(c, name, most, over)))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        path(name).is_ok_and(|p| self.saves(|s| s.stamp(&p)).is_ok_and(|s| s.is_some()))
+    }
+
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
         let (p, stamp) = (path(name)?, version.parse()?);
         self.saves(|s| {
-            let there = || s.read(&p).map(|t| t.map_or(0, |t| 1 + t.others.len()));
+            let there = || s.stamps(&p).map(|t| t.len());
             let before = there()?;
             match s.remove(&p, stamp) {
                 Ok(()) => Ok(there()? < before),
@@ -314,6 +422,14 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     p.attach(Arc::new(PwHost(shell)));
     if device.settings().passwords {
         p.start_if_set_up();
+    }
+}
+
+// after any sync: records that were away are asked for again, behind everything
+pub(crate) fn bring_away(device: &Device) {
+    let dir = device.dir.clone();
+    if server(&dir).api().is_some_and(|a| a.has_away()) {
+        device.behind("passwords", move |_| synced(&dir));
     }
 }
 
@@ -446,26 +562,129 @@ pub trait PasswordsExt {
     /// read under the PIN (None the first time, before any were made)
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>;
     /// The Passwords screen opened with the PIN (the lock card over the page)
-    fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String>;
+    fn passwords_unlock(&self, said: &Said) -> Result<Opened, String>;
     /// A Bitwarden app's sign-in approved in the window: the check runs
     /// every time, whether or not Passwords is already open
-    fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String>;
+    fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String>;
+}
+
+/// What the person gave at the PIN step
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Said<'a> {
+    pub pin: Option<&'a str>,
+    /// the PIN they had before, asked for by `Opened::Asks`
+    pub earlier: Option<&'a str>,
+    /// or: go on without what is kept under it
+    pub without: bool,
+}
+
+/// What came of the PIN step
+#[derive(Debug, Clone, Copy)]
+pub enum Opened {
+    /// open, as it was left
+    AsItWas,
+    /// open, with this device's Bitwarden keys made anew: those kept could not
+    /// be opened, and this went with them
+    Renewed(Sealed),
+    /// Not open, and nothing changed: these would go. `earlier`: the PIN the
+    /// person had before opens them, else nothing does any more
+    Asks { sealed: Sealed, earlier: bool },
+}
+
+/// What is on this device alone, sealed with its Bitwarden keys
+#[derive(Debug, Clone, Copy)]
+pub struct Sealed {
+    /// unfinished entries; none where they cannot be counted
+    pub unfinished: Option<usize>,
+    /// passwords made lately
+    pub made: bool,
+}
+
+impl Sealed {
+    fn on(dir: &Path) -> Sealed {
+        let unfinished = commonty_passwords::draft::held(dir).inspect_err(|e| eprintln!("unfinished entries cannot be read: {e}")).ok();
+        Sealed { unfinished, made: commonty_passwords::recent::any(dir) }
+    }
+    fn any(&self) -> bool {
+        self.unfinished != Some(0) || self.made
+    }
+    fn say(&self) -> serde_json::Value {
+        serde_json::json!({ "unfinished": self.unfinished, "made": self.made })
+    }
+}
+
+// The PIN step around the server's `open`, which is given the check and the
+// keeping of keys. Nothing sealed with keys the PIN does not open is dropped
+// before the person has chosen that
+fn pin_step(d: &Device, said: &Said, open: impl FnOnce(&Passwords, &mut dyn FnMut() -> Result<Option<Vec<u8>>, String>, &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<bool, String>) -> Result<Opened, String> {
+    use commonty_app_device::devkey::keep_passwords_keys;
+    let (store, dir, p) = (d.store.as_ref(), &d.dir, server(&d.dir));
+    let pin = said.pin.filter(|p| !p.is_empty());
+    let (mut asks, mut goes) = (None, None);
+    let mut check = || {
+        let own = check_in(store, dir, DEVICE_KEY, pin)?;
+        let mut earlier = matches!(own, Own::Shut);
+        if let Own::Keys(k) = own {
+            return Ok(Some(k));
+        }
+        // open: the keys it is open with are kept again, and nothing is lost
+        if p.api().is_some_and(|a| a.is_open()) {
+            return Ok(None);
+        }
+        if let Some(e) = said.earlier.filter(|e| earlier && !e.is_empty()) {
+            if Some(e) == pin {
+                return Err("that is the PIN you have now: enter the one before it".to_string());
+            }
+            match store.get(commonty_passwords::KEY_NAME, Some(e)) {
+                Ok(Some(k)) => {
+                    keep_passwords_keys(store, dir, &k, pin)?;
+                    return Ok(Some(k.to_vec()));
+                }
+                Ok(None) | Err(commonty_app_keystore::Error::Gone) => earlier = false,
+                Err(commonty_app_keystore::Error::Refused) => return Err("that is not the PIN they were kept under".into()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let sealed = Sealed::on(dir);
+        if sealed.any() && !said.without {
+            asks = Some(Opened::Asks { sealed, earlier });
+            return Err("what is kept here is asked about first".into());
+        }
+        if sealed.any() || !matches!(own, Own::None) {
+            goes = Some(sealed);
+        }
+        Ok(None)
+    };
+    let done = open(p, &mut check, &mut |keys| keep_passwords_keys(store, dir, keys, pin));
+    if let Some(a) = asks {
+        return Ok(a);
+    }
+    // once the new keys are kept
+    Ok(match goes.filter(|_| done == Ok(true)) {
+        Some(sealed) => {
+            commonty_passwords::draft::drop_all(dir);
+            commonty_passwords::recent::drop_all(dir);
+            Opened::Renewed(sealed)
+        }
+        None => done.map(|_| Opened::AsItWas)?,
+    })
 }
 
 impl PasswordsExt for Device {
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-        check_in(self.store.as_ref(), DEVICE_KEY, pin)
+        Ok(match check_in(self.store.as_ref(), &self.dir, DEVICE_KEY, pin)? {
+            Own::Keys(k) => Some(k),
+            _ => None,
+        })
     }
 
-    fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String> {
+    fn passwords_unlock(&self, said: &Said) -> Result<Opened, String> {
         fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Open your passwords")?;
-        let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
-        server(&self.dir).unlock(
-            minutes,
-            || self.passwords_check(pin),
-            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )?;
+        let opened = pin_step(self, said, |p, check, keep| p.unlock(minutes, check, keep))?;
+        if matches!(opened, Opened::Asks { .. }) {
+            return Ok(opened);
+        }
         // those of the passwords made too long ago go, when they are read
         let dir = self.dir.clone();
         self.behind("passwords", move |_| {
@@ -475,19 +694,13 @@ impl PasswordsExt for Device {
             }
         });
         look_through(self);
-        Ok(())
+        Ok(opened)
     }
 
-    fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String> {
+    fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String> {
         fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Let a Bitwarden app sign in")?;
-        let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
-        server(&self.dir).approve(
-            id,
-            minutes,
-            || self.passwords_check(pin),
-            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )
+        pin_step(self, said, |p, check, keep| p.approve(id, minutes, check, keep))
     }
 
     fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -497,11 +710,24 @@ impl PasswordsExt for Device {
             let mut v = serde_json::to_value(p.status()).map_err(|e| e.to_string())?;
             v["on"] = serde_json::json!(on);
             v["minutes"] = serde_json::json!(minutes);
+            v["leaks"] = serde_json::json!(self.settings().passwords_leaks);
             v["icons"] = serde_json::json!(self.settings().passwords_icons);
             v["fingerprintAvailable"] = serde_json::json!(BIOMETRIC.get().is_some_and(|b| b.available()));
             v["fingerprint"] = serde_json::json!(self.settings().passwords_fingerprint);
             Ok(v)
         };
+        let with = |mut v: serde_json::Value, opened: Opened| {
+            match opened {
+                Opened::AsItWas => {}
+                Opened::Renewed(sealed) => v["renewed"] = sealed.say(),
+                Opened::Asks { sealed, earlier } => {
+                    v["asks"] = sealed.say();
+                    v["asks"]["earlier"] = earlier.into();
+                }
+            }
+            Ok(v)
+        };
+        let said = Said { pin: action["pin"].as_str(), earlier: action["earlier"].as_str(), without: action["without"] == true };
         let follow = |p: &Passwords| if self.session().is_some() { p.unlocked() } else { p.locked() };
         match action["do"].as_str() {
             Some("status") => view(p, self.settings().passwords),
@@ -537,19 +763,21 @@ impl PasswordsExt for Device {
             // nothing running
             Some("start") => {
                 if self.settings().passwords {
-                    self.passwords_unlock(action["pin"].as_str())?;
-                    return view(p, true);
+                    let opened = self.passwords_unlock(&said)?;
+                    return with(view(p, true)?, opened);
                 }
                 self.change_settings(|s| s.passwords = true)?;
                 p.start_if_set_up();
                 follow(p);
-                if let Err(e) = self.passwords_unlock(action["pin"].as_str()) {
+                let opened = self.passwords_unlock(&said);
+                // nor is it on while the person is asked about what is kept here: their answer turns it on
+                let on = matches!(opened, Ok(Opened::AsItWas | Opened::Renewed(_)));
+                if !on {
                     let _ = self.change_settings(|s| s.passwords = false);
                     p.stop();
                     follow(p);
-                    return Err(e);
                 }
-                view(p, true)
+                with(view(p, on)?, opened?)
             }
             Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
@@ -575,14 +803,22 @@ impl PasswordsExt for Device {
             }
             // the Passwords screen: its unlock, then its reads and writes
             Some("unlock") => {
-                self.passwords_unlock(action["pin"].as_str())?;
-                view(p, true)
+                let opened = self.passwords_unlock(&said)?;
+                with(view(p, true)?, opened)
+            }
+            // which passwords are weak or used twice (checks.rs)
+            Some("checks") => Ok(crate::checks::of(&p.api().ok_or("the app is still starting")?.screen(&serde_json::json!({ "do": "items" }))?)),
+            // which are in a known leak, where the person turned that on: an outside service is asked
+            Some("leaks") if !self.settings().passwords_leaks => Err("looking for leaked passwords is off".into()),
+            Some("leaks") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::icons::leaks_with)
             }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
                 let id = action["id"].as_str().ok_or("which sign-in")?;
-                self.passwords_approve(id, action["pin"].as_str())?;
-                view(p, true)
+                let opened = self.passwords_approve(id, &said)?;
+                with(view(p, true)?, opened)
             }
             Some("refuse") => {
                 let api = p.api().ok_or("the app is still starting")?;
@@ -636,8 +872,10 @@ impl PasswordsExt for Device {
 /// own key first (the key store's check, under its lockout), so the first
 /// use, before any Passwords keys exist, never takes a PIN unchecked; a
 /// store whose key wants no PIN asks the system for the person. Then the
-/// device's Bitwarden keys, if any were made
-pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+/// device's Bitwarden keys. Where they are known to be under another PIN the
+/// store is not asked for them: it would count one more wrong PIN each time
+pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, dir: &Path, device_key: &str, pin: Option<&str>) -> Result<Own, String> {
+    use commonty_app_keystore::Error;
     if store.needs_pin() {
         let pin = pin.ok_or("enter your PIN")?;
         match store.get(device_key, Some(pin)) {
@@ -645,11 +883,33 @@ pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, p
             Ok(None) => return Err("this device's key is missing: sign in again".into()),
             Err(e) => return Err(e.to_string()),
         }
+        if commonty_app_device::devkey::passwords_shut(dir) {
+            return Ok(Own::Shut);
+        }
     } else {
         store.presence("Open your passwords").map_err(|e| e.to_string())?;
     }
-    let kept = store.get(commonty_passwords::KEY_NAME, pin).map_err(|e| e.to_string())?;
-    Ok(kept.map(|k| k.to_vec()))
+    match store.get(commonty_passwords::KEY_NAME, pin) {
+        Ok(kept) => Ok(kept.map_or(Own::None, |k| Own::Keys(k.to_vec()))),
+        // only where a PIN opens it: elsewhere it is the person who said no
+        Err(Error::Refused) if store.needs_pin() => {
+            commonty_app_device::devkey::passwords_are_shut(dir);
+            Ok(Own::Shut)
+        }
+        Err(Error::Gone) if store.needs_pin() => Ok(Own::Gone),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// This device's Bitwarden keys, as the key store has them (`check_in`)
+#[derive(PartialEq)]
+pub enum Own {
+    None,
+    Keys(Vec<u8>),
+    /// under another PIN than the device's
+    Shut,
+    /// kept, and nothing opens them any more
+    Gone,
 }
 
 #[cfg(all(test, unix))]
@@ -688,14 +948,14 @@ mod tests {
         let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         assert!(store.needs_pin());
         store.put(DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
-        assert!(super::check_in(&store, DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
-        assert!(super::check_in(&store, DEVICE_KEY, None).is_err(), "no PIN");
-        assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap(), None);
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, None).is_err(), "no PIN");
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("123456")) == Ok(super::Own::None));
         store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
-        assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap().as_deref(), Some(&b"keys"[..]));
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("123456")) == Ok(super::Own::Keys(b"keys".to_vec())));
         // a device whose own key is gone is never taken as a first use
         let empty = FileStore::with_cost(dir.path().join("none"), 8 * 1024, 1);
-        assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
+        assert!(super::check_in(&empty, dir.path(), DEVICE_KEY, Some("123456")).is_err());
     }
 
     struct Reader { works: bool, there: bool, asked: std::sync::atomic::AtomicUsize }
@@ -783,7 +1043,7 @@ mod tests {
     fn a_folder_two_versions_worked_in_has_every_entry() {
         crate::register();
         commonty_app_device::testing::between(|d| {
-            let s = DeviceStore(Arc::new(OneDevice(d.clone())));
+            let s = DeviceStore::new(Arc::new(OneDevice(d.clone())));
             let v = Vault::load(&s).unwrap();
             let mut all: Vec<_> = v.items.values().map(|i| (i["name"].as_str().unwrap(), i["login"]["password"].as_str().unwrap())).collect();
             all.sort();
@@ -799,7 +1059,7 @@ mod tests {
     fn a_change_is_there_whichever_step_the_app_ends_at() {
         use commonty_app_device::testing::{ended_at_every_step, hold_client};
         crate::register();
-        let of = |d: &Device| DeviceStore(Arc::new(OneDevice(d.clone())));
+        let of = |d: &Device| DeviceStore::new(Arc::new(OneDevice(d.clone())));
         let first = |s: &DeviceStore| s.load().unwrap().into_iter().find(|i| i.name.starts_with("items/")).unwrap();
         let shows = |d: &Device| {
             let s = of(d);
@@ -835,7 +1095,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
-        let store = DeviceStore(Arc::new(OneDevice(d.clone())));
+        let store = DeviceStore::new(Arc::new(OneDevice(d.clone())));
         store.put("items/old", b"old").unwrap();
 
         // each waits the sync out, and is not refused
@@ -862,8 +1122,15 @@ mod tests {
     impl Store for Mine {
         fn load(&self) -> Result<Vec<Stored>, String> {
             match self {
-                Laptop(s, _) => s.load(),
-                Phone(c) => read_all(&c.lock().unwrap()),
+                // as the app does after a sync (`bring_away`)
+                Laptop(s, _) => {
+                    s.fetch();
+                    s.load()
+                }
+                Phone(c) => {
+                    let c = c.lock().unwrap();
+                    read_all(&c, &fetch_all(&c))
+                }
             }
         }
         fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -882,6 +1149,19 @@ mod tests {
             match self {
                 Laptop(s, _) => s.put_on(name, bytes, made_from),
                 Phone(c) => put_as_before(&mut c.lock().unwrap(), name, bytes, made_from).map(Some),
+            }
+        }
+        fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+            let v = |s: &str| s.parse::<Stamp>().unwrap().version().unwrap();
+            match self {
+                Laptop(s, _) => s.put_joined(name, bytes, made_from, with),
+                Phone(c) => c.lock().unwrap().put_over(&path(name)?, bytes, made_from.map(v), &[v(with)]).map(|id| Some(Stamp::stored(id).to_string())).map_err(|e| e.to_string()),
+            }
+        }
+        fn earlier(&self, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+            match self {
+                Laptop(s, _) => s.earlier(name, most),
+                Phone(c) => earlier_of(&c.lock().unwrap(), name, most, None),
             }
         }
         fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
@@ -918,7 +1198,7 @@ mod tests {
 
         impl Store for Mine {
             fn load(&self) -> Result<Vec<Stored>, String> {
-                read_all(&self.0.lock().unwrap())
+                read_all(&self.0.lock().unwrap(), &Fetched::new())
             }
             fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
                 put_as_before(&mut self.0.lock().unwrap(), name, bytes, None).map(|_| ())
@@ -1004,7 +1284,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let laptop = |d: Device| {
                 d.unlock(Some(PIN)).unwrap();
-                Laptop(DeviceStore(Arc::new(OneDevice(d.clone()))), d)
+                Laptop(DeviceStore::new(Arc::new(OneDevice(d.clone()))), d)
             };
             let s = laptop(alone(tmp.path()));
             let mut screen = Vault::load(&s).unwrap();
@@ -1056,7 +1336,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let d = alone(tmp.path());
             d.unlock(Some(PIN)).unwrap();
-            let s = super::DeviceStore(Arc::new(OneDevice(d.clone())));
+            let s = super::DeviceStore::new(Arc::new(OneDevice(d.clone())));
             s.put("items/old", b"old").unwrap();
             let held = |s: &super::DeviceStore| ["items/old", "items/a", "items/b", "items/c"].map(|n| s.get(n).is_ok());
             let full = Arc::new(commonty_storage::boxes::Faults::default());
@@ -1079,6 +1359,11 @@ mod tests {
 
     // a laptop and a phone of one account, over the same boxes
     fn two_devices(dir: &Path) -> (Mine, Mine) {
+        let (a, b, _) = two_and_boxes(dir);
+        (a, b)
+    }
+
+    fn two_and_boxes(dir: &Path) -> (Mine, Mine, Vec<Arc<MemStore>>) {
         let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
         let attach = |c: &mut Client| {
             for (i, b) in boxes.iter().enumerate() {
@@ -1104,7 +1389,7 @@ mod tests {
         attach(&mut b);
         b.sync().unwrap();
         on_laptop(&|c| drop(c.sync().unwrap()));
-        (Laptop(DeviceStore(Arc::new(OneDevice(a.clone()))), a), Phone(Box::new(Mutex::new(b))))
+        (Laptop(DeviceStore::new(Arc::new(OneDevice(a.clone()))), a), Phone(Box::new(Mutex::new(b))), boxes)
     }
 
     fn login(password: &str) -> Value {
@@ -1123,6 +1408,135 @@ mod tests {
 
     fn shown(s: &Mine) -> Vec<String> {
         logins(s).into_keys().collect()
+    }
+
+    // Two devices change one login while apart: each part is chosen, passkeys
+    // and attachments of both are kept, both devices end with that one, and
+    // what was not chosen is still there to be taken back
+    #[test]
+    fn two_versions_are_made_into_one_and_neither_is_lost() {
+        use commonty_passwords::versions::Choice;
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        a.sync();
+        b.sync();
+        let key = |id: &str, n: u32| json!({ "credentialId": id, "keyValue": "made-up", "rpId": "bank.example", "counter": n.to_string() });
+        let on = |d: &Mine, password: &str, user: &str, keys: Value, att: &str| {
+            let mut v = Vault::load(d).unwrap();
+            v.update(d, &id, json!({ "type": 1, "name": "Bank", "login": { "username": user, "password": password, "fido2Credentials": keys } }), None).unwrap();
+            v.add_attachment(d, &id, &att.repeat(32), &format!("{att}.txt"), att.as_bytes()).unwrap();
+        };
+        on(&a, "laptop's", "ana", json!([key("k1", 7), key("k2", 0)]), "a");
+        on(&b, "phone's", "ana@new", json!([key("k1", 9), key("k3", 0)]), "b");
+        for d in [&a, &b, &a] { d.sync(); }
+        let mut v = Vault::load(&a).unwrap();
+        let copy = v.copies.keys().next().unwrap().clone();
+        // an attachment only the second version lists opens from it
+        let att = attachments(&v.copies[&copy].record)[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(v.attachment(&a, &copy, &att).unwrap().1, &att.as_bytes()[..1]);
+        let c = v.compare(&a, &copy, None).unwrap();
+        assert_eq!(c["differs"], json!(["login.password", "login.username"]));
+        assert_eq!((c["passkeys"].as_array().unwrap().len(), c["attachments"].as_array().unwrap().len()), (3, 2));
+        assert_eq!(c["other"]["name"], "Bank");
+        let (now, other) = (c["now"]["login"].clone(), c["other"]["login"].clone());
+        let one = v.settle(&a, &copy, None, &Choice { take: ["login.username".to_string()].into(), ..Default::default() }).unwrap();
+        assert_eq!((&one["login"]["password"], &one["login"]["username"]), (&now["password"], &other["username"]));
+        assert_eq!(one["passwordHistory"][0]["password"], other["password"]);
+        assert!(one["login"]["fido2Credentials"].as_array().unwrap().iter().any(|k| k["credentialId"] == "k1" && k["counter"] == "9"), "the higher count");
+        for d in [&a, &b] { d.sync(); }
+        for d in [&a, &b] {
+            let v = Vault::load(d).unwrap();
+            assert!(v.copies.is_empty(), "nothing is left to choose");
+            assert_eq!(v.items[&id], one);
+            for att in attachments(&one) {
+                v.attachment(d, &id, att["id"].as_str().unwrap()).unwrap();
+            }
+        }
+        // the one not chosen is among the earlier ones, and can be put back whole
+        let mut v = Vault::load(&b).unwrap();
+        let before = v.earlier(&b, &id).unwrap();
+        let (version, ..) = before.iter().find(|(.., r)| r["login"]["password"] == other["password"]).expect("kept in the history");
+        let back = v.settle(&b, &id, Some(version), &Choice { take: ["login.password".to_string()].into(), ..Default::default() }).unwrap();
+        assert_eq!(back["login"]["password"], other["password"]);
+        // settled on what is not there any more: refused, nothing written
+        assert_eq!(v.compare(&b, &copy, None), Err(VaultError::NotFound));
+    }
+
+    // Entries written on the phone, and the boxes away before the laptop read
+    // them all: what was read opens, what was not is named, and after one look
+    // with the boxes there everything opens without them
+    #[test]
+    fn what_was_read_once_opens_with_the_boxes_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b, boxes) = two_and_boxes(tmp.path());
+        let Laptop(_, d) = &a else { unreachable!() };
+        let fetch = || d.with_client(|c| Ok(fetch_all(c))).unwrap();
+        let away = |on| boxes.iter().for_each(|b| b.offline.store(on, std::sync::atomic::Ordering::SeqCst));
+        let mut phone = Vault::load(&b).unwrap();
+        let bank = phone.create(&b, login("one")).unwrap()["id"].as_str().unwrap().to_string();
+        b.sync();
+        a.sync();
+        // what is on this device alone
+        let here = || d.with_client(|c| read_all(c, &Fetched::new())).unwrap();
+        assert!(fetch().is_empty(), "kept by the device itself");
+        phone.update(&b, &bank, login("two"), None).unwrap();
+        phone.create(&b, json!({ "type": 1, "name": "Shop", "login": { "password": "three" } })).unwrap();
+        b.sync();
+        a.sync();
+        away(true);
+        let waiting = here();
+        let named: Vec<_> = waiting.iter().filter_map(|s| s.away.as_ref()).map(|a| a.name.as_deref()).collect();
+        assert_eq!(named.len(), 2);
+        assert!(named.contains(&Some("Bank")) && named.contains(&None), "by the version read before: {named:?}");
+        assert!(fetch().is_empty() && Vault::load(&a).is_ok(), "nothing comes, and it opens");
+        away(false);
+        fetch();
+        away(true);
+        assert!(here().iter().all(|s| s.away.is_none()));
+        assert_eq!(shown(&a), ["three", "two"]);
+    }
+
+    // A version still waiting here, joined with one of two the phone made: it
+    // takes the place of both, here at once and in storage after, and the
+    // third stays; what was typed over is among the versions before. With the
+    // boxes away, and one on them alone, that is named and the rest is there
+    #[test]
+    fn a_version_that_waits_is_joined_with_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b, boxes) = two_and_boxes(tmp.path());
+        let id = two_copies(&a, &b);
+        let name = format!("items/{id}.json");
+        let entry = |p: &str| { let mut r = login(p); r["id"] = id.as_str().into(); r.to_string().into_bytes() };
+        let texts = |s: &Mine| { let mut all: Vec<_> = s.load().unwrap().into_iter().filter(|r| r.name == name).collect(); all.sort_by_key(|r| r.conflict.is_some()); all };
+        let (on, over) = (texts(&a)[0].version.clone(), texts(&a)[0].bytes.clone());
+        let typed = a.put_on(&name, &entry("typed"), on.as_deref()).unwrap();
+        assert!(typed.as_ref().unwrap().parse::<Stamp>().unwrap().waits());
+        let before = a.earlier(&name, 9).unwrap();
+        assert!(before.iter().any(|(.., t)| *t == over), "what it was typed over is not there");
+        let with = texts(&a)[1].clone();
+        // not on what is there no more, and not with itself
+        for (made_from, with) in [(on.as_deref(), &with.version), (typed.as_deref(), &typed)] {
+            assert!(a.put_joined(&name, b"{}", made_from, with.as_ref().unwrap()).is_err());
+        }
+        assert_eq!(texts(&a).len(), 3, "nothing done");
+        a.put_joined(&name, &entry("joined"), typed.as_deref(), with.version.as_ref().unwrap()).unwrap();
+        let left = shown(&a);
+        assert!(left.len() == 2 && left[0] == "joined", "{left:?}");
+        a.sync();
+        b.sync();
+        assert_eq!((shown(&a), shown(&b)), (left.clone(), left));
+        // one more on the boxes alone, and a change here that waits
+        let phone = texts(&b);
+        b.put_on(&name, &entry("phone three"), phone[1].version.as_deref()).unwrap();
+        b.sync();
+        a.sync();
+        boxes.iter().for_each(|b| b.offline.store(true, std::sync::atomic::Ordering::SeqCst));
+        a.put_on(&name, &entry("again"), texts(&a)[0].version.as_deref()).unwrap();
+        let now = texts(&a);
+        assert_eq!(now.iter().map(|r| r.away.is_some()).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(now[0].bytes, entry("again"));
+        assert!(a.has(&name) && !a.has("items/none.json"));
     }
 
     // the laptop's login, and beside it two the phone saved on the same one
@@ -1233,7 +1647,7 @@ mod tests {
         let shell = Arc::new(OneDevice(d.clone()));
         super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
         super::unlocked(&d.dir); // what the device's hook does
-        let s = super::DeviceStore(shell);
+        let s = super::DeviceStore(shell, Default::default());
         turning_off_loses_nothing_unasked(&d, &s);
         let ago = |days: i64| commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * DAY);
         let id = "00000001-0000-4000-8000-000000000000";
@@ -1245,7 +1659,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         wait("noted", &|| notes(&s) == 1);
         assert_eq!(Vault::load(&s).unwrap().items.len(), 1);
         let new = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "new" } })).unwrap()["id"].clone();
@@ -1261,14 +1675,14 @@ mod tests {
             *service.lock().unwrap() = ahead;
             assert_eq!(d.confirmed_now(), None);
             super::synced(&d.dir);
-            d.passwords_unlock(Some(PIN)).unwrap();
+            d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert_eq!((Vault::load(&s).unwrap().items.len(), notes(&s)), (3, 2), "{ahead:?}");
         }
         d.passwords(&json!({ "do": "purge", "id": more })).unwrap();
         *service.lock().unwrap() = Some(2);
         super::synced(&d.dir);
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
         assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
 
@@ -1294,7 +1708,7 @@ mod tests {
             super::locked(&d.dir);
             assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");
             super::unlocked(&d.dir);
-            d.passwords_unlock(Some(PIN)).unwrap();
+            d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
             assert_eq!(made(), 1);
             ends();
             assert!(!file.exists());
@@ -1322,7 +1736,7 @@ mod tests {
         // fewer agreed to than there are: the same
         assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["unsaved"], 2);
         // open: saved, then off
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         let v = ask(json!({ "do": "turn", "on": false }));
         assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (None, Some(false), false));
         let kept = Vault::load(s).unwrap().items;
@@ -1330,17 +1744,19 @@ mod tests {
         assert_eq!(kept[bank["id"].as_str().unwrap()]["login"]["password"], "made-up-2");
         assert_eq!(kept[bank["id"].as_str().unwrap()]["passwordHistory"][0]["password"], "made-up-1");
         assert!(kept.values().any(|r| r["name"] == "New item" && r["notes"] == "typed, never named"));
-        // one that cannot be saved, for the entry was changed since: said, and
-        // gone only once the person agrees
+        // one that cannot be saved, for the entry was changed since and the draft,
+        // kept before drafts said so, names no version it was made from: said,
+        // and gone only once the person agrees
         ask(json!({ "do": "start", "pin": PIN }));
         assert!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().is_empty());
         typed["revisionDate"] = "2020-01-01T00:00:00.000Z".into();
+        typed.as_object_mut().unwrap().remove("version");
         ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
         assert_eq!(ask(json!({ "do": "turn", "on": false }))["unsaved"], 1);
         assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);
         assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["on"], false);
         assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0));
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         for id in kept.keys() {
             ask(json!({ "do": "purge", "id": id }));
         }
@@ -1774,7 +2190,7 @@ mod tests {
         use commonty_app_device::testing::{until_whole, with_slow_box};
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = with_slow_box(tmp.path());
-        let s = super::DeviceStore(Arc::new(OneDevice(d.clone())));
+        let s = super::DeviceStore::new(Arc::new(OneDevice(d.clone())));
         let mut v = Vault::load(&s).unwrap();
         let id = v.create(&s, login("first")).unwrap()["id"].as_str().unwrap().to_string();
         let att = "ab".repeat(16);
@@ -1815,7 +2231,7 @@ mod tests {
         let start = Instant::now();
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = with_slow_box(tmp.path());
-        let s = super::DeviceStore(Arc::new(OneDevice(d.clone())));
+        let s = super::DeviceStore::new(Arc::new(OneDevice(d.clone())));
         let mut v = Vault::load(&s).unwrap();
         v.create(&s, login("stays")).unwrap();
         let id = v.create(&s, login("goes")).unwrap()["id"].as_str().unwrap().to_string();

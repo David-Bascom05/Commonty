@@ -2,11 +2,11 @@
 crate: impl Service for Movies
 crate: pub fn register()
 crate: pub mod movies
-crate: pub mod movies_airplay
 crate: pub mod movies_cast
-crate: pub mod movies_cast_auth
+crate: pub mod movies_cast_film
 crate: pub mod movies_convert
 crate: pub mod movies_here
+crate: pub mod movies_on_tv
 crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(device: &Device) -> bool
@@ -27,6 +27,7 @@ crate::movies: impl Store<'_>
 crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
 crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str, nth: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>
+crate::movies: pub fn decode_audio(extension: &str, total: u64, read: Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>) -> Option<Vec<f32>>
 crate::movies: pub fn family(record: &str) -> Result<Namespace, String>
 crate::movies: pub fn forget()
 crate::movies: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
@@ -40,7 +41,7 @@ crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movi
 crate::movies: pub trait MoviesExt :: fn forget_tmdb_token(&self)
 crate::movies: pub trait MoviesExt :: fn movie_art(&self, path: &str) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_bytes(&self, path: &str, start: u64, len: u64) -> Result<commonty_app_device::played::Played, String>
-crate::movies: pub trait MoviesExt :: fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>
+crate::movies: pub trait MoviesExt :: fn movie_cast_info(&self, video: &str) -> Result<library::Video, String>
 crate::movies: pub trait MoviesExt :: fn movie_copy(&self, video: &str, how: Option<&str>, sound: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub trait MoviesExt :: fn movie_file(&self, video: &str) -> Result<(u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>
@@ -62,111 +63,55 @@ crate::movies: pub trait MoviesExt :: fn movies_warm(&self, action: &Value)
 crate::movies: pub trait MoviesExt :: fn movies_words(&self, space: &str)
 crate::movies: pub trait MoviesExt :: fn tmdb_token(&self) -> Option<String>
 crate::movies: pub trait MoviesExt :: fn with_movies<T>(&self, space: &str, writing: bool, f: impl FnOnce(&dyn Blobs, &Mine) -> Result<T, String>) -> Result<T, String>
-crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired
-crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub me: Vec<u8>
-crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub seed: [u8; 32]
-crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub tv: Vec<u8>
-crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub tv_key: [u8; 32]
-crate::movies_airplay: impl Http
-crate::movies_airplay: impl Http :: pub fn connect(addr: SocketAddr) -> Result<Self, String>
-crate::movies_airplay: impl Http :: pub fn connect_within(addr: SocketAddr, limit: Duration) -> Result<Self, String>
-crate::movies_airplay: impl Http :: pub fn post(&mut self, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u16, Vec<u8>), String>
-crate::movies_airplay: pub const KEY_CHANGED: &str
-crate::movies_airplay: pub const N3072: &str
-crate::movies_airplay: pub fn big(hex: &str) -> BigUint
-crate::movies_airplay: pub fn hkdf32(ikm: &[u8], salt: &str, info: &str) -> [u8; 32]
-crate::movies_airplay: pub fn open(key: &[u8; 32], n: &[u8; 8], sealed: &[u8]) -> Option<Vec<u8>>
-crate::movies_airplay: pub fn pair_setup(h: &mut Http, pin: &str) -> Result<Paired, String>
-crate::movies_airplay: pub fn pair_verify(mut h: Http, p: &Paired) -> Result<Proven, String>
-crate::movies_airplay: pub fn pin_start(addr: SocketAddr) -> Result<Http, String>
-crate::movies_airplay: pub fn proofs(h: Hash, (n, g): (&BigUint, &BigUint), user: &[u8], salt: &[u8], b_pub: &[u8], srp: &Srp) -> (Vec<u8>, Vec<u8>, Vec<u8>)
-crate::movies_airplay: pub fn seal(key: &[u8; 32], n: &[u8; 8], plain: &[u8]) -> Vec<u8>
-crate::movies_airplay: pub fn sha512(parts: &[&[u8]]) -> Vec<u8>
-crate::movies_airplay: pub fn srp(h: Hash, (n, g): (&BigUint, &BigUint), user: &[u8], pass: &[u8], salt: &[u8], b_pub: &[u8], a: &BigUint) -> Option<Srp>
-crate::movies_airplay: pub fn tlv(items: &[(u8, &[u8])]) -> Vec<u8>
-crate::movies_airplay: pub fn untlv(b: &[u8]) -> Option<Vec<(u8, Vec<u8>)>>
-crate::movies_airplay: pub struct Http
-crate::movies_airplay: pub struct Proven(pub Http)
-crate::movies_airplay: pub struct Srp
-crate::movies_airplay: pub struct Srp :: pub a_pub: BigUint
-crate::movies_airplay: pub struct Srp :: pub k: BigUint
-crate::movies_airplay: pub struct Srp :: pub s: BigUint
-crate::movies_airplay: pub struct Srp :: pub u: BigUint
-crate::movies_airplay: pub struct Srp :: pub x: BigUint
-crate::movies_airplay: pub type Hash = fn(&[&[u8]]) -> Vec<u8>
-crate::movies_cast: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
-crate::movies_cast: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: AirPlay
-crate::movies_cast: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Cast
-crate::movies_cast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver
-crate::movies_cast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub addr: SocketAddr
-crate::movies_cast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub kind: Kind
-crate::movies_cast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub name: String
-crate::movies_cast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub tv: String
-crate::movies_cast: #[derive(Debug, Clone)] pub enum Rdata
-crate::movies_cast: #[derive(Debug, Clone)] pub enum Rdata :: A(Ipv4Addr)
-crate::movies_cast: #[derive(Debug, Clone)] pub enum Rdata :: Other
-crate::movies_cast: #[derive(Debug, Clone)] pub enum Rdata :: Ptr(String)
-crate::movies_cast: #[derive(Debug, Clone)] pub enum Rdata :: Srv(String, u16)
-crate::movies_cast: #[derive(Debug, Clone)] pub enum Rdata :: Txt(Vec<String>)
-crate::movies_cast: #[derive(Debug, Clone, Default)] pub struct State
-crate::movies_cast: #[derive(Debug, Clone, Default)] pub struct State :: pub at: f64
-crate::movies_cast: #[derive(Debug, Clone, Default)] pub struct State :: pub ended: bool
-crate::movies_cast: #[derive(Debug, Clone, Default)] pub struct State :: pub error: Option<String>
-crate::movies_cast: #[derive(Debug, Clone, Default)] pub struct State :: pub playing: bool
-crate::movies_cast: #[derive(Debug, Clone, PartialEq)] pub enum Order
-crate::movies_cast: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Pause
-crate::movies_cast: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Play
-crate::movies_cast: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Seek(f64)
-crate::movies_cast: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Stop
-crate::movies_cast: #[derive(Debug, Default, PartialEq)] pub struct Msg
-crate::movies_cast: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub bin: Vec<u8>
-crate::movies_cast: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub ns: String
-crate::movies_cast: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub src: String
-crate::movies_cast: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub text: String
-crate::movies_cast: #[derive(Default)] pub struct Pairings
+crate::movies_cast: impl Drop for Casting
 crate::movies_cast: impl MoviesCastExt for Device
-crate::movies_cast: impl Pairings
-crate::movies_cast: impl Pairings :: pub fn abort(m: &Mutex<Pairings>, r: &Receiver)
-crate::movies_cast: impl Pairings :: pub fn approve(m: &Mutex<Pairings>, r: &Receiver) -> Result<airplay::Paired, String>
-crate::movies_cast: impl Pairings :: pub fn clear(&mut self)
-crate::movies_cast: impl Pairings :: pub fn pin(m: &Mutex<Pairings>, r: &Receiver, pin: &str) -> Result<String, String>
-crate::movies_cast: impl Pairings :: pub fn start(m: &Mutex<Pairings>, r: &Receiver) -> Result<(), String>
-crate::movies_cast: impl Receiver
-crate::movies_cast: impl Receiver :: pub fn id(&self) -> String
 crate::movies_cast: impl commonty_app_device::sitting::OfSitting for Found
-crate::movies_cast: impl rustls::client::danger::ServerCertVerifier for AnyCert
-crate::movies_cast: pub fn airplay_play(tv: &mut airplay::Proven, session: &str, url: &str, from: f64, total_secs: f64) -> Result<(), String>
-crate::movies_cast: pub fn airplay_session(mut tv: airplay::Proven, session: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String>
-crate::movies_cast: pub fn cast_play(stream: Proven<impl Read + Write>, url: &str, mime: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String>
 crate::movies_cast: pub fn casts_direct(container: &str, mime: Option<&str>) -> bool
-crate::movies_cast: pub fn device_auth<S: Read + Write>(mut stream: S, tls_cert: &[u8], roots: &[&[u8]]) -> Result<Proven<S>, String>
-crate::movies_cast: pub fn discover(wait: Duration) -> Vec<Receiver>
-crate::movies_cast: pub fn fingerprint(key: &[u8]) -> String
-crate::movies_cast: pub fn frame(source: &str, dest: &str, ns: &str, payload: &str) -> Vec<u8>
-crate::movies_cast: pub fn frame_with(source: &str, dest: &str, ns: &str, payload: &[u8], binary: bool) -> Vec<u8>
 crate::movies_cast: pub fn locked()
-crate::movies_cast: pub fn query(names: &[&str]) -> Vec<u8>
-crate::movies_cast: pub fn receivers(answers: &[(String, Rdata)]) -> Vec<Receiver>
-crate::movies_cast: pub fn records(b: &[u8]) -> Vec<(String, Rdata)>
 crate::movies_cast: pub fn stop()
-crate::movies_cast: pub fn unframe(m: &[u8]) -> Option<Msg>
-crate::movies_cast: pub struct Proven<S>(S)
 crate::movies_cast: pub trait MoviesCastExt
 crate::movies_cast: pub trait MoviesCastExt :: fn airplay_proven(&self, receiver: &Receiver, action: &Value) -> Result<Result<airplay::Proven, Value>, String>
 crate::movies_cast: pub trait MoviesCastExt :: fn keep_tvs(&self, tvs: &std::collections::BTreeMap<String, airplay::Paired>) -> Result<(), String>
+crate::movies_cast: pub trait MoviesCastExt :: fn movie_cast_film(&self, app: &tauri::AppHandle, video: &str) -> Result<Film, String>
 crate::movies_cast: pub trait MoviesCastExt :: fn movies_cast(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
 crate::movies_cast: pub trait MoviesCastExt :: fn paired_tvs(&self) -> Result<std::collections::BTreeMap<String, airplay::Paired>, String>
-crate::movies_cast_auth: impl SignatureVerificationAlgorithm for RsaSha1
-crate::movies_cast_auth: pub const CAST_ROOTS: &[&[u8]]
-crate::movies_cast_auth: pub const NS_DEVICEAUTH: &str
-crate::movies_cast_auth: pub enum Pb<'a>
-crate::movies_cast_auth: pub enum Pb<'a> :: Bytes(&'a[u8])
-crate::movies_cast_auth: pub enum Pb<'a> :: Int(u64)
-crate::movies_cast_auth: pub fn challenge(nonce: &[u8; 16]) -> Vec<u8>
-crate::movies_cast_auth: pub fn check(reply: &[u8], nonce: &[u8; 16], tls_cert: &[u8], roots: &[&[u8]], now: i64) -> Result<(), &'static str>
-crate::movies_cast_auth: pub fn field_bytes(out: &mut Vec<u8>, n: u8, b: &[u8])
-crate::movies_cast_auth: pub fn fields(m: &[u8]) -> Option<Vec<(u64, Pb<'_>)>>
-crate::movies_cast_auth: pub fn varint(out: &mut Vec<u8>, mut v: u64)
+crate::movies_cast_film: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
+crate::movies_cast_film: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Converted
+crate::movies_cast_film: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Copied
+crate::movies_cast_film: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Itself
+crate::movies_cast_film: impl Drop for Showing
+crate::movies_cast_film: impl Film
+crate::movies_cast_film: impl Making
+crate::movies_cast_film: impl Plays for Showing
+crate::movies_cast_film: impl Relay
+crate::movies_cast_film: impl Relay :: pub fn cuts(&self) -> &Cuts
+crate::movies_cast_film: impl Relay :: pub fn init(&self) -> Result<Arc<Vec<u8>>, String>
+crate::movies_cast_film: impl Relay :: pub fn new(cuts: Cuts, begin: Begin) -> Relay
+crate::movies_cast_film: impl Relay :: pub fn piece(&self, n: usize) -> Result<Arc<Vec<u8>>, String>
+crate::movies_cast_film: impl Relay :: pub fn ready(&self, secs: f64) -> Result<(), String>
+crate::movies_cast_film: impl Relay :: pub fn renewed(&self)
+crate::movies_cast_film: impl Relay :: pub fn stop(&self)
+crate::movies_cast_film: impl Relay :: pub fn unlike(&self) -> bool
+crate::movies_cast_film: impl Showing
+crate::movies_cast_film: impl Showing :: pub fn how(&self) -> How
+crate::movies_cast_film: impl Showing :: pub fn new(film: Film, itself: bool, to: IpAddr, beside: bool, subs: Subs, secs: f64) -> Result<Showing, String>
+crate::movies_cast_film: impl Showing :: pub fn serve(&self) -> Result<Media, String>
+crate::movies_cast_film: impl commonty_movies_core::probe::At for Reading<'_>
+crate::movies_cast_film: pub struct Film
+crate::movies_cast_film: pub struct Film :: pub container: String
+crate::movies_cast_film: pub struct Film :: pub convert: Convert
+crate::movies_cast_film: pub struct Film :: pub mime: Option<String>
+crate::movies_cast_film: pub struct Film :: pub ms: u64
+crate::movies_cast_film: pub struct Film :: pub picture: String
+crate::movies_cast_film: pub struct Film :: pub read: Ranges
+crate::movies_cast_film: pub struct Film :: pub size: u64
+crate::movies_cast_film: pub struct Film :: pub sound: Option<String>
+crate::movies_cast_film: pub struct Film :: pub subs: Vec<String>
+crate::movies_cast_film: pub struct Film :: pub subtitle: Arc<dyn Fn(usize) -> Result<String, String> + Send + Sync>
+crate::movies_cast_film: pub struct Relay
+crate::movies_cast_film: pub struct Showing
+crate::movies_cast_film: pub type Begin = Arc<dyn Fn(f64) -> Result<(Shared, Stop), String> + Send + Sync>
+crate::movies_cast_film: pub type Convert = Arc<dyn Fn(f64, plan::Copy, Option<u32>) -> Result<(Shared, Stop), String> + Send + Sync>
 crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks
 crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks :: pub burn: Option<u32>
 crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks :: pub sound: u32
@@ -181,6 +126,7 @@ crate::movies_convert: impl Sessions
 crate::movies_convert: impl Sessions :: pub fn end(&mut self, id: &str)
 crate::movies_convert: impl Sessions :: pub fn keep(&mut self, mut begun: Running) -> Result<String, String>
 crate::movies_convert: impl Sessions :: pub fn pieces(&self, id: &str) -> Result<Shared, String>
+crate::movies_convert: pub const ENDED: &str
 crate::movies_convert: pub const NOT_YET: &str
 crate::movies_convert: pub enum Stop
 crate::movies_convert: pub enum Stop :: Box(tokio::task::AbortHandle)
@@ -188,12 +134,15 @@ crate::movies_convert: pub enum Stop :: Here { child: Arc<Mutex<Option<std::proc
 crate::movies_convert: pub fn boxes_changed()
 crate::movies_convert: pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub fn forget()
+crate::movies_convert: pub fn let_go(pieces: &Shared, n: usize)
 crate::movies_convert: pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String>
+crate::movies_convert: pub fn piece_within(pieces: &Shared, n: usize, wait: Duration) -> Result<Vec<u8>, String>
 crate::movies_convert: pub fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>>
 crate::movies_convert: pub struct Running
 crate::movies_convert: pub trait MoviesConvertExt
 crate::movies_convert: pub trait MoviesConvertExt :: fn fresh_box_places(&self) -> Result<Vec<u64>, String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_begin(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop, &'static str), String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_stop(&self, action: &Value)
@@ -209,6 +158,10 @@ crate::movies_here: pub fn read_again(device: &Device)
 crate::movies_here: pub fn take_over(device: &Device) -> Result<(), String>
 crate::movies_here: pub fn watched(device: &Device, video: &str) -> Result<(), String>
 crate::movies_named: pub fn named(lib: &Library, called: impl Fn(&Title) -> (String, Option<u32>)) -> Vec<(String, &Video)>
+crate::movies_on_tv: #[derive(Default)] pub struct TvMovies
+crate::movies_on_tv: impl TvApp for TvMovies
+crate::movies_on_tv: impl TvMovies
+crate::movies_tv: impl Blobs for Read
 crate::prelude: pub use crate::movies::MoviesExt
 crate::prelude: pub use crate::movies_cast::MoviesCastExt
 crate::prelude: pub use crate::movies_convert::MoviesConvertExt

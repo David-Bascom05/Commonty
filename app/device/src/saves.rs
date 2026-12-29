@@ -368,6 +368,11 @@ fn file_of(name: &str) -> String {
     format!("{FOLDER}/{}", hex::encode(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
 }
 
+// a save's own name (`file_of`), no leftover of a write
+fn names_a_save(file: &std::ffi::OsStr) -> bool {
+    file.len() == 32 && file.to_string_lossy().bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn here_of(name: &str) -> String {
     file_of(name).replacen(FOLDER, HERE, 1)
 }
@@ -712,7 +717,8 @@ impl Folder {
         held
     }
 
-    // every save's file; one set aside as damaged is kept, and no save any more
+    // every save's file; one set aside as damaged is kept, and no save any more,
+    // nor is the folder that was written through
     fn files(&self) -> std::io::Result<BTreeSet<String>> {
         let names = match std::fs::read_dir(self.dir.join(FOLDER)) {
             Ok(rd) => rd.map(|e| e.map(|e| e.file_name())).collect::<std::io::Result<Vec<_>>>()?,
@@ -720,7 +726,7 @@ impl Folder {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
             Err(e) => return Err(e),
         };
-        Ok(names.iter().filter_map(|f| f.to_str()).filter(|f| !f.contains(".unreadable-")).map(|f| format!("{FOLDER}/{f}")).collect())
+        Ok(names.iter().filter(|f| names_a_save(f)).filter_map(|f| f.to_str()).map(|f| format!("{FOLDER}/{f}")).collect())
     }
 
     /// The save of `name`, or with None every save here, that does not open
@@ -1201,11 +1207,29 @@ impl Folder {
 
     /// What the boxes do not have, oldest first; the names with a ring only
     pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting> {
-        self.heads(None)
+        self.waiting_seen(ring).0
+    }
+
+    /// The same, and whether every save here could be looked at: not while one
+    /// is damaged, a newer version's, or cannot be read now
+    pub fn waiting_seen(&self, ring: Option<&Ring>) -> (Vec<Waiting>, bool) {
+        let waiting = self
+            .heads(None)
             .into_iter()
             .filter(|(_, k)| matches!(k.kind, Kind::Text | Kind::Sent))
             .map(|(file, k)| Waiting { name: ring.and_then(|r| self.name_in(r, &file)), at: k.at / 1000, bytes: k.size, app: k.app.clone() })
-            .collect()
+            .collect();
+        let known: BTreeSet<Arc<str>> = {
+            let mut s = guard(&self.state);
+            let held = self.held(&mut s);
+            if !held.odd.is_empty() || !held.unread.as_ref().is_some_and(BTreeSet::is_empty) {
+                return (waiting, false);
+            }
+            held.apps.values().flat_map(|of| of.files.keys().cloned()).collect()
+        };
+        // nor one that came since the folder was read, not by this app's hand
+        let whole = self.files().is_ok_and(|all| all.iter().filter(|f| !known.contains(f.as_str())).all(|f| self.kept(f).is_ok()));
+        (waiting, whole)
     }
 
     /// The newest text of `name`, and what else there is of it; None when
@@ -1709,7 +1733,7 @@ type Read<T> = Option<(Stamp, Arc<T>)>;
 #[derive(Default)]
 struct Records(BTreeMap<String, (Stamp, Arc<dyn Any + Send + Sync>)>);
 
-/// An app's own saves: names under its folder, no other
+/// An app's own saves: names under its folder (`<app>/`, or `.commonty/<app>/`), no other
 pub struct Saves {
     device: Device,
     app: &'static str,
@@ -1843,6 +1867,13 @@ impl Saves {
     pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String> {
         let (_, all, _) = self.folder().look(|| self.device.read_copy(), self.app, name)?;
         Ok(all.first().map(|t| t.stamp))
+    }
+
+    /// Every text of it, newest first, and none of them read: one may be on
+    /// the boxes alone
+    pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String> {
+        let (_, all, _) = self.folder().look(|| self.device.read_copy(), self.app, name)?;
+        Ok(all.iter().map(|t| t.stamp).collect())
     }
 
     // One text's bytes: a box asked for them is waited for as long as for
@@ -2113,7 +2144,15 @@ impl Saves {
 
     /// What of this app's the boxes do not have yet, oldest first
     pub fn waiting(&self) -> Vec<Waiting> {
-        self.device.saves_waiting().into_iter().filter(|w| w.app == self.app).collect()
+        self.waiting_seen().0
+    }
+
+    /// The same, and whether every save on this device could be looked at: one that cannot may be this app's
+    pub fn waiting_seen(&self) -> (Vec<Waiting>, bool) {
+        let copy = self.device.read_copy().ok();
+        let (mut all, whole) = self.folder().waiting_seen(copy.as_ref().map(|c| c.ring()));
+        all.retain(|w| w.app == self.app);
+        (all, whole)
     }
 }
 
@@ -2285,6 +2324,33 @@ mod tests {
             a.sync().unwrap();
             assert_eq!((written(&a), written(&b)), (vec![stays.to_string(), "from a".into()], vec![stays.to_string(), "from a".into()]), "round {round}");
         }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_all_be_looked_at_is_not_taken_for_all_there_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        assert_eq!(f.waiting_seen(Some(a.ring())), (vec![], true), "no folder yet");
+        save(&a, "one", None).unwrap();
+        let seen = || { let (w, whole) = f.waiting_seen(Some(a.ring())); (w.len(), whole) };
+        assert_eq!(seen(), (1, true));
+        let folder = a.dir().join(FOLDER);
+        // nor is one set aside a save
+        let damaged = folder.join("ab".repeat(16));
+        kept::set_aside(&damaged, b"damaged").unwrap();
+        assert!(folder.join("tmp").is_dir());
+        assert_eq!(seen(), (1, true), "nor what setting it aside leaves there");
+        std::fs::write(&damaged, b"damaged").unwrap();
+        assert_eq!(seen(), (1, false));
+        std::fs::remove_file(&damaged).unwrap();
+        std::fs::create_dir(&damaged).unwrap();
+        assert_eq!(seen(), (1, false), "it cannot be read");
+        std::fs::remove_dir(&damaged).unwrap();
+        std::fs::rename(&folder, tmp.path().join("away")).unwrap();
+        std::fs::write(&folder, b"no folder").unwrap();
+        f.look_again();
+        assert_eq!(seen(), (0, false), "it cannot be listed");
     }
 
     // Both let go before storage hears of either: both go, and the third stays
@@ -2507,10 +2573,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (a, _b) = two_devices(tmp.path());
         let f = Folder { most: (64 << 20, 1000), ..Folder::new(a.dir()) };
-        for name in ["photos/1", "mail", "mail/", "mailbox/1", "mail/../photos/1", "", "/mail/1", ".commonty/mail", ".commonty/photos/1", ".commonty/apps"] {
+        for name in ["photos/1", "mail", "mail/", "mailbox/1", "mail/../photos/1", "", "/mail/1", ".commonty/apps", ".commonty/photos/1", ".commonty/mail", ".commonty/mailbox/1", ".commonty/mail/../apps", ".commonty/.commonty/mail/1"] {
             assert!(matches!(f.save("mail", name, b"x", None), Err(NotSaved::Refused(_))), "{name}");
             assert!(f.read(&a, "mail", name).is_err() && f.remove("mail", name, Stamp { at: 0, base: None }).is_err(), "{name}");
         }
+        let hidden = ".commonty/mail/1";
+        f.save("mail", hidden, b"x", None).unwrap();
+        let kept = f.read(&a, "mail", hidden).unwrap().expect("its folder that Files does not show is its own too");
+        assert_eq!(kept.bytes, b"x");
+        assert!(f.read(&a, "pages", hidden).is_err(), "and no other app's");
+        f.remove("mail", hidden, kept.stamp).unwrap();
         assert_eq!(f.save("mail", N, &vec![0; MOST_BYTES + 1], None), Err(NotSaved::TooLarge));
         let big = vec![7; 1 << 20];
         for i in 0..64 {

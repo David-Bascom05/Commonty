@@ -175,7 +175,6 @@ export function rows(host, items, make) {
     drawn.set(host, stop);
     restyled.observe(sample);
     scroller.addEventListener("scroll", near, { passive: true });
-    if (blocks.length) showInView(host, scroller); // after `near`: a part is filled, then shown
   };
 
   if (items.length <= 2 * BLOCK) {

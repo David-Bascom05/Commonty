@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 mod here;
 mod record;
+pub mod tv;
 pub use here::Kept;
 
 /// How much of a video plays from this device before the network is

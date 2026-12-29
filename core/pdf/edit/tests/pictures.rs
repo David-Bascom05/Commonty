@@ -2,9 +2,9 @@
 mod support;
 use commonty_pdf::photo::{packed, raw};
 use commonty_pdf::{Cancel, Document, Limits, Page};
-use commonty_pdf_edit::{mark, marks, pictured, redact, save, Arrangement, Bounds, Change, Mark, Photo, Refused, Shape};
+use commonty_pdf_edit::{album, mark, marks, pictured, redact, save, Arrangement, Bounds, Change, Mark, Photo, Refused, Shape};
 use std::sync::Arc;
-use support::{objects, open, stream, swap};
+use support::{objects, open, other, png, stream, swap, told};
 
 const RED: [u8; 3] = [230, 20, 20];
 
@@ -22,20 +22,6 @@ fn jpeg(turn: u8, little: bool) -> Vec<u8> {
     let long = (exif.len() as u16 + 2).to_be_bytes();
     [&plain[..2], &[0xff, 0xe1], &long, &exif, &[0xff, 0xff, 0xfe, 0, 9], b"REMARKS", &plain[2..], b"A FILM AFTER IT"].concat()
 }
-// the parts of a PNG, of dots `colors` bytes each
-fn png(data: &[u8], w: u32, h: u32, kind: u8, colors: usize) -> Vec<u8> {
-    let rows: Vec<u8> = data.chunks(w as usize * colors).flat_map(|r| [&[0], r].concat()).collect();
-    let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::default());
-    std::io::Write::write_all(&mut z, &rows).unwrap();
-    let part = |name: &[u8], data: &[u8]| {
-        let body = [name, data].concat();
-        let crc = body.iter().fold(!0u32, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| if c & 1 == 1 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }));
-        [&(data.len() as u32).to_be_bytes(), &body[..], &(!crc).to_be_bytes()].concat()
-    };
-    let head = [&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, kind, 0, 0, 0]].concat();
-    [b"\x89PNG\r\n\x1a\n".to_vec(), part(b"IHDR", &head), part(b"tEXt", b"Comment\0WHERE IT WAS"), part(b"IDAT", &z.finish().unwrap()), part(b"IEND", b"")].concat()
-}
-
 fn read(file: &[u8]) -> Arc<Photo> {
     Arc::new(Photo::read(file, &Cancel::new()).unwrap())
 }
@@ -203,4 +189,33 @@ fn a_look_that_is_not_ours_stays_in_the_picture_of_the_page() {
         assert!(marks(&other, &first(&other)).is_empty(), "{from}");
         assert!(pictured(&other, &first(&other), 0, &Cancel::new()).is_err() || from.starts_with("Commonty"), "{from}");
     }
+}
+
+#[test]
+fn pictures_become_a_pdf_a_page_each() {
+    let c = Cancel::new();
+    let see = [230u8, 20, 20, 128].repeat(6 * 40);
+    let all = [jpeg(1, true), jpeg(6, false), png(&dots(), 40, 24, 2, 3), png(&see, 6, 40, 6, 4)].map(|f| Photo::read(&f, &c).unwrap());
+    let d = open(album(&all, &c).unwrap().data().to_vec());
+    let pages = d.pages(&c).unwrap();
+    // each as its picture is seen: the second was held on its side
+    let sizes: Vec<(i64, i64)> = pages.iter().map(|p| (p.size().0.round() as i64, p.size().1.round() as i64)).collect();
+    assert_eq!(sizes, [(842, 505), (505, 842), (842, 505), (126, 842)]);
+    let dot = |n: usize, x: f64, y: f64| {
+        let m = d.render_page(&pages[n], 0.5, &c).unwrap();
+        let at = ((y * m.height as f64) as usize * m.width + (x * m.width as f64) as usize) * 4;
+        [m.data[at], m.data[at + 1], m.data[at + 2]]
+    };
+    let red = |p: [u8; 3]| p[0] > 180 && p[2] < 80;
+    // the red quarter is at the left top, and at the right top once turned
+    assert!(red(dot(0, 0.1, 0.1)) && !red(dot(0, 0.9, 0.9)) && red(dot(1, 0.9, 0.1)) && !red(dot(1, 0.1, 0.9)) && red(dot(2, 0.1, 0.1)));
+    // what is half seen through lies on white
+    assert!((130..=145).contains(&dot(3, 0.5, 0.5)[1]), "{:?}", dot(3, 0.5, 0.5));
+    // nothing of what the camera wrote beside it, and another program draws it
+    assert!(!d.data().windows(5).any(|w| w == b"WHERE"));
+    other(d.data(), "qpdf", &["--check", "FILE"]);
+    if let Some(list) = told(d.data(), "pdfimages", &["-list", "FILE"]) {
+        assert_eq!(list.lines().filter(|l| l.contains(" rgb ")).count(), 4, "{list}");
+    }
+    assert_eq!(album(&[], &c).err(), Some(Refused::TooMuch));
 }

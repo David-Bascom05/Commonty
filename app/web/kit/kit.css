@@ -124,7 +124,7 @@ button { font: inherit; color: inherit; }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
 .i-highlight { --i: url(icons/highlight.svg); } .i-text { --i: url(icons/text.svg); } .i-stamp { --i: url(icons/stamp.svg); }
 .i-sign { --i: url(icons/sign.svg); } .i-print { --i: url(icons/print.svg); } .i-download { --i: url(icons/download.svg); }
-.i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-redact { --i: url(icons/redact.svg); }
+.i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-spread { --i: url(icons/spread.svg); } .i-repicture { --i: url(icons/repicture.svg); } .i-redact { --i: url(icons/redact.svg); }
 .i-bold { --i: url(icons/bold.svg); } .i-italic { --i: url(icons/italic.svg); } .i-underline { --i: url(icons/underline.svg); } .i-comments { --i: url(icons/comments.svg); } .i-strike { --i: url(icons/strike.svg); } .i-link { --i: url(icons/link.svg); } .i-tone { --i: url(icons/tone.svg); }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
 .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); } .i-select { --i: url(icons/select.svg); } .i-highlighter { --i: url(icons/highlighter.svg); } .i-arrow { --i: url(icons/arrow.svg); } .i-rect { --i: url(icons/rect.svg); } .i-ellipse { --i: url(icons/ellipse.svg); }
@@ -138,7 +138,7 @@ button { font: inherit; color: inherit; }
 .i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-card { --i: url(icons/card.svg); } .i-padlock { --i: url(icons/padlock.svg); } .i-info { --i: url(icons/info.svg); }
 .i-skip-back { --i: url(icons/skip-back.svg); } .i-skip-fwd { --i: url(icons/skip-fwd.svg); } .i-cc { --i: url(icons/cc.svg); } .i-speed { --i: url(icons/speed.svg); } .i-soundtrack { --i: url(icons/soundtrack.svg); } .i-cast { --i: url(icons/cast.svg); } .i-exit-full { --i: url(icons/exit-full.svg); } .i-pip { --i: url(icons/pip.svg); }
 .i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
-.i-spark { --i: url(icons/spark.svg); } .i-up { --i: url(icons/up.svg); } .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
+.i-mic { --i: url(icons/mic.svg); } .i-spark { --i: url(icons/spark.svg); } .i-up { --i: url(icons/up.svg); } .i-note { --i: url(icons/note.svg); } .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
 .i-issue { --i: url(icons/issue.svg); } .i-pull { --i: url(icons/pull.svg); } .i-merge { --i: url(icons/merge.svg); } .i-fork { --i: url(icons/fork.svg); } .i-bell { --i: url(icons/bell.svg); } .i-star { --i: url(icons/star.svg); }
 .i-globe { --i: url(icons/globe.svg); } .i-cube { --i: url(icons/cube.svg); } .i-code { --i: url(icons/code.svg); } .i-trash { --i: url(icons/trash.svg); }
@@ -481,7 +481,7 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 }
 
 /* popup (popup.js): the page below the header dimmed and blurred */
-.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); } .i-grip { --i: url(icons/grip.svg); } .i-sliders { --i: url(icons/sliders.svg); } .i-smile { --i: url(icons/smile.svg); }
+.i-translate { --i: url(icons/translate.svg); } .i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); } .i-grip { --i: url(icons/grip.svg); } .i-sliders { --i: url(icons/sliders.svg); } .i-smile { --i: url(icons/smile.svg); }
 .c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
 .c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;

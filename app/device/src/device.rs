@@ -848,7 +848,7 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| commonty_app_core::apps::fits(a, phone_memory())).map(|a| a.to_string()).collect() },
             guest,
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
@@ -1002,6 +1002,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        client.keep_always = crate::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
         client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
         inner.heard = 0;
@@ -1564,6 +1565,7 @@ impl Device {
                 crate::hooks::after_sync(self);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
+                self.behind("tvs", |s| s.device().give_tvs());
                 self.here_soon();
             }
             Err(_) => self.left(),
@@ -2714,8 +2716,12 @@ impl Device {
         let mut next = inner.settings.clone();
         next.apps = apps;
         keep_settings(&self.dir, &next)?;
-        inner.settings = next.clone();
+        let (was, is) = (std::mem::replace(&mut inner.settings, next.clone()).apps, next.apps.clone());
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        drop(inner);
+        let on = commonty_app_core::apps::on;
+        let turned: Vec<String> = is.keys().chain(was.keys()).filter(|a| on(&was, a) != on(&is, a)).cloned().collect();
+        crate::hooks::switched(self, &turned);
         Ok(())
     }
 
@@ -2816,6 +2822,17 @@ fn keep_missing(after: &Client) -> usize {
         }
     }
     read
+}
+
+// all this phone's memory, asked once; no question on a computer
+fn phone_memory() -> Option<u64> {
+    #[cfg(target_os = "android")]
+    {
+        static MEMORY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+        *MEMORY.get_or_init(crate::android::memory)
+    }
+    #[cfg(not(target_os = "android"))]
+    None
 }
 
 #[cfg(test)]
@@ -4242,6 +4259,26 @@ pub(crate) mod tests {
         own().unwrap();
         assert!(!d.inner().away);
         all_there(d, tmp.path(), &["synced", ".commonty/home-order"]);
+    }
+
+    // a talk saved by the translator while a sync has the client: there at
+    // once, and still there when the sync is over
+    #[test]
+    fn a_saved_talk_waits_for_no_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked_device(tmp.path());
+        let name = "Translations/2026-12-25 14.05.txt";
+        let sync = old_sync(&d, |c| save_in(c, "synced"));
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        // on this thread: were it to wait for the client, it would never end
+        d.save_file(name, name.as_bytes()).unwrap();
+        assert!(d.inner().away, "the client is still out");
+        assert_eq!(d.get_file(name).unwrap(), name.as_bytes());
+        sync().unwrap();
+        all_there(d, tmp.path(), &["synced", name]);
+        for other in ["Translations/", "Translations/a/b", "Translations", "notes.txt"] {
+            assert!(!crate::reads::deferrable(other), "{other}");
+        }
     }
 
     // the client's leave to write, kept by a call after the client went

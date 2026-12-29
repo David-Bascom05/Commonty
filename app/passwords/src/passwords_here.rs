@@ -23,15 +23,6 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    // what Passwords tells the shared piece, and nothing else of
-    // `crate::register`: its server is one for the process, and a lock here
-    // would shut the one another test has open
-    struct KeptOnly;
-    impl commonty_app_device::hooks::Service for KeptOnly {
-        fn forget(&self, _: &Device, _: u64) {}
-        fn kept_files(&self, d: &Device, id: &str) -> Result<Option<Vec<String>>, String> { kept_files(d, id) }
-    }
-
     struct One(Device);
     impl crate::passwords::Shell for One {
         fn device(&self, f: &mut dyn FnMut(&Device)) { f(&self.0) }
@@ -45,6 +36,11 @@ mod tests {
             assert!(Instant::now() < end, "never: {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+    // out of core's saves too, where each waits a moment first
+    fn sent(d: &Device) {
+        until("sent", || { let _ = d.send_now(Duration::from_secs(1)); d.saves_waiting().is_empty() });
+        until_whole(d);
     }
     fn here(d: &Device, what: &str) -> Value {
         d.here(&json!({ "do": what, "things": [{ "app": "passwords", "id": "all", "title": "Passwords" }] })).unwrap()
@@ -63,22 +59,24 @@ mod tests {
 
     #[test]
     fn kept_passwords_have_their_files_with_no_box_and_off_lets_go() {
-        commonty_app_device::hooks::register("passwords", &KeptOnly);
+        crate::register();
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = with_slow_box(&tmp.path().join("d"));
         // nothing stays only because it was opened
         d.set_setting("cacheMb", &json!(0)).unwrap();
         d.change_settings(|s| s.passwords = true).unwrap();
         let s = store(&d);
+        let sender = d.clone();
+        std::thread::spawn(move || sender.upload_loop());
         s.put("items/one", b"{}").unwrap();
         s.put(A, &deed(1)).unwrap();
         // the person's own file is none of it
         d.with_client_mut(|c| c.put_on("Trip/plan.pdf", b"x", None).map(drop).map_err(|e| e.to_string())).unwrap();
-        until_whole(&d);
+        sent(&d);
         here(&d, "keep");
         until("both", || whole(&d, 2));
         s.put(B, &deed(2)).unwrap();
-        until_whole(&d);
+        sent(&d);
         until("the one attached later", || whole(&d, 3));
         slow.off(true);
         for folder in ["cache", "keep"] {
@@ -103,7 +101,7 @@ mod tests {
 
     #[test]
     fn only_all_of_it_is_kept() {
-        commonty_app_device::hooks::register("passwords", &KeptOnly);
+        crate::register();
         let tmp = tempfile::tempdir().unwrap();
         let (d, _slow) = with_slow_box(&tmp.path().join("d"));
         d.change_settings(|s| s.passwords = true).unwrap();

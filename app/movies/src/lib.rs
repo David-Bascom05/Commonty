@@ -1,5 +1,5 @@
 //! The app's Movies (docs/design/movies.md): the library opened on this
-//! device, the player's conversions, casting to a TV and AirPlay
+//! device, the player's conversions, casting to a TV
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
@@ -9,21 +9,26 @@ mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 #[cfg(all(test, unix))]
+mod e2e_tv;
+#[cfg(all(test, unix))]
 mod named_on_a_device;
 #[cfg(all(test, unix))]
 mod e2e_trash;
 pub mod movies;
-pub mod movies_airplay;
 pub mod movies_cast;
-pub mod movies_cast_auth;
+pub mod movies_cast_film;
 pub mod movies_convert;
+pub mod movies_on_tv;
+mod movies_tv;
 mod movies_named;
 pub mod movies_here;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::Sitting;
+use commonty_app_device::tvs::{Record, TvPart};
 use commonty_storage::client::Client;
+use commonty_storage_net::tv_give::Giving;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -37,6 +42,15 @@ struct Movies;
 impl Service for Movies {
     fn keep_keys(&self, sitting: &Sitting, client: &Client) {
         movies::keep_keys(sitting, client);
+    }
+    fn tv_folders(&self) -> &'static [&'static str] {
+        &["movies/"]
+    }
+    fn tv_part(&self, device: &Device, given: &serde_json::Value, giving: &mut Giving) -> Result<TvPart, String> {
+        movies_tv::part(device, given, giving)
+    }
+    fn tv_left(&self, device: &Device, record: &Record) -> Result<(), String> {
+        movies_tv::take_places(device, record)
     }
     fn forget(&self, _: &Device, _: u64) {
         movies::forget();
