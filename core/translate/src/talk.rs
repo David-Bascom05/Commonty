@@ -103,6 +103,7 @@ impl Drop for Held {
 struct Waiting {
     phrases: VecDeque<(Phrase, Instant)>,
     lost: usize,
+    noisy: bool,
     written: VecDeque<Piece>,
     /// nobody translates any more
     done: bool,
@@ -267,6 +268,7 @@ fn listen(
         pcm.zeroize();
         for phrase in heard? {
             let mut w = lock(phrases);
+            w.noisy = follower.noisy();
             if w.phrases.back().is_some_and(|(p, _)| p.line == phrase.line) {
                 w.phrases.pop_back();
             }
@@ -292,8 +294,9 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
     let send = |e| say(phrases, events, e);
     let mut line = Line::default();
     let mut behind = false;
+    let mut noisy = false;
     loop {
-        let ((phrase, fed), lost) = {
+        let ((phrase, fed), lost, loud) = {
             let mut w = lock(phrases);
             loop {
                 if w.dropped {
@@ -307,7 +310,7 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
                     continue;
                 }
                 if let Some(next) = w.phrases.pop_front() {
-                    break (next, std::mem::take(&mut w.lost));
+                    break (next, std::mem::take(&mut w.lost), w.noisy);
                 }
                 match &w.over {
                     Some(Ok(())) => return Ok(translator),
@@ -317,6 +320,10 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
                 w = phrases.1.wait(w).unwrap_or_else(PoisonError::into_inner);
             }
         };
+        if loud != noisy {
+            noisy = loud;
+            send(Event::Noisy { on: noisy });
+        }
         let n = phrase.line;
         // a line's language is that of its first words worth translating, or
         // half a translation would be in the wrong one

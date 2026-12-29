@@ -33,6 +33,8 @@ const SOUND: usize = 3840;
 
 struct Phone;
 
+/// the walk's place is as loud as its voices
+static LOUD: AtomicBool = AtomicBool::new(false);
 static BATTERY: AtomicU8 = AtomicU8::new(80);
 
 impl Host for Phone {
@@ -67,7 +69,7 @@ impl Host for Phone {
         std::thread::spawn(move || {
             while MIC.load(Ordering::SeqCst) == mine {
                 if let Some(t) = now() {
-                    t.hear(&[0; SOUND]);
+                    t.hear(&[if LOUD.load(Ordering::SeqCst) { 1500 } else { 0 }; SOUND]);
                 }
                 std::thread::sleep(Duration::from_millis(60));
             }
@@ -193,6 +195,10 @@ pub fn translate(action: &Value) -> Result<Value, String> {
         BATTERY.store(left as u8, Ordering::SeqCst);
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
+    if let Some(on) = action["loud"].as_bool() {
+        LOUD.store(on, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
     if let Some(on) = action["speaking"].as_bool() {
         translator().playing(commonty_app_translate::voice::Out::Speaker, on);
         return translator().handle(&serde_json::json!({ "do": "state" }));
@@ -202,7 +208,7 @@ pub fn translate(action: &Value) -> Result<Value, String> {
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if action["do"] == "save" {
-        return translator().save(action["when"].as_str().unwrap_or_default(), |_, _| Ok(()));
+        return translator().save(action["when"].as_str().unwrap_or_default(), action["called"].as_str().unwrap_or_default(), |_, _| Ok(()));
     }
     translator().handle(action)
 }

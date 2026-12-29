@@ -50,6 +50,8 @@ pub enum Event {
     /// translations come this long after the words; 0: caught up again.
     /// `lost_ms`: sound that found no room any more and was not heard at all
     Behind { ms: u64, lost_ms: u64 },
+    /// voices hardly stand out from the place, and much is misheard; or do again
+    Noisy { on: bool },
     /// the talk broke off, and this is its last event
     Failed { error: Error, say: String },
 }

@@ -32,7 +32,7 @@ crate: impl Translate :: pub fn over(&self)
 crate: impl Translate :: pub fn playing(&self, out: Out, on: bool)
 crate: impl Translate :: pub fn running(&self) -> bool
 crate: impl Translate :: pub fn said(&self, id: u64)
-crate: impl Translate :: pub fn save(&self, when: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String>
+crate: impl Translate :: pub fn save(&self, when: &str, called: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String>
 crate: impl Translate :: pub fn start(self: &Arc<Self>) -> Result<(), String>
 crate: impl Translate :: pub fn stop(&self)
 crate: impl Translate :: pub fn text(&self) -> Option<String>
@@ -114,7 +114,9 @@ crate::talk: #[derive(Default)] pub struct Talk :: pub id: u64
 crate::talk: #[derive(Default)] pub struct Talk :: pub lines: Vec<Line>
 crate::talk: #[derive(Default)] pub struct Talk :: pub lost: bool
 crate::talk: #[derive(Default)] pub struct Talk :: pub low: Option<(u8, Instant)>
+crate::talk: #[derive(Default)] pub struct Talk :: pub noisy: bool
 crate::talk: #[derive(Default)] pub struct Talk :: pub rev: u64
+crate::talk: #[derive(Default)] pub struct Talk :: pub saved: Option<(String, u64)>
 crate::talk: impl Talk
 crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
 crate::talk: impl Talk :: pub fn go_on(&mut self, mine: Lang)
@@ -124,7 +126,9 @@ crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
 crate::talk: impl Talk :: pub fn tell(&mut self, text: &str) -> u64
 crate::talk: impl Talk :: pub fn telling(&mut self, number: u64, said: String, draft: String) -> bool
 crate::talk: impl Talk :: pub fn text(&self) -> String
+crate::talk: impl Talk :: pub fn unsaved(&self) -> bool
 crate::talk: pub const MOST: usize
+crate::talk: pub fn mark(text: &str) -> u64
 crate::typed: #[derive(Default)] pub struct Typed
 crate::typed: #[derive(Default)] pub struct Typed :: pub error: Option<String>
 crate::typed: #[derive(Default)] pub struct Typed :: pub working: bool

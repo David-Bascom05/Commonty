@@ -4,7 +4,9 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, fail, size, toast } from "../../app.js";
+import { invoke, fail, go, size, toast } from "../../app.js";
+import { popup } from "../../kit/popup.js";
+import { pickSpace } from "../../space.js";
 import { phrasesFor } from "./phrases.js";
 
 const ask = (action) => invoke("translate", { action });
@@ -157,6 +159,7 @@ function setup() {
     start,
     button("Type text", write, { variant: "secondary", full: true, className: "tr-type" }),
     button("Phrases", openPhrases, { variant: "secondary", full: true }),
+    button("Saved talks", () => openSaved().catch(fail), { variant: "quiet", full: true, className: "tr-saved" }),
   ];
 }
 
@@ -284,6 +287,33 @@ function when() {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}`;
 }
 
+// where saved talks are found again: Files, in the person's own
+async function openSaved(sel) {
+  await pickSpace(null);
+  go("files", { folder: "Translations", ...(sel ? { sel } : {}) });
+}
+
+async function save(closing, called = "") {
+  const s = await call({ do: "save", when: when(), called });
+  act(closing ? { do: "clear" } : undefined);
+  toast(`Saved to Files: ${s.saved}`, "long", [["Open", () => openSaved(s.saved)]]);
+}
+
+// asked once what the talk is called; more said in it later goes into the same
+// file. `closing`: the words are gone after it, so they can be left too
+function saving(closing) {
+  if (seen.file) { save(closing).catch(fail); return; }
+  const name = el("c-field", { label: "Name (optional)", placeholder: "Hotel, doctor…", maxlength: 60 });
+  const keep = button("Save", async () => {
+    keep.disabled = true;
+    try { await save(closing, name.value); } catch (e) { keep.disabled = false; fail(e); return; }
+    p.close();
+  });
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && !keep.disabled) keep.onclick(); });
+  const p = popup({ title: closing ? "Save this talk before it closes?" : "Save this talk", className: "small", body: name, foot: [
+    closing ? button("Don't save", () => { p.close(); act({ do: "clear" }); }, { variant: "danger" }) : button("Cancel", () => p.close(), { variant: "quiet" }), keep] });
+}
+
 // the talk on the screen: a half for each, and between them what changes
 function talk() {
   const c = seen.choices;
@@ -324,14 +354,12 @@ function middle() {
     seen.running ? button("Stop", () => act({ do: "stop" }), { variant: "danger", size: "small" })
       : button("Start", () => act({ do: "start" }), { size: "small" }),
     button("Aa", () => act({ do: "set", textSize: (c.textSize + 1) % 4 }), { variant: "quiet", size: "small", className: "tr-size", title: "Text size" }),
-    !seen.running && lines.size ? button("Save", async () => {
-      try { const s = await call({ do: "save", when: when() }); toast(`Saved to Files: ${s.saved}`, "long"); } catch (e) { fail(e); }
-    }, { variant: "secondary", size: "small" }) : null,
+    seen.unsaved ? button("Save", () => saving(false), { variant: "secondary", size: "small" }) : null,
     c.listenOnly ? null : button("Type", () => talked?.tell?.open(), { variant: "quiet", size: "small", className: "tr-typing", title: "Type something for them to read" }),
     c.listenOnly ? null : button("Turn", () => act({ do: "set", beside: !c.beside }), { variant: "quiet", size: "small", className: "tr-turn", title: c.beside ? "Turn the top half to the person opposite" : "Turn the top half to you" }),
     seen.voice.can ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
     seen.running && seen.voice.can && c.speak ? button("Faster", () => act({ do: "set", faster: !c.faster }), { variant: c.faster ? "primary" : "secondary", size: "small", className: "tr-faster" }) : null,
-    seen.running ? null : button("Close", () => act({ do: "clear" }), { variant: "quiet", size: "small" }));
+    seen.running ? null : button("Close", () => (seen.unsaved ? saving(true) : act({ do: "clear" })), { variant: "quiet", size: "small" }));
   return [
     bar,
     ...(seen.running ? [] : stopped()),
@@ -339,6 +367,7 @@ function middle() {
     seen.voice.behind ? el("c-notice", { tone: "warn", text: "The voice is behind the text." })
       : seen.behind ? el("c-notice", { tone: "warn", text: "The phone is falling behind." }) : null,
     seen.battery !== null ? el("c-notice", { tone: "warn", text: `${seen.battery}% battery left. If the phone turns off, this talk is lost. To keep it: Stop, then Save.` }) : null,
+    seen.noisy ? el("c-notice", { tone: "warn", text: "It is loud here. Move the phone closer to whoever speaks." }) : null,
     seen.lost ? el("c-notice", { tone: "warn", text: "Some speech was not heard." }) : null,
   ];
 }
@@ -406,7 +435,7 @@ function draw() {
   if (!page || !seen) return;
   const talking = seen.running || lines.size > 0;
   // drawn again only when what shows has changed: a tap is not lost
-  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.battery, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
+  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.unsaved, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.battery, seen.noisy, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
   if (now === drawn) return;
   drawn = now;
   const able = seen.models.ready && seen.models.enoughMemory;
