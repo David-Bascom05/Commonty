@@ -2,8 +2,9 @@
 // Dependencies; ai.md, Backends): load a model, run one chat turn greedily
 // (Dictation's clean-up), or answer a conversation, told piece by piece as it
 // is written. Flat arguments only.
+#include "shim_log.h"
 #include "llama.h"
-#include "ggml-backend.h"
+#include "shim_dev.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -43,9 +44,15 @@ struct ce_llama {
 static bool g_backends = false;
 
 ce_llama * ce_llama_open(const char * path, int n_ctx, int n_gpu_layers, int threads) {
+    ce_quiet();
     if (!g_backends) { llama_backend_init(); g_backends = true; }
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = n_gpu_layers;
+    // the strongest graphics device alone, or the processor: with no device named, llama.cpp would take a card's memory
+    // and give it work even with no layer on it
+    ggml_backend_dev_t gpu = n_gpu_layers > 0 ? ce_pick_gpu(nullptr, nullptr) : nullptr;
+    ggml_backend_dev_t only[2] = {gpu, nullptr};
+    mp.devices = only;
+    mp.n_gpu_layers = gpu ? n_gpu_layers : 0;
     mp.use_mmap = true;
     llama_model * m = llama_model_load_from_file(path, mp);
     if (!m) return nullptr;
@@ -474,23 +481,19 @@ void ce_llama_start_give(ce_llama * l, const uint8_t * in, size_t size) {
     l->starts.push_back({std::string(t, n), std::string(t + n, n), std::vector<uint8_t>(in + sizeof n + 2 * n, in + size)});
 }
 
-// The memory of the largest GPU this engine can use, in bytes; 0: none.
+// The memory of the graphics card that `ce_pick_gpu` takes, in bytes; 0: none.
 unsigned long long ce_gpu_memory(char * name, int cap) {
+    ce_quiet();
     if (!g_backends) { llama_backend_init(); g_backends = true; }
-    unsigned long long most = 0;
-    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
-        ggml_backend_dev_t d = ggml_backend_dev_get(i);
-        if (ggml_backend_dev_type(d) != GGML_BACKEND_DEVICE_TYPE_GPU) continue;
-        size_t free = 0, total = 0;
-        ggml_backend_dev_memory(d, &free, &total);
-        if (total <= most) continue;
-        most = total;
-        if (name && cap > 0) {
-            std::strncpy(name, ggml_backend_dev_description(d), cap - 1);
-            name[cap - 1] = 0;
-        }
+    ggml_backend_dev_t d = ce_pick_gpu(nullptr, nullptr);
+    if (!d) return 0;
+    size_t free = 0, total = 0;
+    ggml_backend_dev_memory(d, &free, &total);
+    if (name && cap > 0) {
+        std::strncpy(name, ggml_backend_dev_description(d), cap - 1);
+        name[cap - 1] = 0;
     }
-    return most;
+    return total;
 }
 
 }

@@ -2,93 +2,21 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local> <emulator.sh>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
 sdk=$2/libexec/android-sdk
 distributor=$3 workers=$4 pushmjs=$5 notemjs=$6
 mailworker=$workers/mail
-export HOME=$TMPDIR/home ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
-export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
-mkdir -p "$ANDROID_AVD_HOME/walk.avd"
-adb=$sdk/platform-tools/adb
-pkg=org.commonty.app
-
-say() { echo "android: $*" >&2; }
-
-# What the phone was doing when a step did not come: what answers slowly
-# (ANRs and their main threads), the busiest processes, the memory left
-why() {
-  { $adb shell dumpsys window | grep -E "mCurrentFocus|isKeyguardShowing" | head -2
-    $adb shell dumpsys power | grep "mWakefulness="
-    $adb shell dumpsys activity processes 2>/dev/null | grep -iE "notResponding|crashing" | head -10
-    $adb shell 'dumpsys activity lastanr 2>/dev/null | head -150'
-    # the image is userdebug: the traces of what stopped answering
-    $adb shell "su 0 sh -c 'ls -l /data/anr; for f in /data/anr/*; do head -150 \$f; done'" 2>/dev/null
-    $adb shell top -b -n 1 -m 12 2>/dev/null
-    $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
-  } | sed 's/^/  why: /' >&2 || true
-}
-
-# The phone's memory at a point of the walk: what is left, swap in use,
-# and what the app's process holds
-mem() {
-  local m
-  m=$($adb shell cat /proc/meminfo 2>/dev/null | awk '/MemAvailable|SwapTotal|SwapFree/ { printf "%s %d MB  ", $1, $2 / 1024 }')
-  say "memory $1: $m app $($adb shell dumpsys meminfo -s $pkg 2>/dev/null | awk '/TOTAL PSS/ { print int($3 / 1024) " MB" }')"
-}
-
-# Wait until `$@` succeeds, at most $most seconds; never a fixed sleep
-most=60
-until_ok() {
-  local what=$1; shift
-  local end=$(( $(date +%s) + most ))
-  until "$@" > /dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; why; return 1; fi
-    sleep 0.5
-  done
-}
+# shellcheck disable=SC1090
+. "${10}"
 
 # An Android 13 phone (the test phone's system) at a phone's size, with a
 # phone's memory and cores: at 2 GB and 2 cores the Google image swapped
 # from boot and its system threads starved (a 20 s ANR in System UI's start)
-cat > "$ANDROID_AVD_HOME/walk.ini" <<EOF
-avd.ini.encoding=UTF-8
-path=$ANDROID_AVD_HOME/walk.avd
-target=android-33
-EOF
-cat > "$ANDROID_AVD_HOME/walk.avd/config.ini" <<EOF
-image.sysdir.1=system-images/android-33/google_apis/x86_64/
-abi.type=x86_64
-hw.cpu.arch=x86_64
-hw.cpu.ncore=4
-hw.ramSize=4096
-vm.heapSize=256
-disk.dataPartition.size=2G
-hw.lcd.width=1080
-hw.lcd.height=2340
-hw.lcd.density=440
-hw.keyboard=yes
-hw.gpu.enabled=yes
-hw.gpu.mode=swiftshader_indirect
-hw.audioInput=no
-hw.audioOutput=no
-hw.camera.back=none
-hw.camera.front=none
-EOF
-
-"$sdk/emulator/emulator" -avd walk -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-  -gpu swiftshader_indirect -no-metrics -port 5554 -memory 4096 -accel on > emulator.log 2>&1 &
-emu=$!
-trap 'kill $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
-export ANDROID_SERIAL=emulator-5554
-
-booted() { [ "$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
-most=600 until_ok "the emulator booting" booted || { tail -40 emulator.log >&2; exit 1; }
-# the package manager answers once boot has really settled
-most=120 until_ok "the package manager" $adb shell pm path android
-# and the system's own start is over once the home screen has the focus
+emulator android-33/google_apis/x86_64 1080 2340 440
+# the system's own start is over once the home screen has the focus
 home() { $adb shell dumpsys window | grep mCurrentFocus | grep -q Launcher; }
 most=120 until_ok "the home screen" home
 say "booted on $(nproc) host cores, $(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)"
@@ -203,6 +131,40 @@ most=30 until_ok "the service stopping" service_stopped
 $adb shell am start -W -n $pkg/.MainActivity >&2
 most=30 until_ok "back in recents once locked" not_secure
 say "off the screen: unlocked and out of recents, new mail said, locked with the phone and when idle"
+
+# The translator's microphone service (app/translate/src/selftest.rs): the
+# real service with the engine's scripted words. It runs as the microphone's
+# foreground service with its notification, Stop there stops it, the phone
+# locking ends it and leaves no word, and nothing heard is on disk
+mic_service() { $adb shell dumpsys activity services $pkg | grep -A20 TranslateService | grep -q "isForeground=true"; }
+mic_stopped() { ! $adb shell dumpsys activity services $pkg | grep -q "ServiceRecord.*TranslateService"; }
+translating() { $adb shell dumpsys notification --noredact | grep -q "android.title=String (Translating)"; }
+$adb shell am force-stop $pkg
+$adb shell pm grant $pkg android.permission.RECORD_AUDIO
+$adb shell run-as $pkg touch files/translate-test files/translate-run
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=90 until_ok "words from the microphone's sound" seen "translate test: heard"
+most=15 until_ok "the microphone service" mic_service
+# 0x80: the microphone type
+$adb shell dumpsys activity services $pkg | grep -A20 TranslateService | grep -qE "types=(0x)?0*80\b"
+most=15 until_ok "the notification" translating
+$adb shell su 0 am startservice -n $pkg/.TranslateService -a org.commonty.app.STOP_TRANSLATING >&2
+most=60 until_ok "words again, started after Stop" seen "translate test: heard again"
+most=15 until_ok "the microphone service again" mic_service
+$adb shell input keyevent KEYCODE_SLEEP
+most=30 until_ok "the lock ending it" seen "translate test: locked, running false words false"
+most=30 until_ok "the service stopping" mic_stopped
+# the scripted words' own, anywhere the app keeps things
+if $adb shell "run-as $pkg grep -rlE 'subway station|地铁站' ." | grep -q .; then
+  say "heard words were written to the phone"
+  exit 1
+fi
+$adb shell run-as $pkg rm files/translate-test
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell wm dismiss-keyguard
+most=30 until_ok "the emulator awake" awake
+say "translate: the microphone service ran, stopped from its notification and with the phone's lock, nothing kept"
 
 # The notify-only key (docs/design/feed.md, Notify-only key): the app keeps
 # its store as it does unlocked, for a made-up device following one album,

@@ -33,14 +33,19 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as dictationScreens from "./screens/dictation/dictation.js";
+import { talkButton } from "./screens/dictation/talk.js";
 import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as peopleScreens from "./screens/people/people.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as dictationSettingsScreens from "./screens/dictation/settings.js";
+import * as translateScreens from "./screens/translate/translate.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
+import * as translateSettingsScreens from "./screens/translate/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -116,7 +121,7 @@ const screens = {
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
-  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, tvChange: settings.tvChange, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, testRecovery: settings.testRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   whatsNew: about.whatsNew, bugReport: about.bugReport,
@@ -129,15 +134,19 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...dictationScreens.screens,
   ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...translateScreens.screens,
   ...peopleScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...dictationSettingsScreens.screens,
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
+  ...translateSettingsScreens.screens,
 };
 
 let current = null;
@@ -151,7 +160,7 @@ function syncMonty() {
         // who else can answer as him, asked for only when one did not
         others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
         use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
-      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }));
+      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }), talkButton);
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;
@@ -190,6 +199,7 @@ export function go(name, params = {}, sure = false) {
   renderOffline();
   const view = $("view");
   opens(screen.service ?? name);
+  nowOn(screen.frame === "app" ? name : "");
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
@@ -199,6 +209,26 @@ export function go(name, params = {}, sure = false) {
 }
 
 export function here() { return current?.name; }
+
+// Notifications (docs/design/notifications.md): the app looked at says
+// nothing over itself, and a press of one opens what it is about, after the
+// unlock when the app was locked
+let on = "";
+function nowOn(name) {
+  if (!status?.unlocked || name === on) return;
+  on = name;
+  invoke("notices", { action: { do: "screen", app: name } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
+}
+async function openNote() {
+  if (!status?.unlocked) return;
+  let n;
+  // locked in between: it is asked again at the unlock
+  try { n = await invoke("notices", { action: { do: "pressed" } }); } catch { return; }
+  if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
+}
+window.addEventListener("commonty-note", openNote);
+// a phone's list of them drawn over the app and one pressed there
+window.addEventListener("focus", openNote);
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
@@ -323,10 +353,10 @@ async function readStatus() {
 export async function refresh() {
   const read = await readStatus();
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
-  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
+  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null, opened = !status?.unlocked && read.unlocked;
   status = read;
   // a lock that came by itself cannot ask: what was typed and not saved in Passwords is gone with it
-  if (!status.unlocked) passwordsScreens.drop();
+  if (!status.unlocked) { passwordsScreens.drop(); on = ""; }
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
@@ -338,6 +368,7 @@ export async function refresh() {
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
+  if (opened) openNote();
   return status;
 }
 
@@ -708,6 +739,6 @@ async function openedByCode() {
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openNote(); } });
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

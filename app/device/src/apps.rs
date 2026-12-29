@@ -41,7 +41,7 @@ fn store_order(client: &mut Client, mine: &apps::Order) -> Result<apps::Order, S
 
 impl Device {
     /// Whether an app is on for this account: its background work runs
-    /// only then (Mail's on phones, so far)
+    /// only then (Mail's on phones, Dictation's)
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn app_on(&self, app: &str) -> bool {
         apps::on(&self.settings().apps, app)
