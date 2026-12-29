@@ -315,6 +315,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).map_or(0, |cp| count(&cp.frontier, log))
     }
 
+    /// The batches of `log` that such a checkpoint counts and that do not count
+    /// here so far. None where not all of them are held
+    pub fn counted_only_under(&self, head: &[u8], log: &LogId) -> Option<Vec<(u64, Vec<u8>)>> {
+        let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
+        let from = self.fold.applied.get(log).copied().unwrap_or_default();
+        let mut at = checkpoint.frontier.get(log).copied().unwrap_or_default();
+        let mut out = Vec::new();
+        while at.count > from.count {
+            let n = at.count - 1;
+            let h = self.held.get(&(*log, n))?.iter().find(|h| h.hash == at.last)?;
+            out.push((n, h.sealed.clone()));
+            at = Head { count: n, last: h.batch.prev, num: 0 };
+        }
+        (at.count < from.count || at.last == from.last).then_some(out)
+    }
+
     /// Whether what a box holds as a settled checkpoint reads as one, that of an
     /// empty store too
     pub fn is_checkpoint(&self, head: &[u8]) -> bool {

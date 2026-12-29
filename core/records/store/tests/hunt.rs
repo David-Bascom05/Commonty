@@ -6788,3 +6788,79 @@ fn a_sync_that_breaks_off_stops_nobody_writing() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// Plays went up past where one with the new keys had closed the log, and are
+/// made again as the keys come. Those without the keys settle a checkpoint that
+/// counts them where they were written. They count once, and those made again
+/// that it does not count stay
+#[test]
+fn plays_made_again_and_then_settled_by_others_count_once() {
+    let mut wrong = Vec::new();
+    for way in 0..128 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let play = |db: &mut Db, times: u64| db.edit(&T, |e| e.count([7; 16], PLAYS, times)).unwrap();
+        let (mut a, mut b, mut e) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("e"), 14, 1));
+        let mut played = 1;
+        if on(0) {
+            play(&mut b, 4);
+            played += 4;
+        }
+        add(&mut a, "of a");
+        for _ in 0..2 {
+            for db in [&mut a, &mut b, &mut e] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        // both were silent for e, which closes their logs
+        sync(&mut e, &boxes, days(200));
+        play(&mut b, 1);
+        if on(1) {
+            sync(&mut b, &boxes, days(200));
+            play(&mut b, 2);
+            played += 2;
+        }
+        // they do not know, and agree with one another
+        add(&mut a, "more of a");
+        sync(&mut a, &boxes, days(200));
+        let _ = b.checkpoint(&boxes);
+        if on(2) {
+            let _ = a.checkpoint(&boxes);
+            let _ = b.syncer().unwrap().sync_at(&boxes, days(200));
+            b.refresh().unwrap();
+        }
+        if on(3) {
+            play(&mut b, 8);
+            played += 8;
+            if on(4) {
+                let _ = b.syncer().unwrap().sync_at(&boxes, days(200));
+            }
+        }
+        drop(b);
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        sync(&mut b, &boxes, days(200));
+        if on(5) {
+            play(&mut b, 16);
+            played += 16;
+        }
+        for _ in 0..if on(6) { 2 } else { 1 } {
+            let _ = a.syncer().unwrap().sync_at(&boxes, days(200));
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..5 {
+            for db in [&mut a, &mut b, &mut e] {
+                sync(db, &boxes, days(200));
+            }
+        }
+        let total = [&a, &b, &e].map(|db| db.total(&T, [7; 16], PLAYS));
+        let asked = [&a, &b, &e].iter().any(|db| db.unsent().iter().any(|u| u.field == "plays"));
+        if total.iter().any(|t| *t != played) && !asked {
+            wrong.push(format!("way {way:07b}: {total:?} of {played} plays, nobody asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

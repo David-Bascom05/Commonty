@@ -150,6 +150,11 @@ fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
     [&new[..], origin].concat()
 }
 
+/// What a counter's cell stands at
+fn standing(values: &[commonty_records::state::Value]) -> u64 {
+    values.last().and_then(|v| v.bytes.as_slice().try_into().ok()).map_or(0, u64::from_le_bytes)
+}
+
 /// What this device last saw of each writer, and since when by its own clock
 type Heard = BTreeMap<LogId, (u64, u64)>;
 
@@ -600,6 +605,66 @@ impl Store {
             }
         }
         self.keep_local("shut", &w.0)
+    }
+
+    /// What the counters of each earlier log of this device stand at, where a
+    /// checkpoint about to be taken up counts more of that log, all of it made
+    /// again already: it settled among devices that did not know of its end
+    pub(crate) fn made_again_under(&self, head: &[u8]) -> BTreeMap<LogId, BTreeMap<commonty_records::Key, u64>> {
+        let done = self.made_again();
+        let mut out = BTreeMap::new();
+        for (log, tags) in &done {
+            let more = self.replica.counted_only_under(head, log).unwrap_or_default();
+            if *log != self.replica.log && !more.is_empty() && more.iter().all(|(n, sealed)| tags.contains(&tag(*n, sealed))) {
+                out.insert(*log, self.counts_of(log));
+            }
+        }
+        out
+    }
+
+    fn counts_of(&self, log: &LogId) -> BTreeMap<commonty_records::Key, u64> {
+        let mut out = BTreeMap::new();
+        self.replica.cells().each(|key, values| {
+            if key.kind == Kind::Counter && key.member.starts_with(log) {
+                out.insert(key.clone(), standing(values));
+            }
+        });
+        out
+    }
+
+    /// Notes by how much each stands higher now that the checkpoint is taken up
+    pub(crate) fn note_twice(&mut self, before: BTreeMap<LogId, BTreeMap<commonty_records::Key, u64>>) {
+        for (log, was) in before {
+            let more = self.counts_of(&log).into_iter().map(|(key, now)| (now.saturating_sub(was.get(&key).copied().unwrap_or(0)), key));
+            self.twice.extend(more.filter(|x| x.0 > 0).map(|(more, key)| (key, more)));
+        }
+    }
+
+    /// Takes off what this log made again and a checkpoint counts by itself now.
+    /// Only where it can be told which part of the counter that is, and nobody
+    /// is asked about it: else it stays, as one too many is better than one lost
+    pub(crate) fn take_off_twice(&mut self) -> Result<(), Error> {
+        let mut ops = Vec::new();
+        for (key, more) in std::mem::take(&mut self.twice) {
+            if self.unsent().iter().any(|u| u.table == *key.table && u.record == key.record && u.field == *key.field) {
+                continue;
+            }
+            let Some(upto) = key.member.first_chunk::<16>().and_then(|log| self.replica.applied().get(log)).map(|h| h.count) else { continue };
+            let names: BTreeSet<Vec<u8>> = (0..=upto).map(|from| part(&key.member, &self.replica.log, from)).collect();
+            let parts: Vec<(commonty_records::Key, u64, u64)> = names.into_iter().filter_map(|member| {
+                let key = commonty_records::Key { member, ..key.clone() };
+                let values = self.replica.cells().get(&key)?;
+                Some((key, standing(&values), values.last()?.time))
+            }).collect();
+            if let [(key, there, time)] = parts.as_slice() {
+                let left = there.saturating_sub(more).to_le_bytes().to_vec();
+                ops.push(Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: *time, creates: false, value: Some(left), replaces: Vec::new(), extra: None });
+            }
+        }
+        if !ops.is_empty() && self.admitted() {
+            self.write_again(ops)?;
+        }
+        Ok(())
     }
 
     /// An empty store of `log`, to read what was written in it

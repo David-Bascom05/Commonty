@@ -152,6 +152,8 @@ pub struct Store {
     withheld: Option<Withheld>,
     /// a settled checkpoint came without all its pages
     short: bool,
+    /// what a checkpoint just taken up counts that was made again already
+    pub(crate) twice: Vec<(commonty_records::Key, u64)>,
     /// a box has a settled checkpoint under keys that are yet to come: what of an
     /// earlier log counts is not known
     pub(crate) ahead: bool,
@@ -288,7 +290,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), strays: BTreeSet::new(), withheld: None, short: false, ahead: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), strays: BTreeSet::new(), withheld: None, short: false, twice: Vec::new(), ahead: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         if anew.is_err() {
@@ -1105,6 +1107,7 @@ impl Syncing<'_> {
             self.drop_departed(first, &able, now)?;
         }
         if listed && !self.ahead {
+            self.take_off_twice()?;
             self.shut_since()?;
             for b in &able {
                 self.left_on(*b)?;
@@ -1517,7 +1520,9 @@ impl Syncing<'_> {
             if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
                 self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page)));
             }
+            let made = self.made_again_under(&plain);
             if self.replica.start_from_head(&plain, page) {
+                self.note_twice(made);
                 self.short = false;
                 break;
             }
