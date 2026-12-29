@@ -21,7 +21,7 @@ use commonty_pdf_edit::lines::{lines, width, Face, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
 pub use commonty_pdf_edit::Sheets;
-use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, Letters, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{link, Linked, parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, Letters, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -527,7 +527,8 @@ impl Viewer {
     /// form filled in (`"fields"`: `[[of, value]]`, see `fields`), or lines of its
     /// own text changed (`"lines"`: `[[page, line, text]]`, see `typed`), or pages
     /// cropped (`"crop"`: `[[page, box]]`, or null for all of the page), or fields of a
-    /// form put on (`"make"`, see `making`) and taken off (`"off"`, their numbers)
+    /// form put on (`"make"`, see `making`) and taken off (`"off"`, their numbers), or
+    /// links (`"links"`, see `linked`)
     pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
         if !action["fields"].is_null() {
             let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
@@ -559,6 +560,15 @@ impl Viewer {
             let make = std::panic::AssertUnwindSafe(|| crop(&self.doc, &pages, cancel));
             let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
                 Refused::OffPage => Failure::Fixed("What is left of a page is too small."),
+                e => e.into(),
+            })?;
+            return Viewer::of(new, cancel);
+        }
+        if !action["links"].is_null() {
+            let all = action["links"].as_array().and_then(|a| a.iter().map(linked).collect::<Option<Vec<_>>>()).ok_or(Failure::Fixed("One of the links goes nowhere. Write its address again, or pick a page."))?;
+            let make = std::panic::AssertUnwindSafe(|| link(&self.doc, &all, cancel));
+            let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+                Refused::OffPage => Failure::Fixed("A link is too small, or not on its page."),
                 e => e.into(),
             })?;
             return Viewer::of(new, cancel);
@@ -1481,4 +1491,21 @@ fn color(c: &Value) -> Option<[u8; 3]> {
     let hex = c.as_str()?.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
     Some([r, g, b])
+}
+
+// a change to the links of a page: `{ page, box, to }` puts one on, `{ page, at, box?, to? }` changes the page's link
+// `at`, and `{ page, at, off: true }` takes it off. `to`: `{ page, down? }` or `{ address }`, one of the web or of mail
+fn linked(c: &Value) -> Option<(usize, Linked)> {
+    let number = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
+    let page = number(&c["page"])?;
+    let place = if c["box"].is_null() { None } else { Some(serde_json::from_value::<Bounds>(c["box"].clone()).ok()?) };
+    let to = &c["to"];
+    let goal = if to.is_null() { None } else if to["address"].is_null() { Some(Goal::Page(number(&to["page"])?, to["down"].as_f64())) } else { Some(Goal::Address(commonty_pdf::links::address(to["address"].as_str()?.as_bytes())?)) };
+    let what = match (c["at"].is_null(), c["off"] == true) {
+        (true, false) => Linked::On(place?, goal?),
+        (false, true) => Linked::Off(number(&c["at"])?),
+        (false, false) => Linked::To(number(&c["at"])?, place, goal),
+        _ => return None,
+    };
+    Some((page, what))
 }
