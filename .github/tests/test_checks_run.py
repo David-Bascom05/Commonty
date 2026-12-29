@@ -105,6 +105,8 @@ FILES = {
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    "tests/android/phone.sh": None,  # sourced by walk.sh and lost.sh
+    "tests/android/lost.sh": ("app/tauri/src/e2e_every_device_lost/phone.rs", "../../tests/android/lost.sh"),
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)

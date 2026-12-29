@@ -8,8 +8,9 @@ The three biggest holes:
 1. No test ran the real commands behind the window: the walk answers from
    a made-up account (`walk.rs`). Built first: the door test, which runs
    them on a locked app.
-2. The app is not started on Android by any check. Android is
-   linted, and its emulator walk (`android-vm`) runs in no workflow.
+2. The app is started on Android by no check of a change. Android is
+   linted, its emulator walk (`android-vm`) runs in no workflow, and a new
+   phone after every device is lost is tried by hand (`android-lost.yml`).
 3. Little feeds the edges random input or order. Built: the agent's socket,
    and the text others wrote that the page draws (`kit/markdown.js`).
 

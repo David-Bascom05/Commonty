@@ -202,7 +202,9 @@ app, is off for 200 days while the person goes on elsewhere, and comes back.
 Nothing it had not sent is lost, and nothing old takes the place of something
 newer. The
 same for a member of a shared space (`away/member.rs`), from which another
-member is taken out meanwhile.
+member is taken out meanwhile. The new device an Android phone, on an
+emulator: `phone.rs` with `tests/android/lost.sh`, by hand in
+`.github/workflows/android-lost.yml`; not passed yet, as it needs KVM.
 
 ## How it is built
 
