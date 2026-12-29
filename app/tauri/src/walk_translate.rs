@@ -184,6 +184,10 @@ pub fn translate(action: &Value) -> Result<Value, String> {
     if action["again"] == true {
         return Ok(serde_json::json!({ "again": *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) }));
     }
+    if let Some(on) = action["speaking"].as_bool() {
+        translator().playing(commonty_app_translate::voice::Out::Speaker, on);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
     if let Some(held) = action["held"].as_bool() {
         translator().held(TALK.load(Ordering::SeqCst), held);
         return translator().handle(&serde_json::json!({ "do": "state" }));
