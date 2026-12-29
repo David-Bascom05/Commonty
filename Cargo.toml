@@ -227,6 +227,8 @@ opt-level = 0
 opt-level = 0
 [profile.test.package.commonty-shared-pdf]
 opt-level = 0
+[profile.test.package.commonty-shared-take]
+opt-level = 0
 
 # dependencies: opt-level 1, and no debug information nobody reads
 [profile.dev.package."*"]
