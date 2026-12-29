@@ -182,14 +182,15 @@ export function editor(host) {
   function codeBar(b, mirror) {
     const name = el("span", { text: "Plain text" });
     import("./code.js").then(({ LANGUAGES, languageOf }) => { name.textContent = LANGUAGES[languageOf(b.language)]?.label ?? (b.language || "Plain text"); }).catch(() => { /* as it is */ });
-    const pick = el("button", { type: "button", className: "codelang", ariaHasPopup: "dialog", onclick: () => Promise.all([import("./code.js"), import("../../kit/picker.js")]).then(([{ LANGUAGES }, { picker }]) => picker(pick, { label: "Language",
+    const pick = el("button", { type: "button", className: "codelang", ariaHasPopup: "dialog" }, name, icon("down", 12)); // small words in the corner of the code, as Notion has them: no frame, and it opens a list with a search
+    pick.onclick = () => Promise.all([import("./code.js"), import("../../kit/picker.js")]).then(([{ LANGUAGES }, { picker }]) => picker(pick, { label: "Language",
       items: [{ value: "", label: "Plain text" }, ...Object.entries(LANGUAGES).map(([value, l]) => ({ value, label: l.label }))], onpick: (v) => {
         const l = mirror.blocks.find((x) => x.id === b.id);
         if (!l) return;
         l.language = v || undefined;
         send({ do: "set_prop", block: l.id, key: "language", value: v || null });
         redraw(mirror, l.id, "end");
-      } })).catch(fail) }, name, icon("down", 12)); // small words in the corner of the code, as Notion has them: no frame, and it opens a list with a search
+      } })).catch(fail);
     const copy = el("c-iconbutton", { icon: "copy", size: "small", label: "Copy the code", onclick: async () => {
       try { await navigator.clipboard.writeText(mirror.blocks.find((x) => x.id === b.id)?.text ?? ""); } catch (e) { fail(e); return; }
       copy.icon = "check";
