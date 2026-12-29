@@ -76,6 +76,9 @@ impl commonty_passwords::sharing::Shared for FakeShared {
         f.items.push(record.clone());
         Ok(record)
     }
+    fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String> {
+        self.put(folder, record, None)
+    }
     fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
         let mut m = self.0.lock().unwrap();
         let f = m.iter_mut().find(|f| f.id == folder).ok_or("no such folder")?;

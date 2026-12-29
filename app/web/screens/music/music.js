@@ -9,7 +9,7 @@
 
 import { carry } from "../../monty/corner.js";
 import { el, icon } from "../../kit/dom.js";
-import { failure, says } from "../../kit/failure.js";
+import { copyText, failure, says } from "../../kit/failure.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { suggestions } from "./search.js";
@@ -505,8 +505,24 @@ function drawNote() {
   const note = page.querySelector(".mu-note");
   if (!note) return;
   if (s.running) note.textContent = `Adding ${s.done + 1} of ${s.total}…`;
-  else if (s.failed?.length) note.textContent = `${plural(s.added, "song")} added; ${s.failed.length} not taken: ${s.failed.slice(0, 3).map((f) => `${f.file} (${f.why})`).join(", ")}${s.failed.length > 3 ? "…" : ""}`;
+  else if (s.failed?.length || s.there) note.textContent = [`${plural(s.added, "song")} added`, s.there ? `${s.there} here already` : null,
+    s.failed?.length ? `${s.failed.length} not taken: ${s.failed.slice(0, 3).map((f) => `${f.file} (${f.why})`).join(", ")}${s.failed.length > 3 ? "…" : ""}` : null].filter(Boolean).join("; ");
   else note.textContent = "";
+}
+
+// what the family's library will not take, or has no room for: said until it is seen
+const LATE = { add: "adding", edit: "what you changed in", trash: "moving to Trash", restore: "putting back", empty: "deleting for good" };
+function drawLate() {
+  const at = page.querySelector(".mu-late");
+  if (!at) return;
+  const { refused = [], full } = lib?.notSent ?? {};
+  const lines = refused.map((r) => `${LATE[r.what] ?? LATE.edit} “${r.song || "a song"}”`);
+  const seen = () => ask({ do: "notSentSeen" }).then(() => { lib = { ...lib, notSent: null }; if (page?.isConnected) drawLate(); }, fail);
+  fill(at, !lines.length && !full ? [] : [{ name: "late", of: [lines, full], draw: () => el("div", { className: "mu-ask line", role: "status" },
+    el("p", {}, el("b", { text: lines.length ? "You can no longer change the shared music." : "The family’s boxes are full." }), " ",
+      el("small", { text: lines.length ? `Not done: ${lines.slice(0, 5).join(", ")}${lines.length > 5 ? ` and ${lines.length - 5} more` : ""}.` : "Your changes are on this device, and go to the others once there is room." })),
+    lines.length ? el("c-button", { size: "small", variant: "secondary", label: "Copy", onclick: () => copyText(lines.join("\n")) }) : null,
+    el("c-button", { size: "small", variant: "secondary", label: "OK", onclick: seen })) }]);
 }
 
 // ---- the sidebar
@@ -738,11 +754,12 @@ function drawMain(l = lib ? whole(lib) : nothing(), fresh = false) {
   if (fresh || main.__view !== view || !main.__body?.isConnected) {
     main.__view = view;
     main.__body = ({ home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, episode: episodeView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView, library: libraryView, trash: trashView, listening: listeningView }[view.kind] ?? homeView)(l);
-    main.replaceChildren(el("p", { className: "mu-note", role: "status" }), main.__body);
+    main.replaceChildren(el("p", { className: "mu-note", role: "status" }), el("div", { className: "mu-late" }), main.__body);
     main.scrollTop = 0;
   }
   if (!dragging) main.__body.__again?.(l); // a row in the hand: drawn when it is let go
   if (lib?.import) drawNote();
+  drawLate();
   nearRows(main);
   markNow();
 }

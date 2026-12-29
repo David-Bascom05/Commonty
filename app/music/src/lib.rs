@@ -55,6 +55,11 @@ impl Service for Music {
     fn after_unlock(&self, device: &Device) {
         music_folders::look(device);
         music_here::read_again(device);
+        music_family::send_all(device);
+    }
+    // after each sync: what waits for a family
+    fn records_changed(&self, device: &Device) {
+        music_family::send_all(device);
     }
     // the queue and the place in its song go up with the last send
     fn closing(&self, device: &Device) {

@@ -52,6 +52,9 @@ fn say_of(n: &Value) -> Option<Say> {
     Some(Say { kind, about, title: said, text, place })
 }
 
+/// How long what is said of one issue is gathered after it was told of, in seconds
+pub const TOGETHER: i64 = 300;
+
 impl Workspace {
     pub(crate) fn handle_more(&mut self, what: &str, a: &Value, now: i64) -> Result<Value, String> {
         match what {
@@ -283,7 +286,8 @@ impl Workspace {
 
     /// What came into the inbox since the last look and is to be told outside
     /// the app too, each once. The first look tells nothing: what was there
-    /// waits in the inbox
+    /// waits in the inbox. Of one issue one thing is told: comments and
+    /// statuses that follow within `TOGETHER` wait and are told as one
     pub fn to_say(&mut self, now: i64) -> Vec<Say> {
         let ids = |w: &Workspace| w.personal.inbox.iter().map(|n| n.id.clone()).collect::<HashSet<String>>();
         if self.said.is_none() {
@@ -293,13 +297,41 @@ impl Workspace {
         self.remind(now);
         let held = ids(self);
         let before = self.said.replace(held).unwrap_or_default();
-        if self.personal.inbox.iter().all(|n| before.contains(&n.id)) {
+        self.told_at.retain(|_, at| now < *at + TOGETHER);
+        if self.untold.is_empty() && self.personal.inbox.iter().all(|n| before.contains(&n.id)) {
             return vec![];
         }
         let inbox = self.inbox(now, false);
-        let new = |n: &&Value| n["popup"] == true && n["read"] == false && !before.contains(&s(n, "id"));
+        let new = |n: &&Value| n["popup"] == true && n["read"] == false && (!before.contains(&s(n, "id")) || self.untold.contains(&s(n, "id")));
         // the oldest first: of one issue's the last said stands
-        inbox["notes"].as_array().into_iter().flatten().rev().filter(new).filter_map(say_of).collect()
+        let mut of: Vec<(String, Vec<(String, Say)>)> = vec![];
+        for n in inbox["notes"].as_array().into_iter().flatten().rev().filter(new) {
+            let Some(say) = say_of(n) else { continue };
+            match of.iter_mut().find(|o| o.0 == say.about) {
+                Some(o) => o.1.push((s(n, "id"), say)),
+                None => of.push((say.about.clone(), vec![(s(n, "id"), say)])),
+            }
+        }
+        self.untold.clear();
+        let mut out = vec![];
+        for (about, all) in of {
+            // what is for the person themselves never waits
+            if self.told_at.contains_key(&about) && all.iter().all(|a| a.1.kind.joins()) {
+                self.untold.extend(all.into_iter().map(|a| a.0));
+                continue;
+            }
+            let more = all.len() - 1;
+            let at = all.iter().rposition(|a| !a.1.kind.joins()).unwrap_or(more);
+            let mut say = all.into_iter().nth(at).expect("one of them").1;
+            if more > 0 {
+                say.text = format!("{} · {more} more", say.text);
+            }
+            if say.place["kind"] == "issue" {
+                self.told_at.insert(about, now);
+            }
+            out.push(say);
+        }
+        out
     }
 
     // a reminder whose time has come goes into the inbox, on each device as the
@@ -320,9 +352,10 @@ impl Workspace {
         }
     }
 
-    /// The next time a reminder is to be told
-    pub fn next_reminder(&self, now: i64) -> Option<i64> {
-        self.personal.reminders().map(|r| r.1).filter(|t| *t > now).min()
+    /// The next time a reminder, or what waits of an issue told of, is to be told
+    pub fn next_to_say(&self, now: i64) -> Option<i64> {
+        let waits = self.personal.inbox.iter().filter(|n| self.untold.contains(&n.id)).filter_map(|n| Some(self.told_at.get(n.issue.as_ref()?)? + TOGETHER));
+        self.personal.reminders().map(|r| r.1).chain(waits).filter(|t| *t > now).min()
     }
 
     /// The person's open issues due on `day`, to be told that day

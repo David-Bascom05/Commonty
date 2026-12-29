@@ -2,6 +2,7 @@
 //! the looks a person gives. A day typed into a plain cell gives it the look of
 //! a day, as Excel does. Every new look is a style of the file and what is
 //! changed in it, one more at the end of the file's: none there is touched
+use crate::formula::Area;
 use crate::xml::{Tag, Tags};
 use crate::{Refused, DAMAGED};
 use std::collections::{BTreeMap, HashMap};
@@ -23,7 +24,13 @@ pub(crate) enum Shape {
 pub(crate) struct Style {
     pub(crate) shape: Shape,
     pub(crate) locked: bool,
+    /// whether there is a line on its left, right, top and bottom
+    pub(crate) edges: [bool; 4],
+    /// of its letters, in half points
+    pub(crate) size: u16,
 }
+const USUAL: u16 = 22;
+pub(crate) const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
 
 /// Red, green and blue
 pub type Colour = [u8; 3];
@@ -44,6 +51,62 @@ impl Across {
     }
 }
 
+/// A line round a cell, black
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Line {
+    Thin,
+    Medium,
+}
+
+/// Which lines the cells chosen get, as a person picks it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Borders {
+    None,
+    All,
+    Outside,
+    Thick,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+/// What becomes of each side, in the order of `SIDES`
+pub type Edges = [Option<Option<Line>>; 4];
+impl Borders {
+    /// The sides of the cell at `r`, `c` of `a`
+    pub(crate) fn of(self, a: Area, r: u32, c: u32) -> Edges {
+        let outer = [c == a.left, c == a.right, r == a.top, r == a.bottom];
+        let only = |i: usize| std::array::from_fn(|k| (k == i && outer[i]).then_some(Some(Line::Thin)));
+        match self {
+            Borders::None => [Some(None); 4],
+            Borders::All => [Some(Some(Line::Thin)); 4],
+            Borders::Outside => outer.map(|on| on.then_some(Some(Line::Thin))),
+            Borders::Thick => outer.map(|on| on.then_some(Some(Line::Medium))),
+            Borders::Left => only(0),
+            Borders::Right => only(1),
+            Borders::Top => only(2),
+            Borders::Bottom => only(3),
+        }
+    }
+    /// The cells around `a` whose line on the same edge goes, each with its
+    /// side: the edge is one, and what was picked last holds
+    pub(crate) fn beside(self, a: Area) -> Vec<(u32, u32, usize)> {
+        let on = |i: usize| match self {
+            Borders::Left => i == 0,
+            Borders::Right => i == 1,
+            Borders::Top => i == 2,
+            Borders::Bottom => i == 3,
+            _ => true,
+        };
+        let mut out = Vec::new();
+        if on(0) && a.left > 0 { out.extend((a.top..=a.bottom).map(|r| (r, a.left - 1, 1))); }
+        if on(1) { out.extend((a.top..=a.bottom).map(|r| (r, a.right + 1, 0))); }
+        if on(2) && a.top > 0 { out.extend((a.left..=a.right).map(|c| (a.top - 1, c, 3))); }
+        if on(3) { out.extend((a.left..=a.right).map(|c| (a.bottom + 1, c, 2))); }
+        out
+    }
+}
+
 /// What of a cell's look is changed; None stays as it is. A colour or a side
 /// that is `Some(None)` is taken off
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +119,9 @@ pub struct Look {
     pub across: Option<Option<Across>>,
     /// the number of a format, of the file's own or one every Excel knows
     pub format: Option<u32>,
+    /// of its letters, in half points
+    pub size: Option<u16>,
+    pub edges: Edges,
 }
 
 /// What numbers are written as, as a person picks it
@@ -77,7 +143,7 @@ pub enum Numbers {
 
 impl Look {
     fn over(self, was: Look) -> Look {
-        Look { bold: self.bold.or(was.bold), italic: self.italic.or(was.italic), under: self.under.or(was.under), colour: self.colour.or(was.colour), ground: self.ground.or(was.ground), across: self.across.or(was.across), format: self.format.or(was.format) }
+        Look { bold: self.bold.or(was.bold), italic: self.italic.or(was.italic), under: self.under.or(was.under), colour: self.colour.or(was.colour), ground: self.ground.or(was.ground), across: self.across.or(was.across), format: self.format.or(was.format), size: self.size.or(was.size), edges: std::array::from_fn(|i| self.edges[i].or(was.edges[i])) }
     }
 }
 
@@ -253,8 +319,9 @@ impl Styles {
         self.codes.get(&id).map_or_else(|| built_in(id), |c| shape(c))
     }
     pub(crate) fn read(xml: Option<&str>) -> Result<Styles, Refused> {
-        let plain = Style { shape: Shape::General, locked: true };
+        let plain = Style { shape: Shape::General, locked: true, edges: [false; 4], size: USUAL };
         let (mut codes, mut own, mut all, mut ids, mut inside) = (BTreeMap::new(), HashMap::new(), Vec::new(), Vec::new(), false);
+        let (mut fonts, mut borders, mut list): (Vec<u16>, Vec<[bool; 4]>, _) = (Vec::new(), Vec::new(), "");
         let mut t = Tags::new(xml.unwrap_or_default());
         while let Some(tag) = t.next()? {
             match tag.name {
@@ -265,10 +332,24 @@ impl Styles {
                     }
                 }
                 "cellXfs" => inside = tag.open && !tag.close,
+                "fonts" | "borders" => list = if tag.open && !tag.close { tag.name } else { "" },
+                "font" if list == "fonts" && tag.open => fonts.push(USUAL),
+                "sz" if list == "fonts" && tag.open => {
+                    if let (Some(f), Some(n)) = (fonts.last_mut(), tag.attr("val").and_then(|v| v.trim().parse::<f64>().ok())) {
+                        *f = (n * 2.0).round().clamp(0.0, 2000.0) as u16;
+                    }
+                }
+                "border" if list == "borders" && tag.open => borders.push([false; 4]),
+                "left" | "right" | "top" | "bottom" if list == "borders" && tag.open => {
+                    if let Some(b) = borders.last_mut().filter(|_| tag.attr("style").is_some_and(|s| s != "none")) {
+                        b[SIDES.iter().position(|s| *s == tag.name).unwrap_or(0)] = true;
+                    }
+                }
                 "xf" if inside && tag.open => {
                     let id = tag.num("numFmtId").unwrap_or(0);
                     ids.push(id);
-                    all.push(Style { shape: own.get(&id).copied().unwrap_or_else(|| built_in(id)), locked: true });
+                    all.push(Style { shape: own.get(&id).copied().unwrap_or_else(|| built_in(id)), locked: true,
+                        edges: borders.get(tag.num("borderId").unwrap_or(0) as usize).copied().unwrap_or_default(), size: fonts.get(tag.num("fontId").unwrap_or(0) as usize).copied().unwrap_or(USUAL) });
                 }
                 "protection" if inside && tag.open && tag.on("locked") == Some(false) => {
                     if let Some(s) = all.last_mut() {
@@ -277,7 +358,7 @@ impl Styles {
                 }
                 _ => {}
             }
-            if all.len() > MOST || codes.len() > MOST {
+            if all.len() > MOST || codes.len() > MOST || fonts.len() > MOST || borders.len() > MOST {
                 return Err(DAMAGED);
             }
         }
@@ -313,6 +394,12 @@ impl Styles {
         let (root, was) = self.made(like).unwrap_or((like, Look::default()));
         let mut look = look.over(was);
         look.format = look.format.filter(|id| *id != self.ids[root as usize]);
+        // what it has already is no change
+        let own = self.all[root as usize];
+        look.size = look.size.filter(|n| *n != own.size);
+        for (new, had) in look.edges.iter_mut().zip(own.edges) {
+            *new = new.filter(|l| l.is_some() || had);
+        }
         if look == Look::default() {
             return Some(root);
         }
@@ -325,7 +412,7 @@ impl Styles {
         self.added.push((root, look));
         let id = look.format.unwrap_or(self.ids[root as usize]);
         self.ids.push(id);
-        self.all.push(Style { shape: self.shape_of(id), locked: self.all[root as usize].locked });
+        self.all.push(Style { shape: self.shape_of(id), locked: own.locked, size: look.size.unwrap_or(own.size), edges: std::array::from_fn(|i| look.edges[i].map_or(own.edges[i], |l| l.is_some())) });
         Some(self.all.len() as u32 - 1)
     }
 
@@ -361,7 +448,7 @@ impl Styles {
     }
     /// Whether `new`, read from what was written, has them all
     pub(crate) fn same(&self, new: &Styles) -> bool {
-        self.ids == new.ids && self.all.iter().zip(&new.all).all(|(a, b)| (a.shape, a.locked) == (b.shape, b.locked))
+        self.ids == new.ids && self.all.iter().zip(&new.all).all(|(a, b)| (a.shape, a.locked, a.edges, a.size) == (b.shape, b.locked, b.edges, b.size))
     }
     pub(crate) fn is_new(&self, n: u32) -> bool {
         self.made(n).is_some()
@@ -375,13 +462,19 @@ impl Styles {
     pub(crate) fn write(&self, xml: &str) -> Result<String, Refused> {
         let mut t = Tags::new(xml);
         let (mut root, mut formats) = (None, None);
-        let (mut fonts, mut fills, mut looks) = (List::default(), List::default(), List::default());
+        let (mut fonts, mut fills, mut borders, mut looks) = (List::default(), List::default(), List::default(), List::default());
+        // where a list goes that the file has not got: before the first of those that come after it
+        let mut after: Vec<(&str, usize)> = Vec::new();
         while let Some(tag) = t.next()? {
+            if tag.open || tag.name == "styleSheet" {
+                after.push((tag.name, tag.from));
+            }
             match tag.name {
                 "styleSheet" if tag.open => root = Some(tag),
                 "numFmts" if tag.open && formats.is_none() => formats = Some((tag, t.past(&tag)?)),
                 "fonts" if tag.open => fonts = List::read(&mut t, tag, "font")?,
                 "fills" if tag.open => fills = List::read(&mut t, tag, "fill")?,
+                "borders" if tag.open => borders = List::read(&mut t, tag, "border")?,
                 "cellXfs" if tag.open => looks = List::read(&mut t, tag, "xf")?,
                 // looks of tables and rules have letters and grounds too: not these
                 "dxfs" | "cellStyleXfs" if tag.open => {
@@ -392,6 +485,9 @@ impl Styles {
         }
         let root = root.ok_or(DAMAGED)?;
         let p = root.prefix;
+        fonts.begin(&[format!(r#"<{p}font><{p}sz val="11"/><{p}name val="Calibri"/><{p}family val="2"/></{p}font>"#)]);
+        fills.begin(&["none", "gray125"].map(|k| format!(r#"<{p}fill><{p}patternFill patternType="{k}"/></{p}fill>"#)));
+        borders.begin(&[format!("<{p}border>{}</{p}border>", SIDES.map(|s| format!("<{p}{s}/>")).concat())]);
         let mut more = Vec::new();
         for (like, look) in &self.added {
             let (tag, to) = *looks.items.get(*like as usize).ok_or(DAMAGED)?;
@@ -399,13 +495,17 @@ impl Styles {
             if let Some(id) = look.format {
                 changes.extend([("numFmtId", Some(id.to_string())), ("applyNumberFormat", Some("1".into()))]);
             }
-            if look.bold.is_some() || look.italic.is_some() || look.under.is_some() || look.colour.is_some() {
+            if look.bold.is_some() || look.italic.is_some() || look.under.is_some() || look.colour.is_some() || look.size.is_some() {
                 let n = fonts.add(lettered(xml, fonts.items.get(tag.num("fontId").unwrap_or(0) as usize).copied(), p, look)?);
                 changes.extend([("fontId", Some(n.to_string())), ("applyFont", Some("1".into()))]);
             }
             if let Some(ground) = look.ground {
                 let one = ground.map_or(format!(r#"<{p}fill><{p}patternFill patternType="none"/></{p}fill>"#), |c| format!(r#"<{p}fill><{p}patternFill patternType="solid"><{p}fgColor rgb="{}"/><{p}bgColor indexed="64"/></{p}patternFill></{p}fill>"#, hex(c)));
                 changes.extend([("fillId", Some(fills.add(one).to_string())), ("applyFill", Some("1".into()))]);
+            }
+            if look.edges.iter().any(|e| e.is_some()) {
+                let n = borders.add(edged(xml, borders.items.get(tag.num("borderId").unwrap_or(0) as usize).copied(), p, look)?);
+                changes.extend([("borderId", Some(n.to_string())), ("applyBorder", Some("1".into()))]);
             }
             let mut inner = if tag.close { String::new() } else { xml[tag.to..to].to_string() };
             if let Some(across) = look.across {
@@ -433,9 +533,12 @@ impl Styles {
         looks.more = more;
         // from the last to the first, so that the places before stay
         let mut edits: Vec<(usize, usize, String)> = Vec::new();
-        for list in [&fonts, &fills, &looks] {
-            edits.extend(list.written()?);
+        const ORDER: [&str; 5] = ["fonts", "fills", "borders", "cellStyleXfs", "cellXfs"];
+        for (i, list) in [&fonts, &fills, &borders].into_iter().enumerate() {
+            let place = after.iter().find(|(n, _)| ORDER[i + 1..].contains(n)).ok_or(DAMAGED)?.1;
+            edits.extend(list.written(p, ORDER[i], place)?);
         }
+        edits.extend(looks.written(p, "cellXfs", 0)?);
         if !self.new_codes.is_empty() {
             let own: String = self.new_codes.iter().filter_map(|id| Some(format!(r#"<{p}numFmt numFmtId="{id}" formatCode="{}"/>"#, crate::xml::escaped(self.codes.get(id)?)))).collect();
             match formats {
@@ -469,6 +572,8 @@ struct List<'a> {
     end: usize,
     items: Vec<(Tag<'a>, usize)>,
     more: Vec<String>,
+    /// how many of `more` are there only for a list that had none
+    first: usize,
 }
 impl<'a> List<'a> {
     fn read(t: &mut Tags<'a>, open: Tag<'a>, name: &str) -> Result<List<'a>, Refused> {
@@ -483,7 +588,13 @@ impl<'a> List<'a> {
                 items.push((tag, to));
             }
         }
-        Ok(List { open: Some(open), end, items, more: Vec::new() })
+        Ok(List { open: Some(open), end, items, more: Vec::new(), first: 0 })
+    }
+    // the ones every file begins with, where this one has none: a look that names none means the first
+    fn begin(&mut self, usual: &[String]) {
+        if self.items.is_empty() {
+            (self.more, self.first) = (usual.to_vec(), usual.len());
+        }
     }
     // its number, whether there was one like it or not
     fn add(&mut self, one: String) -> usize {
@@ -493,11 +604,13 @@ impl<'a> List<'a> {
         });
         self.items.len() + i
     }
-    fn written(&self) -> Result<Vec<(usize, usize, String)>, Refused> {
-        if self.more.is_empty() {
+    fn written(&self, p: &str, name: &str, place: usize) -> Result<Vec<(usize, usize, String)>, Refused> {
+        if self.more.len() == self.first {
             return Ok(Vec::new());
         }
-        let open = self.open.ok_or(DAMAGED)?;
+        let Some(open) = self.open else {
+            return Ok(vec![(place, place, format!(r#"<{p}{name} count="{}">{}</{p}{name}>"#, self.more.len(), self.more.concat()))]);
+        };
         let count = open.with(&[("count", Some((self.items.len() + self.more.len()).to_string()))], false);
         let more = self.more.concat();
         Ok(if open.close { vec![(open.from, open.to, format!("{count}{more}</{}{}>", open.prefix, open.name))] } else { vec![(open.from, open.to, count), (self.end, self.end, more)] })
@@ -530,7 +643,36 @@ fn lettered(xml: &str, font: Option<(Tag, usize)>, p: &str, look: &Look) -> Resu
     put("b", look.bold.map(|on| on.then(|| format!("<{p}b/>"))));
     put("i", look.italic.map(|on| on.then(|| format!("<{p}i/>"))));
     put("u", look.under.map(|on| on.then(|| format!("<{p}u/>"))));
+    put("sz", look.size.map(|n| Some(format!(r#"<{p}sz val="{}"/>"#, f64::from(n) / 2.0))));
     put("color", look.colour.map(|c| c.map(|c| format!(r#"<{p}color rgb="{}"/>"#, hex(c)))));
     parts.sort_by_key(|(n, _)| ORDER.iter().position(|o| o == n).unwrap_or(ORDER.len()));
     Ok(format!("<{p}font>{}</{p}font>", parts.into_iter().map(|x| x.1).collect::<String>()))
+}
+
+// the lines of `border`, but for the sides the look changes; Excel wants its
+// parts in this order
+fn edged(xml: &str, border: Option<(Tag, usize)>, p: &str, look: &Look) -> Result<String, Refused> {
+    const ORDER: [&str; 11] = ["start", "left", "end", "right", "top", "bottom", "diagonal", "vertical", "horizontal", "extLst", ""];
+    let mut parts: Vec<(&str, String)> = SIDES.map(|s| (s, format!("<{p}{s}/>"))).to_vec();
+    let mut open = format!("<{p}border>");
+    if let Some((tag, to)) = border {
+        open = tag.with(&[], false);
+        let mut t = Tags::new(&xml[..to]);
+        t.at = tag.to;
+        while let Some(x) = if tag.close { None } else { t.next()?.filter(|x| x.open) } {
+            let end = t.past(&x)?;
+            parts.retain(|(n, _)| *n != x.name);
+            parts.push((x.name, xml[x.from..end].to_string()));
+        }
+    }
+    for (side, new) in SIDES.into_iter().zip(look.edges) {
+        let Some(new) = new else { continue };
+        parts.retain(|(n, _)| *n != side);
+        parts.push((side, match new {
+            None => format!("<{p}{side}/>"),
+            Some(l) => format!(r#"<{p}{side} style="{}"><{p}color indexed="64"/></{p}{side}>"#, if l == Line::Thin { "thin" } else { "medium" }),
+        }));
+    }
+    parts.sort_by_key(|(n, _)| ORDER.iter().position(|o| o == n).unwrap_or(ORDER.len()));
+    Ok(format!("{open}{}</{p}border>", parts.into_iter().map(|x| x.1).collect::<String>()))
 }

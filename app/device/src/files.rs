@@ -92,17 +92,25 @@ pub enum Action {
     Search { query: String },
     /// an Excel file of the person's own, changed (commonty-app-files, sheets.rs)
     Sheet { ask: Sheet },
+    /// an empty spreadsheet; a name that is taken gets a number
+    NewSheet { name: String },
 }
 
 /// What a spreadsheet open is asked. Only `Open` names a file: a save goes to
 /// the one that was opened. `sheet` is a name of the file's; `order` how the
 /// region writes a day ("mdy", "dmy", "ymd"), `now` this moment here, in days
 /// from 1900 as Excel counts them; `area` is top, left, bottom and right
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Sheet {
     /// `sum`: of the bytes the page shows, which must be the ones changed
     Open { name: String, sum: u32 },
+    /// whether something done to this file on this device is not saved
+    Kept { name: String },
+    /// what is being typed in a cell, not in it yet; None: nothing is
+    Typing { session: u64, sheet: String, row: u32, column: u32, text: Option<String> },
+    /// the person let go of what is not saved
+    Discard { session: u64 },
     /// what stands in a cell as it is typed
     Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 },
     Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 },
@@ -111,8 +119,15 @@ pub enum Sheet {
     Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
     /// the first row of an area into its others, or its first column
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    /// cells drawn on to fill `to`, which holds them; without it down, as far as the cells beside them go.
+    /// `other`: one number counts, all else is put in again as it is
+    Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 },
+    /// the cells that hold these words, as they are typed
+    Find { session: u64, sheet: String, what: String, case: bool, whole: bool, order: String, now: f64 },
+    /// others in their place, in these cells of them
+    Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 },
     /// how cells look
-    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
+    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress, #[serde(default)] now: f64 },
     /// rows, or columns, put in before `at` or taken out from it on
     Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
     /// the rows meant by the cells chosen, in the order of what a column holds; `down`: the last first
@@ -123,6 +138,28 @@ pub enum Sheet {
     Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 },
     /// columns, or rows, from and to, each with its px: none for a row as high as what is in it, or where only `hidden` is said
     Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 },
+    /// an empty sheet after this one
+    Add { session: u64, sheet: String, now: f64 },
+    Rename { session: u64, sheet: String, name: String, now: f64 },
+    /// to before another, or to the end
+    Move { session: u64, sheet: String, before: Option<String>, now: f64 },
+    Delete { session: u64, sheet: String, now: f64 },
+    /// these cells into one: "center", "one", "rows" (each row by itself), or "apart"
+    Merge { session: u64, sheet: String, area: [u32; 4], how: String, now: f64 },
+    /// so many of the first rows and columns stand still, none: all scroll
+    Freeze { session: u64, sheet: String, rows: u32, columns: u32, now: f64 },
+    /// one made of these cells: "columns", "bars", "lines", "areas", "pie", "ring" or "dots". `place`: a
+    /// column and px into it, a row and px into it, of its first corner and its last
+    Chart { session: u64, sheet: String, area: [u32; 4], kind: String, place: [f64; 8], now: f64 },
+    /// one that is there, by its name in the file, to another place or size
+    ChartPut { session: u64, sheet: String, chart: String, place: [f64; 8], now: f64 },
+    ChartDelete { session: u64, sheet: String, chart: String, now: f64 },
+    /// other words above it; none: no title
+    ChartTitle { session: u64, sheet: String, chart: String, text: String, now: f64 },
+    /// `kind`: as in Chart
+    ChartKind { session: u64, sheet: String, chart: String, kind: String, now: f64 },
+    /// the words of a cell's note; none: no note
+    Note { session: u64, sheet: String, row: u32, column: u32, text: String, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },
@@ -131,7 +168,7 @@ pub enum Sheet {
 
 /// The cells wanted of a column filtered: those that read so, those with
 /// nothing in them, and days: year, month, day
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keep {
     pub texts: Vec<String>,
@@ -141,7 +178,7 @@ pub struct Keep {
 
 /// What of a look is changed: a colour is "#rrggbb", `across` "left", "center"
 /// or "right", and "" takes either off
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Dress {
     pub bold: Option<bool>,
@@ -153,6 +190,10 @@ pub struct Dress {
     /// "general", "number", "percent", "dollars", "euros", "pounds", "date",
     /// "time", "text", or a digit "more" or "fewer" after the point
     pub numbers: Option<String>,
+    /// of its letters, in points
+    pub size: Option<f64>,
+    /// lines: "all", "outside", "thick", "left", "right", "top", "bottom" or "none"
+    pub borders: Option<String>,
 }
 
 impl Action {
@@ -259,6 +300,11 @@ fn taken(all: &[Entry]) -> BTreeSet<String> {
         out.extend(e.shown.match_indices('/').map(|(i, _)| e.shown[..=i].to_string()));
     }
     out
+}
+
+/// `name`, or with a number where something has it already
+pub fn free_name(c: &Client, name: &str) -> String {
+    free(name, &names_taken(c))
 }
 
 pub(crate) fn names_taken(c: &Client) -> BTreeSet<String> {

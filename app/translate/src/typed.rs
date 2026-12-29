@@ -1,5 +1,6 @@
 //! Text the person typed or pasted, and its translation: kept in memory only,
 //! a piece at a time, so that a change translates again only what it changed
+use crate::careful::{doubts, Doubt};
 use crate::other;
 use commonty_translate::{detect, pieces, Lang, Tongue};
 use zeroize::Zeroize;
@@ -43,6 +44,10 @@ pub struct Typed {
     of: u64,
     text: String,
     to: Option<&'static Tongue>,
+    /// the language it was typed in, where that is known
+    from: Option<&'static Tongue>,
+    /// what the other person writes in, as last said
+    theirs: Option<&'static Tongue>,
     /// the person's own language, when what they typed is put back into it
     own: Option<&'static Tongue>,
     parts: Vec<Part>,
@@ -58,13 +63,21 @@ pub struct Typed {
 impl Typed {
     /// The text as it now stands, wanted in `into`: one that is in it already
     /// is wanted in the person's own, `yours`; with none picked, English and
-    /// Chinese each go into the other. Whether somebody has to begin translating
-    pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, yours: Lang) -> bool {
+    /// Chinese each go into the other. `theirs`: what the other person writes in.
+    /// Whether somebody has to begin translating
+    pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, theirs: Option<&'static Tongue>, yours: Lang) -> bool {
         let to = match into {
             None => other(detect(text)).into(),
             Some(t) if !t.has(text) => t,
             Some(t) if *t == *<&Tongue>::from(yours) => other(yours).into(),
             Some(_) => yours.into(),
+        };
+        self.theirs = theirs.or(self.theirs);
+        let own: &'static Tongue = yours.into();
+        self.from = match into {
+            Some(t) if t.has(text) => Some(t),
+            _ if to != own => Some(if detect(text) == Lang::Zh { Lang::Zh.into() } else { own }),
+            _ => self.theirs.or_else(|| Some(<&Tongue>::from(other(yours))).filter(|t| t.has(text))),
         };
         if text == self.text && self.to == Some(to) && self.error.is_none() {
             return false;
@@ -188,6 +201,20 @@ impl Typed {
         Some(out)
     }
 
+    /// What in the translation, as far as it is made, may hurt if it is wrong
+    pub fn doubts(&self) -> Vec<Doubt> {
+        let (Some(from), Some(to)) = (self.from, self.to) else { return Vec::new() };
+        let mut out: Vec<Doubt> = Vec::new();
+        for p in &self.parts {
+            for d in doubts(from, &p.text, to, p.made.as_deref().unwrap_or_default()) {
+                if !out.contains(&d) {
+                    out.push(d);
+                }
+            }
+        }
+        out
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -250,22 +277,22 @@ mod tests {
     #[test]
     fn a_change_translates_again_only_what_it_changed() {
         let mut t = Typed::default();
-        assert!(t.set("One line.\nTwo lines.", None, Lang::En));
+        assert!(t.set("One line.\nTwo lines.", None, None, Lang::En));
         assert_eq!(work(&mut t), ["One line.", "Two lines."]);
-        assert!(t.set("One line.\nTwo long lines.\n\nThree.", None, Lang::En));
+        assert!(t.set("One line.\nTwo long lines.\n\nThree.", None, None, Lang::En));
         assert_eq!(t.said(), ("[One line.]\n".into(), "[Two lines.]".into()));
         assert_eq!(work(&mut t), ["Two long lines.", "Three."]);
         assert_eq!(t.said().0, "[One line.]\n[Two long lines.]\n\n[Three.]");
-        assert!(!t.set("One line.\nTwo long lines.\n\nThree.", None, Lang::En), "nothing new");
+        assert!(!t.set("One line.\nTwo long lines.\n\nThree.", None, None, Lang::En), "nothing new");
     }
 
     #[test]
     fn what_is_in_the_other_language_already_stays() {
         let mut t = Typed::default();
-        t.set("Call us.\n555-0134 🙂", None, Lang::En);
+        t.set("Call us.\n555-0134 🙂", None, None, Lang::En);
         assert_eq!(work(&mut t), ["Call us."]);
         assert_eq!(t.said().0, "[Call us.]\n555-0134 🙂");
-        t.set("请在这里等我们一下。\nCommonty\n谢谢你们。", None, Lang::En);
+        t.set("请在这里等我们一下。\nCommonty\n谢谢你们。", None, None, Lang::En);
         assert_eq!(work(&mut t), ["请在这里等我们一下。", "谢谢你们。"]);
         assert_eq!(t.said().0, "[请在这里等我们一下。]\nCommonty\n[谢谢你们。]");
         assert_eq!(t.to(), Some(Lang::En.into()));
@@ -274,18 +301,18 @@ mod tests {
     #[test]
     fn an_answer_that_comes_too_late_is_dropped() {
         let mut t = Typed::default();
-        t.set("Good morning.", None, Lang::En);
+        t.set("Good morning.", None, None, Lang::En);
         let late = t.next().unwrap();
-        assert!(!t.set("Good evening.", None, Lang::En), "whoever works sees it");
+        assert!(!t.set("Good evening.", None, None, Lang::En), "whoever works sees it");
         assert!(t.drafted(&late, "no"));
         t.made(&late, "no".into());
         t.failed(&late, "no".into());
         assert_eq!((t.said(), t.error.clone()), ((String::new(), String::new()), None));
         assert_eq!(work(&mut t), ["Good evening."]);
-        let late = { t.set("Good night.", None, Lang::En); t.next().unwrap() };
+        let late = { t.set("Good night.", None, None, Lang::En); t.next().unwrap() };
         t.clear();
         assert!(!t.drafted(&late, "no"), "the piece in work is not finished");
-        t.set("Good day.", None, Lang::En);
+        t.set("Good day.", None, None, Lang::En);
         assert!(!t.drafted(&late, "no") && t.next().is_some() && t.drafted(&late, "no"));
         t.clear();
         t.made(&late, "no".into());
@@ -297,7 +324,7 @@ mod tests {
         let mut t = Typed::default();
         let (en, es) = (Tongue::of("en"), Tongue::of("es"));
         let mut into = |text: &str, into, yours| {
-            t.set(text, into, yours);
+            t.set(text, into, None, yours);
             (work(&mut t).len(), t.to())
         };
         assert_eq!(into("Where is the station?", es, Lang::En), (1, es));
@@ -312,7 +339,7 @@ mod tests {
     fn what_was_typed_for_somebody_else_comes_back_in_the_persons_own_language() {
         let mut t = Typed::default();
         let es = Tongue::of("es");
-        t.set("Peanuts too. It is serious.\n12:30", es, Lang::En);
+        t.set("Peanuts too. It is serious.\n12:30", es, None, Lang::En);
         while t.translating() {
             assert_eq!(t.back(), None);
             let n = t.next().unwrap();
@@ -326,7 +353,7 @@ mod tests {
         assert!(n.back && !t.translating() && t.working && n.to.code == "en" && n.text.starts_with('['), "{}", n.text);
         // one more word: what is on its way back comes too late. It is finished
         // all the same: a piece stopped midway costs the models being read again
-        t.set("Peanuts too. It is serious.\n12:30!", es, Lang::En);
+        t.set("Peanuts too. It is serious.\n12:30!", es, None, Lang::En);
         assert!(t.drafted(&n, "no") && !t.stands(&n));
         t.made(&n, "no".into());
         t.failed(&n, "no".into());
@@ -334,18 +361,37 @@ mod tests {
         let back = t.back().unwrap();
         assert!(back.contains("Peanuts too.") && back.ends_with("\n12:30!"), "{back}");
         // read by the person themselves, or long: not put back
-        t.set("¿Dónde está la estación?", Tongue::of("en"), Lang::En);
+        t.set("¿Dónde está la estación?", Tongue::of("en"), None, Lang::En);
         work(&mut t);
         assert_eq!(t.back(), None);
-        t.set(&"All of it. ".repeat(60), es, Lang::En);
+        t.set(&"All of it. ".repeat(60), es, None, Lang::En);
         work(&mut t);
         assert_eq!(t.back(), None);
         // it broke on the way back: the translation stands, with no error
-        t.set("Thank you.", es, Lang::En);
+        t.set("Thank you.", es, None, Lang::En);
         let n = t.next().unwrap();
         t.made(&n, "Gracias.".into());
         let n = t.next().unwrap();
         t.failed(&n, "broke".into());
         assert!(t.next().is_none() && t.error.is_none() && t.back().is_none() && t.said().0 == "Gracias.");
+    }
+
+    #[test]
+    fn a_translation_without_the_word_that_matters_is_doubted() {
+        let mut t = Typed::default();
+        let (en, es) = (Tongue::of("en"), Tongue::of("es"));
+        let mut made = |text: &str, into, theirs, made: &str| {
+            t.clear();
+            t.set(text, into, theirs, Lang::En);
+            assert!(t.doubts().is_empty(), "nothing is made yet");
+            let n = t.next().unwrap();
+            t.made(&n, made.into());
+            t.doubts().into_iter().map(|d| (d.said, d.meant)).collect::<Vec<_>>()
+        };
+        assert_eq!(made("Peanuts too.", es, None, "Las manzanas también."), [("peanuts".into(), "cacahuetes".into())]);
+        assert_eq!(made("Peanuts too.", es, None, "Los cacahuetes también."), []);
+        // the other one's answer
+        assert_eq!(made("Sin huevo, por favor.", en, es, "With cheese, please."), [("huevos".into(), "eggs".into())]);
+        assert_eq!(made("不要花生。", None, None, "Peanuts, please."), [("花生".into(), "peanuts".into())]);
     }
 }

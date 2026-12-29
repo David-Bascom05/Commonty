@@ -25,6 +25,7 @@
 .tr-phrase .tr-means { font-size: 37px; text-align: center; } /* read from across a table, whatever size is chosen */
 .tr-phrases { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
 .tr-row { display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 56px; padding: 8px 16px; border: 0; background: none; color: var(--ink); text-align: left; font-family: var(--sans); font-size: var(--t); cursor: pointer; }
+.tr-about { padding: 20px 16px 6px; font-size: var(--t); font-weight: 700; }
 .tr-row + .tr-row { border-top: 1px solid var(--line); }
 .tr-row span + span { color: var(--ink-2); }
 .tr-means.turned { transform: rotate(180deg); }
@@ -62,6 +63,11 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-between > .tr-allow { align-self: center; margin-bottom: 8px; }
 .tr-speaking { visibility: hidden; color: var(--ink-3); font-size: var(--t); text-align: center; }
 .tr-speaking.on { visibility: visible; }
+.tr-doubt { display: block; width: fit-content; margin-top: 6px; padding: 4px 10px; border-radius: var(--r); background: var(--warn-bg); color: var(--warn-ink); font-size: .8em; } /* em: goes with the size the person chose for the talk */
+.tr-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tr-check[hidden] { display: none; }
+.tr-check > span { padding: 8px 12px; border-radius: var(--r); background: var(--warn-bg); color: var(--warn-ink); font-size: var(--t); }
+.tr-check.mine { margin-top: 6px; }
 .tr-original { display: block; font-size: .7em; color: var(--ink-3); margin-top: 2px; } /* smaller than its line, whatever size is chosen */
 .tr-screen.size-0 { --tr-text: 17px; }
 .tr-screen.size-1 { --tr-text: 22px; }

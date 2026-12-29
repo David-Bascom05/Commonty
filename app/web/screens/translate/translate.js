@@ -7,7 +7,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, go, size, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
-import { phrasesFor } from "./phrases.js";
+import { GROUPS, phraseAt, phrasesFor } from "./phrases.js";
 import { wordsOf } from "./words.js";
 
 const ask = (action) => invoke("translate", { action });
@@ -172,16 +172,18 @@ const PAUSE = 400;
 function typed() {
   const box = el("c-field", { label: "Text", bare: true, lines: 6, maxlength: 5000, placeholder: "Type or paste text" });
   box.value = seen.typed.text;
-  const send = () => act({ do: "write", text: box.value });
+  // from: what the other one writes in, when it goes into the person's own language
+  const send = () => act({ do: "write", text: box.value, from: far });
   box.addEventListener("input", () => { clearTimeout(late); late = setTimeout(send, PAUSE); });
   const into = el("c-select", { label: "Translate into", bare: true, value: seen.typed.lang, options: seen.typed.tongues.map(named) });
   const others = (lang) => { if (lang !== seen.choices.yours) far = lang; };
   others(seen.typed.lang);
   // what was typed since the last pause goes first
-  into.addEventListener("change", async (e) => { clearTimeout(late); others(e.detail); await act({ do: "write", text: box.value }); act({ do: "set", into: e.detail }); });
+  into.addEventListener("change", async (e) => { clearTimeout(late); others(e.detail); await act({ do: "write", text: box.value, from: far }); act({ do: "set", into: e.detail }); });
   const means = el("div", { className: "tr-means", dir: "auto" });
   // what that says in the person's own language: how they see a wrong word in one they don't read
   const back = el("p", { className: "tr-back" });
+  const check = el("div", { className: "tr-check" });
   // the other one answers: what was meant is now the text, marked to be typed
   // over, and goes back into the first one's language
   const swap = button("Swap", async () => {
@@ -189,7 +191,7 @@ function typed() {
     const { yours } = seen.choices;
     const back = seen.typed.lang !== yours ? yours : far || (yours === "en" ? "zh" : "en");
     if (seen.typed.said) box.value = seen.typed.said;
-    await act({ do: "write", text: box.value });
+    await act({ do: "write", text: box.value, from: far });
     await act({ do: "set", into: back });
     box.querySelector("textarea")?.select();
   }, { variant: "quiet", size: "small", className: "tr-swap" });
@@ -199,7 +201,7 @@ function typed() {
     try { await navigator.clipboard.writeText(seen.typed.said); toast("Copied"); } catch { fail("Could not copy"); }
   }, { full: true, className: "tr-copy" });
   const close = button("Close", () => { clearTimeout(late); typing = null; act({ do: "clear" }); }, { variant: "secondary", full: true });
-  return { box, all: [box, el("div", { className: "tr-into" }, into, swap), means, back, turn, copy, close], draw() {
+  return { box, all: [box, el("div", { className: "tr-into" }, into, swap), means, check, back, turn, copy, close], draw() {
     const t = seen.typed;
     const none = !t.said && !t.draft;
     into.value = t.lang; // text that is in the picked language already goes into the other
@@ -210,10 +212,26 @@ function typed() {
     means.lang = none ? "" : t.lang;
     back.textContent = t.back ? `Translated back: ${t.back}` : "";
     back.hidden = !t.back && !t.checking; // its place is kept while it comes
+    const yours = t.lang === seen.choices.yours; // read by the person themselves
+    check.hidden = !t.doubts.length;
+    check.replaceChildren(...(check.hidden ? [] : [el("span", { text: doubted(t.doubts, "en", yours ? "meant" : "both") }),
+      ...(yours ? [] : offers(t.doubts, (at) => { openPhrases(); phrases.show(at); }))]));
     copy.disabled = turn.disabled = !t.said || t.working;
     swap.disabled = t.working;
   } };
 }
+
+// words that would hurt if they are wrong (docs/design/translator-app.md, Check
+// this), in the reader's language: as said, as they should be read, or both
+function doubted(doubts, lang, which) {
+  const words = wordsOf(lang);
+  const one = (d) => (which === "both" && d.said !== d.meant ? `${d.said} (${d.meant})` : d[which === "both" ? "said" : which]) + (d.not ? `, ${words.either}` : "");
+  return `${words.check}: ${doubts.map(one).join("; ")}`;
+}
+
+// the fixed phrases that say it surely; `use` gets which one
+const offers = (doubts, use) => [...new Set(doubts.filter((d) => d.phrase).map((d) => phraseAt(d.thing, d.phrase)))]
+  .map((at) => button(`Show: ${phrasesFor(seen.choices.yours, seen.choices.yours)[at][0]}`, () => use(at), { variant: "secondary", size: "small" }));
 
 // one line: what it means to the one reading, solid then grey; before any
 // translation, what is being heard. A tap shows what was said, to hear or copy.
@@ -230,6 +248,7 @@ function line(number, lang, from, mine) {
       try { await navigator.clipboard.writeText(lines.get(number).said); toast("Copied"); } catch { fail("Could not copy"); }
     }, { variant: "quiet", size: "small" }));
   const node = el("div", {}, said);
+  const sure = el("div", { className: "tr-check mine" }); // to be shown instead
   return { node, draw(l) {
     const meant = l.said || l.draft;
     const own = mine || !meant; // as it was said
@@ -241,7 +260,14 @@ function line(number, lang, from, mine) {
     said.lang = mine || meant ? lang : from;
     said.replaceChildren(el("span", { className: "solid", text: own ? l.heard : l.said }), el("span", { className: "grey", text: own ? l.hearing : l.draft }),
       mine && l.back ? el("span", { className: "tr-original", text: `Translated back: ${l.back}` }) : "",
-      open ? el("span", { className: "tr-original", text: mine ? l.said + l.draft : l.heard + l.hearing }) : "");
+      open ? el("span", { className: "tr-original", text: mine ? l.said + l.draft : l.heard + l.hearing }) : "",
+      l.doubts.length ? el("span", { className: "tr-doubt", text: doubted(l.doubts, lang, mine ? "both" : "meant") }) : "");
+    const phrases = mine && l.side === "yours" ? offers(l.doubts, async (at) => {
+      const [text, fixed] = phrasesFor(lang, from)[at];
+      try { await call({ do: "tell", text, fixed, of: l.line }); } catch (e) { fail(e); return; }
+      act();
+    }) : [];
+    if (phrases.length) { sure.replaceChildren(...phrases); node.append(sure); } else sure.remove();
     if (!tapped || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
   } };
 }
@@ -272,12 +298,12 @@ function pane(reader, lang, from) {
     node.classList.toggle("beside", reader === "theirs" && (seen.choices.beside || writes));
     for (const l of lines.values()) {
       if (!l.side || (l.side === reader && alone())) continue;
-      const from = JSON.stringify([l, opened.has(`${l.side === reader} ${l.line}`)]), was = shown.get(l.line);
-      if (was?.from === from) continue;
+      const now = JSON.stringify([l, opened.has(`${l.side === reader} ${l.line}`)]), was = shown.get(l.line);
+      if (was?.from === now) continue;
       const it = was?.it ?? line(l.line, lang, from, l.side === reader);
       if (!was) list.append(it.node);
       it.draw(l);
-      shown.set(l.line, { it, from });
+      shown.set(l.line, { it, from: now });
     }
     if (!shown.size && seen.running && !seen.held) list.append(waits); else waits.remove();
     if (seen.running && (seen.speaking || (seen.choices.speak && !seen.voice.earbuds))) list.append(speaks); else speaks.remove();
@@ -429,15 +455,16 @@ function phraseList() {
   const into = el("c-select", { label: "Their language", bare: true, value: to, options: seen.typed.tongues.map(named) });
   const fill = () => {
     into.value = to;
-    list.replaceChildren(...phrasesFor(from, to).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
-      el("span", { dir: "auto", lang: from, text: p[0] }), el("span", { dir: "auto", lang: to, text: p[1] }))));
+    const rows = phrasesFor(from, to).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
+      el("span", { dir: "auto", lang: from, text: p[0] }), el("span", { dir: "auto", lang: to, text: p[1] })));
+    list.replaceChildren(...GROUPS.flatMap(([about, n]) => [el("h2", { className: "tr-about", text: about }), ...rows.splice(0, n)]));
   };
   const swap = () => { [from, to] = [to, from]; fill(); };
   into.addEventListener("change", (e) => { if (e.detail === from) swap(); else { to = e.detail; fill(); } });
   const all = el("div", { className: "tr-phrase" }, el("div", { className: "tr-into" }, into, button("Swap", swap, { variant: "quiet", size: "small", className: "tr-swap" })), list,
     button("Back", back, { variant: "secondary", full: true }));
   fill();
-  return { all: [said, one, all], draw() {
+  return { all: [said, one, all], show: (at) => show(phrasesFor(from, to)[at]), draw() {
     const m = seen.models;
     said.textContent = m.downloading ? `Downloading: ${size(m.here)} of ${size(m.size)}` : "";
     said.hidden = !m.downloading;

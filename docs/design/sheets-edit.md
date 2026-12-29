@@ -34,8 +34,8 @@ a file is shown is previews.md's.
 - What is typed is what Excel makes of it: a number, a share, money, a day in
   the order of the region, TRUE, an error, else words. A day in a cell without a
   format gets the look of one. `'` before anything keeps it as words.
-- The cells chosen are made bold, italic or underlined, get a color for their
-  words or behind them, a side they stand to, and a format for their numbers, with
+- The cells chosen are made bold, italic or underlined, get a size and a color for
+  their words, a color behind them, borders, a side they stand to, and a format for their numbers, with
   a digit more or fewer after the point (Ctrl+B, Ctrl+I, Ctrl+U). What the first of
   them has is down. A look changes no value and works nothing out. Money is
   dollars, euros or pounds by name: Excel's own formats for money take the sign of
@@ -53,12 +53,51 @@ a file is shown is previews.md's.
 - How wide columns are and how high rows, and which are hidden, from **Width and
   height** or by pulling a side among the letters or numbers; pressed twice, a side
   goes to what fits.
+- Cells are drawn on over those beside them by the corner of what is chosen, or by
+  pressing it twice down as far as the column beside goes. Ctrl+D and Ctrl+R repeat.
+- Words are found on one sheet, or among the cells chosen, and others put in their
+  place, one by one or all at once: **Find and replace** or Ctrl+F.
 - Undo and Redo, as far back as it was opened, over a save too.
-- Nothing is written before Save. Leaving with changes asks first.
+- The file is written by Save alone. Leaving it with changes asks first; a lock,
+  Close and Quit don't, since what is not saved comes back (below).
 - A cell that can't be changed says why: the sheet is protected, it belongs to
   a formula over several cells, a pivot table or the headings of a table.
 - A file that can't be changed opens to read as before: signed, with a
   password, damaged, more than 64 MB or two million cells.
+
+## Not saved yet
+
+What is done and not saved is on this device's disk, sealed, before the change is
+answered, and a cell half typed after 0.4 s or when the app ends (`app/files/src/kept.rs`,
+over core's `saves(app).keep_here`, layers.md). When the file is opened next it is
+there again, not saved, and Undo goes back over it.
+
+- Kept are the steps, as the window asked them, not the file: a file may be
+  64 MB, and is changed with every key. They are done again on the version they
+  were made on, so each comes to what it came to. What is in a line that is kept
+  stays readable by every later version: a new field has a default
+  (`what_the_first_version_kept_is_still_read`).
+- They stay on this device and are not sent as Pages' and Projects' texts are: a
+  file with changes nobody saved on two devices would be two files at once, and
+  Excel keeps them on the one computer too.
+- If the file was changed elsewhere meanwhile, Save keeps both versions. If the version they
+  were made on is gone for good, those since the last save are done on the
+  file as it is, which is said; the old ones go once the file is open and the new
+  ones are on the disk. If it is only out of reach (offline), they stay as they are
+  and it is said that they wait; what is done meanwhile is kept beside them, and
+  they are back at a later opening.
+- Opening a file writes nothing of them again unless something of them changed, so
+  that the app may end at any moment of it.
+- Save, Discard and Undo back to what is saved let go of them; a file closed does not.
+- One that is damaged is put beside itself, not deleted, and it is said. Damaged is
+  only what no key opens or names something else (`set_aside_damaged_here`): a lock
+  while the file opens, a disk that does not answer and what a newer version kept
+  are not. Then the file does not open for changes, and all stays as it is.
+- They are kept by the name and version the file was opened as, and found by
+  following it from there: a file renamed since brings them along, and another
+  file under its old name does not get them.
+- A disk that is full takes no change back: it is said that it can't be kept,
+  and the end of the app is asked about again.
 
 ## Results
 
@@ -106,6 +145,131 @@ more than four million cells).
   typed until it has: it could go into another cell.
 - As they were: what stands still on the screen, and names that say a cell from
   where they are used.
+
+## Merged cells, frozen rows
+
+`core/sheets/src/merge.rs` writes both into the sheet's own file; undo goes back to
+the workbook before.
+
+- **Merge** offers what Excel does: into one with what is in it in the middle, into
+  one, each row by itself, and apart again. The first cell is kept; where it is
+  empty, the first that isn't goes there, and formulas go on meaning it. The others
+  are emptied. Excel asks before that; here it is done, how many is said, and undo
+  brings them back.
+- Refused, with the reason: a part of cells that are one, cells of a table or a
+  pivot table, or under a formula over several cells, a protected sheet, and more than
+  10,000 rows each by itself.
+- **Freeze** in the menu **Rows and columns** makes the first row, the first column,
+  or all above and left of the cell chosen stand still, in place of what did. It
+  counts from the first row, whichever Excel showed first. A window in which they
+  would take most of the room lets them scroll, and says so.
+
+## Sheets
+
+`core/sheets/src/tabs.rs` puts an empty sheet in, names one anew, moves one or
+takes one out, in the package as rows are; undo goes back to the workbook before.
+
+- A name is what Excel takes: 1 to 31 letters, none of `: \ / ? * [ ]`, no
+  apostrophe at its ends, not "History", and not that of another sheet, hidden
+  ones too.
+- Named anew: formulas on every sheet, names, charts, rules, small charts in
+  cells, links and what pivot tables are made from say the new name. A name within
+  a text, as in `INDIRECT("Budget!A1")`, stays, as in Excel, and is worked out again.
+- Taken out: what meant the sheet says `#REF!`. What only that sheet used leaves
+  the file, its words too: they are not to be found in it by whoever gets it.
+- Refused, with the reason: a file whose sheets are locked; the last sheet that
+  is shown; taking out one with a pivot table or a filter of one, with a table
+  that others use, or from a file with views of its own; and where a formula
+  spans several sheets (`Jan:Dec!A1`), all but putting one in.
+- The page is given the file, as with rows. It knows a sheet by its name, so each
+  one is still where it was scrolled to.
+
+## Charts
+
+`core/sheets/src/charts.rs` makes one of the cells chosen, puts one elsewhere or
+takes it out, in the package as sheets are; undo goes back to the workbook before.
+The page draws it from the file (previews.md).
+
+- **Chart** offers columns, bars, lines, areas one on the other, a pie, a ring and
+  dots. What is drawn is told from the cells, as Excel does: what there is more of,
+  rows or columns, goes along the axis; a first row of words names the series, a
+  first column of words or days stands along it, one of numbers does so for dots.
+  One cell stands for all those around it; empty ones at the sides are left out, and
+  so is a series without a number, and one of days beside others: 46,000 days would
+  flatten what stands beside them. A pie takes the first.
+- Unlike Excel, a first column of years one after the other (1900 to 2100) stands
+  along the axis, and isn't drawn as numbers.
+- It stands beside all cells that are filled, so it hides none; in the middle of the
+  window where that is far off; and below a chart that is there. One series gives it its title, several a legend.
+- A press chooses a chart. It is dragged, or pulled by its sides; the arrows move it
+  by 10 px, with Shift they size it, and are written once they rest. Delete takes it
+  out, Escape gives up a pull, then lets go. A finger scrolls over a chart until a tap
+  has chosen it.
+- A chart goes by its name in the drawing. One in a group, or beside another in one
+  place, is refused, as is every one of a protected sheet. 20,000 cells to a series
+  and 255 series are the most.
+- Taken out, its files go too, unless something else in the workbook uses them.
+- With one chosen, the menu ticks its kind and offers the others, and its title
+  (`recast.rs`). A title is written in the look and place of the one before; one that
+  was a cell's or the series' name becomes plain words; none takes it off.
+- Another kind is written anew from the same series: their cells, names, labels and
+  colors stay, and the axes where both kinds have them, with their titles, bounds and
+  formats. What only the kind before had goes, undo brings it back: depth, single
+  points in a color of their own, trend lines, where exactly a label stands. A chart
+  that draws several kinds, or has two scales, is refused, as is a kind not offered.
+- A chart's cells and colors can't be changed yet.
+
+## Notes
+
+`core/sheets/src/note.rs` writes one, changes it or takes it off; the page reads them
+with the sheet (`read/xlsx.js`) and shows them (`sheets-notes.js`).
+
+- A corner marks the cell. What the note says stands beside the cell, under it where
+  there is no room: while the pointer is over it, or while the cell is chosen, as a
+  finger and the keys have nothing to hover with. A sheet that is only read shows them
+  too, on a tap. Escape hides it; typing and scrolling out of sight do as well.
+- Excel shows a note only where a box is drawn for it, in an older kind of drawing
+  (VML), so that is written too: beside the cell, as high as the words need. A box
+  that is there is made higher where it must be, and nothing else of it changes.
+- A changed note keeps whose it was and the letters of its last words: the first are
+  often the writer's name in bold. A new one has no name, as nobody is asked for theirs.
+- With the last note of a sheet its two files go too, unless something else uses them.
+- A conversation of newer Excels (threaded comments) is shown with who said what, and
+  can't be changed here. So are notes of a protected sheet refused, and new ones
+  beside buttons whose words Excel wrote in a way that isn't XML.
+- 32,767 characters are the most, as in Excel. Of a sheet, 10,000 notes and 4 million
+  characters are shown; more is said. A copied cell leaves its note behind. Notes in
+  an .ods are named as left out.
+
+## Filling
+
+`core/sheets/src/series.rs` goes on from the cells chosen, one way at a time.
+
+- In each row or column, cells of one kind next to each other are a beginning:
+  numbers go on along the straight line nearest to them, days by days, or by
+  months where each is the same day of its month (or its last), times by hours,
+  names of days and months and quarters round again, words with a number at
+  their end or in front by that number. All else is put in again and again.
+- One number alone is repeated, one day or time counts; with Ctrl the other way.
+- Formulas mean the cells as far from them as before, looks go along.
+- Rows that a filter hides are passed over, by Ctrl+D and Delete too: what can't be
+  seen is not written on. A row hidden by hand is a row like any other, as in Excel.
+- Names of days and months are English alone. Excel also knows those of the
+  computer's language, and lists a person made.
+
+## Finding and replacing
+
+`core/sheets/src/find.rs` looks at what cells hold, as it is typed; the page's
+worker looks at what they show, since `$1,250.00` holds `1250`. Both are found.
+
+- Replaced is only what is held, and what comes of it is typed anew, as in Excel:
+  `Item 12` without `Item ` is the number 12. Words that would read as a number
+  and are words now stay so.
+- All of it is one step for Undo. One formula that can't be read then refuses all.
+- What is hidden is neither found nor changed. Cells that can't be changed are
+  left out and counted.
+- 255 characters are looked for at most, 100,000 cells found at once. `*` and `?`
+  stand for themselves; in Excel they stand for any characters.
 
 ## Sorting
 
@@ -183,6 +347,15 @@ left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
   in it, and the letters, fill and number format that needs; no style of the file is
   touched, and looks taken back leave none. Of a cell that only looks otherwise
   only the number of its style differs: words of which some are bold keep that.
+- Borders are black, thin, or medium for the thick ones, as Excel's own menu
+  draws them; a line there is keeps its kind until another takes its place. The
+  edge between two cells is one: a line put on a cell or taken off it is taken off
+  the cell beside it too, so what was picked last is what is seen.
+- With another text size the heights Excel had worked out for these rows are taken
+  out, and Excel, LibreOffice and the page make them as high as the words need. One a
+  person gave (`customHeight`) stays. Words with a size of their own within a cell
+  keep it.
+- A file without a list of fonts, fills or borders gets one, with Excel's first ones.
 - A result that depends on a changed cell and could not be worked out is out
   of date. It is shown as "?", counted above the sheet, and left out of the file,
   and the file asks to be worked out when it is opened: Excel and LibreOffice do.
@@ -198,6 +371,10 @@ left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
 - It goes on top of the version that was opened, which stays among the file's
   versions. Where another device has changed the file meanwhile, both are kept.
 
+A new one (`core/sheets/src/made.rs`) is one empty sheet, in the few files Excel
+needs, and says nothing of who made it or when. New in My files asks its name in
+the list, as for a folder, and Enter opens it.
+
 Files saved so are plain Excel files: app 0.14 and earlier show and sync them
 as any other.
 
@@ -208,7 +385,9 @@ as any other.
 | a change damages the file: a cell lost, a formula, a chart, a macro | only the changed cells are put in, all else is copied; read back and compared before it is kept; the version before stays | `a_changed_cell_is_all_that_differs`, `a_formula_many_cells_share_outlives_its_first_cell` (core/sheets), `a_save_is_a_new_version_and_the_one_before_stays` (app/files) |
 | a look given loses what is in the cell, or changes cells that share it | only the number of the cell's style is put in; styles are added, none changed, and read back | `a_look_changes_only_the_look`, `a_look_on_a_look_is_one_and_can_be_taken_off`, `a_look_that_can_t_be_given_changes_nothing` |
 | a look is shown otherwise by other programs | LibreOffice shows what the test saved | `libreoffice_shows_the_looks_that_were_saved` (core/sheets) |
-| the window puts words of its own into the styles | a color is six digits, a side and a format are names of a list | `a_look_is_given_told_to_the_page_and_saved` (app/files) |
+| a border or a size loses other lines, or makes a file Excel calls broken | only the sides picked are written anew, in Excel's order; missing lists go in their places; LibreOffice shows them | `lines_there_are_keep_their_kind_their_colour_and_what_else_they_say`, `a_file_without_these_lists_gets_them_in_their_places`, `libreoffice_shows_the_lines_and_the_size` (core/sheets) |
+| large words are cut by a height worked out for small ones, or a person's own height is lost | the worked out one goes, the person's stays | `letters_of_another_size_make_their_row_as_high_as_they_need` (core/sheets) |
+| the window puts words of its own into the styles | a color is six digits, a side, a border and a format are names of a list, a size is a number from 1 to 409 | `a_look_is_given_told_to_the_page_and_saved` (app/files) |
 | other programs can't open it, or read other values in it | the order and names of the format are kept, and LibreOffice opens what the test saved | `libreoffice_reads_what_was_saved` (core/sheets) |
 | a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out; what stays from before is gray and counted | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | cells moved leave formulas that mean other cells | every formula is looked through, and follows by one rule; what can't follow refuses the move | `formulas_follow_cells_that_were_cut`, `an_area_follows_the_end_that_was_cut_as_in_excel`, `real_workbooks_come_to_the_same_once_cells_were_moved` |
@@ -220,7 +399,26 @@ as any other.
 | a filter is taken for another than it is | days, cases, empty cells and kinds not known are told apart | tests/web/office.test.mjs, `a_table_is_filtered_in_its_own_file` |
 | a width or height loses cells, or shows rows a filter hides | read again, every cell is compared; rows a filter hides are left alone | `rows_a_filter_hides_stay_hidden`, `real_workbooks_are_the_same_with_other_widths` |
 | the window sends widths that can't be | in order, within the sheet, numbers alone, 100,000 rows at most; a protected sheet is refused | `a_size_that_can_t_be_is_refused_and_changes_nothing` |
+| cells that can't be seen are written on | rows a filter hides are passed over | `rows_a_filter_hides_are_passed_over`, tests/window/previews.mjs |
+| the window asks for a fill that can't be, or without an end | it reaches one way and holds where it began, 100,000 cells at most | `what_can_t_be_drawn_on_is_refused_and_changes_nothing`, `a_function_not_known_here_and_a_hostile_text_are_no_danger` |
+| cells are replaced that nobody saw, or that changed since they were found | the page asks for cells it shows, and each is looked at again | `what_can_t_be_replaced_stays_and_is_counted`, tests/window/previews.mjs |
+| words replaced become another value than was typed | they are typed anew by the same rules | `what_is_replaced_is_typed_anew` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
+| a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
+| a chart made or moved changes a cell, or leaves a file Excel calls broken | only the parts that say a chart are written, in the format's order; every cell is compared; LibreOffice draws every kind | `a_chart_is_made_of_the_cells_chosen_and_nothing_else_differs`, `libreoffice_draws_every_kind_from_its_cells`, `real_workbooks_take_charts` |
+| a chart changed to another kind is one Excel calls broken | what is written stands in the format's order, which a test keeps for every kind to every other, and for real charts | `a_chart_is_drawn_as_every_other_kind_from_the_same_cells`, `real_charts_are_drawn_as_every_other_kind`, `libreoffice_draws_a_chart_of_another_kind_with_its_title` |
+| a note written leaves a file Excel calls broken, or loses another note | its words and its box are written together, in the parts Excel has for them; all notes are read again and compared, and every cell; LibreOffice reads them | `a_note_is_written_with_the_box_excel_needs_and_taken_off_with_all_it_brought`, `libreoffice_shows_a_note_that_was_written_and_one_that_was_changed`, `real_workbooks_take_notes` |
+| a note's words write XML of their own, or put a page of theirs into the window | they are escaped in the file, and only ever text on the page | `a_note_is_written_with_the_box_excel_needs_and_taken_off_with_all_it_brought`, tests/web/office.test.mjs |
+| a file with notes without end stops the window | 10,000 and 4 million characters at most | tests/web/office.test.mjs |
+| a chart taken out takes something else along, or its numbers stay in the file | the one place that holds it alone goes, with the files only it used | `a_chart_goes_where_it_is_put_and_keeps_all_else`, `real_workbooks_take_charts` |
+| merged cells lose more than is said, or leave a formula at an empty cell | the ones emptied are counted; one that moves takes its formulas along; every cell is compared | `merged_cells_keep_the_first_and_say_how_many_others_are_gone`, `where_the_first_is_empty_the_next_goes_there_and_formulas_go_on_meaning_it` |
+| merged or frozen cells make a file Excel calls broken: areas over each other, over a table, out of order | what they meet is replaced or refused, and the lists go in their places; LibreOffice reads them | `cells_that_can_t_be_merged_say_why_and_nothing_changes`, `rows_and_columns_are_frozen_as_excel_writes_it`, `libreoffice_reads_what_was_merged_and_frozen`, `real_workbooks_are_merged_frozen_and_as_they_were` |
+| the window, or a cell's words, or a title, write XML of their own into a chart | kinds are names of a list, places are numbers within the sheet, words are escaped | `a_chart_that_can_t_be_is_refused_and_changes_nothing`, `a_title_is_given_in_the_look_of_the_one_before_and_taken_off`, `a_chart_is_made_put_elsewhere_taken_out_and_saved` (app/files) |
+| Delete takes a chart for a cell, or a cell for a chart | one of them alone is chosen | tests/window/previews.mjs |
+| a sheet taken out is still in the file that is given on | its parts go, and the words only it used | `nothing_of_a_sheet_taken_out_is_left_in_the_file` |
+| the window gives a sheet a name that breaks the file, or that another has | it is held to Excel's rules and escaped | `a_name_that_excel_would_not_open_is_refused` |
+| a new spreadsheet writes over a file, one another device has just sent too | a free name is found as it is written | `a_new_spreadsheet_is_empty_can_be_typed_in_and_writes_over_nothing` (app/files) |
+| a new spreadsheet tells who made it | it holds no name, day or program | `nothing_in_it_says_who_made_it_or_when` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |
 | a result is worked out otherwise than Excel does | each function against LibreOffice and Excel's own words; a file's formula only once it comes to the file's result; else "?" | `every_function_comes_to_what_libreoffice_says`, `where_libreoffice_does_otherwise_excels_way_is_taken`, `a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted` |
@@ -229,6 +427,11 @@ as any other.
 | a formula fetches or tells something: `WEBSERVICE`, another file | no such function is known, or can be typed though the file has it; no other file is read | `a_formula_excel_would_not_take_is_refused_and_changes_nothing`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | a hostile file: endless tags, a package that swells, cells out of order, a formula in formulas without end | the package is read with limits, no outside names, no entities; two million cells; formulas nest 100 deep; safe Rust | `a_damaged_or_hostile_file_is_refused` |
 | another cell is changed than the one seen: the file was replaced since it was drawn, or two sheets have one name | the bytes changed must have the sum of the bytes shown; a sheet is named, and two of one name refuse the file | `what_another_device_saved_meanwhile_is_kept_beside_it` (app/files) |
+| what is typed is lost: the app is killed, the computer goes off, a lock, an update | it is on the disk before it is answered, each part written whole or not at all | `what_was_typed_outlives_an_app_that_is_killed`, `half_a_cell_every_step_and_undo_come_back`, `a_lock_keeps_it_and_letting_go_does_not` |
+| what is kept goes while the file opens: its version can't be had, the file does not open, a lock or the app's end in the middle | the old ones go last, once the new are on the disk; only what is damaged for certain is put aside | `changes_of_a_version_that_is_gone_stay_until_the_file_is_open`, `changes_of_a_version_out_of_reach_wait_for_it`, `a_lock_while_the_file_opens_loses_nothing`, `one_of_a_newer_version_is_left_as_it_is`, app/device `only_what_is_damaged_here_is_put_aside` |
+| what was kept is done to another file than the one it was done to | the version is kept with it, and it is done on that one | `a_file_changed_meanwhile_is_kept_beside_it`, `saved_as_the_app_ended_it_is_not_saved_twice`, `undone_past_a_save_it_comes_back_so`, `a_renamed_file_brings_it_along_and_another_does_not_get_it` |
+| part of it is lost in silence | how much there is stands in the first part; what is missing is said | `many_changes_go_into_parts_and_a_damaged_one_is_said`, `a_damaged_one_is_put_aside_and_the_file_still_opens` |
+| what is not saved can be read on the disk | sealed to the account's key as every save is, its name too | `a_lock_keeps_it_and_letting_go_does_not` |
 | another device's change is overwritten | saved beside it, both kept and said | the same |
 | the window writes somewhere else | it names a file only to open it; a save goes to that one | `a_lock_a_refusal_and_a_file_closed_write_nothing` |
 | the file is held after a lock | it is in the sitting's memory, which a lock drops | the same |

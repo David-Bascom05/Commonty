@@ -132,6 +132,16 @@ impl<'a> Tag<'a> {
         self.each().find(|(n, _)| n.rsplit(':').next() == Some(key)).map(|(_, v)| plain(v))
     }
 
+    /// An attribute's name as it is written here, with what stands before its `:`
+    pub(crate) fn full(&self, key: &str) -> Option<&'a str> {
+        self.each().map(|(n, _)| n).find(|n| n.rsplit(':').next() == Some(key))
+    }
+
+    /// what stands behind a name written just so, `xmlns:c`
+    pub(crate) fn said(&self, name: &str) -> Option<&'a str> {
+        self.each().find(|(n, _)| *n == name).map(|(_, v)| v)
+    }
+
     pub(crate) fn num(&self, key: &str) -> Option<u32> {
         self.attr(key)?.trim().parse().ok()
     }

@@ -33,6 +33,7 @@ export class Grid {
     this.frozen = [0, 0];
     this.lines = true;
     this.last = [-1, -1];
+    this.reach = [-1, -1]; // the cell where the last chart ends
     this.said = [];
     this.edit = false;
   }
@@ -64,19 +65,23 @@ export class Grid {
   }
   measured() {
     const [more, wider] = this.edit ? [MORE_ROWS, MORE_COLUMNS] : [0, 0];
-    const rows = Math.min(MOST_ROWS, Math.max(this.last[0] + 1 + more, 50)), columns = Math.min(MOST_COLUMNS, Math.max(this.last[1] + 1 + wider, 26));
+    const rows = Math.min(MOST_ROWS, Math.max(this.last[0] + 1 + more, this.reach[0] + 2, 50)), columns = Math.min(MOST_COLUMNS, Math.max(this.last[1] + 1 + wider, this.reach[1] + 2, 26));
     const lefts = new Uint32Array(columns + 1).fill(this.wide), tops = [0];
     for (const [from, to, px] of this.widths) lefts.fill(px, Math.min(from, columns), Math.min(to + 1, columns));
     let x = 0;
     for (let c = 0; c <= columns; c++) { const w = lefts[c]; lefts[c] = x; x += w; }
     const high = new Uint16Array(rows).fill(this.high);
     for (const [from, to, px] of this.heights) high.fill(px, Math.min(from, rows), Math.min(to + 1, rows));
+    [this.tall, this.lefts] = [high, lefts];
     let y = 0;
     for (let r = 0; r < rows && y < HIGHEST; r++) { y += high[r]; tops.push(y); }
     this.shown = tops.length - 1;
     this.columns = columns;
     return { rows: this.last[0] + 1, columns: this.last[1] + 1, shown: this.shown, lefts, tops: Uint32Array.from(tops), frozen: [Math.min(this.frozen[0], this.shown), Math.min(this.frozen[1], columns)], lines: this.lines, merged: this.merged };
   }
+  // px of a row and of a column, 0 where it is hidden
+  height(r) { return this.tall[r] ?? this.high; }
+  width(c) { return c + 1 < this.lefts.length ? this.lefts[c + 1] - this.lefts[c] : this.wide; }
   #at(r, c) {
     const k = this.find(r);
     if (k >= this.rows.n || this.rows.a[k] !== r) return -1;
@@ -136,6 +141,17 @@ export class Grid {
     }
     return out.join("\n");
   }
+  // The cells that show these words, row by row: [[row, column], ...], `most` of them
+  showing({ what, whole, case: large }, most) {
+    const out = [], small = (s) => (large ? s : s.toLowerCase()), wanted = small(what);
+    for (let k = 0; k < this.rows.n; k++) for (let i = this.first.a[k]; i < this.first.a[k + 1]; i++) {
+      const kind = this.kind.a[i], said = kind === EMPTY ? null : this.text(kind, this.value.a[i], this.style.a[i]);
+      if (!said) continue;
+      const text = small(said.general ? String(this.value.a[i]) : said.text.replaceAll("\0", " ").trim());
+      if ((whole ? text === wanted : text.includes(wanted)) && out.push([this.rows.a[k], this.column.a[i]]) >= most) return out;
+    }
+    return out;
+  }
   // Of each column from `left` to `right` the longest it says in each look, that one may see how wide it must be:
   // [column, [[text, style], ...]]. Cells made one do not count, nor those whose words go on to the next line
   longest(left, right) {
@@ -157,7 +173,7 @@ export class Grid {
   // one cell as it reads, what it holds, and whether that is a day
   said_at(r, c) {
     const i = this.#at(r, c), kind = i < 0 ? EMPTY : this.kind.a[i], said = kind === EMPTY ? null : this.text(kind, this.value.a[i], this.style.a[i]);
-    return { kind, value: i < 0 ? 0 : this.value.a[i], text: said ? said.text.replaceAll("\0", " ").trim() : "", day: Boolean(said?.day) };
+    return { kind, style: i < 0 ? 0 : this.style.a[i], value: i < 0 ? 0 : this.value.a[i], text: said ? said.text.replaceAll("\0", " ").trim() : "", day: Boolean(said?.day) };
   }
   // the place of row `r` among those there are, or of the first after it
   find(r) {
@@ -170,6 +186,11 @@ export class Grid {
     const kind = this.kind.a[i], style = this.style.a[i], said = kind === EMPTY ? { text: "" } : this.text(kind, this.value.a[i], style);
     const text = said.text.length > LONGEST ? `${said.text.slice(0, LONGEST)}…` : said.text;
     return { r, c, text, look: style, ...(said.colour ? { colour: said.colour } : {}), ...(kind === NUMBER ? { number: said.general ? this.value.a[i] : true } : kind === YES || kind === WRONG || kind === STALE ? { middle: true, ...(kind === STALE ? { stale: true } : {}) } : {}), ...(this.kept.size && this.kept.has(r * MOST_COLUMNS + c) ? { kept: true } : {}), ...more };
+  }
+  // cells made one have the lines of those at their ends: the looks of the last in its first row, and of the first in its last
+  #rim([t, l, b, r]) {
+    const of = (y, x) => { const i = this.#at(y, x); return i < 0 ? 0 : this.style.a[i]; };
+    return [of(t, r), of(b, l)];
   }
   // The cells of rows `from` to `to`, columns `left` to `right`, with the text
   // before them that runs into them and the merged ones that reach into them
@@ -191,7 +212,7 @@ export class Grid {
         if (c < left && kind.a[i] === EMPTY) continue;
         const m = near.length ? within(r, c) : null;
         if (m && (m[0] !== r || m[1] !== c)) continue;
-        if (m) { done.add(m); out.push(this.#cell(i, r, c, { over: [m[2] - m[0] + 1, m[3] - m[1] + 1], link: this.links.get(r * MOST_COLUMNS + c) })); continue; }
+        if (m) { done.add(m); out.push(this.#cell(i, r, c, { over: [m[2] - m[0] + 1, m[3] - m[1] + 1], rim: this.#rim(m), link: this.links.get(r * MOST_COLUMNS + c) })); continue; }
         // how many columns after it are free
         let j = i + 1, room = 0;
         if (kind.a[i] === TEXT || kind.a[i] === OWN || kind.a[i] === SAID) {
@@ -210,7 +231,7 @@ export class Grid {
       const k = this.find(m[0]), over = [m[2] - m[0] + 1, m[3] - m[1] + 1];
       let i = -1;
       if (k < this.rows.n && this.rows.a[k] === m[0]) for (let j = this.first.a[k]; j < this.first.a[k + 1] && column.a[j] <= m[1]; j++) if (column.a[j] === m[1]) i = j;
-      out.push(i < 0 ? { r: m[0], c: m[1], text: "", look: 0, over } : this.#cell(i, m[0], m[1], { over, link: this.links.get(m[0] * MOST_COLUMNS + m[1]) }));
+      out.push(i < 0 ? { r: m[0], c: m[1], text: "", look: 0, over, rim: this.#rim(m) } : this.#cell(i, m[0], m[1], { over, rim: this.#rim(m), link: this.links.get(m[0] * MOST_COLUMNS + m[1]) }));
     }
     return out;
   }
