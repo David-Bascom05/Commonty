@@ -95,7 +95,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("ai") => vec!["ai"],
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
-        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") => vec!["people"],
+        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") || name.starts_with(crate::invites::FOLDER) => vec!["people"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
         Some(_) if name.starts_with(".commonty/dictation/") => vec!["dictation"],
         // every screen that draws them: the window's own list (shared/emoji)
