@@ -6,7 +6,7 @@
 use crate::context;
 use crate::provenance::{ModelRef, Provenance, Signed};
 use crate::route::{self, Candidate, Choice, Limit, NoRoute, Passage, Route, Settings};
-use commonty_ai_runtime::backend::{Done, Event, Flow, Job, Limits, Message, Role, Tool};
+use commonty_ai_runtime::backend::{Done, Event, Flow, Job, Limits, Message, Part, Role, Tool};
 
 /// What ran a job reports beside its events
 #[derive(Debug, Clone, Default)]
@@ -60,14 +60,17 @@ impl std::fmt::Display for Failed {
     }
 }
 
-/// The messages as sent: the passages, framed as data, go in a system
-/// message just before the last user message
+/// The messages as sent: the passages, framed as data, go before the words of
+/// the last user message, never as an instruction of ours
 pub fn with_passages(mut messages: Vec<Message>, passages: &[Passage]) -> Vec<Message> {
     if passages.is_empty() {
         return messages;
     }
-    let at = messages.iter().rposition(|m| m.role == Role::User).unwrap_or(messages.len());
-    messages.insert(at, Message::text(Role::System, context::framed(passages)));
+    let framed = context::framed(passages);
+    match messages.iter_mut().rfind(|m| m.role == Role::User) {
+        Some(m) => m.parts.insert(0, Part::Text { text: framed + "\n" }),
+        None => messages.push(Message::text(Role::User, framed)),
+    }
     messages
 }
 

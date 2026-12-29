@@ -1,4 +1,5 @@
-//! The person's hand in the system's own dialogs that ask where to save, or for a file, for the walk:
+//! The person's hand in the system's own dialogs for files, for the walk:
+//! where to save, and which file to take; each
 //! it is a window of GTK's beside the app's, which the page's steps cannot reach
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::unix::ffi::OsStrExt;
@@ -7,7 +8,8 @@ use std::path::{Path, PathBuf};
 /// The dialog about to be on the screen is answered as a person would, until
 /// it is gone: a press, and another a while later (it takes no Save while it
 /// reads a folder), and yes where it asks whether to replace a file.
-/// `Some(folder)`: that folder and Save; `Some(file)`: that file and Open; `None`: Cancel. Its picture is `name`'s
+/// `Some(folder)`: that folder and Save; `Some(file)`: that file and Open;
+/// `None`: Cancel. Its picture is `name`'s
 pub fn answer(folder: Option<PathBuf>, name: &'static str) {
     std::thread::spawn(move || {
         let mut seen = false;
@@ -25,7 +27,7 @@ pub fn answer(folder: Option<PathBuf>, name: &'static str) {
             }
             seen |= there;
         }
-        eprintln!("walk: {}", if seen { "the dialog that asks where to save did not close" } else { "no dialog asked where to save" });
+        eprintln!("walk: {}", if seen { "the system's dialog for files did not close" } else { "no system dialog for files came" });
     });
 }
 

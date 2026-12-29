@@ -149,6 +149,7 @@ crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, E
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub bytes: u64
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub save: u64
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub version: String
+crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub without_mods: bool
 crate::games_worlds: impl Drop for Part
 crate::games_worlds: impl Games
 crate::games_worlds: impl Games :: #[cfg(not(target_os = "android"))] pub fn download(&self, src: &dyn Source, id: &str, a: &Value, to: &std::path::Path) -> Result<Value, String>

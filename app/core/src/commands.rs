@@ -55,8 +55,9 @@ pub const COMMANDS: &[&str] = &[
     "crash",
     "backups",
     "buckets",
-    "git_keys",
+    "api_keys",
     "git_save",
+    "git_add",
     "projects",
     "dictation",
     "passwords",
@@ -104,7 +105,7 @@ pub fn scanned_code(text: &str) -> Option<String> {
 }
 
 /// What a mail's notice on a phone was pressed for
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Noted {
     pub id: String,
     /// "open", "archive" or "reply"
@@ -651,6 +652,8 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
+    /// a star on each of these messages, or off them
+    Star { ids: Vec<String>, on: bool },
     /// a label's colour, one of the window's names for them; none: grey
     LabelColour { label: String, colour: Option<String> },
     /// a label put before another in the column, or last
@@ -780,6 +783,9 @@ pub struct DraftText {
     /// conversation by that
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
+    /// it waits to be sent, or goes by itself at a time
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub goes: bool,
 }
 
 /// A mail that began to go: its words stand, and who has it is
@@ -818,7 +824,7 @@ pub enum Role {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
     /// none in a draft of the version before: its files are kept by hash
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub name: String,
     pub mime: String,
@@ -910,6 +916,8 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// it, or another of its conversation, has a star
+    pub starred: bool,
     /// put off until then
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snoozed: Option<u64>,
@@ -1066,6 +1074,8 @@ pub struct MailMessage {
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,
     pub links: Vec<String>,
+    /// which of `links` a mailing is left by (message::Shown)
+    pub unsubscribe: Option<usize>,
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,

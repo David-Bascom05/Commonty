@@ -545,3 +545,25 @@ fn an_answer_names_the_conversation_it_is_in() {
     let kept = after(long.as_bytes());
     assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "0@x", "last@x"));
 }
+
+#[test]
+fn a_mailing_says_where_it_is_left() {
+    let of = |header: &str, body: &str| {
+        let raw = format!("From: Shop <news@shop.example>\r\n{header}Content-Type: text/html\r\n\r\n{body}");
+        let s = show(raw.as_bytes());
+        // opened by its place, as every link of a message
+        s.unsubscribe.map(|i| link(raw.as_bytes(), i).unwrap())
+    };
+    let body = "<a href=\"https://shop.example/a\">Look</a>";
+    let left = |header: &str| of(header, body);
+    assert_eq!(left("List-Unsubscribe: <mailto:off@shop.example?subject=x>, <https://shop.example/off?u=1&t=2>\r\n").as_deref(), Some("https://shop.example/off?u=1&t=2"));
+    assert_eq!(left("List-Unsubscribe: <mailto:off@shop.example>,\r\n <https://shop.example/off/a-long\r\n -way>\r\n").as_deref(), Some("https://shop.example/off/a-long-way"));
+    // nothing but an address to write to, nothing at all, and what is no web address
+    for none in ["", "List-Unsubscribe: <mailto:off@shop.example>\r\n", "List-Unsubscribe: https://shop.example/off\r\n", "List-Unsubscribe: <javascript:alert(1)>, <file:///etc/passwd>\r\n", "List-Unsubscribe: <https://>\r\n", "List-Unsubscribe: <x https://shop.example/off>\r\n", "List-Unsubscribe: <https://shop.example/\"onclick=x>\r\n", "List-Unsubscribe:\r\n"] {
+        assert_eq!(left(none), None, "{none}");
+    }
+    assert_eq!(left(&format!("List-Unsubscribe: <https://shop.example/{}>\r\n", "a".repeat(3000))), None);
+    // the message's own links keep their places
+    let raw = format!("List-Unsubscribe: <https://shop.example/off>\r\nContent-Type: text/html\r\n\r\n{body}");
+    assert_eq!(show(raw.as_bytes()).links, ["https://shop.example/a", "https://shop.example/off"]);
+}

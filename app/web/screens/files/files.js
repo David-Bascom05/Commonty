@@ -109,6 +109,8 @@ const OPENS = 16 * 1024 * 1024;
 export const files = {
   frame: "app",
   service: "Files",
+  // only where this computer can show the folder
+  get settings() { return status.filesFolder ? "filesSettings" : ""; },
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),
@@ -304,6 +306,7 @@ export const files = {
     };
     const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
       call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
+    const number = (l) => import("../../shared/pdf/running.js").then((m) => m.numberPdfs({ names: l.map((t) => t.name), call: (action) => invoke("pdf", { action }), onDone: (says) => toast(says) })).catch(fail);
     // others read it from then on: asked first, with who they are
     const share = async (l, s, moves, into) => {
       const place = into ? base(into) : s.title;
@@ -353,6 +356,7 @@ export const files = {
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
         l.every((t) => !t.folder && /\.(jpe?g|png)$/i.test(t.name)) ? { label: "Make a PDF", icon: "file", onpick: () => asPdf(l) } : null,
+        l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Number the pages", icon: "file", onpick: () => number(l) } : null,
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
         ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },

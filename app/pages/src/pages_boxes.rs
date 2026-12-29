@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-const APP: &str = "pages";
+pub(crate) const APP: &str = "pages";
 
 /// A file of this device's own, sealed to its key, on disk (and synced) before this returns.
 /// `faults`: where a test ends the app
@@ -47,6 +47,12 @@ pub fn restored(b: &Boxes) -> Result<Pages, String> {
     restored_in(b.dir, b.client.device_key().as_ref())
 }
 
+/// `name` in `dir` goes on under another name, as it is
+pub(crate) fn set_aside(dir: &Path, name: &str) -> Result<(), String> {
+    let free = (0u32..).map(|i| dir.join(format!("{name}{ASIDE}-{i}"))).find(|p| !p.exists()).ok_or("no name left")?;
+    std::fs::rename(dir.join(name), free).and_then(|_| sync_dir(dir)).map_err(|e| format!("what Pages kept on this device cannot be read, nor set aside: {e}"))
+}
+
 /// The same, of any folder this device sealed
 pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String> {
     let not_now = |e: std::io::Error| format!("what Pages kept on this device cannot be read now: {e}");
@@ -68,8 +74,7 @@ pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String> {
         eprintln!("pages: what was kept here could not be read: {why}");
         let Some(name) = next else { return Err(why) };
         if (if name == STATE { &state } else { &journal }).is_none() { continue; }
-        let free = (0u32..).map(|i| dir.join(format!("{name}{ASIDE}-{i}"))).find(|p| !p.exists()).ok_or("no name left")?;
-        std::fs::rename(dir.join(name), free).and_then(|_| sync_dir(dir)).map_err(|e| format!("what Pages kept on this device cannot be read, nor set aside: {e}"))?;
+        set_aside(dir, name)?;
         said = Some("Pages could not read all it kept on this device. The files are set aside, not deleted. Your pages are read from your boxes again; what this device had not sent yet is not among them.".to_string());
     }
     unreachable!("the last turn returns")

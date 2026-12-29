@@ -19,6 +19,7 @@ crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action], still: &dyn Fn
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub mod hotkey
+crate: pub mod since
 crate: pub struct Typer
 crate: unsafe impl Send for Typer
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error
@@ -39,3 +40,9 @@ crate::hotkey: impl Hotkey :: pub fn next(&mut self, wait: Duration) -> Option<E
 crate::hotkey: pub fn parse(s: &str) -> Option<Chord>
 crate::hotkey: pub struct Hotkey
 crate::hotkey: unsafe impl Send for Hotkey
+crate::since: impl Seen
+crate::since: impl Since
+crate::since: impl Since :: pub fn now(display: Option<&str>, chord: &str) -> Option<Since>
+crate::since: impl Since :: pub fn untouched(&mut self) -> bool
+crate::since: pub struct Since
+crate::since: unsafe impl Send for Since

@@ -44,6 +44,8 @@ pub fn may_read(doc: &Document) -> Result<(), Refused> {
     Ok(())
 }
 
+const LENGTH: &str = "a stream's /Length does not lead to `endstream`";
+
 // an object stream's bytes, and where each object starts in them
 type Opened = (Vec<u8>, HashMap<u32, usize>);
 
@@ -61,11 +63,24 @@ impl<'a> Clean<'a> {
     }
 
     pub fn is(&mut self, num: u32) -> bool {
+        self.read(num, &[])
+    }
+
+    /// Whether all of it was read, though the file said wrong how long it is
+    pub fn whole(&mut self, num: u32) -> bool {
+        // one that no `endobj` ends is whole where the next begins after it, and not where the file breaks off
+        let doc = self.doc;
+        let after = match doc.locate(num).map(|l| &l.location) { Some(Location::File { span }) => doc.data().get(span.end..).unwrap_or_default(), _ => &[] };
+        let next = after.iter().find(|b| !commonty_pdf::lexer::is_space(**b)).is_some_and(u8::is_ascii_digit);
+        self.read(num, if next { &[LENGTH, "`endobj` is missing"] } else { &[LENGTH] })
+    }
+
+    fn read(&mut self, num: u32, let_pass: &[&str]) -> bool {
         let (doc, cancel) = (self.doc, self.cancel);
         match doc.locate(num).map(|l| &l.location) {
             Some(Location::File { .. }) => doc.raw(num).is_some_and(|raw| {
                 let mut p = Parser::new(raw, 0, doc.limits().nesting);
-                p.indirect(&mut |length| doc.get(length).ok()?.as_i64()).is_ok() && p.warnings.is_empty()
+                p.indirect(&mut |length| doc.get(length).ok()?.as_i64()).is_ok() && p.warnings.iter().all(|(_, w)| let_pass.contains(w))
             }),
             // the document keeps no warnings of these, so they are read once more
             Some(Location::InStream { stream, .. }) => {

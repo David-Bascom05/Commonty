@@ -75,7 +75,7 @@ only opaque, padded objects.
 - Subtitles (`movies/s/<id>/<n>`): sidecar files that came with a video,
   and ones found later (Subtitles). Those made from the sound are
   `movies/s/<id>/<hash>-made`: made again, they replace only each other.
-- Trash: removing a title says so with Undo, and Settings, Movies lists what
+- Trash: removing a title says so with Undo, and Movies settings lists what
   was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
@@ -156,7 +156,7 @@ As the old system (M2):
   a title. A box must not do the look-ups, since it would then learn every
   title. When TMDB refuses the token the device forgets it and asks the
   Worker again. The device sends it to TMDB with no account and no
-  cookie. Settings, Movies has
+  cookie. Movies settings has
   "Look up posters and details" (on); off, nothing is asked of TMDB and
   every title shows its own still.
 - TMDB learns, from the device's address, the titles and years it asks
@@ -514,7 +514,7 @@ M7:
 - Image subtitles (PGS, VobSub) are shown by having them burned in by a
   converting box or device, for that viewing only; where nothing converts, the
   menu says so.
-- Optional OpenSubtitles search, off by default (Settings, Movies): the
+- Optional OpenSubtitles search, off by default (Movies settings): the
   device asks with the title, year, season, episode and language, never
   the file or its hash, and keeps the chosen file with the video. It needs
   the person's own OpenSubtitles account (entered in Settings, kept sealed
@@ -532,7 +532,7 @@ M7:
   offline. Downloads play by the same paths, from the device.
 - The phone-friendly copy is downloaded when there is one and the device is
   a phone; else the original.
-- Optional auto-remove (Settings, Movies, off by default): a download is
+- Optional auto-remove (Movies settings, off by default): a download is
   removed once watched to the end, and a show's next episodes are
   downloaded in its place, up to a number of episodes the person sets.
 - A space limit per device (default a quarter of the free space), and the
@@ -642,7 +642,7 @@ drawn first on a canvas for David:
   once. A place saved on another device reaches this one by the change
   feed: the person's own storage signals Files, which names Movies too,
   and the Movies screen reads again in place.
-- Import (above) and Settings, Movies (posters and details, subtitle search
+- Import (above) and Movies settings (posters and details, subtitle search
   and account, downloads, auto-remove, phone-friendly copies). Built:
   posters and details on or off, subtitle language and size, auto-remove
   and the episodes kept ahead, what this device holds.
@@ -848,7 +848,7 @@ Not yet:
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
 - OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
-  language and size are also in Settings, Movies.
+  language and size are also in Movies settings.
 - A family library's videos converted on boxes (the library owner's and
   members' boxes): they convert on the viewer's device.
 

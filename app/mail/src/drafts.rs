@@ -60,6 +60,25 @@ struct Draft {
     at: u64,
 }
 
+/// The form of a draft that holds more than a To, a subject, a text and files,
+/// or that goes by itself. The first versions with drafts save one again with
+/// those four alone, so they are not to open it: there `to` is a text, and
+/// this one is refused, said, and left as it is. `form` is for the next such
+/// change: a version refuses the forms it does not know
+#[derive(Serialize, Deserialize)]
+struct Whole {
+    to: (),
+    form: u8,
+    draft: Draft,
+}
+
+const FORM: u8 = 1;
+
+// what the first versions with drafts would lose, or not know of
+fn needs_whole(t: &DraftText) -> bool {
+    !t.cc.is_empty() || !t.bcc.is_empty() || t.begun.is_some() || t.files_of.is_some() || t.answers.is_some() || t.goes || t.files.iter().any(|f| !f.id.is_empty())
+}
+
 pub(crate) fn saves(d: &Device) -> Saves {
     d.saves("mail")
 }
@@ -84,11 +103,16 @@ fn name_of(id: &str) -> Result<String, String> {
 
 fn encode(text: &DraftText) -> Result<Vec<u8>, String> {
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    serde_json::to_vec(&Draft { text: text.clone(), at }).map_err(|e| e.to_string())
+    bytes_as_saved(Draft { text: text.clone(), at })
+}
+
+fn bytes_as_saved(draft: Draft) -> Result<Vec<u8>, String> {
+    let bytes = if needs_whole(&draft.text) { serde_json::to_vec(&Whole { to: (), form: FORM, draft }) } else { serde_json::to_vec(&draft) };
+    bytes.map_err(|e| e.to_string())
 }
 
 fn decode(bytes: &[u8]) -> Option<Draft> {
-    serde_json::from_slice(bytes).ok()
+    serde_json::from_slice(bytes).ok().or_else(|| serde_json::from_slice::<Whole>(bytes).ok().filter(|w| w.form == FORM).map(|w| w.draft))
 }
 
 fn empty(d: &DraftText) -> bool {
@@ -193,7 +217,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
 
 // a text as the window shows it
 fn shown(t: &DraftText, stamp: Stamp) -> Value {
-    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "filesOf": t.files_of, "answers": t.answers, "stamp": stamp.to_string() })
+    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "filesOf": t.files_of, "answers": t.answers, "goes": t.goes, "stamp": stamp.to_string() })
 }
 
 /// The draft as the window opens it, another device's text beside it; none
@@ -398,7 +422,7 @@ impl Going<'_> {
             let Some(now) = s.read(&name)? else { return Ok(()) };
             let mut text = decode(&now.bytes).ok_or("this draft cannot be read by this version")?;
             text.text.begun = (!self.begun.words.is_empty()).then(|| self.begun.clone());
-            let bytes = serde_json::to_vec(&text).map_err(|e| e.to_string())?;
+            let bytes = bytes_as_saved(text)?;
             match s.save(&name, &bytes, Some(now.stamp)) {
                 Ok(stamp) => {
                     self.draft.stamp = stamp.to_string();
@@ -485,9 +509,12 @@ struct Waits {
     /// discarded, and its Undo not passed: it does not go meanwhile
     #[serde(default)]
     held: bool,
+    /// when Send was pressed (seconds)
+    #[serde(default)]
+    at: u64,
 }
 
-fn waits_file(id: &str) -> Result<String, String> {
+pub(crate) fn waits_file(id: &str) -> Result<String, String> {
     Ok(format!("{WAITING}/{}", hex_of(id, 32)?))
 }
 
@@ -501,12 +528,20 @@ fn write_waits(d: &Device, id: &str, w: &Waits) -> Result<(), String> {
 }
 
 fn waits(d: &Device, id: &str, t: &DraftText) -> bool {
-    matches!(waits_of(d, id), Ok(Some(w)) if !w.held && w.of == content_of(t))
+    matches!(waits_of(d, id), Ok(Some(w)) if !w.held && w.of == content_of(t) && !overtaken(d, id, &w))
+}
+
+// a time given or taken back since Send was pressed, here or on another
+// device: the later choice stands
+fn overtaken(d: &Device, id: &str, w: &Waits) -> bool {
+    crate::later::chosen(d, id, &w.of).is_some_and(|at| at > w.at)
 }
 
 /// Written before it is tried, so that an app that ends meanwhile goes on
 pub(crate) fn wait(d: &Device, id: &str, of: &str) -> Result<(), String> {
-    write_waits(d, id, &Waits { of: of.into(), held: false })
+    // (another device's clock may be ahead)
+    let at = crate::records::now().max(crate::later::chosen(d, id, of).unwrap_or(0));
+    write_waits(d, id, &Waits { of: of.into(), held: false, at })
 }
 
 /// The draft kept here goes by itself from `when` on, while it says what it
@@ -517,13 +552,37 @@ pub(crate) fn send_at(d: &Device, id: &str, when: Option<u64>, confirm: &BTreeMa
     if when.is_some() && all.len() > 1 {
         return Err("this draft has two versions: choose one first".into());
     }
+    if when.is_some() {
+        goes(d, id)?;
+        // Send pressed before that with no line would let it go at once
+        no_note(d, id).map_err(|e| format!("this draft still waits to be sent: {e}"))?;
+    }
     crate::later::send_at(d, id, &content_of(&t.text), when, confirm)
+}
+
+/// The draft kept here waits, or goes by itself: a version that does not know
+/// of that is not to show it as one that stays. Its words are left as they are
+pub(crate) fn goes(d: &Device, id: &str) -> Result<(), String> {
+    let (s, name) = (saves(d), name_of(id)?);
+    for _ in 0..3 {
+        let Some(now) = s.read(&name)?.filter(|r| r.others.is_empty()) else { return Ok(()) };
+        let mut draft = decode(&now.bytes).ok_or("this draft cannot be read by this version")?;
+        if needs_whole(&draft.text) {
+            return Ok(());
+        }
+        draft.text.goes = true;
+        match s.save(&name, &bytes_as_saved(draft)?, Some(now.stamp)) {
+            Err(NotSaved::Changed) => {}
+            done => return done.map(drop).map_err(|e| e.to_string()),
+        }
+    }
+    Err("the draft is being changed elsewhere".into())
 }
 
 /// Its time has come: it waits as one that Send was pressed for. Not one that
 /// says something else by now, was sent or discarded, or is held
 pub(crate) fn time_has_come(d: &Device, id: &str, of: &str) -> Result<(), String> {
-    if waits_of(d, id)?.is_some() {
+    if waits_of(d, id)?.is_some_and(|w| w.held || !overtaken(d, id, &w)) {
         return Ok(());
     }
     let all = texts(&saves(d), &name_of(id)?)?;
@@ -538,7 +597,7 @@ pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
     // one that goes by itself has a note only while it is held
     if let Some((_, when, of)) = crate::later::sends(d).into_iter().find(|s| s.0 == id) {
         if held {
-            return write_waits(d, id, &Waits { of, held });
+            return write_waits(d, id, &Waits { of, held, at: crate::records::now() });
         }
         if when > crate::records::now() {
             waits_no_more(d, id);
@@ -551,12 +610,15 @@ pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
     }
 }
 
-fn waits_no_more(d: &Device, id: &str) {
-    let Ok(file) = waits_file(id) else { return };
-    match std::fs::remove_file(d.dir.join(file)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("mail: a draft still said to wait: {e}"),
-        _ => {}
+fn no_note(d: &Device, id: &str) -> Result<(), String> {
+    match std::fs::remove_file(d.dir.join(waits_file(id)?)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
     }
+}
+
+fn waits_no_more(d: &Device, id: &str) {
+    no_note(d, id).unwrap_or_else(|e| eprintln!("mail: a draft still said to wait: {e}"));
 }
 
 /// What Send was pressed for is settled: `of` waits no more. What Send was
@@ -585,7 +647,7 @@ pub(crate) fn still_waits(d: &Device, id: &str) -> Result<Option<(DraftRef, Draf
     // the note first: one written after it is about a newer text
     let Some(w) = waits_of(d, id)?.filter(|w| !w.held) else { return Ok(None) };
     let mut all = texts(&saves(d), &name_of(id)?)?;
-    if all.len() != 1 || content_of(&all[0].0.text) != w.of {
+    if all.len() != 1 || content_of(&all[0].0.text) != w.of || overtaken(d, id, &w) {
         settled(d, id, &w.of);
         return Ok(None);
     }
@@ -666,5 +728,7 @@ pub(crate) fn last_open(app: &Path) -> Result<Value, String> {
     note_at(&app.join(OPEN), WHICH).map(|v| v.unwrap_or(Value::Null)).map_err(|u| u.say)
 }
 
+#[cfg(test)]
+pub(crate) mod older;
 #[cfg(test)]
 mod tests;
