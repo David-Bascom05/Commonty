@@ -203,6 +203,7 @@ crate::handed: impl Handed :: pub fn commit(&self) -> String
 crate::handed: impl Handed :: pub fn join(&self, bundle: impl Read, out: impl Write, open: Open) -> Result<(), String>
 crate::handed: impl Handed :: pub fn length(&self) -> u64
 crate::handed: impl Handed :: pub fn look(archives: usize, open: Open) -> Result<Option<Handed>, String>
+crate::handed: impl Kept
 crate::handed: impl<W: Write> Pack<W>
 crate::handed: pub struct Handed
 crate::handed: pub type Open<'a> = &'a dyn Fn(usize, &mut dyn FnMut(&mut dyn Read) -> Result<(), String>) -> Result<(), String>
