@@ -108,7 +108,9 @@ fn two(then: impl FnOnce(Two)) {
     ann.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
-    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    let people = org(json!({ "do": "read", "id": family }));
     let ravis = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
 
     // as at every sync of the app: from it on his device can be given the keys

@@ -1,7 +1,7 @@
 //! Speaking the translations: the interface the phone's voice stands behind
 //! (our own can take its place), and the queue of what is to be said.
 //! Committed words only, in the pieces the engine gives, none twice
-use crate::unsaid;
+use crate::{code, unsaid};
 use commonty_translate::Lang;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -22,7 +22,8 @@ const OUTS: [Out; 2] = [Out::Earbuds, Out::Speaker];
 pub struct Utterance {
     pub id: u64,
     pub text: String,
-    pub lang: Lang,
+    /// a `Tongue`'s code
+    pub lang: &'static str,
     pub out: Out,
     /// in hundredths of the voice's own speed
     pub speed: u32,
@@ -41,8 +42,8 @@ pub struct Utterance {
 pub trait Voice: Send + Sync {
     /// Can this phone speak at all
     fn can(&self) -> bool;
-    /// No voice for `lang` that works without the network
-    fn missing(&self, lang: Lang) -> bool;
+    /// No voice for `lang`, a `Tongue`'s code, that works without the network
+    fn missing(&self, lang: &'static str) -> bool;
     fn earbuds(&self) -> bool;
     fn say(&self, utterance: &Utterance);
     /// Utterance `id`, being said now, goes on at `speed`
@@ -97,7 +98,7 @@ type Pieces = VecDeque<(String, Lang, Instant, u64)>;
 struct Waiting {
     pieces: Pieces,
     /// a line asked for again: the next thing said there
-    again: Option<(String, Lang)>,
+    again: Option<(String, &'static str)>,
     /// the utterance being said there, how long it had waited and takes
     busy: Option<(u64, Duration, Duration)>,
 }
@@ -131,7 +132,7 @@ impl Queue {
 
     /// `text` again, as soon as what is being said there is over; the last one
     /// asked for, and slowly: it was not understood the first time
-    pub fn again(&mut self, out: Out, text: String, lang: Lang) {
+    pub fn again(&mut self, out: Out, text: String, lang: &'static str) {
         if let Some((mut old, _)) = self.outs[out as usize].again.replace((text, lang)) {
             old.zeroize();
         }
@@ -158,7 +159,7 @@ impl Queue {
             let (waited, takes) = (now.saturating_duration_since(since), takes(&text, lang));
             w.busy = Some((self.next, waited, takes));
             let speed = speed(waited, takes, self.faster);
-            ready.push(Utterance { id: self.next, text, lang, out, speed, after_ms, waited_ms: waited.as_millis() as u64, again: false });
+            ready.push(Utterance { id: self.next, text, lang: code(lang), out, speed, after_ms, waited_ms: waited.as_millis() as u64, again: false });
         }
         ready
     }
@@ -323,9 +324,9 @@ mod tests {
         q.add(Out::Earbuds, "now".into(), Lang::En, now, 0);
         let first = q.ready(now).remove(0);
         q.add(Out::Earbuds, " later".into(), Lang::En, now, 0);
-        q.again(Out::Earbuds, "the one before".into(), Lang::En);
+        q.again(Out::Earbuds, "the one before".into(), "en");
         // tapped on another: only that one
-        q.again(Out::Earbuds, "take the second street on the left".into(), Lang::En);
+        q.again(Out::Earbuds, "take the second street on the left".into(), "en");
         assert_eq!(q.ready(now), []);
         q.done(first.id);
         let again = q.ready(now + LATE).remove(0);
@@ -335,7 +336,7 @@ mod tests {
         let rest = q.ready(now + LATE).remove(0);
         assert_eq!((rest.text.as_str(), rest.again), (" later", false));
         q.done(rest.id);
-        q.again(Out::Earbuds, "gone".into(), Lang::En);
+        q.again(Out::Earbuds, "gone".into(), "en");
         q.clear();
         assert_eq!(q.ready(now), []);
     }

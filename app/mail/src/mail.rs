@@ -1031,6 +1031,10 @@ impl MailExt for Device {
                 crate::drafts::send_at(self, id, *when, confirm)?;
                 json!({ "ok": true })
             }
+            Mail::SendSoon { id, confirm } => {
+                crate::drafts::pressed(self, id, confirm.as_ref())?;
+                json!({ "ok": true })
+            }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
             Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
             Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),
@@ -1042,7 +1046,11 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::RuleLook { rule } => json!(crate::rules::look(self, rule.clone())?),
-            Mail::RuleRun { rule } => json!({ "count": crate::rules::run(self, rule.clone())? }),
+            Mail::RuleRun { rule } => {
+                let (count, run) = crate::rules::run(self, rule.clone())?;
+                json!({ "count": count, "run": run })
+            }
+            Mail::RuleUndo { run } => json!({ "count": crate::rules::undo(self, *run)? }),
             Mail::FolderRemove { folder } => {
                 let (folders, was) = crate::folders::remove(self, folder)?;
                 json!({ "folders": folders, "was": was })

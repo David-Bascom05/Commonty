@@ -161,7 +161,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     return list.childElementCount > 0;
   }
   const measure = (f) => (f.page ? null : f.count !== null ? `${f.count.toLocaleString("en")} ${f.count === 1 ? "symbol" : "symbols"}` : `${long(f.cut[2] - f.cut[0])} × ${long(f.cut[3] - f.cut[1])} ${f.unit}`.trim());
-  const looks = watchSizes(() => { if (at && fitted) fit(); else if (at) stir(); });
+  const looks = watchSizes(() => { if (!at || over) return; if (fitted) fit(); cancelAnimationFrame(asked); draw(); });
 
   return {
     asks: true,

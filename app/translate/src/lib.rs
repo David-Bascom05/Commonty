@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use voice::{Out, Voice};
@@ -37,6 +37,10 @@ pub const MEMORY: u64 = commonty_app_core::apps::TRANSLATE_MEMORY;
 pub trait Host: Send + Sync {
     /// All the device's memory, if it says
     fn memory(&self) -> Option<u64>;
+    /// The device says its memory is short
+    fn short(&self) -> bool {
+        false
+    }
     /// On a network that counts what it carries
     fn metered(&self) -> bool;
     /// The person picks a folder, and the listed files it holds are copied
@@ -249,7 +253,7 @@ impl Translate {
     }
 
     // the models read, which takes seconds, and kept
-    fn loaded(&self) -> Result<Arc<Engine>, String> {
+    fn loaded(self: &Arc<Self>) -> Result<Arc<Engine>, String> {
         let _one = lock(&self.loading);
         if let Some(engine) = self.engine() {
             return Ok(engine);
@@ -257,8 +261,13 @@ impl Translate {
         let engine = Arc::new((self.load)(&self.models()).map_err(|e| e.to_string())?);
         let (wanted, let_go) = std::sync::mpsc::channel::<()>();
         let held = engine.clone();
+        let me = Arc::downgrade(self);
         if !self.host.behind(Box::new(move || {
-            let _ = let_go.recv();
+            // while nobody is at work with them, other apps come first
+            while let Err(RecvTimeoutError::Timeout) = let_go.recv_timeout(LOOK) {
+                let Some(me) = me.upgrade() else { break };
+                me.unload_if(|| me.host.short());
+            }
             drop(held);
         })) {
             return Err("locked".into());
@@ -333,7 +342,7 @@ impl Translate {
     }
 
     // the typed text's pieces, one after another, until none is left
-    fn write_all(&self) {
+    fn write_all(self: &Arc<Self>) {
         loop {
             let Some(next) = lock(&self.typed).next() else { break };
             let made = self.write_engine().and_then(|engine| {
@@ -354,7 +363,7 @@ impl Translate {
     }
 
     // one load at a time, and none kept past a lock
-    fn write_engine(&self) -> Result<Arc<Engine>, String> {
+    fn write_engine(self: &Arc<Self>) -> Result<Arc<Engine>, String> {
         let _one = lock(&self.starting);
         if self.over.load(Ordering::SeqCst) {
             return Err("locked".into());
@@ -376,8 +385,14 @@ impl Translate {
     // the models' memory given back, if the screen was left and nobody is at
     // work with them; else whoever is asks this when done
     fn let_go(&self) {
-        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working || self.starting.try_lock().is_err();
-        if !used && self.left.swap(false, Ordering::SeqCst) {
+        self.unload_if(|| self.left.swap(false, Ordering::SeqCst));
+    }
+
+    // held to the end, `starting` keeps a start from taking what is unloaded
+    fn unload_if(&self, why: impl FnOnce() -> bool) {
+        let Ok(_none_starts) = self.starting.try_lock() else { return };
+        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working;
+        if !used && why() {
             self.unload();
         }
     }
@@ -387,7 +402,7 @@ impl Translate {
     fn warm(self: &Arc<Self>) -> Result<(), String> {
         self.able()?;
         self.left.store(false, Ordering::SeqCst);
-        if self.engine().is_some() || self.warming.swap(true, Ordering::SeqCst) {
+        if self.host.short() || self.engine().is_some() || self.warming.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
         if !self.aside(|me| {
@@ -544,7 +559,7 @@ impl Translate {
     // earbuds the person's is text unless they allowed the speaker, and
     // listening only never uses it
     fn out(&self, c: &Choices, lang: Lang) -> Option<Out> {
-        if self.host.voice().missing(lang) {
+        if self.host.voice().missing(code(lang)) {
             None
         } else if lang != c.yours {
             (!c.listen_only).then_some(Out::Speaker)
@@ -584,11 +599,11 @@ impl Translate {
             return Ok(());
         }
         let lang = if side == Some(talk::Side::Yours) { other(c.yours) } else { c.yours };
-        self.aloud(&c, text, lang)
+        self.aloud(&c, text, lang.into())
     }
 
     // a built-in phrase, as the person picked it: no model is needed for it
-    fn phrase(&self, text: &str, lang: Lang) -> Result<(), String> {
+    fn phrase(&self, text: &str, lang: &'static Tongue) -> Result<(), String> {
         if text.chars().count() > PHRASE {
             return Err("too long a phrase".into());
         }
@@ -596,19 +611,19 @@ impl Translate {
     }
 
     // one text said slowly, for whoever reads that language
-    fn aloud(&self, c: &Choices, mut text: zeroize::Zeroizing<String>, lang: Lang) -> Result<(), String> {
+    fn aloud(&self, c: &Choices, mut text: zeroize::Zeroizing<String>, lang: &'static Tongue) -> Result<(), String> {
         let voice = self.host.voice();
-        let out = if lang == c.yours && voice.earbuds() { Out::Earbuds } else { Out::Speaker };
+        let out = if *lang == *<&Tongue>::from(c.yours) && voice.earbuds() { Out::Earbuds } else { Out::Speaker };
         if self.running() && self.held.load(Ordering::SeqCst) {
             return Err("A call or another app has the microphone.".into());
         }
-        if voice.missing(lang) {
-            return Err(format!("No offline voice for {}.", <&Tongue>::from(lang).name));
+        if voice.missing(lang.code) {
+            return Err(format!("No offline voice for {}.", lang.name));
         }
         if c.listen_only && out == Out::Speaker {
             return Err("Put earbuds in to hear it.".into());
         }
-        lock(&self.speech).again(out, std::mem::take(&mut *text), lang);
+        lock(&self.speech).again(out, std::mem::take(&mut *text), lang.code);
         self.speak();
         Ok(())
     }
@@ -874,7 +889,7 @@ impl Translate {
         // a voice whose answers were late is looked at again while the screen asks
         self.speak();
         let voice = self.host.voice();
-        let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(l)).collect() } else { Vec::new() };
+        let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(code(l))).collect() } else { Vec::new() };
         let late = lock(&self.speech).late(Instant::now());
         let typed = {
             let t = lock(&self.typed);
@@ -966,7 +981,7 @@ impl Translate {
             "warm" => self.warm()?,
             "stop" => self.stop(),
             "again" => self.again(action["line"].as_u64().ok_or("no line")?)?,
-            "phrase" => self.phrase(action["text"].as_str().ok_or("no text")?, serde_json::from_value(action["lang"].clone()).map_err(|_| "no such language")?)?,
+            "phrase" => self.phrase(action["text"].as_str().ok_or("no text")?, action["lang"].as_str().and_then(Tongue::of).ok_or("no such language")?)?,
             // the screen closed on a finished talk: its words go; the models stay
             // for the next one while the screen is open
             "clear" if !self.running() => {
@@ -996,6 +1011,13 @@ impl Translate {
 
 /// The most characters of a phrase said aloud
 const PHRASE: usize = 200;
+
+/// How often the device is asked for its memory while the models lie idle
+const LOOK: Duration = Duration::from_secs(2);
+
+fn code(lang: Lang) -> &'static str {
+    <&Tongue>::from(lang).code
+}
 
 fn other(lang: Lang) -> Lang {
     match lang {

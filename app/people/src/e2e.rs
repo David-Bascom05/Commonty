@@ -583,7 +583,7 @@ fn ones_own_servers_are_asked_about_never_and_an_organisations_as_anybodys() {
         let org = users.found(&boss, &by, name).unwrap();
         let id = users.access_create(&boss, &by, &org, Kind::Work).unwrap();
         let at = || users.access_read(&id, &boss, &by).unwrap().changes.len() as u64;
-        users.access_change(&id, at(), &boss, &by, &json!({ "do": "add", "key": who, "role": role })).unwrap();
+        commonty_app_device::testing::comes_in(cat, ann, &id, &json!({ "do": "add", "key": who, "role": role }));
         at();
         org
     };
@@ -670,7 +670,7 @@ fn an_organisation_is_joined_by_the_persons_own_yes() {
     let both = || (on(commonty_network::rules::Kind::Org), on(commonty_network::rules::Kind::Game));
     let of = |orgs: &[&str], games: &[&str]| -> (Vec<String>, Vec<String>) { (orgs.iter().map(|s| s.to_string()).collect(), games.iter().map(|s| s.to_string()).collect()) };
     let sorted = || { let (mut a, b) = both(); a.sort(); (a, b) };
-    change(json!({ "do": "add", "key": id(ann), "role": "member" }));
+    commonty_app_device::testing::comes_in(cat, ann, &record, &json!({ "do": "add", "key": id(ann), "role": "member" }));
     hear();
     ann.privnet.mine(ann.account_key().unwrap());
     assert_eq!(sorted(), of(&["guild"], &[]), "before her files were read");
@@ -690,7 +690,7 @@ fn an_organisation_is_joined_by_the_persons_own_yes() {
     change(json!({ "do": "remove", "key": id(ann) }));
     hear();
     assert!(ann.orgs_agreed().unwrap().is_empty());
-    change(json!({ "do": "add", "key": id(ann), "role": "member" }));
+    commonty_app_device::testing::comes_in(cat, ann, &record, &json!({ "do": "add", "key": id(ann), "role": "member" }));
     hear();
     assert!(ann.orgs_agreed().unwrap().is_empty());
     assert_eq!(sorted(), of(&["guild"], &[]), "added again");

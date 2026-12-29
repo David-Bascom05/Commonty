@@ -5,7 +5,7 @@ use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Utterance, Voice};
 use commonty_app_translate::{Host, Translate};
 use commonty_translate::pack::{File, Part};
-use commonty_translate::{Engine, Lang};
+use commonty_translate::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
@@ -82,8 +82,8 @@ impl Voice for Phone {
     fn can(&self) -> bool {
         true
     }
-    fn missing(&self, lang: Lang) -> bool {
-        lang == Lang::Zh
+    fn missing(&self, lang: &'static str) -> bool {
+        lang == "zh"
     }
     fn earbuds(&self) -> bool {
         false
