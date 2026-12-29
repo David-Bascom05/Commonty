@@ -71,7 +71,7 @@ pub(crate) struct Steps {
 }
 
 impl Steps {
-    fn letter(&self, mut id: ID) -> ID {
+    pub(crate) fn letter(&self, mut id: ID) -> ID {
         while let Some(new) = self.again.get(&id) { id = *new; }
         id
     }

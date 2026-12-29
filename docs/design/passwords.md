@@ -536,7 +536,10 @@ Commonty decides; Bitwarden displays.
   apps sealed to the device's RSA key.
 - Moving an item into a shared folder in a Bitwarden app (`/share`) or in
   the Passwords screen writes the record into the folder's namespace and
-  deletes it from the vault, in that order.
+  deletes it from the vault, in that order. An app sends its own copy of the
+  entry: one that has not seen the newest version is refused, and so is one
+  that does not say which it saw and leaves out anything the entry has. An
+  entry with attached files is not moved.
 - Removing someone, or narrowing their grant below Read, moves the
   namespace to a new epoch they never get, at once; their devices drop the
   collection at the next sync. What they synced before, they keep. The
@@ -706,7 +709,7 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - The lookup is made by the app itself and every address it gives is
   checked; a name with even one private address among its answers is refused
   whole, and the connection goes to the addresses that passed (no second
-  lookup, so no rebinding). No proxy, no cookies; redirects are followed by
+  lookup, so no rebinding; `core/web`, shared with Pages). No proxy, no cookies; redirects are followed by
   the server's own logic, each target checked as a name again. Only `https`
   on port 443.
 - Cached in the app's data folder on this device for 30 days, never in

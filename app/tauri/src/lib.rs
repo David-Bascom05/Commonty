@@ -13,6 +13,7 @@ mod opened;
 #[cfg(desktop)]
 mod copying;
 mod page_export;
+mod page_own;
 mod doortest;
 // the test device and its boxes are Unix's alone
 #[cfg(all(test, unix))]
@@ -480,8 +481,9 @@ pub fn run() {
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
-                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
+                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap);
+                // and a photo that stands in a page, drawn into its export (pages/export.js)
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
