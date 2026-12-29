@@ -14,7 +14,7 @@ const APP = `(() => {
   // the first is the newest of three
   const talk = ["41", "40", "1"], bob = { member: true, from: "bob", canReply: true };
   const older = [one("41", { sent: true, member: true, from: "ann", to: "bob" }), one("40", { ...bob, subject: "Re: About the boiler", read: false })];
-  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" }), one("32", { from: "bob", fromAddress: "", label: "removed", canReply: true, subject: "From an old phone" })];
+  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "", label: "verified" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" }), one("32", { from: "bob", fromAddress: "", label: "removed", canReply: true, subject: "From an old phone" })];
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
@@ -38,7 +38,7 @@ const APP = `(() => {
       // the first word of its password is what comes of it
       bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
-      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
+      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob", unsubscribe: 0,
         token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
@@ -66,6 +66,16 @@ const APP = `(() => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
       window.__listed = true;
+      // on a row, a star is its whole conversation's
+      const lit = (e) => [e, ...older.filter((o) => e.conversation?.includes(o.id))].some((x) => x.starred);
+      if (a.filter.label === " starred") return { ...l, folders: [], entries: some(all).filter(lit).map((e) => ({ ...e, starred: true })) };
+      l.entries = l.entries.map((e) => ({ ...e, starred: lit(e) }));
+      // a mailbox longer than the first page
+      if (window.__mailbox && !a.filter.text) {
+        const from = Number(a.filter.after ?? 0), to = a.filter.limit ? from + a.filter.limit : window.__mailbox;
+        const many = Array.from({ length: window.__mailbox }, (_, i) => ({ ...one("2", { read: window.__allRead ?? false }), id: "long-" + i, received: now - 60 * i })).slice(from, to);
+        return { ...l, folders: [], entries: many, next: to < window.__mailbox ? String(to) : null };
+      }
       // put off, and come back since
       const clock = Date.now() / 1000, plain = !(a.filter.spam || a.filter.sent || a.filter.archived || a.filter.trash || a.filter.folder || a.filter.label || a.filter.to || a.filter.text);
       if (plain && all.some((e) => e.snoozed)) {
@@ -101,6 +111,7 @@ const APP = `(() => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
+    if (a.do === "star") { for (const e of [...all, ...older].filter((x) => a.ids.includes(x.id))) e.starred = a.on; return { ok: true }; }
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends, goes: Boolean(window.__sends) } : was(a) ?? { ok: true };
   })(answers.mail);
@@ -182,6 +193,7 @@ await look({
         if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
       }
       const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
+      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const there = (id) => `Boolean(document.querySelector('.msg[data-id="${id}"]'))`;
       // a conversation: one row with its count; the others stand around the
       // message, unread ones open, and an archive takes all of it
@@ -203,6 +215,36 @@ await look({
       // a long one: its middle is behind one line, an unread one stands
       await p.run("window.__long = 12");
       await mail();
+      await row("30");
+      // a mailing from a sender that was checked is left by the link it names, asked for as any
+      const leave = `[...document.querySelectorAll(".sender c-button")].find((b) => b.label === "Unsubscribe")`;
+      await see(`Boolean(${leave})`, "a mailing has no Unsubscribe");
+      await p.run(`${leave}.click()`);
+      await see(`document.querySelector(".ask-open .host")?.textContent === "example.com"`, "Unsubscribe does not ask first");
+      await p.run(`document.querySelector(".ask-open .go").click()`);
+      await see(`window.__mail.some((a) => a.do === "openLink" && a.id === "30" && a.index === 0)`, "Unsubscribe does not open the link");
+      await row("2");
+      await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
+      if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");
+      // exactly that address goes to the Trash from now on, and Undo or the same menu ends it
+      const sender = async (item) => {
+        if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
+        else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("The sender"); }
+        await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === ${JSON.stringify(item)})`, `the sender's menu has no ${item}`);
+        await picksIn(item);
+      };
+      const rules = await p.run("window.__rules.length"), blocked = (n) => `window.__rules.length === ${rules} + ${n}`;
+      await sender("Block sender");
+      await see(`${blocked(1)} && ((r) => r.from === "somebody.with.a.long.address@mail.example.com" && r.trash && !r.to && !r.words)(window.__rules.at(-1))`, "a blocked sender has no filter of exactly its address");
+      await sender("Unblock sender");
+      await see(blocked(0), "a sender does not come off the block");
+      // a member by the whole address, that nobody outside has
+      await row("1");
+      await see(`document.querySelector(".sender .route")?.textContent.startsWith("bob")`, "the member's message is not open");
+      await sender("Block sender");
+      await see(`${blocked(1)} && window.__rules.at(-1).from === "bob@example.com"`, "a member is not blocked by the whole address");
+      await sender("Unblock sender");
+      await see(blocked(0), "a member does not come off the block");
       await row("30"); await pause(); await row("1");
       const lines = `document.querySelectorAll(".turn").length`;
       await see(`${lines} === 3 && document.querySelector(".earlier")?.label === "9 earlier messages"`, "a long conversation's middle is not behind one line");
@@ -412,7 +454,6 @@ await look({
         await see(`document.querySelector('.msg[data-id="1"]')`, "Mail does not come back from its settings");
       }
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
-      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const here = `[...document.querySelectorAll(".items .msg")].map((m) => m.dataset.id).join()`;
       const undoes = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
       const inFolder = async (name) => {
@@ -596,6 +637,41 @@ await look({
         await see(`${offers("3")} === "trash"`, "a sent message's row offers more than Delete");
         await p.move(2, 2);
       }
+      // a star: pressed on a row it opens nothing, shows before it is saved,
+      // and goes when that fails; S, the open message and Starred know it
+      {
+        const lit = (id) => `document.querySelector('.msg[data-id="${id}"] .star')?.classList.contains("lit")`;
+        const tap = (id) => p.run(`document.querySelector('.msg[data-id="${id}"] .star').click()`);
+        const last = `JSON.stringify(window.__mail.findLast((a) => a.do === "star"))`;
+        const starredView = async () => {
+          if (width > 720) return press("Starred");
+          await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`);
+          await see(`document.querySelector(".c-menu")`, "the menu over the list does not open for Starred");
+          await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "Starred").click()`);
+        };
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        const tall = await p.run(`document.querySelector('.msg[data-id="1"]').getBoundingClientRect().height`);
+        await p.run(`window.__held = "star"`);
+        await tap("1");
+        await see(`${lit("1")} && !document.querySelector(".reader h2")`, "a star waits for its save, or opens its message");
+        await p.run(`window.__held = null; window.__answer("the disk is full")`);
+        await see(`${lit("1")} === false`, "a star that could not be saved stays");
+        await tap("1");
+        await see(`${lit("1")} && ${last} === '{"do":"star","ids":["1"],"on":true}'`, "a star is not on the message itself");
+        if (await p.run(`document.querySelector('.msg[data-id="1"]').getBoundingClientRect().height`) !== tall) found.push("a row grows with its star");
+        await starredView();
+        await see(`document.querySelector(".list-head h1").textContent === "Starred" && document.querySelectorAll(".msg").length === 1 && ${lit("1")}`, "Starred does not list what has a star, and only that");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/starred-${width}.png`, await p.shot());
+        await row("1");
+        await see(`document.querySelector(".sender .star.lit") && getComputedStyle(document.querySelector(".sender .star.lit button")).color === getComputedStyle(document.querySelector(".msg .star.lit")).color`, "the open message does not show its star");
+        if (await p.run(`document.querySelector(".tags")?.innerText.includes("starred")`)) found.push("a star is shown as a label");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/star-open-${width}.png`, await p.shot());
+        await p.run(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true }))`);
+        await see(`document.querySelector(".sender .star:not(.lit)") && ${last} === '{"do":"star","ids":["41","40","1"],"on":false}'`, "S does not take the star off the whole conversation");
+        await mail();
+        await see(`${there("1")} && !document.querySelector(".msg .star.lit")`, "a star taken off is still in the inbox");
+      }
       // on a phone a finger pushes a message out of the inbox, to either side;
       // a little, or up and down, it does nothing, and none of it opens one
       if (width < 720) {
@@ -650,7 +726,19 @@ await look({
       await see(`${said} === "3 selected"`, "a sent message is not picked");
       if (await acts() !== "Clear selection,Delete,Label,More") found.push(`with a sent one the selected are offered ${await acts()}`);
       await sentToo();
-      if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
+      const tooWide = `(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`;
+      if (await p.run(tooWide)) found.push("the bar over picked messages is wider than the list");
+      // the smallest window, and a long number beside All
+      if (width === 1280) {
+        await p.resize(800, 600);
+        const past = `(() => { const b = document.querySelector(".pick-bar"), at = b.getBoundingClientRect().right + 1, all = [...b.children].map((x) => x.getBoundingClientRect().right); return Math.max(...all) > at; })()`;
+        if (await p.run(past)) found.push("the bar over picked messages is wider than the list at 800 px");
+        await p.run(`document.querySelector(".pick-bar b").firstChild.data = "1,234"`);
+        if (await p.run(past)) found.push("a long number makes the bar wider than the list at 800 px");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-800.png`, await p.shot());
+        await p.run(`document.querySelector(".pick-bar b").firstChild.data = "2"`);
+        await p.resize(1280, 720);
+      }
       // labelled at once, by a label there is and by a new one
       const pickMenu = async (l) => {
         const item = `[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${l}")`;
@@ -676,6 +764,62 @@ await look({
       await pause();
       await see(`${there("1")} && ${there("2")}`, "Undo does not bring both back");
       // deleted: into the Trash, with Undo, and put back from there
+      // more than were read: all of them only when that is pressed, and as one
+      const n = Number(process.env.LONG ?? 3000);
+      await p.run(`window.__mailbox = ${n}`);
+      await mail();
+      await see(there("long-0"), "a long mailbox is not listed");
+      const rest = `document.querySelector(".pick-rest")?.checkVisibility()`;
+      await p.run(`document.querySelector('.msg[data-id="long-0"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "1 selected"`, "a message of a long mailbox is not picked");
+      if (await p.run(rest)) found.push("one is picked and all are offered");
+      const allOf = (sel) => p.run(`[...document.querySelectorAll("${sel} c-button")].find((b) => /^(All|Select all in Inbox)$/.test(b.textContent.trim())).querySelector("button").click()`);
+      await allOf(".pick-bar");
+      await see(`${rest} && document.querySelector(".pick-rest").textContent === "Select all in Inbox" && Number(document.querySelector(".pick-bar b").textContent.match(/\\d+/)[0]) < 1000`, "All picks more than is listed, or the rest is not offered");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-rest-${width}.png`, await p.shot());
+      if (await p.run(tooWide)) found.push("the bar over a hundred picked messages is wider than the list");
+      // read in vain: it says so, and what was picked stays
+      const few = await p.run(`document.querySelector(".pick-bar b").textContent`);
+      await p.run('window.__why = "the disk does not answer"; window.__fails = "list"');
+      await allOf(".pick-rest");
+      await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the disk does not answer")) && ${rest} && ${said} === "${few}" && !document.querySelector(".pick-rest button").disabled`, "all could not be read, and it does not say so or offers it no more");
+      // let go of while they are read: nothing is picked when they come
+      await p.run('window.__fails = null; window.__held = "list"');
+      await allOf(".pick-rest");
+      await see(`document.querySelector(".pick-rest button").disabled`, "nothing shows that all are being read");
+      await act("Clear selection");
+      await p.run("window.__held = null; window.__answer()");
+      await pause();
+      if (await p.run(`document.querySelectorAll(".msg.picked").length || document.querySelector(".pick-bar").checkVisibility()`)) found.push("let go of while all are read, they are picked all the same");
+      await mail();
+      await p.run(`document.querySelector('.msg[data-id="long-0"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "1 selected"`, "a message of a long mailbox is not picked again");
+      await allOf(".pick-bar");
+      await see(rest, "the rest is not offered again");
+      const began = Date.now();
+      await allOf(".pick-rest");
+      await see(`${said} === "${n.toLocaleString("en-US")} selected" && !${rest}`, "Select all in Inbox does not pick all of them");
+      if (process.env.TIMES) console.log(`${width}: all ${n} picked in ${Date.now() - began} ms`);
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-whole-${width}.png`, await p.shot());
+      if (await p.run(tooWide)) found.push("the bar over thousands of picked messages is wider than the list");
+      // those further down are drawn as the person gets there, picked
+      const made = `document.querySelectorAll(".items .msg").length`, were = await p.run(made);
+      if (were > 1000) found.push(`${were} rows are drawn to pick them`);
+      await p.run(`(() => { const i = document.querySelector(".items"); i.scrollTop = i.scrollHeight; })()`);
+      await see(`${made} > ${were} && !document.querySelector(".items .msg:not(.picked)")`, "a row further down is not drawn, or not picked");
+      await act("More");
+      await see(`document.querySelector(".c-menu")`, "More opens no menu");
+      if ((await offered()).includes("Spam")) found.push("a whole mailbox can be marked as spam");
+      await choose("Mark read");
+      await see(`window.__mail.some((a) => a.do === "markAll" && a.read && a.ids.length === ${n})`, "they are not marked as one");
+      await see(`${said} === "${n.toLocaleString("en-US")} selected"`, "marked read, they are picked no more");
+      const pressed = Date.now();
+      await act("Archive");
+      await see(`window.__mail.some((a) => a.do === "markAll" && a.archived && a.ids.length === ${n}) && ${`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("${n.toLocaleString("en-US")} archived"))`}`, "they are not archived as one");
+      if (process.env.TIMES) console.log(`${width}: archived in ${Date.now() - pressed} ms`);
+      await p.run("window.__mailbox = 0; document.querySelectorAll('.c-toast').forEach((t) => t.remove())");
+      await mail();
+      await see(there("1"), "the first message is not listed");
       const pickTwo = async () => { for (const id of ["1", "2"]) await p.run(`document.querySelector('.msg[data-id="${id}"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`); await see(`${said} === "2 selected"`, "two messages are not picked"); };
       const toast = (t) => `[...document.querySelectorAll(".c-toast")].some((x) => x.textContent.includes("${t}"))`;
       await pickTwo();

@@ -113,15 +113,14 @@ pub(crate) fn keep_here(device: &Device, q: &Queue) -> Result<(), String> {
     device.saves("music").keep_here(NAME, &bytes).map_err(|e| format!("the queue was not kept: {e:?}"))
 }
 
-/// `q` saved, typed on the newest text here; `now` when the app locks or
-/// quits (no wait). Never on the window's own thread
-pub(crate) fn write(device: &Device, q: &Queue, now: bool) -> Result<(), String> {
+/// `q` saved, typed on the newest text here. Never on the window's own
+/// thread
+pub(crate) fn write(device: &Device, q: &Queue) -> Result<(), String> {
     let saves = device.saves("music");
     // the newest text here, or, locking, the one this device last knew
     let on = saves.read(NAME).ok().flatten().map(|t| t.stamp).or_else(|| last().get(&device.dir).copied());
     let bytes = serde_json::to_vec(q).map_err(|e| e.to_string())?;
-    let done = if now { saves.save_now(NAME, &bytes, on) } else { saves.save(NAME, &bytes, on) };
-    let stamp = done.map_err(|e| format!("the queue was not kept: {e:?}"))?;
+    let stamp = saves.save(NAME, &bytes, on).map_err(|e| format!("the queue was not kept: {e:?}"))?;
     last().insert(device.dir.clone(), stamp);
     Ok(())
 }
@@ -179,22 +178,22 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = crate::turn_test::alone(tmp.path());
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
-        write(&d, &queue(&["a"], 0, 0, 1), false).unwrap();
-        // a write just before: the next one waits its turn (PACE), as the 15 s write does
-        write(&d, &queue(&["a"], 0, 500, 2), false).unwrap();
+        write(&d, &queue(&["a"], 0, 0, 1)).unwrap();
+        // a write just before
+        write(&d, &queue(&["a"], 0, 500, 2)).unwrap();
         let (playing, locking) = (queue(&["a", "b", "c"], 2, 15_000, 3), queue(&["a", "b", "c"], 2, 15_400, 4));
         std::thread::scope(|scope| {
-            let behind = scope.spawn(|| write(&d, &playing, false));
+            let behind = scope.spawn(|| write(&d, &playing));
             std::thread::sleep(std::time::Duration::from_millis(20));
             d.lock(commonty_app_core::lock::Why::Asked);
-            write(&d, &locking, true).unwrap();
+            write(&d, &locking).unwrap();
             let _ = behind.join().unwrap();
         });
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let got = read(&d).unwrap();
         assert!(got == playing || got == locking, "a mix: {got:?}");
         let next = queue(&["d"], 0, 0, 5);
-        write(&d, &next, false).unwrap();
+        write(&d, &next).unwrap();
         assert_eq!(read(&d), Some(next));
     }
 
@@ -208,7 +207,7 @@ mod tests {
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert!(read(&d).is_none(), "nothing kept yet");
         let q = queue(&["a", "b", "c"], 1, 42_000, 5);
-        write(&d, &q, false).unwrap();
+        write(&d, &q).unwrap();
         drop(d);
         let d = crate::turn_test::again(tmp.path());
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
@@ -223,10 +222,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = crate::turn_test::alone(tmp.path());
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
-        write(&d, &queue(&["a", "b"], 0, 1_000, 5), false).unwrap();
+        write(&d, &queue(&["a", "b"], 0, 1_000, 5)).unwrap();
         let at_lock = queue(&["a", "b"], 1, 61_000, 6);
         d.lock(commonty_app_core::lock::Why::Asked);
-        write(&d, &at_lock, true).unwrap();
+        write(&d, &at_lock).unwrap();
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(read(&d), Some(at_lock));
     }

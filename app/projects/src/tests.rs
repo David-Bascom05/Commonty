@@ -102,6 +102,18 @@ fn a_long_log_is_many_files_and_comes_back_whole() {
     assert!((5..=8).contains(&n), "{n} files");
 }
 
+// core's saves take more; the other devices would pass such a file by
+#[test]
+fn a_file_the_others_would_not_read_is_not_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let me = peer_of(&files(&d).unwrap().0, T);
+    let mut log = log_on(&d);
+    log.insert(testing::change(1, me, &"x".repeat(log::MOST_BYTES)));
+    assert!(log.keep().unwrap_err().contains("too large"));
+    assert!(files(&d).unwrap().1.is_empty());
+}
+
 // what Projects writes is its own by name, and a folder the person had under
 // the same name stays theirs: listed, readable, unchanged
 #[test]
@@ -168,6 +180,20 @@ fn a_team_its_money_and_the_timer_are_there_after_a_lock() {
     assert_eq!(numbers, [(Some(1), false), (Some(2), false)]);
     // nothing of it is among Files' files
     assert_eq!(d.personal_things().unwrap().len(), 0);
+}
+
+#[test]
+fn a_change_is_kept_at_once_while_a_sync_holds_the_storage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let t = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "" })).unwrap());
+    let sync = commonty_app_device::testing::hold_client(&d);
+    ask(&d, json!({ "do": "create", "team": t, "title": "roof" })).unwrap();
+    // the sync still has it: there after a lock all the same
+    again(&d);
+    assert_eq!(titles(&d, &t), ["roof".to_string()].into());
+    drop(sync);
+    assert_eq!(titles(&d, &t), ["roof".to_string()].into());
 }
 
 #[test]
@@ -289,10 +315,14 @@ fn a_change_is_saved_while_the_last_one_waits_beside_another_devices() {
     let (mut a, mut b) = (Personal::default(), Personal::default());
     a.set_sub("one", true, 10);
     b.set_sub("two", true, 20);
-    You::read(d.saves(APP)).save(a.to_bytes()).unwrap();
-    // the other's is the newer, by the seconds storage tells them apart by
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    typed_elsewhere(&d, YOU, &b.to_bytes());
+    // a sync has the client: this device's text is kept beside storage, and the
+    // sync brings the other's, the newer by the seconds storage tells them apart by
+    d.with_client_mut(|c| {
+        commonty_app_device::saves::folder(&d.storage_dir()).save(APP, YOU, &a.to_bytes(), None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        c.put_on(YOU, &b.to_bytes(), None).map(drop).map_err(|e| e.to_string())
+    })
+    .unwrap();
     let was = d.saves(APP).read(YOU).unwrap().unwrap();
     assert!(!was.stamp.waits() && was.others.len() == 1 && was.others[0].stamp.waits(), "the other's first, this device's beside it");
     let mut you = You::read(d.saves(APP));

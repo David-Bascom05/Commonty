@@ -89,6 +89,9 @@ pub struct Shown {
     /// the pictures of the sender's own emoji in the text, as data URIs: what
     /// a part's `emoji` names
     pub emoji: Vec<String>,
+    /// which of `links` a mailing says it is left by: its own header's, that no
+    /// text of the message has to show
+    pub unsubscribe: Option<usize>,
 }
 
 /// A piece of a text message: plain, the link `links[link]` (its text is
@@ -480,6 +483,14 @@ pub fn text_links(text: &str) -> Vec<String> {
     text_parts(text).1
 }
 
+// Where a mailing is left (RFC 2369): the first web address in its header. It
+// may be folded over several lines, so nothing in it is a space
+fn unsubscribe(m: &mail_parser::Message) -> Option<String> {
+    let all: String = m.header_raw("List-Unsubscribe")?.chars().filter(|c| !c.is_whitespace()).take(8192).collect();
+    let one = |s: &str| s.split_once('>').map(|(link, _)| link.to_string()).filter(|link| link.len() <= 2048 && !link.chars().any(char::is_control) && text_links(link) == [link.as_str()]);
+    all.split('<').skip(1).find_map(one)
+}
+
 /// What the inbox shows of a message
 pub fn show(raw: &[u8]) -> Shown {
     let Some(m) = parse(raw) else {
@@ -560,6 +571,10 @@ pub fn show(raw: &[u8]) -> Shown {
     if shown.html.is_none() {
         let names: Vec<&str> = own.iter().map(|(name, _, _)| name.as_str()).collect();
         (shown.parts, shown.links) = with_emoji(&shown.text, &names);
+    }
+    if let Some(link) = unsubscribe(&m) {
+        shown.unsubscribe = Some(shown.links.len());
+        shown.links.push(link);
     }
     for (_, cid, data) in own {
         shown.emoji.push(data);
