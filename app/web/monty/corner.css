@@ -163,6 +163,6 @@
 
 /* a phone's keyboard is up over a mail being written: every line is needed */
 @media (max-width: 720px) and (max-height: 480px) {
-  :root:has(.compose-form :focus) { --corner-w: 0px; --corner-h: 0px; }
-  :root:has(.compose-form :focus) #monty :is(.m-btn, .m-arrow) { visibility: hidden; }
+  :root:has(:is(.compose-form, .reply) :focus) { --corner-w: 0px; --corner-h: 0px; }
+  :root:has(:is(.compose-form, .reply) :focus) #monty :is(.m-btn, .m-arrow) { visibility: hidden; }
 }

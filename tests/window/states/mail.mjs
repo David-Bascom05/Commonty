@@ -192,6 +192,24 @@ await look({
         await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
         await p.until(`!document.querySelector(".compose-form")`);
         await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
+        // the same for a reply, which stands low in the message it answers
+        await mail();
+        await p.until(`document.querySelector(".items .msg")`);
+        await p.run(`document.querySelector(".items .msg").click()`);
+        await p.until(`document.querySelector(".phone-acts")`);
+        await p.run(`[...document.querySelectorAll(".phone-acts button")].find((b) => b.textContent.trim() === "Reply").click()`);
+        await p.until(`document.activeElement?.closest(".reply")`);
+        await p.settled();
+        await p.resize(390, 380);
+        await p.settled();
+        const seen = await p.run(`(() => { const r = document.querySelector(".reply textarea").getBoundingClientRect(); return Math.min(innerHeight, r.bottom) - Math.max(56, r.top); })()`);
+        if (seen < 110) found.push(`with the keyboard up ${seen} px of a reply are seen`);
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/keyboard-reply.png`, await p.shot());
+        await p.resize(390, 844);
+        await p.run(`[...document.querySelectorAll(".reply c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
+        await p.until(`!document.querySelector(".reply")`);
+        await mail();
+        await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
       }
       const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
       const pause = () => p.settled();
