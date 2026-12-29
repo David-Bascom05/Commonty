@@ -949,10 +949,12 @@ Dictation: the ggml engine linked into the app, `core/voice`).
   - Nothing else: no local server, no file of text or audio; the CLI
     command can start and stop, never read.
 - Password fields: refused where nothing can be typed there or the keyboard has to refuse (Android
-  input types; macOS Secure Event Input, asked before the microphone opens). Windows is asked through UI
+  input types; macOS Secure Event Input, asked before the microphone opens and five times a second while it is open: a
+  password field that gets the keyboard meanwhile ends the recording there, and nothing of it is kept). Windows is asked through UI
   Automation as the shortcut is pressed and again before the text is typed: with one yes the words are typed
-  and kept nowhere, neither in the history nor for "Try again", so nothing is learnt from them either. A field
-  that does not answer in 0.7 s is taken for an ordinary one. Linux does not tell (neither X nor a portal);
+  and kept nowhere, neither in the history nor for "Try again", so nothing is learnt from them either. Where a
+  field gives no answer in 0.7 s the words are kept once they are typed, and not at all if the app refuses them (a
+  window run as administrator). Linux does not tell (neither X nor a portal);
   Dictation's settings say so in one line there, and a per-app "never dictate here" list starts with the
   common password managers.
 - History is sealed in the member's space and holds the app's name, never

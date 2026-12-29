@@ -70,6 +70,7 @@ crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn begun(&self)
 crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn busy(&self) -> bool
 crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn over(&self)
 crate::host: impl Typist :: pub fn new(sitting: &Sitting, id: &str, body: impl FnOnce(&Sitting, Queue) + Send + 'static) -> Typist
+crate::host: impl<P: Platform> Drop for Hosted<'_, P>
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
 crate::known: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Known

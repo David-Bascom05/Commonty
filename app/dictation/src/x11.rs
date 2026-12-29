@@ -168,6 +168,6 @@ pub(crate) fn run(sitting: &Sitting) {
             commands.edge(sitting, &id, &mut platform, there, edge);
             continue;
         }
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
     }
 }
