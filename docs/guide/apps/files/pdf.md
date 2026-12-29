@@ -121,6 +121,15 @@ Words that are in only one of the two are listed first. Commonty then looks for 
 
 The words under a link stay as they are. A signed PDF is left alone. A link that opens a program, a script or another file is not shown here, and Commonty never follows it.
 
+## Measure a distance or an area
+
+1. With the PDF open, choose **More** and then **Measure**.
+2. Click where the line begins and at each of its corners. The length is written above the page. To go straight across or down, hold Shift. Drag a point to move it.
+3. For the area it goes around, choose **Area** in place of **Length**.
+4. For a plan, choose **Scale**. Write the scale the plan names, such as 100 for 1 to 100, or draw a line whose length you know and choose **Known by the line I drew**.
+
+What you measure is not saved, and the PDF stays as it is. It is only as exact as your clicks and the plan.
+
 ## Put page numbers, words or a watermark on the pages
 
 1. Open the PDF in Files, then choose **More** and **Page numbers**, **Words on every page** or **Watermark**.
