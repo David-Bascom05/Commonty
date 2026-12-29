@@ -217,7 +217,7 @@ MAY = {
     "core/feed/src/local.rs": {OWN: "listen"},
     "core/games/box/src/lib.rs": {OWN: "copy_pieces take_out"},
     "core/games/runner/src/confined.rs": {CARRIES: "remove", OWN: "create write"},
-    "core/games/runner/src/game.rs": {OWN: "start", ASKED: "try_anew"},
+    "core/games/runner/src/game.rs": {OWN: "wait_ready", ASKED: "try_anew"},
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
