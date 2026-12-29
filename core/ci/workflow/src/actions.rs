@@ -303,6 +303,33 @@ pub fn resolve(lock: &Lock, uses: &[String], resolver: &mut dyn Resolver) -> Res
     Ok(next)
 }
 
+/// The JavaScript actions the engine puts something of its own in place of,
+/// which in a job's VM does nothing: they set up a tool, or run cargo
+/// (its SETUP_ACTIONS and `is_rust_action`). Those ending in `/` are all of
+/// that owner's
+const REPLACED: &[&str] = &[
+    "actions/setup-node",
+    "actions/setup-python",
+    "actions/setup-go",
+    "actions/setup-java",
+    "actions/setup-dotnet",
+    "astral-sh/setup-uv",
+    "shivammathur/setup-php",
+    "actions-rs/",
+];
+
+/// How the engine is told the owner of an action. It knows the replaced ones
+/// by their exact spelling, while GitHub's names are not case sensitive: with
+/// a capital it is any other action, and runs as its pinned commit has it
+fn spelled(owner: &str, repo: &str) -> String {
+    let name = format!("{owner}/{repo}");
+    let replaced = REPLACED.iter().any(|r| name == *r || r.ends_with('/') && name.starts_with(r));
+    match owner.split_at_checked(1) {
+        Some((first, rest)) if replaced => first.to_ascii_uppercase() + rest,
+        _ => owner.into(),
+    }
+}
+
 /// For the job's VM: each `uses:` rewritten to its pinned commit, and the
 /// git config sending GitHub's addresses to the Commonty copies. A remote
 /// `uses:` with no pin is refused.
@@ -318,6 +345,7 @@ pub fn rewrite(document: &mut Value, lock: &Lock) -> Result<Vec<(String, String)
                                     .pins
                                     .get(&key(github, &owner, &repo, &reference))
                                     .ok_or_else(|| format!("{text} is not in the action lock"))?;
+                                let owner = spelled(&owner, &repo);
                                 // the engine clones GitHub's address: point it at the copy
                                 redirects.insert(format!("https://github.com/{owner}/{repo}.git"), pin.clone_url());
                                 let path = if path.is_empty() { String::new() } else { format!("/{path}") };
@@ -382,11 +410,12 @@ mod tests {
         let mut run = doc.clone();
         let config = rewrite(&mut run, &lock).unwrap();
         let text = yaml_serde::to_string(&run).unwrap();
-        assert!(text.contains(&format!("actions/setup-node@{}", "a".repeat(40))));
+        // spelled so that the engine runs it, not something of its own
+        assert!(text.contains(&format!("Actions/setup-node@{}", "a".repeat(40))));
         assert!(text.contains(&format!("commonty/checkout@{}", "d".repeat(40))));
         assert!(config.contains(&(
             "url.https://git.commonty.org/david/github--actions--setup-node.git.insteadOf".into(),
-            "https://github.com/actions/setup-node.git".into()
+            "https://github.com/Actions/setup-node.git".into()
         )));
         let core: Value = yaml_serde::from_str("steps: [{uses: actions/checkout@v4}]").unwrap();
         let lock = resolve(&lock, &all(&core), &mut Fake).unwrap();
@@ -400,6 +429,23 @@ mod tests {
         )));
         let mut unknown: Value = yaml_serde::from_str("steps: [{uses: other/x@v1}]").unwrap();
         assert!(rewrite(&mut unknown, &lock).is_err());
+    }
+
+    #[test]
+    fn only_what_the_engine_replaces_is_spelled_its_own_way() {
+        for (owner, repo, as_told) in [
+            ("actions", "setup-python", "Actions"),
+            ("astral-sh", "setup-uv", "Astral-sh"),
+            ("actions-rs", "cargo", "Actions-rs"),
+            // the engine's own: artifacts, the cache and the checkout
+            ("actions", "upload-artifact", "actions"),
+            ("actions", "cache", "actions"),
+            ("actions", "checkout", "actions"),
+            ("actions", "setup-node-legacy", "actions"),
+            ("dtolnay", "rust-toolchain", "dtolnay"),
+        ] {
+            assert_eq!(spelled(owner, repo), as_told, "{owner}/{repo}");
+        }
     }
 
     #[test]
