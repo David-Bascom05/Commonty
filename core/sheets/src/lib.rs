@@ -29,6 +29,9 @@ mod merge;
 #[cfg(test)]
 mod merge_tests;
 mod package;
+mod note;
+#[cfg(test)]
+mod note_tests;
 mod recast;
 #[cfg(test)]
 mod recast_tests;

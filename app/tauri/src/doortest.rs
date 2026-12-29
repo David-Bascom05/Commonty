@@ -225,6 +225,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "chart", "session": 1, "sheet": "Budget", "area": [0, 0, 4, 1], "kind": "columns", "place": [8, 0.0, 1, 0.0, 15, 0.0, 16, 0.0], "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "chartPut", "session": 1, "sheet": "Budget", "chart": "rId1", "place": [8, 0.0, 1, 0.0, 15, 0.0, 16, 0.0], "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "chartDelete", "session": 1, "sheet": "Budget", "chart": "rId1", "now": 46000.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "note", "session": 1, "sheet": "Budget", "row": 1, "column": 2, "text": "So?", "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "chartTitle", "session": 1, "sheet": "Budget", "chart": "rId1", "text": "Rent", "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "chartKind", "session": 1, "sheet": "Budget", "chart": "rId1", "kind": "pie", "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "delete", "session": 1, "sheet": "Budget", "now": 46000.5 } } })),

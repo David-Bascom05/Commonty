@@ -7,6 +7,7 @@ import { el } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/tabs.js";
 import { editing } from "./sheets-edit.js";
+import { noting } from "./sheets-notes.js";
 import { format, general } from "./read/format.js";
 import { draw as paint, plot, pointed } from "./read/plot.js";
 import { where } from "./where.js";
@@ -16,6 +17,7 @@ const KEPT = 60; // of those kept
 const LONGEST = 20_000; // ms its worker may take for the next cells
 const PT = 13 / 11; // px of our letters for a point: Excel's 11 are the page's 13
 const NEAR = 4; // px from the side of a row or column, where it is pulled
+const NOTE = 7; // px of the corner that says a cell has a note
 const GRIP = 7; // px of the corner that cells are drawn on by
 const CELL = 3; // px beside a cell's words
 
@@ -37,7 +39,7 @@ adopt("preview-sheets", `
 .pv-sheet .c { display: flex; align-items: flex-end; padding: 0 ${CELL}px 1px; line-height: 1.25; }
 .pv-sheet .c > :is(span, a) { flex: none; } .pv-sheet .c > span, .pv-sheet .c > a > span { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .pv-sheet .c.full { overflow: hidden; } .pv-sheet .c.wrap > :is(span, a) { flex: 0 1 auto; max-width: 100%; } .pv-sheet .c.wrap > span, .pv-sheet .c.wrap > a > span { white-space: pre-wrap; overflow-wrap: break-word; }
-.pv-sheet .c.long { z-index: 1; }
+.pv-sheet .c.long { z-index: 1; } .pv-sheet .note { z-index: 1; background: var(--danger); clip-path: polygon(0 0, 100% 0, 100% 100%); pointer-events: none; }
 .pv-sheet .chart { z-index: 2; cursor: default; } .pv-sheet .chart canvas { display: block; width: 100%; height: 100%; }
 .pv-sheet .chart .say { position: absolute; max-width: 240px; padding: 4px 8px; border-radius: var(--r-sm); background: var(--ink); color: var(--paper); font: var(--t-sm)/1.35 var(--sans); pointer-events: none; overflow-wrap: anywhere; }
 .pv-sheet .chart .say[hidden] { display: none; }
@@ -66,9 +68,9 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
   const inner = el("div", { className: "in" }, ...panes.flat());
-  const over = el("div", { className: "over", tabIndex: 0, role: "region", ariaLabel: of.name, onscroll: () => { edit?.place(); later(); } }, inner);
+  const over = el("div", { className: "over", tabIndex: 0, role: "region", ariaLabel: of.name, onscroll: () => { edit?.place(); notes.place(); later(); } }, inner);
   const tabs = el("c-tabs", { className: "pv-sheets", ariaLabel: "Sheets", onchange: (e) => { edit?.left(); pick(Number(e.detail)); } });
-  const edit = of.edit && !of.change ? editing({ of, ask, body, root, tools, over, tabs, view: {
+  const view = {
     sheet: () => at, name: () => books?.[side].names[at.no], letters, redraw: () => { drawnAs = ""; later(); },
     // where it is in the window of the sheet: what stands still does not scroll
     rect(r, c, r2, c2) {
@@ -137,7 +139,10 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     // what of the sheet is in the window, past what stands still
     seen: () => [lefts[frozen[1]] + over.scrollLeft, at.tops[frozen[0]] + over.scrollTop, over.clientWidth - first - lefts[frozen[1]], over.clientHeight - HEAD - at.tops[frozen[0]]],
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
-  } }) : null;
+    notes: () => at?.notes ?? [], noted: (...a) => notes.shows(...a),
+  };
+  const notes = noting({ over, view, typing: () => edit?.busy() });
+  const edit = of.edit && !of.change ? editing({ of, ask, body, root, tools, over, tabs, view }) : null;
   const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.finder, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide), el("div", { className: "pv-tabs" }, tabs, edit.adds)] : [over, tabs]));
   over.addEventListener("pointerdown", () => { for (const s of over.querySelectorAll(".chart .say")) s.hidden = true; }, true);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
@@ -175,6 +180,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   const still = ({ tops, frozen: [r, c] }) => [tops[r] > (over.clientHeight || 500) * 0.6 ? 0 : r, lefts[c] > (over.clientWidth || 700) * 0.6 ? 0 : c];
   function lay(sheet) {
     at = sheet;
+    notes.shows();
     kept.clear();
     drawnAs = "";
     family = getComputedStyle(over).fontFamily;
@@ -341,6 +347,12 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         }
       }
     }
+    // the corner of a cell that has a note, over the words in it
+    for (const [r, c] of at.notes) {
+      if (r >= shown || c >= columns || tops[r + 1] === tops[r]) continue;
+      const m = at.merged.find((m) => m[0] === r && m[1] === c), end = lefts[Math.min(columns, (m?.[3] ?? c) + 1)];
+      for (const up of [0, 1]) for (const by of [0, 1]) { const [a, z] = rows[up], [k, n] = cols[by]; if (r >= a && r < z && end > lefts[k] && end <= lefts[n] && lefts[c + 1] > lefts[c]) out[up][by].push(put(up, by, el("div", { className: "note" }), end - NOTE - 1, tops[r], NOTE, NOTE)); }
+    }
     // charts over the cells, each in every pane it reaches into
     for (const one of charts) {
       const [x, y, w, h] = edit?.box(one.id) ?? lies(one);
@@ -430,6 +442,6 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       taps(side);
       pick(chosen[side]);
     },
-    leave() { edit?.leave(); cancelAnimationFrame(soon); clearTimeout(late); sized?.disconnect(); kept.clear(); wides.clear(); at = null; for (const p of panes.flat()) p.replaceChildren(); },
+    leave() { notes.shows(); edit?.leave(); cancelAnimationFrame(soon); clearTimeout(late); sized?.disconnect(); kept.clear(); wides.clear(); at = null; for (const p of panes.flat()) p.replaceChildren(); },
   };
 }

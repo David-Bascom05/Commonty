@@ -144,6 +144,8 @@ pub enum Sheet {
     ChartTitle { session: u64, sheet: String, chart: String, text: String, now: f64 },
     /// `kind`: as in Chart
     ChartKind { session: u64, sheet: String, chart: String, kind: String, now: f64 },
+    /// the words of a cell's note; none: no note
+    Note { session: u64, sheet: String, row: u32, column: u32, text: String, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

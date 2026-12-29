@@ -520,6 +520,7 @@ crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: 
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Merge { session: u64, sheet: String, area: [u32; 4], how: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Move { session: u64, sheet: String, before: Option<String>, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Note { session: u64, sheet: String, row: u32, column: u32, text: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Open { name: String, sum: u32 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Redo { session: u64 }

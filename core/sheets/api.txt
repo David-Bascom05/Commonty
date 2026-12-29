@@ -140,6 +140,8 @@ crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Row
 crate::merge: impl Book
 crate::merge: impl Book :: pub fn freeze(&mut self, sheet: usize, rows: u32, columns: u32, now: f64) -> Result<Changed, Refused>
 crate::merge: impl Book :: pub fn merge(&mut self, sheet: usize, a: Area, how: Merge, now: f64) -> Result<(Changed, usize), Refused>
+crate::note: impl Book
+crate::note: impl Book :: pub fn note(&mut self, sheet: usize, row: u32, column: u32, words: &str, now: f64) -> Result<Changed, Refused>
 crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>

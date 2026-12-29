@@ -48,7 +48,7 @@ adopt("preview-sheets-edit", `
 .pv-looks { flex: none; padding: 4px var(--s3); border-bottom: 1px solid var(--line); background: var(--bar); }
 .pv-colours { display: grid; grid-template-columns: repeat(6, auto); gap: 8px; justify-content: start; }
 @media (pointer: coarse) { .pv-colours { gap: 14px; } .pv-colours .c-swatch { width: 32px; height: 32px; } }
-.pv-filter { width: min(300px, calc(100vw - 32px)); }
+.pv-filter, .pv-notes { width: min(300px, calc(100vw - 32px)); }
 .pv-filter .all { margin: 0 -4px; padding: 0 4px; max-height: min(260px, 40vh); overflow: auto; overscroll-behavior: contain; }
 .pv-filter c-check span { overflow-wrap: anywhere; }
 .pv-filter .more { color: var(--ink-3); font-size: var(--t-sm); }
@@ -417,7 +417,33 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     field.input?.select();
   }
   contextMenu(tabs, (e) => { const b = e.target.closest("button"), i = b ? [...tabs.querySelectorAll("button")].indexOf(b) : -1; return i < 0 || !view.sheet() || moving() ? null : TABS(view.names()[i]); });
-  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), letters_, null, ink, ground, borders, null, sides, merges, null, numbers, null, sorts, filters, draws, null, lines, sizes, sheets] });
+  const notes = el("c-button", { label: "Note", variant: "quiet", size: "small", disabled: true });
+  menuButton(notes, NOTES);
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), letters_, null, ink, ground, borders, null, sides, merges, null, numbers, null, sorts, filters, draws, notes, null, lines, sizes, sheets] });
+  // the note of the cell chosen
+  function NOTES() {
+    const n = noted();
+    return n?.[3] ? [{ label: "This conversation can only be changed in Excel", disabled: true }] : [{ label: n ? "Edit note…" : "Add note…", hint: "Shift+F2", onpick: writes }, ...(n ? [{ label: "Delete note", danger: true, onpick: () => remark("") }] : [])];
+  }
+  function noted() { const [r, c] = merged(at.r, at.c) ?? [at.r, at.c]; return view.notes().find((n) => n[0] === r && n[1] === c); }
+  function writes() {
+    if (!at || moving()) return;
+    end(true);
+    const n = noted(), was = n?.[2] ?? "";
+    if (n?.[3]) return;
+    view.noted();
+    const field = el("c-field", { label: `Note on ${view.letters(at.c)}${at.r + 1}`, value: was, lines: 5, maxlength: 32_767 });
+    let shown = null;
+    const give = () => { shown.close(); if (field.value.trimEnd() !== was.trimEnd()) remark(field.value); else over.focus({ preventScroll: true }); };
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); give(); } });
+    shown = popover(notes, { label: "Note", className: "pv-notes", body: [field, el("c-button", { label: "Apply", variant: "primary", size: "small", onclick: give })] });
+  }
+  function remark(text) {
+    if (!at || moving()) return;
+    end(true);
+    changes({ do: "note", row: at.r, column: at.c, text }, null, [at.r, at.c, at.r2, at.c2]);
+    over.focus({ preventScroll: true });
+  }
   // rows or columns put in beside those chosen, or those taken out. A row chosen whole offers no columns
   function LINES() {
     const [t, l, b, r] = joined(), s = view.sheet(), rows = b - t + 1, columns = r - l + 1, all = [l === 0 && r >= s.lefts.length - 2, t === 0 && b >= s.shown - 1];
@@ -449,7 +475,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   }
   function downs() {
     for (const [k, b] of Object.entries(marks)) { b.disabled = !at; b.pressed = Boolean(at && has.look[k]); }
-    for (const b of [letters_, ink, ground, borders, sides, merges, numbers, sorts, filters, lines, sizes]) b.disabled = !at;
+    for (const b of [letters_, ink, ground, borders, sides, merges, numbers, sorts, filters, notes, lines, sizes]) b.disabled = !at;
     draws.disabled = !at && !view.charts().length;
     sides.icon = `align-${["center", "right"].includes(has.look.across) ? has.look.across : "left"}`;
   }
@@ -588,6 +614,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     else { const m = merged(r, c); if (m) [r, c] = m; at = { r, c, r2: r, c2: c }; }
     if (shows) view.reveal(r, c);
     view.redraw();
+    if (on || now || !shows) view.noted(); else view.noted(at.r, at.c);
     look();
   }
   function look() {
@@ -622,6 +649,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     if (moving()) return;
     if (now || !at || known.fixed) { if (known.fixed) tell(known.fixed); return; }
     now = { was: known.text, bar: false, moves };
+    view.noted();
     Object.assign(at, { r2: at.r, c2: at.c });
     cell.value = line.value = text;
     cell.hidden = false;
@@ -684,13 +712,13 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   }
   // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
   function changes(what, sum = null, goes = null) {
-    const sheet = view.name(), tabbed = ["add", "rename", "move", "delete"].includes(what.do), charting = what.do.startsWith("chart"), shifting = tabbed || charting || ["lines", "sort", "filter", "size", "merge", "freeze"].includes(what.do), so_far = refused;
+    const sheet = view.name(), tabbed = ["add", "rename", "move", "delete"].includes(what.do), charting = what.do.startsWith("chart"), shifting = tabbed || charting || ["lines", "sort", "filter", "size", "merge", "freeze", "note"].includes(what.do), so_far = refused;
     if (moving()) return;
     if (shifting) shifts++;
     tells = "";
     tell(null);
     // of a large file it takes seconds, in which nothing can be typed
-    const long = shifting ? setTimeout(() => { if (!ended) note(charting ? "The chart is being changed." : what.do === "merge" ? "The cells are being merged." : what.do === "freeze" ? "The sheet is being changed." : tabbed ? "The sheets are being changed." : what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
+    const long = shifting ? setTimeout(() => { if (!ended) note(charting ? "The chart is being changed." : what.do === "note" ? "The note is being changed." : what.do === "merge" ? "The cells are being merged." : what.do === "freeze" ? "The sheet is being changed." : tabbed ? "The sheets are being changed." : what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
     turn(async () => {
       // what was typed just before was refused and is to be put right first: nothing moves under it
       if (shifting && refused !== so_far) { clearTimeout(long); shifts--; return; }
@@ -917,7 +945,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     else if (key === "PageDown" || key === "PageUp") { done(); choose((e.shiftKey ? at.r2 : at.r) + (key === "PageDown" ? pages : -pages), e.shiftKey ? at.c2 : at.c, e.shiftKey); }
     else if (key === "Home") { done(); choose(mod ? 0 : e.shiftKey ? at.r2 : at.r, 0, e.shiftKey); }
     else if (key === "End") { done(); choose(mod ? s.rows - 1 : e.shiftKey ? at.r2 : at.r, s.columns - 1, e.shiftKey); }
-    else if (key === "F2") { done(); change(); }
+    else if (key === "F2") { done(); if (e.shiftKey) writes(); else change(); }
     else if (key === "Delete" || key === "Backspace") { done(); clear(); }
     else if (mod && !e.shiftKey && !e.altKey && /^[dr]$/i.test(key)) { done(); fill(key.toLowerCase() === "r"); }
     else if (mod && key.toLowerCase() === "a") { done(); choose(0, 0); choose(s.rows - 1, s.columns - 1, true); }
@@ -977,7 +1005,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     }
     if (!at) return null;
     const s = view.sheet(), whole = (top() === 0 && bottom() >= s.shown - 1) !== (left() === 0 && right() >= s.lefts.length - 2);
-    return whole ? [...LINES(), "-", ...SIZES()] : LINES();
+    return whole ? [...LINES(), "-", ...SIZES()] : [...LINES(), ...(top() === bottom() && left() === right() ? ["-", ...NOTES()] : [])];
   });
   over.addEventListener("copy", (e) => lift(e, false));
   over.addEventListener("cut", (e) => lift(e, true));
@@ -1014,6 +1042,8 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
       if (id) picks(id, true);
       downs();
     },
+    /// typed in, or cells or a chart on their way
+    busy: () => Boolean(now || drawn || pulled || held || dragging),
     typing: (r, c) => Boolean(now && !now.bar && at?.r === r && at.c === c),
     marks() {
       if (!at) return [];

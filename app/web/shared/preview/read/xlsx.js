@@ -9,7 +9,7 @@ import { DAMAGED, address, hex, named, ofType, on, opened, skipped, theme, tinte
 import { EMPTY, Grid, MOST_CELLS, MOST_COLUMNS, NUMBER, OWN, SAID, STALE, TEXT, WRONG, YES } from "./sheet.js";
 import { Tags } from "./xml.js";
 
-const MOST_SHEETS = 2000, MOST_STYLES = 100_000;
+const MOST_SHEETS = 2000, MOST_STYLES = 100_000, MOST_NOTES = 10_000, MOST_LETTERS = 4_000_000; // notes of a sheet, and letters in them
 const TOO_MANY = "This spreadsheet has more cells than can be shown here.";
 const FIRST64 = "000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff".split(" ");
 const INDEXED = [...FIRST64, ...FIRST64, ..."800000 008000 000080 808000 800080 008080 c0c0c0 808080 9999ff 993366 ffffcc ccffff 660066 ff8080 0066cc ccccff 000080 ff00ff ffff00 00ffff 800080 800000 008080 0000ff 00ccff ccffff ccffcc ffff99 99ccff ff99cc cc99ff ffcc99 3366ff 33cccc 99cc00 ffcc00 ff9900 ff6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333".split(" ")].map((c) => `#${c}`);
@@ -116,9 +116,10 @@ function textOf(t, at, end) {
     if (t.name === "rPh") skipped(t); else if (t.name === "t" && !t.empty) out += words(t);
     if (out.length > 40_000) break;
   }
-  // as Excel writes what XML can't hold
-  return out.replace(/_x([0-9A-F]{4})_/g, (_, h) => { const c = parseInt(h, 16); return c === 13 ? "" : c < 32 && c !== 9 && c !== 10 ? "" : String.fromCharCode(c); });
+  return plain(out);
 }
+// as Excel writes what XML can't hold
+function plain(s) { return s.replace(/_x([0-9A-F]{4})_/g, (_, h) => { const c = parseInt(h, 16); return c === 13 ? "" : c < 32 && c !== 9 && c !== 10 ? "" : String.fromCharCode(c); }); }
 
 const PX = (chars) => Math.max(0, Math.min(2000, Math.trunc((256 * chars + Math.trunc(128 / 7)) / 256 * 7)));
 
@@ -228,8 +229,33 @@ async function sheet(book, { file }) {
     }
   }
   for (const n of names.values()) if (n.type === "table" && n.name && zip.has(n.name)) { const own = await zip.read(n.name), x = new Tags(own, ["autoFilter"]); while (x.next()) if (!x.close) { const one = filterOf(own, x); if (one) g.filters.push(one); break; } }
-  for (const n of names.values()) if (/^(comments|threadedComment)$/.test(n.type)) left.add("comments");
-  return { grid: g, ...g.done(), left: [...left], charts, from1904: book.from1904 };
+  const notes = await noted(zip, names, book.people, left);
+  // (one may stand past all that is filled)
+  for (const [r, c] of notes) g.reach = [Math.max(g.reach[0], r), Math.max(g.reach[1], c)];
+  return { grid: g, notes, ...g.done(), left: [...left], charts, from1904: book.from1904 };
+}
+// The notes on cells, [row, column, words, whether it is a conversation]: those
+// have who said what, and stand in the notes too, for an Excel that knows none
+async function noted(zip, names, people, left) {
+  const all = new Map(), files = [...names.values()].filter((n) => /^(comments|threadedComment)$/.test(n.type)).sort((a, b) => a.type.localeCompare(b.type)), who = new Map();
+  let letters = 0;
+  const add = (m, text, talk) => {
+    const key = m[0] * MOST_COLUMNS + m[1], had = all.get(key), one = had && had[3] === talk ? `${had[2]}\n${text}` : text;
+    letters += text.length;
+    if ((!had && all.size >= MOST_NOTES) || letters > MOST_LETTERS) left.add("some notes"); else all.set(key, [m[0], m[1], one, talk]);
+  };
+  for (const { type, name } of files) {
+    if (!name || !zip.has(name)) { left.add("comments"); continue; }
+    const talk = type === "threadedComment";
+    if (talk && !who.size && people && zip.has(people)) { const p = new Tags(await zip.read(people), ["person"]); while (p.next()) if (!p.close && p.name) who.set(p.text("id"), (p.text("displayName") ?? "").slice(0, 200)); }
+    const t = new Tags(await zip.read(name), talk ? ["threadedComment", "text"] : ["comment", "t", "rPh"]);
+    let at = null, text = "", by = "";
+    const ends = () => { if (at && text.trim()) add(at, (by ? `${by}: ` : "") + plain(text).replaceAll("\r\n", "\n").trim(), talk); at = null; };
+    while (t.next()) {
+      if (t.name === "comment" || t.name === "threadedComment") { ends(); if (!t.close && !t.empty) { at = range(t.text("ref")); text = ""; by = talk ? who.get(t.text("personId")) ?? "" : ""; } } else if (t.name === "rPh" && !t.close) skipped(t); else if (t.name && !t.close && !t.empty) text += words(t);
+    }
+  }
+  return [...all.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 // the words of a value, from its place in the file
 function word(b, at) { const t = new Tags(b, []); t.at = at; return words(t); }
@@ -279,7 +305,7 @@ export async function xlsx(b, date) {
   if (ofType(names, "vbaProject")) left.push("macros");
   const shared = ofType(names, "sharedStrings"), budget = new Budget(MOST_CELLS, TOO_MANY);
   const colours = await theme(zip, ofType(names, "theme"));
-  const book = { zip, budget, from1904, colours, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), colours, date, from1904) };
+  const book = { zip, budget, from1904, people: ofType(names, "person"), colours, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), colours, date, from1904) };
   return { names: seen.map((s) => s.name), first: Math.max(0, seen.indexOf(active)), left, looks: book.looks, sheet: (i) => sheet(book, seen[i]),
     // one of any name, hidden ones too: a chart may take its numbers from it
     aside: async (name) => { const s = sheets.find((x) => x.name === name && x.file && zip.has(x.file)); return s ? sheet(book, s) : null; },

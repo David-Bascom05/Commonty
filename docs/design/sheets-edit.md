@@ -211,6 +211,28 @@ The page draws it from the file (previews.md).
   that draws several kinds, or has two scales, is refused, as is a kind not offered.
 - A chart's cells and colors can't be changed yet.
 
+## Notes
+
+`core/sheets/src/note.rs` writes one, changes it or takes it off; the page reads them
+with the sheet (`read/xlsx.js`) and shows them (`sheets-notes.js`).
+
+- A corner marks the cell. What the note says stands beside the cell, under it where
+  there is no room: while the pointer is over it, or while the cell is chosen, as a
+  finger and the keys have nothing to hover with. A sheet that is only read shows them
+  too, on a tap. Escape hides it; typing and scrolling out of sight do as well.
+- Excel shows a note only where a box is drawn for it, in an older kind of drawing
+  (VML), so that is written too: beside the cell, as high as the words need. A box
+  that is there is made higher where it must be, and nothing else of it changes.
+- A changed note keeps whose it was and the letters of its last words: the first are
+  often the writer's name in bold. A new one has no name, as nobody is asked for theirs.
+- With the last note of a sheet its two files go too, unless something else uses them.
+- A conversation of newer Excels (threaded comments) is shown with who said what, and
+  can't be changed here. So are notes of a protected sheet refused, and new ones
+  beside buttons whose words Excel wrote in a way that isn't XML.
+- 32,767 characters are the most, as in Excel. Of a sheet, 10,000 notes and 4 million
+  characters are shown; more is said. A copied cell leaves its note behind. Notes in
+  an .ods are named as left out.
+
 ## Filling
 
 `core/sheets/src/series.rs` goes on from the cells chosen, one way at a time.
@@ -377,6 +399,9 @@ as any other.
 | a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
 | a chart made or moved changes a cell, or leaves a file Excel calls broken | only the parts that say a chart are written, in the format's order; every cell is compared; LibreOffice draws every kind | `a_chart_is_made_of_the_cells_chosen_and_nothing_else_differs`, `libreoffice_draws_every_kind_from_its_cells`, `real_workbooks_take_charts` |
 | a chart changed to another kind is one Excel calls broken | what is written stands in the format's order, which a test keeps for every kind to every other, and for real charts | `a_chart_is_drawn_as_every_other_kind_from_the_same_cells`, `real_charts_are_drawn_as_every_other_kind`, `libreoffice_draws_a_chart_of_another_kind_with_its_title` |
+| a note written leaves a file Excel calls broken, or loses another note | its words and its box are written together, in the parts Excel has for them; all notes are read again and compared, and every cell; LibreOffice reads them | `a_note_is_written_with_the_box_excel_needs_and_taken_off_with_all_it_brought`, `libreoffice_shows_a_note_that_was_written_and_one_that_was_changed`, `real_workbooks_take_notes` |
+| a note's words write XML of their own, or put a page of theirs into the window | they are escaped in the file, and only ever text on the page | `a_note_is_written_with_the_box_excel_needs_and_taken_off_with_all_it_brought`, tests/web/office.test.mjs |
+| a file with notes without end stops the window | 10,000 and 4 million characters at most | tests/web/office.test.mjs |
 | a chart taken out takes something else along, or its numbers stay in the file | the one place that holds it alone goes, with the files only it used | `a_chart_goes_where_it_is_put_and_keeps_all_else`, `real_workbooks_take_charts` |
 | merged cells lose more than is said, or leave a formula at an empty cell | the ones emptied are counted; one that moves takes its formulas along; every cell is compared | `merged_cells_keep_the_first_and_say_how_many_others_are_gone`, `where_the_first_is_empty_the_next_goes_there_and_formulas_go_on_meaning_it` |
 | merged or frozen cells make a file Excel calls broken: areas over each other, over a table, out of order | what they meet is replaced or refused, and the lists go in their places; LibreOffice reads them | `cells_that_can_t_be_merged_say_why_and_nothing_changes`, `rows_and_columns_are_frozen_as_excel_writes_it`, `libreoffice_reads_what_was_merged_and_frozen`, `real_workbooks_are_merged_frozen_and_as_they_were` |

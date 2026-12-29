@@ -70,6 +70,19 @@ test("what a sheet holds that isn't shown is said", async () => {
   assert.deepEqual(book.left, ["macros"]);
 });
 
+test("notes on cells: their words, those of a conversation with who said them, and the sheet reaches to them", async () => {
+  const names = [["c", "comments", "../comments1.xml"], ["t", "threadedComment", "../threadedComments/threadedComment1.xml"]];
+  const talk = '<ThreadedComments><threadedComment ref="B2" personId="{1}" id="{a}"><text>is it?</text></threadedComment><threadedComment ref="B2" personId="{2}" id="{b}" parentId="{a}"><text>yes &amp; no</text></threadedComment></ThreadedComments>';
+  const list = made.noteFile([["C9", "so it is_x000D_\n<b>"].map((t) => t.replace("<b>", "&lt;b&gt;")), ["B2", "[Threaded comment]"], ["A1", " "]]).replace("</text>", "<rPh sb=\"0\" eb=\"1\"><t>aloud</t></rPh></text>");
+  const of = { sheets: [["One", "<sheetData/>", names]], names: [["p", "person", "persons/person.xml"]], more: [["xl/comments1.xml", list], ["xl/threadedComments/threadedComment1.xml", talk], ["xl/persons/person.xml", '<personList><person displayName="Ann" id="{1}"/><person displayName="Bo" id="{2}"/></personList>']] };
+  const s = await (await xlsx(made.xlsx(of), DAY)).sheet(0);
+  assert.deepEqual(s.notes, [[0, 0, "Ann:", false], [1, 1, "Ann: is it?\nBo: yes & no", true], [8, 2, "Ann:\nso it is\n<b>", false]]);
+  assert.ok(s.shown > 8 && s.lefts.length > 3 && !s.left.includes("comments"));
+  // more than are taken is said
+  const many = await (await xlsx(made.xlsx({ sheets: [["One", "<sheetData/>", [names[0]]]], more: [["xl/comments1.xml", made.noteFile(Array.from({ length: 10_001 }, (_, i) => [`A${i + 1}`, "x"]))]] }), DAY)).sheet(0);
+  assert.ok(many.notes.length === 10_000 && many.left.includes("some notes"));
+});
+
 test("a block of a large sheet is the same however it is asked for", async () => {
   const all = Array.from({ length: 3000 }, (_, r) => [r, `Name ${r}`, null, r * 1.5]), s = await one(`<sheetData>${made.rows(all)}</sheetData>`);
   assert.equal(s.rows, 3000);

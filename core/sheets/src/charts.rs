@@ -24,7 +24,7 @@ const ROWS: u32 = 20_000;
 const SERIES: usize = 255;
 /// of the file's lengths to a px
 const EMU: f64 = 9525.0;
-const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+pub(crate) const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const OF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const DRAWN: &str = "http://schemas.openxmlformats.org/drawingml/2006/";
 /// what stands behind a drawing in a sheet
@@ -79,13 +79,13 @@ struct Drawn {
 }
 
 /// The files of a package as they are to be
-struct Files<'a> {
-    p: &'a Package,
-    out: BTreeMap<String, Option<String>>,
-    fresh: BTreeMap<String, String>,
+pub(crate) struct Files<'a> {
+    pub(crate) p: &'a Package,
+    pub(crate) out: BTreeMap<String, Option<String>>,
+    pub(crate) fresh: BTreeMap<String, String>,
 }
 impl Files<'_> {
-    fn text(&self, name: &str) -> Result<Option<String>, Refused> {
+    pub(crate) fn text(&self, name: &str) -> Result<Option<String>, Refused> {
         Ok(match (self.fresh.get(name), self.out.get(name)) {
             (Some(t), _) => Some(t.clone()),
             (_, Some(t)) => t.clone(),
@@ -93,15 +93,15 @@ impl Files<'_> {
             _ => None,
         })
     }
-    fn put(&mut self, name: &str, text: String) {
+    pub(crate) fn put(&mut self, name: &str, text: String) {
         if self.p.has(name) { drop(self.out.insert(name.into(), Some(text))) } else { drop(self.fresh.insert(name.into(), text)) }
     }
     /// A file that is not there yet: `xl/charts/chart3.xml`
-    fn free(&self, before: &str) -> Result<String, Refused> {
-        (1..).map(|n| format!("{before}{n}.xml")).find(|f| !self.p.has(f) && !self.p.has(&rels_of(f)) && !self.fresh.contains_key(f)).ok_or(DAMAGED)
+    pub(crate) fn free(&self, before: &str, end: &str) -> Result<String, Refused> {
+        (1..).map(|n| format!("{before}{n}.{end}")).find(|f| !self.p.has(f) && !self.p.has(&rels_of(f)) && !self.fresh.contains_key(f)).ok_or(DAMAGED)
     }
     /// `to` as something `of` uses, and what it is called there
-    fn related(&mut self, of: &str, kind: &str, to: &str, strict: bool) -> Result<String, Refused> {
+    pub(crate) fn related(&mut self, of: &str, kind: &str, to: &str, strict: bool) -> Result<String, Refused> {
         let rels = rels_of(of);
         let had = self.text(&rels)?.unwrap_or_else(|| format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>"));
         let id = (1..).map(|n| format!("rId{n}")).find(|i| !had.contains(&format!("\"{i}\"")) && !had.contains(&format!("'{i}'"))).ok_or(DAMAGED)?;
@@ -110,7 +110,7 @@ impl Files<'_> {
         self.put(&rels, new);
         Ok(id)
     }
-    fn is_a(&mut self, name: &str, kind: &str) -> Result<(), Refused> {
+    pub(crate) fn is_a(&mut self, name: &str, kind: &str) -> Result<(), Refused> {
         let had = self.text(TYPES)?.ok_or(DAMAGED)?;
         self.put(TYPES, within(&had, &|x| format!("<{x}Override PartName=\"/{name}\" ContentType=\"application/vnd.openxmlformats-officedocument.{kind}+xml\"/>"))?);
         Ok(())
@@ -419,18 +419,18 @@ pub(crate) fn second_axis(kind: Kind, id: &str, other: &str) -> String {
 
 /// A chart's file over a sheet; what it is called there
 fn added(f: &mut Files, sheet: &str, drawing: Option<String>, chart: &str, place: Place, strict: bool) -> Result<String, Refused> {
-    let name = f.free("xl/charts/chart")?;
+    let name = f.free("xl/charts/chart", "xml")?;
     f.put(&name, chart.into());
     f.is_a(&name, "drawingml.chart")?;
     let d = match drawing {
         Some(d) => d,
         None => {
-            let d = f.free("xl/drawings/drawing")?;
+            let d = f.free("xl/drawings/drawing", "xml")?;
             f.put(&d, spaces(&format!("{HEAD}<xdr:wsDr xmlns:xdr=\"{DRAWN}spreadsheetDrawing\" xmlns:a=\"{DRAWN}main\"/>"), strict));
             f.is_a(&d, "drawing")?;
             let id = f.related(sheet, "drawing", &d, strict)?;
             let xml = f.text(sheet)?.ok_or(DAMAGED)?;
-            f.put(sheet, with_drawing(&xml, &id, strict)?);
+            f.put(sheet, with_drawing(&xml, "drawing", &id, strict)?);
             d
         }
     };
@@ -450,13 +450,14 @@ fn added(f: &mut Files, sheet: &str, drawing: Option<String>, chart: &str, place
     Ok(id)
 }
 
-// a sheet that says where its drawing is, in the place that has in the order of a sheet
-fn with_drawing(xml: &str, id: &str, strict: bool) -> Result<String, Refused> {
+/// A sheet that says where its drawing is, or its `legacyDrawing`, in the place that has in the order of a sheet
+pub(crate) fn with_drawing(xml: &str, what: &str, id: &str, strict: bool) -> Result<String, Refused> {
     let all = Node::read(xml, "sheetData")?;
     let top = all.iter().find(|n| n.tag.name == "worksheet").ok_or(DAMAGED)?;
-    let one = format!("<{}drawing xmlns:r=\"{}\" r:id=\"{id}\"/>", top.tag.prefix, spaces(OF, strict));
+    let one = format!("<{}{what} xmlns:r=\"{}\" r:id=\"{id}\"/>", top.tag.prefix, spaces(OF, strict));
     // (what stands behind it may be within an element of a newer Excel's)
-    let after = |n: &Node| AFTER.contains(&n.tag.name) || n.tag.name == "AlternateContent" && n.kids.iter().any(|k| k.kids.iter().any(|k| AFTER.contains(&k.tag.name)));
+    let behind = &AFTER[AFTER.iter().position(|n| *n == what).map_or(0, |i| i + 1)..];
+    let after = |n: &Node| behind.contains(&n.tag.name) || n.tag.name == "AlternateContent" && n.kids.iter().any(|k| k.kids.iter().any(|k| behind.contains(&k.tag.name)));
     match top.kids.iter().find(|n| after(n)) {
         Some(n) => Ok(format!("{}{one}{}", &xml[..n.tag.from], &xml[n.tag.from..])),
         None => within(xml, &|_| one.clone()),

@@ -210,6 +210,23 @@ fn a_chart_is_made_put_elsewhere_taken_out_and_saved() {
 }
 
 #[test]
+fn a_note_is_written_saved_and_taken_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let note = |row: u32, text: &str| ask(&d, json!({ "do": "note", "session": s, "sheet": "Budget", "row": row, "column": 1, "text": text, "now": 46382.5 }));
+    let out = note(2, "Ask <Ann>").unwrap();
+    assert!(out["file"].is_string() && out["unsaved"] == true);
+    assert!(note(2_000_000, "x").is_err() && note(2, &"x".repeat(40_000)).is_err());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    let mut b = Book::open(d.get_file(N).unwrap()).unwrap();
+    // the same words are there: nothing changes
+    assert!(b.note(0, 2, 1, "Ask <Ann>", 0.0).unwrap().file.is_none());
+    assert!(note(2, "").unwrap()["file"].is_string());
+    assert!(ask(&d, json!({ "do": "undo", "session": s })).unwrap()["unsaved"] == false);
+}
+
+#[test]
 fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
     use base64::Engine;
     let tmp = tempfile::tempdir().unwrap();

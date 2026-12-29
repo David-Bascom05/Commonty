@@ -85,6 +85,14 @@ With a chart chosen, **Chart** also changes it: pick another kind, or **Chart ti
 
 A chart's colors and cells can't be changed here yet.
 
+## Notes on cells
+
+A cell with a note has a small red corner. Point at the cell, or choose it, to read the note. Escape hides it.
+
+To write one, choose a cell and press **Note**, then **Add note…**. **Edit note…** changes it and **Delete note** takes it off. Shift+F2 opens the note of the chosen cell, and Ctrl+Enter applies what you wrote. You can undo all of this.
+
+A new note carries no name. Conversations written in newer versions of Excel are shown with who said what, but can only be changed in Excel. A copied cell leaves its note behind.
+
 ## Merge cells
 
 Choose the cells and press **Merge**. **Merge and center** makes them one cell with its text in the middle, and **Merge cells** leaves the text where it was. **Merge each row** makes one cell of every row.

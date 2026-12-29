@@ -22,8 +22,8 @@ async function look(side, no) {
   const read = book.read ??= new Map(), had = read.get(no) ?? await book.sheet(no);
   if (may && !read.has(no)) { had.grid.edit = true; had.grid.put(later.get(no) ?? []); later.delete(no); Object.assign(had, had.grid.measured()); }
   read.set(no, had);
-  const { rows, columns, shown, lefts, tops, frozen, lines, left, merged, charts = [] } = had;
-  return { charts: charts.length, side, no, names: book.names, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
+  const { rows, columns, shown, lefts, tops, frozen, lines, left, merged, charts = [], notes = [] } = had;
+  return { charts: charts.length, notes, side, no, names: book.names, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
 }
 
 // of the bytes shown: those changed must be the same (core/sheets, sum)

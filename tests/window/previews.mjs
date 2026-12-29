@@ -83,7 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "merged.xlsx": office.budget({ merged: "C3:D4" }), "frozen.xlsx": office.budget({ frozen: [3, 2] }), "loose.xlsx": office.budget({ frozen: null }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }), "lined.xlsx": office.budget({ chart: [[8, 5], [14, 19]], lines: true }), "titled.xlsx": office.budget({ chart: [[8, 5], [14, 19]], lines: true, title: "Rent &amp; food" }),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "merged.xlsx": office.budget({ merged: "C3:D4" }), "frozen.xlsx": office.budget({ frozen: [3, 2] }), "loose.xlsx": office.budget({ frozen: null }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }), "lined.xlsx": office.budget({ chart: [[8, 5], [14, 19]], lines: true }), "noted.xlsx": office.budget({ notes: [["C3", "Is this right?"], ["B12", "far down"]] }), "noted2.xlsx": office.budget({ notes: [["C3", "It is"], ["B12", "far down"]] }), "noted3.xlsx": office.budget({ notes: [["B12", "far down"]] }), "titled.xlsx": office.budget({ chart: [[8, 5], [14, 19]], lines: true, title: "Rent &amp; food" }),
   // the same with a sheet more, named, moved: by the names of its tabs
   ...Object.fromEntries([[["Budget", 0], ["Merged", 1], ["Sheet1"]], [["Budget", 0], ["Merged", 1], ["Plan"]], [["Budget", 0], ["Plan"], ["Merged", 1]], [["Budget", 0], ["Merged", 1]], [["Merged", 1]]].map((t) => [`tabs ${t.map(([n]) => n)}`, office.budget({ tabs: [...t, ["Secret", 2]] })])),
   "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
@@ -167,6 +167,11 @@ const APP = `() => {
       const was = steps[done - 1]?.file ?? window.has ?? "budget.xlsx", file = { chart: "charted.xlsx", chartPut: "charted2.xlsx", chartDelete: "budget.xlsx", chartKind: "lined.xlsx", chartTitle: "titled.xlsx" }[ask.do];
       steps.length = done; steps.push({ at: [ask.sheet, 1, 8], file, was }); done++;
       return { ...said({}, [ask.sheet, 1, 8]), file: window.made[file], chart: ask.do === "chart" ? "c0" : undefined };
+    }
+    if (ask.do === "note") {
+      const was = steps[done - 1]?.file ?? window.has ?? "budget.xlsx", file = ask.text ? "noted2.xlsx" : "noted3.xlsx";
+      steps.length = done; steps.push({ at: [ask.sheet, ask.row, ask.column], file, was }); done++;
+      return { ...said({}, [ask.sheet, ask.row, ask.column]), file: window.made[file] };
     }
     if (ask.do === "merge" || ask.do === "freeze") {
       const was = steps[done - 1]?.file ?? "budget.xlsx", file = ask.how === "apart" ? "budget.xlsx" : ask.do === "merge" ? "merged.xlsx" : ask.rows ? "frozen.xlsx" : "loose.xlsx";
@@ -702,6 +707,62 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.rest();
   hold(!await on() && await p.run("window.asked.filter((a) => a.do === 'chartDelete').length") === deletes, `let go of, it is not what Delete takes ${at}`);
   await p.run("p.discard(), p.end()");
+  });
+  piece("notes on cells", async (p) => {
+  const words = () => p.run("document.querySelector('.pv-note')?.textContent ?? ''"), over = "p.querySelector('.over')", marks = () => p.run("p.querySelectorAll('.pane > .note').length");
+  // only read: the pointer over the cell shows it, or a tap; its corner is marked
+  await p.show("noted.xlsx");
+  hold(await marks() === 2, `each has its corner ${at}`);
+  const spot = (r, c) => p.run(`(() => { const at = (q, up) => [...p.querySelectorAll('.pane' + q + ' > .h')].find((h) => h.textContent === up)?.getBoundingClientRect(), y = at('.side:not(.up)', '${r}') ?? at('.up.side', '${r}'), x = at('.up:not(.side)', '${c}') ?? at('.up.side', '${c}'); return [x.left + Math.min(20, x.width / 2), y.top + y.height / 2]; })()`);
+  const point = async (r, c) => { const [x, y] = await spot(r, c); if (coarse) await p.tap(x, y); else await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" }); };
+  await point(3, "C");
+  await p.until("document.querySelector('.pv-note')?.textContent.includes('Is this right?')", `what it says ${at}`);
+  hold((await words()) === "Ann:\nIs this right?" && await p.run("(() => { const b = document.querySelector('.pv-note').getBoundingClientRect(); return b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight; })()"), `within the window ${at}`);
+  await p.rest();
+  await p.keep(`sheet-note-${width}`);
+  await point(5, "A");
+  await p.until("!document.querySelector('.pv-note')", `it goes with the pointer ${at}`);
+  // where cells may be changed: it is shown with the cell chosen, goes as one types, and is written anew
+  await p.run(`(${APP})()`);
+  await p.run("window.has = 'noted.xlsx'; window.made['mine.xlsx'] = window.made['noted.xlsx']");
+  await p.show("mine.xlsx");
+  await p.run(`${over}.focus()`);
+  const keys = (...all) => p.run(`(() => { const o = ${over}; for (const [key, more] of ${JSON.stringify(all.map((k) => [k].flat()))}) o.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })); })()`);
+  await keys("ArrowDown", ["Home", { ctrlKey: true }], "ArrowDown", "ArrowDown", "ArrowRight", "ArrowRight");
+  await p.until("p.querySelector('.pv-line .name').textContent === 'C3' && document.querySelector('.pv-note')", `shown with its cell ${at}`);
+  await keys("Escape");
+  hold(await words() === "" && await p.run("p.querySelector('.pv-line .name').textContent") === "C3", `Escape takes it away, not the choice ${at}`);
+  await keys("ArrowDown", "ArrowUp");
+  hold((await words()).includes("right?"), `back with its cell ${at}`);
+  await keys("ArrowDown");
+  hold(await words() === "", `gone with it ${at}`);
+  await keys("ArrowUp", ["F2", { shiftKey: true }]);
+  await p.until("document.querySelector('.pv-notes textarea') === document.activeElement", `Shift+F2 writes it ${at}`);
+  hold(await p.run("document.activeElement.value") === "Ann:\nIs this right?" && await words() === "", `from what it says ${at}`);
+  await p.rest();
+  await p.keep(`sheet-note-written-${width}`);
+  await p.run("(() => { const f = document.activeElement; f.value = 'It is\\n'; f.dispatchEvent(new Event('input', { bubbles: true })); [...document.querySelectorAll('.pv-notes button')].find((b) => b.innerText.trim() === 'Apply').click(); })()");
+  await p.until("p.view.still && document.querySelector('.pv-note')?.textContent.includes('It is')", `the new words, its cell still chosen ${at}`);
+  const { row, column, text } = await p.run("JSON.stringify(window.asked.filter((a) => a.do === 'note').at(-1))").then(JSON.parse);
+  hold(row === 2 && column === 2 && text === "It is\n", `of that cell ${at}`);
+  // unchanged asks for nothing; the menu takes it off, and undo brings it back
+  const menu = async (name) => { await p.run("[...p.querySelectorAll('.pv-looks c-button')].find((b) => b.label === 'Note').querySelector('button').click()"); await p.until("document.querySelector('[role=menuitem]')", `the menu ${at}`); const all = await p.run("[...document.querySelectorAll('[role=menuitem] .words')].map((e) => e.innerText.trim()).join()"); await p.run(`[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.includes('${name}')).click()`); return all; };
+  await menu("Edit note…");
+  await p.until("document.querySelector('.pv-notes textarea') === document.activeElement", `once more ${at}`);
+  await p.run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await p.until("!document.querySelector('.pv-notes')", `Ctrl+Enter is done ${at}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'note').length") === 1, `the same words ask for nothing ${at}`);
+  hold(await menu("Delete note") === "Edit note…,Delete note", `what can be done with one ${at}`);
+  await p.until("p.view.still && p.querySelectorAll('.pane > .note').length === 1", `it is gone ${at}`);
+  hold(await words() === "" && await p.run("window.asked.filter((a) => a.do === 'note').at(-1).text") === "", `nothing is shown of it ${at}`);
+  await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await p.until("p.view.still && p.querySelectorAll('.pane > .note').length === 2", `and back ${at}`);
+  hold(await menu("Edit note…") === "Edit note…,Delete note", `it can be changed again ${at}`);
+  await p.until("document.querySelector('.pv-notes textarea')", `written ${at}`);
+  await p.key("Escape", 27);
+  await p.run("p.discard(), p.end()");
+  await p.rest();
+  hold(await p.run("!document.querySelector('.pv-note')"), `nothing of it stays behind ${at}`);
   });
   piece("cells changed", async (p, tab) => {
   await p.run(`(${APP})()`);
