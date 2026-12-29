@@ -18,6 +18,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 const COUNT: &str = "Count from one to one hundred in words.";
@@ -275,20 +276,39 @@ fn a_deleted_chat_is_gone_from_storage() {
     with_model(dir);
     let sent = ok(&d, json!({ "do": "send", "text": COUNT }));
     let folder = format!("ai/chats/{}/", sent["chat"].as_str().unwrap());
-    some(&d, &sent, 10);
     // part of it in storage already
-    let folder_of = commonty_app_device::saves::folder(&d.storage_dir());
-    d.with_client_mut(|c| Ok(folder_of.give(c, true))).unwrap();
-    // deleted while it is being written
-    ok(&d, json!({ "do": "delete", "chat": sent["chat"] }));
-    assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
-    assert!(handle(&d, &json!({ "do": "open", "chat": sent["chat"] })).is_err());
+    to_storage(&d);
     // not even as a version before: the boxes keep none
     let record = format!("{folder}{}", sent["question"].as_str().unwrap());
     let left = |d: &Device| d.with_client(|c| Ok(c.list().iter().any(|l| l.path.starts_with(&folder)) || c.history(&record).is_ok_and(|h| !h.is_empty()))).unwrap()
         || d.saves("ai").waiting().iter().any(|w| w.name.as_deref().is_some_and(|n| n.starts_with(&folder)));
-    assert!(left(&d));
+    // storage is another's from before the deletion until it was looked at: nothing can be taken out of it meanwhile
+    let (has, had) = channel();
+    let (done, over) = channel::<()>();
+    std::thread::scope(|s| {
+        let device: &Device = &d;
+        let held = s.spawn(move || device.with_client_mut(|_| {
+            has.send(()).unwrap();
+            // (let go as well where an assertion below fails)
+            let _ = over.recv();
+            Ok(())
+        }));
+        let done = done;
+        had.recv().unwrap();
+        // deleted while it is being written, and at once: nothing of it waits for storage
+        some(&d, &sent, 10);
+        assert_eq!(answer(&d, &sent).unwrap()["unfinished"], true);
+        ok(&d, json!({ "do": "delete", "chat": sent["chat"] }));
+        assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
+        assert!(handle(&d, &json!({ "do": "open", "chat": sent["chat"] })).is_err());
+        assert!(left(&d), "it was never in storage: this shows nothing");
+        drop(done);
+        held.join().unwrap().unwrap();
+    });
     until("its files gone", || (!left(&d)).then_some(()));
+    // its answer has ended by then, and wrote nothing after it
+    to_storage(&d);
+    assert!(!left(&d), "it is back");
     relock(&d);
     assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
     d.lock(Why::Asked);

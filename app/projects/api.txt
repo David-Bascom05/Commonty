@@ -23,6 +23,7 @@ crate::beside: pub fn beside(b: Box<dyn Beside>)
 crate::beside: pub fn git_changed(device: &Device)
 crate::beside: pub trait Beside: Send + Sync
 crate::beside: pub trait Beside: Send + Sync :: fn identify(&self, device: &Device, name: &str) -> Result<String, String>
+crate::beside: pub trait Beside: Send + Sync :: fn lasting(&self, device: &Device, of: &Thing) -> Result<String, String>
 crate::beside: pub trait Beside: Send + Sync :: fn offer(&self, device: &Device, text: &str) -> Result<Vec<(Thing, String)>, String>
 crate::beside: pub trait Beside: Send + Sync :: fn repositories(&self, device: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String>
 crate::beside: pub trait Beside: Send + Sync :: fn titles(&self, device: &Device, of: &BTreeSet<Thing>) -> Result<BTreeMap<Thing, String>, String>

@@ -12,7 +12,7 @@
 :is(c-settings, .settings) > .page, .pages-screen :is(.psearch, .phist),
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
 :is(.items, .pdfv-sheet, .fs-body, .fs-pane, .fv-page, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .doc-list, .doc-main, .dic-column)::after,
-.viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h);
+.viewer .page::after { content: ""; display: block; flex: none; height: calc(var(--corner-h) + var(--button-h, 0px));
   /* the view is held by what is in the list, never by the room under it: more rows would come in over the reader */
   overflow-anchor: none; }
 /* a film in Files ends over him: its own controls are along its lower edge */
@@ -39,7 +39,9 @@
   .fab { --corner-kind: up; --corner-x: -2px; --corner-y: calc(var(--corner-top) - 24px); }
   /* in the middle over him, as far from him as his panel */
   :root.monty-out .fab { right: 16px; bottom: var(--corner-h); }
-  :root.monty-out .items::after { height: calc(var(--corner-h) + 72px); }
+  /* and Mail's last row can be scrolled clear of it, with him or without */
+  .items { --button-h: 96px; }
+  :root.monty-out .items { --button-h: 72px; }
 }
 :is(.mu-bar, .ph-left .ph-controls, .ph-map-credit) { --corner-kind: bar; --corner-x: var(--corner); --corner-y: 0px; }
 .mu-bar { padding-right: calc(16px + var(--corner-w)); }
