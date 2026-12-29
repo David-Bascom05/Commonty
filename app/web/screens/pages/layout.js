@@ -52,6 +52,8 @@ export function partsOf(view) {
 const ALL = [["rows", "Rows"], ["filled", "Filled"], ["empty", "Empty"], ["unique", "Different values"], ["filled%", "Filled, percent"], ["empty%", "Empty, percent"]];
 const NUMBERS = [["sum", "Sum"], ["average", "Average"], ["median", "Median"], ["min", "Smallest"], ["max", "Largest"], ["range", "Range"]];
 const SUMS = { number: NUMBERS, formula: NUMBERS, rollup: NUMBERS, date: [["min", "Earliest"], ["max", "Latest"], ["range", "Days between"]], checkbox: [["on", "Ticked"], ["off", "Not ticked"], ["on%", "Ticked, percent"], ["off%", "Not ticked, percent"]] };
+const TIMES = { madeat: SUMS.date, changedat: SUMS.date };
+Object.assign(SUMS, TIMES);
 export const sumsOf = (col) => [...(col.type === "checkbox" ? ALL.slice(0, 1) : ALL), ...(SUMS[kindOf(col)] ?? [])];
 
 const nothing = (v) => v == null || v === "" || (Array.isArray(v) && !v.length);
@@ -64,7 +66,7 @@ export function summed(how, col, rows) {
   const least = (l) => l.reduce((a, b) => Math.min(a, b)), most = (l) => l.reduce((a, b) => Math.max(a, b));
   // (0.1 and 0.2 are 0.3)
   const total = () => Number(n.reduce((a, b) => a + b, 0).toPrecision(12));
-  const isDay = col.type === "date" || (!n.length && day.length > 0), of = isDay ? day : n, as = (x) => (isDay ? { date: x } : x);
+  const isDay = col.type === "date" || kindOf(col) in TIMES || (!n.length && day.length > 0), of = isDay ? day : n, as = (x) => (isDay ? { date: x } : x);
   const mid = () => { const s = [...n].sort((a, b) => a - b), i = s.length >> 1; return s.length ? Number((s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2).toPrecision(12)) : null; };
   // a part of all rows, in whole percent; none of none
   const percent = how.endsWith("%"), part = (k) => (rows.length ? Math.round((100 * k) / rows.length) : null);

@@ -23,6 +23,7 @@ pub mod pages_pdf;
 mod pages_pictures;
 pub mod preview;
 mod shared;
+mod tell;
 
 pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
@@ -74,7 +75,7 @@ fn read_prefs(p: &mut Pages, b: &Boxes) {
 
 /// What the window may change in Pages: saved at once, and in storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete" | "add_page" | "form_add" | "form_set" | "own_form" | "unsync" | "from_form" | "duplicate" | "undo" | "redo" | "history_restore" | "history_put_back" | "import_plan" | "import_page" | "import_enex" | "move_page" | "move_lines" | "put_template" | "web_preview" | "delete_page" | "star" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete" | "comment_react" | "add_page" | "form_add" | "form_set" | "own_form" | "unsync" | "from_form" | "duplicate" | "undo" | "redo" | "history_restore" | "history_put_back" | "import_plan" | "import_page" | "import_enex" | "move_page" | "move_lines" | "put_template" | "web_preview" | "delete_page" | "star" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
