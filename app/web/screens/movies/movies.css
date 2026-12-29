@@ -140,6 +140,19 @@
 .mv-now .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; pointer-events: auto; width: fit-content; }
 .mv-now .acts .mv-btn { display: flex; align-items: center; gap: 10px; text-shadow: none; }
 @media (max-height: 520px) { .mv-now .about { display: none; } .mv-controls .mv-now { margin-bottom: 14px; } .mv-now .acts { margin-top: 12px; } }
+/* an episode's last seconds: the next one in the corner, over the bar while that shows */
+.mv-coming { position: absolute; z-index: 2; right: 48px; bottom: 136px; display: flex; gap: 16px; align-items: center; padding: 14px; border-radius: var(--r); background: var(--glass); box-shadow: 0 18px 40px var(--soft); animation: mv-veil .3s ease; transition: bottom .25s ease; }
+.mv-player.idle .mv-coming { bottom: 48px; }
+.mv-coming .mv-still { width: 168px; flex: none; }
+.mv-coming p { margin: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-coming .in { font: 500 var(--t-sm)/1.3 var(--sans); font-variant-numeric: tabular-nums; color: var(--over-2); }
+.mv-coming .name { margin-top: 2px; font: 700 var(--t-md)/1.3 var(--sans); }
+.mv-coming .acts { display: flex; gap: 8px; margin-top: 12px; }
+.mv-coming .mv-btn { display: flex; align-items: center; gap: 8px; }
+/* the captions keep clear of it */
+.mv-player.ending .mv-subs { right: 500px; }
+@media (max-width: 900px) { .mv-player.ending .mv-subs { right: 8%; bottom: 290px; } }
+@media (max-width: 560px) { .mv-coming { left: 12px; right: 12px; bottom: 140px; } .mv-player.idle .mv-coming { bottom: 16px; } .mv-coming .mv-still { width: 96px; } .mv-coming .mv-btn { padding: 0 12px; } }
 /* its icons, not their round places, stand under the bar's ends */
 .mv-c-row { display: flex; align-items: center; gap: 8px; margin: 0 -12px; }
 .mv-ic { position: relative; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--over); cursor: pointer; transition: background .12s ease, transform .12s ease; }
