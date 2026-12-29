@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/tabs.js";
 import { editing } from "./sheets-edit.js";
@@ -321,7 +322,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       if (no >= 0) found = { no, r: of.found.row - 1 };
       lay(data.sheet);
       if (no >= 0 && no !== data.sheet.no) pick(no);
-      sized = new ResizeObserver(() => {
+      sized = watchSizes(() => {
         if (!at || !over.clientWidth) return;
         if (still(at).join() === frozen.join()) { later(); return; }
         places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
