@@ -36,15 +36,16 @@ that shows, reads or writes the person's files goes through it.
 `app/device/src/files.rs` makes them, in the names the person sees; a folder
 is named with a slash after it.
 
-- `ARRANGES` is off: earlier versions store no folder's own entry, no version
-  that goes on under another name and no reserved name (Names), so none is
-  written until a file that was changed and then moved is still there on other
-  devices while its new contents are on their way. Until then New folder, rename and move are
-  not offered, a folder is there as long as a file is in it, a new file whose
-  name would be reserved is refused, and a file put back beside one that took
-  its name is a new file. What another device wrote of them is read, and never
-  changed: such a folder or reserved file is not deleted, replaced or put back here.
-  The rest of this part is how it is with `ARRANGES` on.
+- `ARRANGES` is on: a folder's own entry, a version that goes on under another
+  name and a reserved name (Names) are written. App 0.14 reads a renamed or
+  moved file under its new name alone, and can save and delete it there. It
+  shows an empty folder as an empty file it cannot open, and a reserved name
+  with its `~`. A file changed on another device under its old name before
+  it knew of the move stays there beside the moved one: neither is lost.
+- Off, none of these is written: New folder, rename and move are not offered, a
+  folder is there as long as a file is in it, a new file whose name would be
+  reserved is refused, and what another device wrote of them is read, and never
+  changed.
 - New folder, rename, move, delete and put back are each one change in
   storage: all of it or none.
 - A change goes before the rest of a sync and is never refused for one.
@@ -136,7 +137,7 @@ behind the window, each step by step (storage.md, Taking in a large file).
   writes, or by what a power cut took off its end. So a file taken up again is
   first compared with the one in storage of its name: the same bytes are in.
 - A folder goes in whole. A link inside it is never followed; an empty folder
-  is made with `ARRANGES`, and stays out without. What stays out is named at
+  goes in too, but stays out with `ARRANGES` off. What stays out is named at
   the end, until the person closes the line.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
