@@ -206,8 +206,13 @@ function trashRow(s, again) {
 // (`made`: the server is there, and an empty password field leaves its own as it is)
 function field(f, value, made) {
   const v = value ?? f.default;
-  const same = { label: f.label, line: f.help, dataset: { set: f.var } };
-  if (f.choices) return el("c-select", { ...same, value: v, options: f.choices.map((c) => ({ value: c })) });
+  const same = { label: f.label, line: f.help, dataset: { set: f.var, ...(made && value === undefined ? { own: "1" } : {}) } };
+  // newer than this server: its own files say it until one is picked
+  const own = made && value === undefined;
+  const word = (c) => ({ true: "yes", false: "no" })[c] ?? (f.world ? sentence(c) : c);
+  if (f.world && !f.choices) return el("c-field", { ...same, type: "number", min: 1, value: own ? "" : v, placeholder: own ? "as it is now" : "" });
+  if (f.choices) return el("c-select", { ...same, value: own && f.world ? "" : v,
+    options: [...(own && f.world ? [{ value: "", label: "as it is now" }] : []), ...f.choices.map((c) => ({ value: c, label: word(c) }))] });
   if (f.kind === "bool") return el("c-select", { ...same, value: v === "1" || v === "true" ? "1" : "0", options: [{ value: "1", label: "yes" }, { value: "0", label: "no" }] });
   const secret = f.kind === "password";
   return el("c-field", { ...same, type: secret ? "password" : f.kind === "number" ? "number" : "text", value: secret ? "" : v,
@@ -220,16 +225,21 @@ function formValues(root) {
   for (const i of root.querySelectorAll("[data-set]")) {
     // an untouched password stays as it is; the rest go as shown
     if (i.type === "password" && !i.value) continue;
+    // nor does one that says "as it is now"
+    if (i.dataset.own && !i.value) continue;
     out[i.dataset.set] = i.value;
   }
   return out;
 }
 
-function settingsFields(g, values) {
-  const ours = g.settings.filter((s) => s.ours);
+// `unset`: what a made server's box knows of and the server has no value for;
+// a world setting its box does not know is not shown
+function settingsFields(g, values, unset = []) {
+  const all = g.settings.filter((s) => !s.world || !values || values[s.var] !== undefined || unset?.includes(s.var));
+  const ours = all.filter((s) => s.ours && !s.world);
   const seen = new Set();
-  const first = ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours));
-  const more = g.settings.filter((s) => !first.includes(s));
+  const first = [...ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours)), ...all.filter((s) => s.world)];
+  const more = all.filter((s) => !first.includes(s));
   const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var], !!values)));
   return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
@@ -687,7 +697,7 @@ function settingsSection(s, again) {
     return el("div", { dataset: { waits: "settings" } }, el("p", { className: "spec", text: "The server's settings show here once its box answers." }),
       s.size ? sizeForm(s, g, again) : null, moveForm(s, again));
   }
-  const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings));
+  const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings, s.unset));
   const auto = el("c-check", { label: "Stop when nobody has played for", checked: s.autoStop });
   const after = el("c-field", { bare: true, type: "number", min: 1, max: 1440, value: s.autoStopMins, className: "mins", label: "Minutes" });
   const every = el("c-field", { bare: true, type: "number", min: 5, max: 1440, value: s.backupMins, className: "mins", label: "Minutes between backups" });
@@ -700,6 +710,8 @@ function settingsSection(s, again) {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
         backupMins: Number(every.value), updateOnStart: update.checked });
       toast(r.restart ? "Saved: the server restarts, world kept" : "Saved");
+      // one that was picked is the server's now, and no more "as it is now"
+      for (const i of box.querySelectorAll("[data-own]")) if (i.value) { delete i.dataset.own; i.querySelector("option[value='']")?.remove(); }
       if (r.restart) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "restart", again); } else again();
     } catch (err) { fail(err); }
   } }, box,

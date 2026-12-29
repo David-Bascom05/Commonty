@@ -401,3 +401,5 @@ print(len(games), "games,", sum(g["cover"] for g in games), "with covers,", sum(
 
 # what each takes for mods
 subprocess.run([sys.executable, os.path.join(here, "mods.py")], check=True)
+# the settings of a Minecraft world
+subprocess.run([sys.executable, os.path.join(here, "minecraft.py")], check=True)

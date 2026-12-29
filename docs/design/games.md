@@ -879,6 +879,14 @@ Built:
   not say: default ports, memory and cores, world folders, mods, RCON and
   the game's own commands, how to join, auto-stop where a game's differs,
   and the Steam ids of games whose names Steam's search does not find.
+- Minecraft's world settings (`core/games/catalogue/minecraft.py`), for all
+  seven Minecraft servers: difficulty, game mode, players, view distance and
+  the server's whitelist, first on the form, each a line of server.properties
+  written at every start. A server made before them says "as it is now" and
+  keeps its own file's line until its owner picks one (`unset` in the box's
+  answer). The app leaves out what an older box does not know, so a new server
+  there still gets its other settings. They need the box's release; no new
+  server image. Not tried on a real server yet.
 - The rules (`core/games/core`): the catalogue's checks (paths stay inside
   the server's folder, names are names, commands are one line), the
   settings form and the environment made from it (public default passwords

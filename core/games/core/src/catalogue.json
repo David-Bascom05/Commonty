@@ -7282,9 +7282,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.build.default.port}}",
        "server-ip": "",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7312,6 +7317,78 @@
      "label": "Server Version",
      "required": true,
      "var": "VANILLA_VERSION"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7370,11 +7447,14 @@
      "server.properties": {
       "find": {
        "allow-cheats": "{{server.environment.CHEATS}}",
+       "allow-list": "{{server.build.env.WHITELIST}}",
        "difficulty": "{{server.environment.DIFFICULTY}}",
        "gamemode": "{{server.environment.GAMEMODE}}",
        "level-name": "{{server.environment.WORLDNAME}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "server-name": "{{server.environment.SERVERNAME}}",
-       "server-port": "{{server.allocations.default.port}}"
+       "server-port": "{{server.allocations.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}"
       },
       "parser": "properties"
      }
@@ -7467,6 +7547,49 @@
      "max_len": 100,
      "required": true,
      "var": "WORLDNAME"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: allowlist add and their name. This is what holds after each start, not allowlist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7536,9 +7659,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.allocations.default.port}}",
        "server-ip": "0.0.0.0",
-       "server-port": "{{server.allocations.default.port}}"
+       "server-port": "{{server.allocations.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7568,6 +7696,78 @@
      "max_len": 8,
      "required": false,
      "var": "VERSION_ID"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7640,9 +7840,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
        "enable-query": "true",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "server-ip": "0.0.0.0",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7688,6 +7893,78 @@
      "label": "Fabric Loader Version",
      "required": true,
      "var": "LOADER_VERSION"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7760,9 +8037,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.build.default.port}}",
        "server-ip": "",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7813,6 +8095,78 @@
      "label": "Server Jar File",
      "required": true,
      "var": "SERVER_JARFILE"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7885,9 +8239,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.allocations.default.port}}",
        "server-ip": "0.0.0.0",
-       "server-port": "{{server.allocations.default.port}}"
+       "server-port": "{{server.allocations.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7916,6 +8275,78 @@
      "label": "NeoForge Version",
      "required": false,
      "var": "NEOFORGE_VERSION"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7989,9 +8420,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.build.default.port}}",
        "server-ip": "",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -8039,6 +8475,78 @@
      "label": "Server Jar File",
      "required": true,
      "var": "SERVER_JARFILE"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",

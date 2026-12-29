@@ -297,6 +297,8 @@ pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String> {
         "update_on_start": s.update_on_start,
         "auto_stop": {"enabled": s.auto_stop.unwrap_or(auto.enabled), "after_secs": s.auto_stop_after_secs.unwrap_or(auto.after_secs)},
         "backup_every_secs": s.backup_every_secs.unwrap_or(every),
+        // newer than this server, and as its own files have them (`leave_unset`)
+        "unset": game.settings.iter().filter(|s| s.editable && !secret_vars.contains(&s.var.as_str()) && !kept.env.contains_key(&s.var)).map(|s| s.var.as_str()).collect::<Vec<_>>(),
     });
     if let Some(why) = game.guests_closed(&kept.env) {
         shown["guests_closed"] = json!(why);
@@ -419,6 +421,38 @@ mod tests {
         k.env.remove("RCON_PASSWORD");
         assert!(line(&k)["rcon_password"].is_null() && line(&k)["hostname"].is_string());
         assert!(shown(&c, &k).unwrap()["guests_closed"].is_string());
+    }
+
+    // Minecraft's world settings: a new server has them all; one from before
+    // them keeps the lines of its own file until its owner picks one
+    #[test]
+    fn a_minecraft_worlds_settings_are_the_owners_from_the_first_they_pick() {
+        let c = bundled();
+        let vars = ["DIFFICULTY", "GAMEMODE", "MAX_PLAYERS", "VIEW_DISTANCE", "WHITELIST"];
+        let games: Vec<_> = c.games.iter().filter(|g| g.id == "minecraft" || g.id.starts_with("minecraft-")).collect();
+        assert_eq!(games.len(), 7);
+        for g in games {
+            let new = |v: &[(&str, &str)]| Settings { game: Choice::Catalogue(g.id.clone()), ..mc(v) };
+            let lines = |k: &Kept| spec(&c, k, 1024).unwrap().game.recipe.files["server.properties"]["find"].clone();
+            let list = if g.id == "minecraft-bedrock" { "allow-list" } else { "white-list" };
+            let mut k = configure(&c, None, new(&[("DIFFICULTY", "hard")]), &mut rng()).unwrap();
+            for line in ["difficulty", "gamemode", "max-players", "view-distance", list] {
+                assert!(lines(&k)[line].is_string(), "{}: {line}", g.id);
+            }
+            assert_eq!(k.env["DIFFICULTY"], "hard");
+            assert_eq!(shown(&c, &k).unwrap()["unset"], json!([]));
+            for bad in [("DIFFICULTY", "harder"), ("VIEW_DISTANCE", "900"), ("WHITELIST", "maybe"), ("MAX_PLAYERS", "many")] {
+                assert!(configure(&c, None, new(&[bad]), &mut rng()).is_err(), "{bad:?}");
+            }
+            for v in vars {
+                k.env.remove(v);
+                k.settings.settings.remove(v);
+            }
+            assert_eq!(shown(&c, &k).unwrap()["unset"].as_array().unwrap().len(), vars.len());
+            let k = configure(&c, Some(&k), new(&[("GAMEMODE", "creative")]), &mut rng()).unwrap();
+            assert!(lines(&k)["gamemode"].is_string() && lines(&k)["server-port"].is_string());
+            assert!(["difficulty", "max-players", "view-distance", list].iter().all(|l| lines(&k)[*l].is_null()), "{}", g.id);
+        }
     }
 
     #[test]

@@ -258,7 +258,8 @@ pub fn set(value: &Value) {
 }
 
 fn shown(s: &Server) -> Value {
-    json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Password", "value": "walk-only-not-a-secret" }],
+    let unset = ["DIFFICULTY", "GAMEMODE", "MAX_PLAYERS", "VIEW_DISTANCE", "WHITELIST"].into_iter().filter(|v| s.game == "minecraft" && s.settings.get(v).is_none()).collect::<Vec<_>>();
+    json!({ "unset": unset, "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Password", "value": "walk-only-not-a-secret" }],
         "guests_closed": CLOSED.load(Ordering::SeqCst).then_some("Guests can't join yet."),
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }

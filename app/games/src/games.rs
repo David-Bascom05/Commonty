@@ -1125,6 +1125,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "guestsClosed": h.settings["guests_closed"],
         "autoStop": h.settings["auto_stop"]["enabled"].as_bool().unwrap_or(true),
         "autoStopMins": h.settings["auto_stop"]["after_secs"].as_u64().map(|s| s / 60).unwrap_or(15),
+        // what its box could set, and its own files say as yet
+        "unset": h.settings["unset"],
         "backupMins": h.settings["backup_every_secs"].as_u64().map(|s| s / 60).unwrap_or(15),
         "updateOnStart": h.settings["update_on_start"] == true,
         "configured": !h.settings.is_null() || h.status["waiting"].is_null(),
@@ -1569,10 +1571,18 @@ impl Games {
     // a server's settings given to its box, which takes no form older than
     // the one it has. A box of before the numbers knows no such word
     pub(crate) fn give(&self, src: &dyn Source, k: &Known, number: u64, settings: &Value) -> Result<Value, String> {
-        let ask = |v: Value| self.ask(src, k, box_ask(&k.node, v), LOOK_WAIT);
-        match ask(json!({ "do": "configure", "settings": settings, "number": number })) {
-            Err(e) if e.contains("unknown field `number`") => ask(json!({ "do": "configure", "settings": settings })),
-            r => r,
+        let mut settings = settings.clone();
+        loop {
+            let ask = |v: Value| self.ask(src, k, box_ask(&k.node, v), LOOK_WAIT);
+            let r = match ask(json!({ "do": "configure", "settings": settings, "number": number })) {
+                Err(e) if e.contains("unknown field `number`") => ask(json!({ "do": "configure", "settings": settings })),
+                r => r,
+            };
+            // a setting this box does not know yet: the server gets the others
+            let Err(e) = &r else { return r };
+            let Some(form) = settings["settings"].as_object_mut() else { return r };
+            let Some(var) = form.keys().find(|v| *e == format!("{v} cannot be set")).cloned() else { return r };
+            form.remove(&var);
         }
     }
 
@@ -2399,6 +2409,8 @@ mod tests {
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
         says: Mutex<Option<Result<Value, String>>>,
+        // settings this box does not know
+        unknown: Mutex<Vec<String>>,
         given: Mutex<Vec<(u64, Value)>>,
         now: std::sync::atomic::AtomicU64,
         // a kept world's pieces, as storage answers them one after another
@@ -2496,6 +2508,9 @@ mod tests {
                 return Ok(json!({}));
             }
             if ask["box"]["do"] == "configure" {
+                if let Some(v) = self.unknown.lock().unwrap().iter().find(|v| ask["box"]["settings"]["settings"].get(v.as_str()).is_some()) {
+                    return Err(format!("{v} cannot be set"));
+                }
                 self.given.lock().unwrap().push((ask["box"]["number"].as_u64().unwrap(), ask["box"]["settings"].clone()));
                 return self.says.lock().unwrap().clone().unwrap();
             }
@@ -3394,6 +3409,20 @@ mod tests {
         *f.lock_at.lock().unwrap() = Some(("ask", g));
         g.load_for(&src).unwrap();
         assert_eq!(f.kept_now().configuring["00000000000000a1"], old);
+    }
+
+    // a box from before a setting still gives the server the others
+    #[test]
+    fn a_setting_its_box_does_not_know_keeps_no_server_waiting() {
+        let (g, f, src) = fake(1_000);
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] })));
+        *f.unknown.lock().unwrap() = vec!["GAMEMODE".into(), "WHITELIST".into()];
+        *f.says.lock().unwrap() = Some(Ok(json!({ "number": 1 })));
+        g.configure(&*src, "00000000000000a1", &json!({ "settings": { "GAMEMODE": "creative", "VANILLA_VERSION": "1.21.1", "WHITELIST": "true" } })).unwrap();
+        assert_eq!(f.given.lock().unwrap().iter().map(|(_, s)| s["settings"].clone()).collect::<Vec<_>>(), [json!({ "VANILLA_VERSION": "1.21.1" })]);
+        // any other refusal is said
+        *f.says.lock().unwrap() = Some(Err("Server Version is too long".into()));
+        assert!(g.configure(&*src, "00000000000000a1", &json!({ "settings": { "VANILLA_VERSION": "x" } })).is_err());
     }
 
     // a form saved by hand goes over the waiting one, whatever the clocks say
