@@ -218,6 +218,31 @@ await look({
         await p.run(`window.__phone = false; import("./app.js").then((m) => m.refresh())`);
         await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
         await p.until(`!document.querySelector(".compose-form")`);
+        // the list pulled down from its top looks for new mail; a little pull,
+        // or one of a list scrolled down, does not
+        await mail();
+        await p.until(`document.querySelector(".items .msg")`);
+        await p.settled();
+        const looks = () => p.run(`window.__mail.filter((a) => a.do === "takeIn").length`), touch = (type, y) => p.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: 180, y }] });
+        const pull = async (far, seenAs) => {
+          await touch("touchStart", 400);
+          for (let i = 1; i <= 8; i++) await touch("touchMove", 400 + (far * i) / 8);
+          if (seenAs) await seen(seenAs);
+          await touch("touchEnd", null);
+        };
+        let was = await looks();
+        await pull(60);
+        await p.settled();
+        if (await looks() !== was) found.push("a small pull looks for new mail");
+        await pull(200, "pulled");
+        await p.until(`window.__mail.filter((a) => a.do === "takeIn").length === ${was + 1}`).catch(() => { found.push("the list pulled down does not look for new mail"); });
+        await p.until(`document.querySelector(".pulled").hidden`).catch(() => { found.push("the ring over the list stays"); });
+        await p.run(`document.querySelector(".items").scrollTop = 200`);
+        was = await looks();
+        await pull(200);
+        await p.settled();
+        if (await looks() !== was) found.push("a list scrolled down is pulled");
+        await p.run(`document.querySelector(".items").scrollTop = 0`);
         await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
       }
       const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };

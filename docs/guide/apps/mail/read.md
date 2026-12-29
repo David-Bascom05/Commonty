@@ -15,6 +15,8 @@ description: Open messages, view and save attachments, follow links and search.
 - On a computer, press `?` to see the keys.
 - **Unsubscribe**, beside the sender of a mailing, opens the page where you leave it.
 
+On a phone, pull the list down from its top to look for new mail at once.
+
 ## Attachments
 
 - Click **View** to open a picture, PDF, Word or Excel file, video or other file the app can show.

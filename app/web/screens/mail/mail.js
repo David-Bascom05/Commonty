@@ -17,6 +17,7 @@ import { kindOf } from "../../shared/file/kinds.js";
 import { blocking } from "./block.js";
 import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
+import { pulls } from "./pull.js";
 import { swipes } from "./swipe.js";
 import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
@@ -194,6 +195,7 @@ export const mail = {
       screen.pickRest = el("div", { className: "pick-rest", hidden: true }),
       screen.scoped = el("div", { className: "pick-rest of-one", hidden: true }),
       screen.protection, screen.closed, screen.items);
+    pulls(screen.items, { may: () => phone.matches && view.folder !== "drafts" && !screen.picked.size, look: () => takeIn() });
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
     root.append(bar, el("div", { className: "mail-body" }, screen.folders, list, screen.reader), fab);
