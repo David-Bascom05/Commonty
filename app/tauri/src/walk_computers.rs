@@ -61,6 +61,9 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
+/// dev's apps, and how each is
+static APPS: Mutex<std::collections::BTreeMap<String, &'static str>> = Mutex::new(std::collections::BTreeMap::new());
+
 /// the way to the one computer it reaches: since when, and what is open here
 static REACHED: Mutex<Option<std::collections::BTreeMap<u64, u64>>> = Mutex::new(None);
 /// this computer has no terminal program
@@ -183,6 +186,28 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
             commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
+        // dev's apps: one there, one whose install fails once, the rest to install
+        "apps" => {
+            let mut w = APPS.lock().unwrap_or_else(|e| e.into_inner());
+            let said: String = w.iter_mut().map(|(app, state)| {
+                let line = format!("{app} {state} 1 1 5432 {}\n", if *state == "failed" { "E: no room" } else { "" });
+                if *state == "installing" { *state = "running"; }
+                line
+            }).collect();
+            commonty_app_computers::apps::shown(&format!("room 4096 3000 6000 20000 debian\n{said}"))
+        }
+        what @ ("appInstall" | "appStop" | "appStart" | "appRemove") => {
+            let mut w = APPS.lock().unwrap_or_else(|e| e.into_inner());
+            let app = action["app"].as_str().unwrap_or_default();
+            if what == "appRemove" {
+                w.remove(app);
+                return Ok(Value::Null);
+            }
+            let again = w.contains_key(app);
+            w.insert(app.into(), match what { "appStop" => "stopped", "appStart" => "running", _ if again => "installing", _ => "failed" });
+            Ok(Value::Null)
+        }
+        "appPassword" => Ok(json!({ "password": "0123456789abcdef0123456789abcdef" })),
         // a way there that takes a second, two programs, and any port but 1
         "reach" => {
             // the first login takes its time

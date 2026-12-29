@@ -1,7 +1,7 @@
 # One-click apps on a computer
 
-A design, nothing of it is built (2026-12-29). A computer's page gets **Apps**:
-ten programs, each installed with one click, opened with one, updated and
+A computer's page has **Apps** (designed 2026-12-29; built: PostgreSQL, Uptime
+Kuma and Paperless-ngx, the rest of the table to come): ten programs, each installed with one click, opened with one, updated and
 backed up without being asked. For computers of today, over their owner's own
 login, as the desktop is ([compute.md](compute.md)): no box release.
 
@@ -33,13 +33,22 @@ computer fetches each from its maker, unchanged.
   with the computer and its log is in the journal.
 - A **recipe** is one entry of a file in this repository: the images by
   SHA-256, the port, the folders it keeps, the memory it needs, how to tell
-  that it is up, and which first password it wants. It holds no script: the
-  one program that installs reads them all, and a test holds each to the form.
+  that it is up, and which first password it wants (`app/computers/src/apps.json`).
+  It holds no script: the one program that installs reads them all
+  (`apps.sh`), and `apps.rs` holds each to the form before it is used.
+- An app of two programs, as Paperless-ngx with its Valkey, shares one network
+  of its own: the second is reached at `127.0.0.1` from the first, and by
+  nothing else on the computer.
+- They are installed one after the other, by a unit of the owner's that goes on
+  when the app is closed. A slow computer is waited for; an app that ends
+  again and again is not, and its own last words are shown.
 - Images come from the registry with the fewest limits that has the same
   hash (GitHub's for six of them): Docker Hub counts 100 downloads in 6 hours
   for an address, which every computer of a box shares.
 - Data is in `/home`, in `apps/<name>`: in the daily backup, and kept by
-  Reset. The images are on the system's disk, and are fetched again.
+  Reset. The images are on the system's disk, in a store beside whatever the
+  owner does with Podman; after a Reset the app fetches them again at its next
+  daily look.
 - It listens at `127.0.0.1` alone. **Open** is the present Open website or
   program; making one public is Sites' part, not this one's.
 - Too little memory or disk is said before anything is fetched, in numbers.
@@ -62,9 +71,9 @@ switched off by the recipe where the app allows it, and named where not.
 2. The owner's app sees at its daily look that a computer has an older hash.
    It stops that app, copies its folder, starts the new image, and waits until
    it is up. If it is not, the copy and the old image are put back, and the
-   page says so. The copy goes after a day.
+   page says so. The copy goes once the new one is up.
 3. A new major version of a database is never taken by itself: its files do
-   not carry over. It is offered, with a dump and a load.
+   not carry over. It is to be offered, with a dump and a load (not built).
 4. **Remove** stops it and asks whether its data goes too.
 
 Podman's own updates (`AutoUpdate=registry`) are not used: whoever holds a
@@ -76,7 +85,7 @@ is out, and a computer whose owner's app stays closed is not updated.
 
 1. The recipes, the installer and Valkey, on Ubuntu, Debian and Fedora; then
    the other nine.
-2. Updates with the way back; the weekly job.
+2. Updates with the way back (built); the weekly job.
 3. NixOS, once it is shown that Podman runs there without the owner's
    configuration being changed. Until then the page says it is not there yet.
 

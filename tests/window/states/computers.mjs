@@ -21,6 +21,9 @@ const APP = `(() => {
       reach: window.__mode === "full" ? { ports: [{ port: 3000, name: "node", here: 3000 }, { port: 5432, name: null, here: null }, { port: 8080, name: "a-program-with-a-very-long-name-of-forty-1", here: 49152 }] } : new Promise(() => {}),
       saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, bytes: 18 * GB, error: null }
         : { saves: [], doing: null, step: {}, error: "your storage has no room for its save: it takes 12.4 GB" },
+      apps: window.__mode === "full" ? { apps: [["postgres", "PostgreSQL", "running", { user: "postgres", password: true }], ["uptime-kuma", "Uptime Kuma", "failed", { web: true, why: "it did not start: mkdir: cannot create directory /var/lib/a-folder-with-a-long-name: Permission denied" }],
+        ["a", "An app that is coming", "updating", {}], ["b", "An app switched off", "stopped", { web: true }], ["c", "An app of a system that was reset", "gone", {}], ["d", "One with no room", "none", { not: "it needs 4.0 GB of the system's disk, and 1.2 GB are free" }]]
+        .map(([id, name, state, more]) => ({ id, name, state, about: "What it is for, in a few words", web: false, port: 5432, user: null, password: false, ...more })) } : { apps: [], not: "Apps are not on NixOS yet" },
       savesKept: { computers: window.__mode === "full" ? [{ id: "a", name: "dev", here: true, at: now - 3000, count: 40, bytes: 18 * GB, os: "nixos", cores: 2, memory: 4 },
         { id: "z", name: "a-computer-with-a-name-of-forty-letters1", here: false, at: now - 9e6, count: 1, bytes: 3 * GB, os: "debian", cores: 1, memory: 2 },
         { id: "y", name: "halfway", here: false, at: null, count: 0, bytes: 2 * GB, os: null, cores: null, memory: null }] : [] } })[a.do],
@@ -37,6 +40,7 @@ await look({
   app: APP,
   views: [
     ["list", "computers"],
+    ["apps", "computerApps", { id: "b", name: "a-computer-with-a-name-of-forty-letters1" }, "", { full: [["Copy address", true], ["Permission denied", true], ["1.2 GB are free", true]], empty: [["not on NixOS yet", true]], refused: [["the controller does not answer", true], ["Try again", true]], waiting: [["Connecting", true]] }],
     ["one", "computer", { id: "a" }, "", { refused: [["the controller does not answer", true], ["Try again", true], ["Computers", true]], waiting: [["Computers", true]] }],
     ["failed", "computer", { id: "b" }],
     ["reach", "computer", { id: "a" }, "setTimeout(() => [...document.querySelectorAll('.cp-connect button')].find((b) => b.textContent === 'Open website or program')?.click(), 300);",

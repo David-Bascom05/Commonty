@@ -334,6 +334,33 @@ fn key_looked(live: &Live, id: &str) -> bool {
     false
 }
 
+/// When each computer's apps were last looked at, while unlocked
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Default)]
+struct Apps(BTreeMap<String, u64>);
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl OfSitting for Apps {
+    const APP: &'static str = "computers";
+}
+
+// a running computer's apps, brought up to date once a day (apps.rs)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn apps_looked(live: &Live, id: &str) {
+    let at = now();
+    if live.sitting.memory(|a: &mut Apps| a.0.get(id).is_some_and(|was| at < was.saturating_add(86400))) != Some(false) {
+        return;
+    }
+    let looked = live.mine(id).and_then(|m| {
+        let door = live.on()?.computer_door(id, &m.name)?;
+        crate::apps::looked(&|| door.login())
+    });
+    match looked {
+        // one that was not reached is looked at again at the next pass
+        Ok(_) => drop(live.sitting.memory(|a: &mut Apps| a.0.insert(id.into(), at))),
+        Err(e) => eprintln!("computers: the apps of {id}: {e}"),
+    }
+}
+
 /// One computer's saves as the page shows them
 pub fn shown(all: &[(u64, String)], what: Option<&str>, step: &Step, error: Option<(&str, &str)>) -> Value {
     json!({ "saves": all.iter().map(|(at, save)| json!({ "at": at, "save": save })).collect::<Vec<_>>(), "doing": what, "step": step,
@@ -388,6 +415,9 @@ pub fn tick(d: &Device, daily: bool) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if c["state"] == "running" && live.here() {
                 soon |= key_looked(&live, id);
+                if daily {
+                    apps_looked(&live, id);
+                }
             }
         }
         // a long pass is not followed by another at once
