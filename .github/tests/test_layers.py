@@ -266,6 +266,7 @@ WRITES = {
     "app/music/src/catalogue/keep.rs": (1, 0, "yes: recent searches and what was played from a catalogue, kept on this device alone; the rest: no, the catalogues' answers, asked again"),
     "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
     "app/ai/src/lib.rs": (0, 2, "no: a chat deleted for good, and a message too large for a save, put into storage at once"),
+    "app/ai/src/share.rs": (0, 4, "no: a copy of a chat put into a space when the person presses, refused and told when it does not get there; the chat stays"),
     "app/music/src/music_times.rs": (1, 0, "no: how long a press took to sound, a log of this device's"),
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),
