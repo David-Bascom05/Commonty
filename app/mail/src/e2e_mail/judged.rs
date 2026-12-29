@@ -45,6 +45,9 @@ fn a_new_devices_mail_is_from_its_member_as_soon_as_the_list_can_be_read() {
     ann.mail(&Mail::TakeIn).unwrap();
     let e = &all(ann, MailFilter::default())[0];
     assert_eq!((&e["from"], &e["member"], &e["canReply"]), (&json!("bob"), &json!(true), &json!(true)), "{e}");
+    // a phone's notice says it, and can answer it
+    let said = ann.to_say().unwrap();
+    assert_eq!((said.0, said.1), (e["received"].as_u64().unwrap(), json!({ "id": e["id"], "who": "bob", "subject": e["subject"], "reply": true })));
 
     // it does not, and the list last seen does not have the next new device
     let third = w.device("third");
@@ -61,6 +64,7 @@ fn a_new_devices_mail_is_from_its_member_as_soon_as_the_list_can_be_read() {
         ann.mail(&Mail::TakeIn).unwrap();
         let e = shed(MailFilter::default()).expect("shown meanwhile");
         assert_eq!((&e["label"], &e["from"], &e["canReply"]), (&json!("unchecked"), &json!(""), &json!(false)));
+        assert!(ann.to_say().is_none_or(|s| s.1["id"] != e["id"]), "a notice names nobody before they are checked");
         let m = open(ann, &e);
         assert_eq!((&m["noReply"], m["text"].as_str().unwrap().trim()), (&json!("Sender not checked yet"), "two"));
     }

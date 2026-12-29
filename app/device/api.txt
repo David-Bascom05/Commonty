@@ -115,6 +115,7 @@ crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_he
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
+crate::android: pub fn archive_noted() -> Option<String>
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
@@ -128,17 +129,18 @@ crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn memory() -> Option<u64>
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
-crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
+crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
 crate::android: pub fn note(note: &Value)
 crate::android: pub fn note_pressed() -> Option<String>
 crate::android: pub fn notes_taken(keys: &Value)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
-crate::android: pub fn notify_mail(count: usize)
+crate::android: pub fn notify_mail(said: Value)
 crate::android: pub fn notify_read() -> Value
 crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
+crate::android: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
@@ -894,7 +896,10 @@ crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
 crate::reads: pub const MAIL_FOLDERS: &str
 crate::reads: pub const MAIL_INDEX: &str
+crate::reads: pub const MAIL_LABELS: &str
+crate::reads: pub const MAIL_LATER: &str
 crate::reads: pub const MAIL_RULES: &str
+crate::reads: pub const MAIL_SIGNATURE: &str
 crate::reads: pub const MAIL_WORDS: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize

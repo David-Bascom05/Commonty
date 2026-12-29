@@ -50,6 +50,13 @@ mod several;
 mod unread;
 // the first words in the list
 mod words;
+// the colours and places of labels
+mod labelled;
+// the signature
+mod signed;
+// mail put off until a time
+mod snoozed;
+mod timed;
 // the person's own folders
 mod filed;
 // what is done with mail as it comes in
@@ -479,6 +486,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["subject"], "Konto gesperrt");
     assert_eq!(e["from"], "support@bank.example");
     assert_eq!(e["spoofed"], true);
+    assert!(ann.to_say().is_none_or(|s| s.1["id"] != e["id"]), "no notice says a name nothing vouches for");
     let hid = e["id"].as_str().unwrap().to_string();
     let m = ann.mail(&Mail::Open { id: hid.clone(), quietly: false }).unwrap();
     let frame = m["html"].as_str().unwrap();
