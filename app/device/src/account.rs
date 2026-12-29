@@ -178,14 +178,14 @@ impl Device {
     /// request). None without an answer, or with a clock that is off: what may
     /// not go wrong by a wrong clock waits then. Asks over the network
     pub fn confirmed_now(&self) -> Option<u64> {
-        let theirs = self.users().ok()?.info().ok()?["now"].as_u64()?;
-        (commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW).then_some(theirs)
+        self.told_now().filter(|t| t.1).map(|t| t.0)
     }
 
-    /// This device's time, put right by what the boxes said of its clock when they refused it: a date for what is made now,
-    /// never a reason to delete
-    pub fn likely_now(&self) -> u64 {
-        now().saturating_add_signed(commonty_storage_net::remote::clock_off().unwrap_or(0))
+    /// The time as the users service, and nobody else, has just told it, and whether this device's clock says the same. With a
+    /// clock that is off it dates what is made now; nothing is deleted by it. Asks over the network
+    pub fn told_now(&self) -> Option<(u64, bool)> {
+        let theirs = self.users().ok()?.info().ok()?["now"].as_u64()?;
+        Some((theirs, commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW))
     }
 
     pub fn users(&self) -> Result<Arc<Users>, String> {

@@ -667,6 +667,18 @@ fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
     d.lock(commonty_app_core::lock::Why::Asked);
 }
 
+#[test]
+fn a_new_dictation_is_never_dated_back_by_a_sleep_or_by_a_clock_that_is_wrong() {
+    let (now, year, week) = (1_800_000_000, 365 * 86_400, 7 * 86_400);
+    assert_eq!(dated(None, now), now, "nobody told: this clock's own");
+    assert_eq!(dated(Some((now, false)), now - year), now);
+    assert_eq!(dated(Some((now, false)), now + year), now);
+    // told a week ago, and asleep since
+    assert_eq!(dated(Some((now - week, true)), now), now);
+    // the clock fell back since
+    assert_eq!(dated(Some((now, true)), now - year), now);
+}
+
 // This device's clock a year behind, a year ahead, nobody to ask, and right: only by the last is a dictation old. The list
 // shows all the others meanwhile, and nobody is told of anything
 #[test]
@@ -691,6 +703,12 @@ fn a_wrong_clock_neither_deletes_nor_hides_a_dictation() {
         ask(&d, json!({ "do": "setAccount", "account": account })).unwrap();
         assert_eq!((own.list(commonty_voice::api::HISTORY).names.len(), shown()), (left, left), "{ahead:?}");
         assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["notice"], Value::Null, "{ahead:?}");
+        // one made now is dated by the time that was told, whatever the clock says; by the clock where nobody told it
+        hears(&d, 1, Arc::new(Hears(|| {})));
+        begin_as(&d, Kind::Dictation);
+        ask(&d, json!({ "do": "stop" })).unwrap();
+        let made = ask(&d, json!({ "do": "history" })).unwrap()["records"].as_array().unwrap().iter().find(|r| r["text"] == "Good morning.").unwrap()["at"].as_u64().unwrap();
+        assert!(made.abs_diff(now().checked_add_signed(ahead.unwrap_or(0)).unwrap()) < 60, "{ahead:?}");
         d.lock(commonty_app_core::lock::Why::Asked);
     }
 }

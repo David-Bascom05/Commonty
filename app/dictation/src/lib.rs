@@ -80,8 +80,8 @@ struct Live {
     with: Option<(commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary)>,
     /// see `Own::turn`
     turn: Arc<std::sync::Mutex<()>>,
-    /// a time the users service confirmed in this sitting, and when that was (`sure`)
-    confirmed: Option<(u64, std::time::Instant)>,
+    /// the time the users service told in this sitting, when that was, and whether this device's clock said the same (`told`)
+    told: Option<(u64, std::time::Instant, bool)>,
     /// how often `expire_daily` was begun
     expiring: u64,
     /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
@@ -612,20 +612,36 @@ fn said(device: &Device) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.said += 1));
 }
 
-/// The time as it was confirmed in this sitting, and what has passed since; None: not confirmed yet
+/// The time as the users service told it in this sitting, with what has passed since, and whether this device's clock said the
+/// same. None: not told yet
+fn told(device: &Device) -> Option<(u64, bool)> {
+    let (then, since, same) = sitting(device).ok()?.memory(|l: &mut Live| l.told)??;
+    Some((then + since.elapsed().as_secs(), same))
+}
+
+/// The date of what is made now. Where the two agreed, the later of them: what has passed since does not count a computer's
+/// sleep, and a date too early is the one that deletes too early
+fn dated(told: Option<(u64, bool)>, clock: u64) -> u64 {
+    match told {
+        Some((t, false)) => t,
+        Some((t, true)) => t.max(clock),
+        None => clock,
+    }
+}
+
+/// The same, where the two agreed: a time to delete by
 fn sure(device: &Device) -> Option<u64> {
-    let (then, since) = sitting(device).ok()?.memory(|l: &mut Live| l.confirmed)??;
-    Some(then + since.elapsed().as_secs())
+    told(device).filter(|t| t.1).map(|t| t.0)
 }
 
 /// The dictations whose keeping time is over, deleted. By a confirmed time alone, asked for once a day (never on the window's
 /// thread): offline or with a clock that is off none is old, until a later look
 fn expire(sitting: &Sitting) {
     if working(sitting) {
-        let known = sitting.memory(|l: &mut Live| l.confirmed).flatten().is_some_and(|(_, t)| t.elapsed().as_secs() < 86_400);
+        let known = sitting.memory(|l: &mut Live| l.told).flatten().is_some_and(|(_, t, same)| same && t.elapsed().as_secs() < 86_400);
         if !known {
-            if let Some(now) = sitting.device().confirmed_now() {
-                let _ = sitting.memory(|l: &mut Live| l.confirmed = Some((now, std::time::Instant::now())));
+            if let Some((now, same)) = sitting.device().told_now() {
+                let _ = sitting.memory(|l: &mut Live| l.told = Some((now, std::time::Instant::now(), same)));
             }
         }
         let own = Own::new(sitting.device());
@@ -665,8 +681,8 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     if as_heard {
         account.clean_up = false;
     }
-    // a date to go by later: the confirmed time, or what the boxes say of this clock
-    let at = api.sure.unwrap_or_else(|| device.likely_now());
+    // a date to go by later
+    let at = dated(told(device), now());
     let title = meeting_title(at);
     let own = Own::new(device);
     let s = sitting(device)?;
