@@ -11,6 +11,7 @@ crate: impl hooks::Service for Dictation
 crate: impl<'a> Own<'a>
 crate: pub const WORKER_FLAG: &str
 crate: pub fn decode_with(decode: Decode)
+crate: pub fn front_with(front: Front)
 crate: pub fn is_worker() -> bool
 crate: pub fn register()
 crate: pub fn worker_main() -> i32
@@ -21,6 +22,10 @@ crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32], sti
 crate: pub type Decode = fn(&str, u64, Read) -> Option<Vec<f32>>
 crate: pub type Read = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
 crate: pub use commonty_voice_run::MEETING_SECONDS
+crate::command: impl Commands
+crate::command: impl Commands :: pub fn edge<T: There>(&mut self, sitting: &Sitting, id: &str, there: &mut T, make: fn(&Sitting) -> Option<Box<dyn There + '_>>, edge: Edge)
+crate::command: impl Default for Commands
+crate::command: impl<T: There> Host for Asks<'_, T>
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub group: i32
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub keycode: u32
@@ -93,5 +98,7 @@ crate::wayland: pub fn start_hotkey(device: &Device)
 crate::wayland: pub fn trigger(chord: &str) -> String
 crate::wayland: pub fn typing_refused(e: &PortalError) -> String
 crate::windows: impl Platform for Win<'_>
+crate::windows: impl There for Win<'_>
 crate::x11: impl Platform for X<'_>
+crate::x11: impl There for X<'_>
 crate::x11: pub fn start_hotkey(device: &Device)

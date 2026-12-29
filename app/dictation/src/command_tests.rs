@@ -144,7 +144,7 @@ fn an_app_said_never_for_since_is_not_written_in() {
         let id = taken_from(s, &app);
         let never: Account = serde_json::from_value({
             let mut a = serde_json::to_value(Account::default()).unwrap();
-            a["modes"].as_array_mut().unwrap().push(json!({ "app": "Firefox", "mode": "never" }));
+            a["modes"].as_array_mut().unwrap().push(json!({ "app": "Firefox", "mode": null }));
             a
         })
         .unwrap();
@@ -173,7 +173,7 @@ fn a_lock_and_a_later_text_end_it() {
         let id = taken_from(s, &app);
         let next = taken_from(s, &app);
         assert!(write(s, &mut app, a, id, "It is late").is_err(), "the page of the one before");
-        d.lock();
+        d.lock(commonty_app_core::lock::Why::Asked);
         assert!(write(s, &mut app, a, next, "It is late").is_err());
         assert_eq!(app.all(), "Dear Ann, it are late. Bye");
         d.unlock(Some(PIN)).unwrap();

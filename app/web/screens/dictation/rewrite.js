@@ -15,7 +15,7 @@ const COMMANDS = [["shorter", "Shorter"], ["grammar", "Fix the grammar"], ["list
 export function rewritePage() {
   // `was`: the words asked about; `going`: the microphone; `turn`: whose answer is waited for; `by`: who is named here, and alone is asked;
   // `from`: what was taken from another app
-  let was = null, going = null, turn = 0, back = null, by = null, from = null;
+  let was = null, going = null, turn = 0, back = null, by = null, asked = "", from = null;
   const text = el("textarea", { className: "dic-edit dic-try", ariaLabel: "Text", placeholder: "Write or paste a text here and select a part of it", spellcheck: true }); // a page to write on, its spelling checked: c-field's is not
   const small = (label, onclick, variant = "secondary") => el("c-button", { label, size: "small", variant, onclick });
   const buttons = COMMANDS.map(([say, label]) => small(label, () => change(say)));
@@ -61,6 +61,7 @@ export function rewritePage() {
   const named = (w) => {
     const name = w.name || (w.id === "own" ? "your box" : "");
     by = name ? w.id : null;
+    asked = name;
     who.textContent = !name ? "Choose who answers as Monty in the settings of AI" : `Answered by ${name}${w.away ? ", which gets the selected text" : ""}`;
     return name && name[0].toUpperCase() + name.slice(1);
   };
@@ -82,7 +83,7 @@ export function rewritePage() {
       if (r.who) {
         const name = named(r.who);
         tell(name ? `${name} answers now, so nothing was sent` : "");
-        if (name) again.replaceChildren(small(`Ask ${name}`, () => change(say)));
+        if (name) again.replaceChildren(small(`Ask ${asked}`, () => change(say)));
         return waits(false);
       }
       tell(r.why ?? "");
@@ -121,7 +122,7 @@ export function rewritePage() {
       undo.hidden = !t.written;
       if (!t.say) tell("Nothing was heard");
       else if (!t.written && name && t.send) change(t.say);
-      else if (!t.written && name) again.replaceChildren(small(`Ask ${name}`, () => change(t.say)));
+      else if (!t.written && name) again.replaceChildren(small(`Ask ${asked}`, () => change(t.say)));
     }
     paint();
   }).catch(fail);

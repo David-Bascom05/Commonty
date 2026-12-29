@@ -268,6 +268,7 @@ crate::save: pub fn of_passwords(action: &Value) -> Option<&str>
 crate::save: pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String>
 crate::save: pub fn write(place: &std::path::Path, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String>
 crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
+crate::services: pub fn front_dictation(app: tauri::AppHandle)
 crate::services: pub fn register()
 crate::services: pub fn tell_ai(app: tauri::AppHandle)
 crate::services: pub mod prelude

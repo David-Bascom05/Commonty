@@ -22,6 +22,8 @@ struct Said {
     vocabulary: Value,
     /// the shortcut of the person's own, on a desktop that lets no app set one
     own: Value,
+    /// what the command shortcut took from another app
+    taken: Value,
 }
 
 static STATE: Mutex<Option<Said>> = Mutex::new(None);
@@ -51,6 +53,7 @@ fn begin() -> Said {
             "modes": [{ "app": "KeePassXC", "mode": "raw", "never": true }, { "app": "Konsole", "mode": "code", "never": false }] }),
         vocabulary: json!({ "words": [{ "text": "Commonty", "edited": 1, "deleted": false }], "corrections": [] }),
         own: Value::Null,
+        taken: Value::Null,
     }
 }
 
@@ -84,7 +87,22 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": "on" })),
+        // what the command shortcut took from another app, and what became of it there
+        "walk_take" => {
+            s.taken = action["taken"].clone();
+            Ok(json!({}))
+        }
+        "taken" => Ok(s.taken.clone()),
+        "leaveTaken" => {
+            s.taken = Value::Null;
+            Ok(json!({}))
+        }
+        "writeTaken" if s.taken["app"] == "Gone" => Err("The window the text came from did not come back".into()),
+        "writeTaken" | "writeBack" => {
+            s.taken["written"] = json!(asked("do") == "writeTaken");
+            Ok(json!({ "lines": true }))
+        }
         // a GNOME that lets no app set a shortcut, or a KDE that does not know the app, for the settings page
         "gnome" | "setShortcut" | "dropShortcut" => {
             if action["file"] == true || s.own["file"].is_string() {

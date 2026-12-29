@@ -43,6 +43,9 @@ fn told(command: Command, text: &str) -> Option<String> {
     })
 }
 
+/// The commands as the recogniser is told to expect them.
+pub const EXPECTED: [&str; 4] = ["Make it shorter", "Fix the grammar", "As a list", "As an email"];
+
 /// The command a person said, or its name as the page gives it. Politeness around it is none of it.
 pub fn command(said: &str) -> Option<Command> {
     let named = match said {
@@ -131,6 +134,13 @@ pub fn shown(text: &str, answer: &str, command: Command) -> Result<String, Refus
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_recogniser_is_told_to_expect_is_a_command() {
+        for said in EXPECTED {
+            assert!(command(said).is_some(), "{said}");
+        }
+    }
 
     #[test]
     fn a_command_is_known_however_politely_it_is_said() {

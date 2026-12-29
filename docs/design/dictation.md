@@ -127,7 +127,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
-| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text) | The same in other apps, by a shortcut (Flow: Command Mode): the selected text can be read on Linux and Windows, nothing asks for it yet. At the start of a dictation the phrases are typed as said |
+| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11 and Windows | The shortcut (Flow: Command Mode) on Wayland and macOS. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
@@ -638,8 +638,19 @@ Built:
   grammar in English and German, a list, an email and a shorter text in English and Chinese
   come out right or nearly; it leaves small mistakes in an email. 4 to 12 s each on 4 virtual CPUs
   without a graphics card.
-- Reading what is selected in another app, with no key pressed and the clipboard not touched.
-  Not yet called by anything:
+- The command shortcut, on X11 and Windows (`app/dictation/src/command.rs`; Ctrl+Alt+Shift+Space, in
+  Settings, Command shortcut): held, the text selected in the app in front is read and what is said is
+  recognised. What was said is typed nowhere and is not in the history. Then Commonty's window comes forward on this page with
+  the text, the app it is from, and the answer. Text from an app that is known goes to the one
+  named on the page at once; from any other only after a press.
+  - Replace goes back to that window and writes, only if the same app is in front, the very words that were
+    taken are still selected, and no Ctrl, Alt, Shift or Super is held. A line break goes only where
+    one is safe, as in any dictation.
+  - Undo selects as many characters back as were written, and brings the old words back only if those
+    are the ones that were written. Otherwise the cursor goes to their end and nothing changes.
+  - A lock forgets the text; so does the next one, and Close. One text is held, in memory only.
+  - Tried in a real X server with a window manager and Whisper small (`tests/dictation/x11.sh`).
+- Reading what is selected in another app, with no key pressed and the clipboard not touched:
   - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
     mouse button. Only that of the app with the keyboard is taken. It works in GNOME 46 on
     Wayland too, through its X server; but there no app is told which window has the keyboard,
@@ -651,7 +662,7 @@ Built:
   Where the app is not known (Wayland), the text is shown first and sent only after a press
   (`select::allowed`).
 
-Not built: the command shortcut, writing over the text in the other app and its Undo, macOS.
+Not built: the command shortcut on Wayland (GNOME, KDE) and macOS. Not tried: Windows, whose part compiles and passes the checks.
 
 ## Speaking into a message
 

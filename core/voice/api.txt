@@ -387,6 +387,7 @@ crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused ::
 crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooLong
 crate::rewrite: impl std::error::Error for Refused
 crate::rewrite: impl std::fmt::Display for Refused
+crate::rewrite: pub const EXPECTED: [&str; 4]
 crate::rewrite: pub fn asked(text: &str, command: Command) -> Option<(String, String)>
 crate::rewrite: pub fn command(said: &str) -> Option<Command>
 crate::rewrite: pub fn most(text: &str) -> usize

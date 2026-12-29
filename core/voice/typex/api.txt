@@ -21,6 +21,11 @@ crate: impl std::fmt::Display for Error
 crate: pub mod hotkey
 crate: pub struct Typer
 crate: unsafe impl Send for Typer
+crate::front: impl Typer
+crate::front: impl Typer :: pub fn go_to(&mut self, window: u64, wait: Duration) -> bool
+crate::front: impl Typer :: pub fn select_back(&mut self, n: usize, still: &dyn Fn() -> bool) -> Result<(), Error>
+crate::front: impl Typer :: pub fn to_the_end(&mut self) -> Result<(), Error>
+crate::front: impl Typer :: pub fn window(&self) -> Option<u64>
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoDisplay
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLibraries
@@ -36,6 +41,7 @@ crate::hotkey: impl Drop for Hotkey
 crate::hotkey: impl Hotkey
 crate::hotkey: impl Hotkey :: pub fn grab(display: Option<&str>, chord: &str) -> Result<Hotkey, Error>
 crate::hotkey: impl Hotkey :: pub fn next(&mut self, wait: Duration) -> Option<Edge>
+crate::hotkey: pub fn next_of(keys: &mut[&mut Hotkey], wait: Duration) -> Option<(usize, Edge)>
 crate::hotkey: pub fn parse(s: &str) -> Option<Chord>
 crate::hotkey: pub struct Hotkey
 crate::hotkey: unsafe impl Send for Hotkey

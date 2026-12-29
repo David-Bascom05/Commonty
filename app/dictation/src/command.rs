@@ -6,8 +6,10 @@ use super::host::Platform;
 use super::*;
 use commonty_voice::dictator::{Dictator, Edge, Host, Said, TypeError};
 use commonty_voice::pipeline::Mode;
+use commonty_voice::rewrite;
 use commonty_voice::select::{self, May, Unread};
 use commonty_voice::settings::Account;
+use commonty_voice::vocab::{Vocabulary, Word};
 use std::time::{Duration, Instant};
 
 /// How long another app has to show what was done in it
@@ -57,6 +59,11 @@ pub(crate) struct Asks<'a, T> {
 fn accounts(sitting: &Sitting, id: &str) -> Result<commonty_voice::settings::Account, String> {
     let own = Own::new(sitting.device());
     Api { files: &own, now: now(), sure: None, device: id, mac: cfg!(target_os = "macos") }.current().map(|c| c.0)
+}
+
+// a command is one of a few: the recogniser is told them before the person's own words (Qwen3-ASR; Whisper is told none)
+fn expect(vocab: &mut Vocabulary) {
+    vocab.words.extend(rewrite::EXPECTED.map(|t| Word { text: t.into(), edited: u64::MAX, deleted: false }));
 }
 
 /// Keeps it for the page, and brings the window forward
@@ -116,7 +123,15 @@ impl<T: There> Host for Asks<'_, T> {
         can_hear(device)?;
         let own = Own::new(device);
         let run = begin_recording(device, &Api { files: &own, now: now(), sure: sure(device), device: self.id, mac: cfg!(target_os = "macos") }, Kind::Dictation, microphone)?;
-        let _ = self.sitting.memory(|l: &mut Live| l.asks = Some(run));
+        // the same words as its end is told, or what is heard while it is spoken would be worked out again
+        let with = self.sitting.memory(|l: &mut Live| {
+            l.asks = Some(run);
+            l.with.clone()
+        });
+        if let Some((_, settings, mut vocab)) = with.flatten() {
+            expect(&mut vocab);
+            recorder(device)?.hint(settings.languages, vocab.context(400));
+        }
         *self.read = Read::default();
         let (read, make, id, app) = (self.read.clone(), self.make, self.id.to_string(), self.there.active_app());
         device.behind(APP, move |sitting| {
@@ -144,10 +159,11 @@ impl<T: There> Host for Asks<'_, T> {
         let device = self.sitting.device();
         let own = Own::new(device);
         let api = Api { files: &own, now: now(), sure: sure(device), device: self.id, mac: cfg!(target_os = "macos") };
-        let spoken = match end_recording(device, &api, self.id, true, Take::Talk(said.run)) {
+        let mut spoken = match end_recording(device, &api, self.id, true, Take::Talk(said.run)) {
             Ok(s) => s,
             Err(e) => return self.note(&e),
         };
+        expect(&mut spoken.with.2);
         let (read, id) = (self.read.clone(), self.id.to_string());
         device.behind(APP, move |sitting| {
             let device = sitting.device();
