@@ -48,6 +48,7 @@ test("what a page shows of a file itself", () => {
 
 test("a file that could not be stored says why, and what to do", () => {
   assert.match(unstored({ why: "account" }), /your storage is full\. Delete/);
+  assert.match(unstored({ why: "space" }), /this space has no room/);
   assert.match(unstored({ why: "boxes" }), /Make room/);
   assert.match(unstored({ why: "other" }), /tries again by itself/);
   assert.equal(unstored({ state: "here" }), "");

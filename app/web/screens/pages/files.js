@@ -17,6 +17,7 @@ export const said = (f) => (f?.state === "coming" ? "Not on this device yet" : "
 // what stands under a file that could not be stored (`why`: what "files" says)
 export const unstored = (f) => ({
   account: "Only on this device: your storage is full. Delete something in Files, or get more storage.",
+  space: "Only on this device: this space has no room for more files. Delete something in it.",
   boxes: "Only on this device: your boxes are full. Make room on one, or add a box.",
   other: "Only on this device: it could not be stored. Keep Commonty open, it tries again by itself.",
 }[f?.why] ?? "");
@@ -61,6 +62,13 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   // what the open page shows, by the file's name: drawn again, a line has it at
   // once, and what plays plays on
   const seen = new Map();
+  // why a file is only here, by its name: a card drawn again says it at once
+  const whys = new Map();
+  const under = (card, name) => {
+    const text = whys.get(name) ?? "", had = card.querySelector(".funstored");
+    if (!text) had?.remove(); else if (had) had.textContent = text; else card.append(el("p", { className: "funstored", role: "status", text }));
+  };
+  let at = null; // the page looked at, looked at again after a file came in
   const forget = () => {
     for (const s of seen.values()) if (s.address) URL.revokeObjectURL(s.address);
     seen.clear();
@@ -118,11 +126,11 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   }
   // `b`: the line "/file" was typed in, or the one pasted in; none for a drop
   function place(mirror, b, list) {
-    const at = b ?? mirror.blocks.at(-1);
-    const empty = Boolean(at) && at.type === "text" && (!at.text || at.text.startsWith("/"));
+    const line = b ?? mirror.blocks.at(-1);
+    const empty = Boolean(line) && line.type === "text" && (!line.text || line.text.startsWith("/"));
     // (the person writes on under them)
     if (b) mirror.v.under = list.at(-1).name;
-    return put(mirror, putEdits(at?.id ?? null, empty, list, undefined, at && mirror.v.ed.columnOf(at, mirror)));
+    return Promise.resolve(put(mirror, putEdits(line?.id ?? null, empty, list, undefined, line && mirror.v.ed.columnOf(line, mirror)))).finally(() => at?.());
   }
   return {
     add,
@@ -148,26 +156,26 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
       if (kind === "image") picture(b, mirror, row);
       const play = kind && kind !== "image" ? player(b, row, kind) : null;
       if (play) row.prepend(play);
+      under(row, b.name);
       return row;
     },
     // a file that is not to be had now is said on its card
     async look(page, body) {
+      at = () => { if (body.isConnected) this.look(page, body); };
+      const turn = this.turn = (this.turn ?? 0) + 1;
       if (!body.querySelector("[data-own], [data-photo], .filecard, .photocard")) { body.parentElement?.querySelector(":scope > .punseen")?.remove(); return; }
       const r = await ask({ do: "files", page }).catch(() => null); // the cards stay as they are: opening one says what is wrong
-      if (!body.isConnected) return;
+      if (!body.isConnected || turn !== this.turn) return;
       const says = unseen(r), was = body.parentElement.querySelector(":scope > .punseen"), text = says.join("\n");
       if (!says.length) was?.remove();
       else if (was) { if (was.textContent !== text) was.textContent = text; }
       else body.before(el("p", { className: "punseen", role: "status", text }));
       for (const f of r?.files ?? []) {
-        const text = unstored(f);
-        for (const card of body.querySelectorAll(`[data-own="${CSS.escape(f.name)}"]`)) {
-          const had = card.querySelector(".funstored");
-          if (!text) had?.remove(); else if (had) had.textContent = text; else card.append(el("p", { className: "funstored", role: "status", text }));
-        }
+        whys.set(f.name, unstored(f));
+        for (const card of body.querySelectorAll(`[data-own="${CSS.escape(f.name)}"]`)) under(card, f.name);
       }
       // (gone once it was sent)
-      if (says.length || r?.files.some((f) => f.why)) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, 5000); }
+      if (says.length || r?.files.some((f) => f.why || f.goes)) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, 5000); }
       for (const f of r?.files ?? []) {
         const why = said(f);
         if (!why) continue;

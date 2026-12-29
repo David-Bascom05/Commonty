@@ -13,6 +13,7 @@ static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static HERE: AtomicBool = AtomicBool::new(false);
 static READS: AtomicBool = AtomicBool::new(false);
+static FULL: AtomicBool = AtomicBool::new(false);
 // the one page shared with people here, and them: (name, rung)
 type With = (String, Vec<(String, String)>);
 static WITH: Mutex<Option<With>> = Mutex::new(None);
@@ -234,12 +235,14 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             *with = Some((page, l));
             return Ok(json!({ "people": all, "manage": true }));
         }
+        // the account is full, until it is said again
+        "walk_full" => { FULL.store(action["on"] == true, Ordering::SeqCst); return Ok(Value::Null); }
         "files" => {
             let of = p.files_of(action["page"].as_str().unwrap_or_default())?;
             // (a page somebody else has: a photo of one's own did not go along)
             let has = p.handle(&json!({ "do": "read", "page": action["page"] }))?["blocks"].as_array().is_some_and(|l| l.iter().any(|b| b["photo"] == "ab12"));
             let loose = if has && WITH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| action["page"] == *w.0 && !w.1.is_empty()) { json!([{ "photo": "ab12" }]) } else { json!([]) };
-            return Ok(json!({ "files": of.into_iter().map(|n| json!({ "name": n, "state": "here" })).collect::<Vec<_>>(), "loose": loose }));
+            return Ok(json!({ "files": of.into_iter().map(|n| if FULL.load(Ordering::SeqCst) { json!({ "name": n, "state": "here", "why": "account" }) } else { json!({ "name": n, "state": "here" }) }).collect::<Vec<_>>(), "loose": loose }));
         }
         _ => {}
     }

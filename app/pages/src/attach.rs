@@ -192,6 +192,7 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
 // room, or something else. Nothing where the boxes are away: it goes once they are back
 fn unstored(why: &str) -> Option<&'static str> {
     if why.ends_with(commonty_storage::client::ALLOWANCE_FULL) { return Some("account"); }
+    if ["shared manifest is full", "too many files"].iter().any(|w| why.contains(w)) { return Some("space"); }
     if why.contains("no room on the boxes") { return Some("boxes"); }
     let away = ["boxes known yet", "boxes answered", "boxes refused"].iter().any(|w| why.contains(w));
     (!away).then_some("other")
@@ -216,7 +217,11 @@ fn files(d: &Device, page: &str) -> Result<Value, String> {
         let mut one = json!({ "name": name, "state": state });
         // the others do not have it yet
         if waits { one["waits"] = json!(true); }
-        if let Some(why) = kept_here.why(&name).as_deref().and_then(unstored) { one["why"] = json!(why); }
+        // (looked at again while one is still to go)
+        if kept_here.at(&name).is_some() { one["goes"] = json!(true); }
+        // (of a shared page's, anything else is said above the page: "still to be sent")
+        let why = if waits { shared::why(d, &name) } else { kept_here.why(&name) };
+        if let Some(why) = why.as_deref().and_then(unstored).filter(|w| !waits || *w != "other") { one["why"] = json!(why); }
         one
     }).collect();
     Ok(json!({ "files": out, "loose": shared::loose(d, page) }))
@@ -294,7 +299,15 @@ mod tests {
         d.with_client_away(|c| c.limit = None).unwrap();
         give_now(&d);
         assert_eq!((&one(&d)["why"], &one(&d)["state"]), (&Value::Null, &json!("here")));
-        assert_eq!(["no room on the boxes for 3 pieces", "none of the 2 boxes answered: the upload waits for one", "disk on fire"].map(unstored), [Some("boxes"), None, Some("other")]);
+        // a shared page's, which goes its own way
+        let tmp = tempfile::tempdir().unwrap();
+            let (d, _, path) = waiting(tmp.path());
+        let k = kept(&dir_of(&d));
+        k.sent(&path, &Err("too many files".into()));
+        assert_eq!(k.why(&path).as_deref().and_then(unstored), Some("space"));
+        k.sent(&path, &Ok(()));
+        assert_eq!(k.why(&path), None);
+        assert_eq!(["no room on the boxes for 3 pieces", "none of the 2 boxes answered: the upload waits for one", "this shared manifest is full", "disk on fire"].map(unstored), [Some("boxes"), None, Some("space"), Some("other")]);
     }
 
     // two passes meet: the one before is back, and takes the file out after this one has

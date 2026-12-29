@@ -35,7 +35,7 @@ const TRIES: usize = 4;
 
 #[path = "shared_files.rs"]
 mod shared_files;
-pub(crate) use shared_files::{file, file_to, loose, states, takes, States};
+pub(crate) use shared_files::{file, file_to, loose, states, takes, why, States};
 
 const SHARED: &str = "shared";
 // words that could not go out for this long are said in their page (at once where shared content

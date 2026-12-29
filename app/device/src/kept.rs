@@ -159,6 +159,12 @@ impl KeptFiles {
     /// Why `path`, kept here, could not go to storage when that was tried last
     pub fn why(&self, path: &str) -> Option<String> { refused().get(&self.at(path)?).cloned() }
 
+    /// What came of sending `path` where `store` does not (a shared page's files)
+    pub fn sent(&self, path: &str, done: &Result<(), String>) {
+        let Some(f) = self.at(path) else { return };
+        match done { Ok(()) => { refused().remove(&f); } Err(e) => { refused().insert(f, e.clone()); } }
+    }
+
     /// A file kept here, to be read piece by piece; None: it is not here
     pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String> {
         let Some(f) = self.at(path) else { return Ok(None) };
