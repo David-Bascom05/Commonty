@@ -968,6 +968,48 @@ test("copied from the popup", async () => {
   await say("open");
 });
 
+test("copied by a key in the popup", async () => {
+  await freshCounts();
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const p = await visit("/"), pop = await popupOver(p);
+  await pop.bringToFront(); await pop.locator(".row").first().waitFor();
+  const told = (words) => until(async () => (await pop.locator("#told").textContent()) === words, words);
+  const copies = () => seen.filter((l) => l.startsWith("copied "));
+  const chosen = async (name) => { await pop.locator(".row", { hasText: name }).focus(); seen = []; };
+  await chosen("Library, Ana");
+  await pop.keyboard.press("u"); await told("User name copied");
+  assert.equal(await pop.evaluate(() => navigator.clipboard.readText()), "ana.moreno");
+  await pop.keyboard.press("c"); await told("Password copied");
+  await pop.keyboard.press("Shift+T"); await told("One-time code copied");
+  assert.deepEqual(copies(), ["copied made-up-ana", "copied 287082"], "by the app, each once");
+  assert.ok(!(await pop.content()).includes("made-up"), "no password in the popup's page");
+  // the letter's place where the keyboard has another alphabet
+  seen = [];
+  const cdp = await ctx.newCDPSession(pop);
+  for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "с", code: "KeyC", windowsVirtualKeyCode: 67 });
+  await until(() => copies().length === 1, "by its place");
+  // not with another key held, not from a script, not where words are typed
+  await chosen("Library, Ana");
+  for (const k of ["Control+c", "Alt+c", "x"]) await pop.keyboard.press(k);
+  await pop.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", bubbles: true })));
+  await pop.focus("#find"); await pop.keyboard.type("cut");
+  await wait(400);
+  assert.deepEqual([copies(), await pop.inputValue("#find")], [[], "cut"]);
+  await pop.fill("#find", ""); await pop.locator(".row", { hasText: "family" }).waitFor();
+  await chosen("family");
+  await pop.keyboard.press("t"); await told("No one-time code to copy here");
+  await pop.fill("#find", "safe"); await pop.locator(".row", { hasText: "Safe" }).waitFor();
+  await chosen("Safe");
+  await pop.keyboard.press("c"); await told("This login asks for your PIN. Copy it in Commonty");
+  assert.deepEqual(copies(), []);
+  // the settings say what stays on the clipboard, and take no such key
+  await pop.click("#settings"); await pop.locator("#copying").scrollIntoViewIfNeeded();
+  if (shots) await pop.screenshot({ path: join(shots, "popup-settings.png"), fullPage: true });
+  assert.match(await pop.locator("#copying").textContent(), /after 90 seconds.*A user name stays/);
+  await pop.keyboard.press("c"); await wait(200);
+  assert.deepEqual(copies(), []);
+});
+
 test("the code after a login comes up by itself", async () => {
   await freshCounts();
   const login = async (path, name) => {
