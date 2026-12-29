@@ -420,6 +420,7 @@ impl World {
         let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
         let files = [commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path }];
         commonty_git::ci::store(&mut c, repo, run, &files, &[], &fresh)?;
+        commonty_git::starts::keep(&mut c, repo, &spec, &fresh)?;
         // and its check, signed by the box this device assigned it to
         let (device, runner) = (c.device_key(), ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
         let signed = commonty_ci_workflow::checks::Assignment {

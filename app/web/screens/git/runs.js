@@ -44,6 +44,8 @@ export function grouped(runs) {
     const key = `${r.commit}\n${r.workflow}`;
     const g = all.get(key) ?? { commit: r.commit, workflow: r.workflow, card: null, jobs: new Map(), started: 0, finished: 0 };
     all.set(key, g);
+    g.by ??= r.by;
+    g.message ??= r.message;
     if (r.live) { g.card ??= r; continue; }
     const had = g.jobs.get(r.job);
     if (!had || had.started < r.started) g.jobs.set(r.job, r);
@@ -52,7 +54,7 @@ export function grouped(runs) {
     const jobs = [...g.jobs.values()], is = (...s) => jobs.some((r) => s.includes(r.conclusion));
     const card = g.card?.conclusion;
     const ended = is("failure") ? "failure" : is("cancelled", "stopped") ? "cancelled" : is("unknown") ? "unknown" : "success";
-    return { commit: g.commit, workflow: g.workflow, why: g.card?.why ?? "", jobs: jobs.length,
+    return { commit: g.commit, workflow: g.workflow, by: g.by ?? null, message: g.message ?? "", why: g.card?.why ?? "", jobs: jobs.length,
       state: !card ? ended : card === "invalid" ? "invalid" : card.startsWith("failed") ? "failing" : "running",
       started: Math.max(0, ...jobs.map((r) => r.started)) };
   }).sort((a, b) => Number(Boolean(b.state === "running" || b.state === "failing" || b.state === "invalid")) - Number(Boolean(a.state === "running" || a.state === "failing" || a.state === "invalid")) || b.started - a.started);
@@ -88,12 +90,23 @@ export function runFilter(p, changed) {
 
 const fileName = (workflow) => String(workflow ?? "").split("/").pop();
 
+// What started a run, in GitHub's words for its event; the branch and who are
+// told beside it
+const EVENTS = { push: "Push", pull_request: "Pull request", pull_request_target: "Pull request", merge_group: "Merge queue", workflow_dispatch: "Started", schedule: "On schedule", workflow_run: "After another workflow", release: "Release" };
+export const startedBy = (by) => {
+  if (!by?.event) return "";
+  const what = EVENTS[by.event] ?? by.event.replaceAll("_", " ");
+  const which = by.pull ? `${what} #${by.pull}` : what;
+  return by.actor && by.event !== "schedule" ? `${which} by ${by.actor}` : which;
+};
+const startNodes = (by) => [startedBy(by) ? el("span", { className: "started", text: startedBy(by) }) : null, by?.branch ? el("span", { className: "branch mono", text: by.branch, title: by.branch }) : null];
+
 export function runRow(p, g, { to, short, ago }) {
   const commit = link(to.commit(p.owner, p.repo, g.commit), { className: "id", text: short(g.commit) });
   const name = g.state === "invalid" ? el("b", { text: fileName(g.workflow) }) : link(to.run(p.owner, p.repo, g.commit, g.workflow), { className: "run-name", text: fileName(g.workflow) });
   return el("div", { className: "rrow" }, el("div", { className: "what" },
-    el("span", { className: "head" }, badge(g.state), name),
-    el("span", { className: "by" }, commit, g.started ? el("span", { text: ago(g.started) }) : null,
+    el("span", { className: "head" }, badge(g.state), name, g.message ? el("span", { className: "said", text: g.message, title: g.message }) : null),
+    el("span", { className: "by" }, commit, ...startNodes(g.by), g.started ? el("span", { text: ago(g.started) }) : null,
       g.jobs ? el("span", { text: g.jobs === 1 ? "1 job" : `${g.jobs} jobs` }) : null, g.why ? el("span", { className: "why", text: g.why }) : null)));
 }
 
@@ -424,7 +437,8 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
         ...(host.readOnly ? [] : page.going
           ? (page.state === "stopping" ? [] : [act("Stop", "danger", () => host.data.runStop(p.repo, p.id, p.workflow), () => "Stopping")])
           : !page.again ? [] : [failed ? act("Run failed jobs again", "primary", again(false), queued) : null, act("Run all again", "secondary", again(true), queued)].filter(Boolean))),
-      el("div", { className: "run-by" }, link(to.commit(p.owner, p.repo, p.id), { className: "id mono", text: short(p.id) }),
+      page.message ? el("div", { className: "run-said", text: page.message }) : null,
+      el("div", { className: "run-by" }, ...startNodes(page.by), link(to.commit(p.owner, p.repo, p.id), { className: "id mono", text: short(p.id) }),
         link(to.blob(p.owner, p.repo, p.id, p.workflow), { className: "mono", text: p.workflow }),
         Number.isFinite(from) ? el("span", { text: ago(from) }) : null, Number.isFinite(from) && until > from ? el("span", { text: took(until - from) }) : null));
   };

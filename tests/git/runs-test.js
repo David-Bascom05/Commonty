@@ -11,7 +11,8 @@ const commit = "ab".repeat(20), workflow = ".commonty/workflows/test.yml";
 const t = Math.floor(Date.now() / 1000) - 600;
 const rec = (run, conclusion, started = t, ms = 80) => ({ run, conclusion, started, finished: started + ms, outputs: [{ name: "log", kind: "log", size: 48213 }, { name: "artifacts.tar", kind: "artifact", size: 1200000 }] });
 const leg = (name, state, record = null, more = {}) => ({ name, state, record, earlier: [], ...more });
-let page = { workflow, name: "Tests", going: true, began: t, state: "failing", jobs: [
+const said = "<img src=z onerror=\"window.pwned=3\"> Plant";
+let page = { workflow, name: "Tests", going: true, began: t, by: { event: "push", branch: "main", actor: "ann" }, message: said, state: "failing", jobs: [
   { id: "build", needs: [], state: "legs", legs: [leg("build", "success", rec("r1", "success"))] },
   { id: "lint", needs: [], state: "legs", legs: [leg("lint", "running", null, { sent: t + 500 })] },
   { id: "test", needs: ["build"], state: "legs", legs: [leg("test (linux)", "failure", rec("r2", "failure"), { earlier: [rec("r0", "success", t - 4000)] }), leg("test (mac)", "queued"), leg("test (windows)", "waiting")] },
@@ -21,7 +22,7 @@ const steps = [{ name: "Set up", conclusion: "success", ms: 4200, text: "$ make 
   { name: "Test", conclusion: "failure", ms: 61000, text: `$ make test\n${Array.from({ length: 1200 }, (_, i) => `row ${i}`).join("\n")}\n::error file=src/beds.js,line=12,title=Beds::<img src=y onerror="window.pwned=2"> too few beds%0Aplant more\n::warning file=/tmp/x::dry\n<img src=x onerror="window.pwned=1"> Needle two\nExit code 2\n`, cut: true }];
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: false }),
-  runs: async () => [{ commit, workflow: ".commonty/workflows/docs.yml", job: "docs", conclusion: "success", started: t, finished: t + 5, run: "r9", outputs: [] }, { commit, workflow, live: true, conclusion: "failed" }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
+  runs: async () => [{ commit, workflow: ".commonty/workflows/docs.yml", job: "docs", conclusion: "success", started: t, finished: t + 5, run: "r9", outputs: [] }, { commit, workflow, live: true, conclusion: "failed", by: { event: "pull_request", branch: "beds", actor: "ann", pull: 7 }, message: said }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
   runPage: async () => structuredClone(page),
   runSteps: async (r, run) => { asked.push(["steps", run]); if (run === "r1") return [{ name: "Compile", conclusion: "success", ms: 80000, text: "one\n::warning file=build.rs,line=2::slow\n", cut: false }]; return steps; },
   runStop: async (r, c, w) => { asked.push(["stop", c, w]); page = { ...page, going: false, again: true, state: "failure" }; return { over: 2 }; },
@@ -53,6 +54,7 @@ try {
   };
   const listed = () => all(".rrow .run-name").map((n) => n.textContent).join();
   is(listed(), "test.yml,docs.yml", "all runs");
+  is(all(".rrow")[0].querySelector(".said").textContent + all(".rrow .started, .rrow .branch").map((n) => n.textContent).join(), `${said}Pull request #7 by ann,beds`, "what started the one that says it");
   await choose("All states", "passed");
   is(listed(), "docs.yml", "those that passed");
   await choose("All workflows", workflow);
@@ -66,6 +68,7 @@ try {
   work.replaceChildren(render(to.run("david", "garden", commit, workflow), host));
   await settle();
   is(all(".run-graph .node").length, 5, "the jobs drawn");
+  is(all(".run-said, .run-by .started, .run-by .branch").map((n) => n.textContent).join(), `${said},Push by ann,main`, "the commit's message and what started it");
   is(all(".run-graph polyline").length, 5, "the lines drawn");
   is(work.querySelector('.leg[aria-pressed="true"]')?.title, "test (linux)", "opened at the failed job");
   is(all('.log-step[aria-expanded="true"] .name').map((n) => n.textContent).join(), "Test", "and its failed step");

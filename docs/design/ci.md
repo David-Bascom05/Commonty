@@ -124,6 +124,12 @@ One page for a workflow's run on a commit, in the app
 - While the run goes on, its state is the one its jobs are queued from, on
   the device that sent it. Afterwards, and on every other device, it is worked
   out from the workflow at the commit and the jobs' records.
+- It says the commit's message, what started the run and who, and the branch;
+  the run list says the same. A signed note beside the runs' records has it
+  (`core/git/remote/src/starts.rs`), written with the run's first record: the
+  record's own format is read exactly by older apps and boxes, which do not
+  read the note. It is public where the repository is, and moves and is
+  renamed with it. A run of before has none.
 - It opens at the first job that failed, else the one running, and at the step
   that failed. A step shows its last 1 MB, a log 8 MB in all; the whole log can
   be saved. Colours and lines written over again are left out.

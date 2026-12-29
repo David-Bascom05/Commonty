@@ -526,7 +526,7 @@ impl Ci<'_> {
         } else {
             &artifacts
         };
-        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts)?;
+        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, p.spec.as_ref(), &output, &masked, kept_artifacts)?;
         if report.outputs.iter().any(|o| o.name == "check") {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
@@ -631,10 +631,14 @@ impl Ci<'_> {
         self.git_ahead(&spec.repo, false);
         let stored = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, &spec.repo, run.clone(), &files, &[], &fresh)
+            commonty_git::ci::store(c, &spec.repo, run.clone(), &files, &[], &fresh)?;
+            if let Err(e) = commonty_git::starts::keep(c, &spec.repo, spec, &fresh) {
+                eprintln!("git: {}: what started a run was not written down: {e}", spec.repo);
+            }
+            Ok(())
         });
         let _ = std::fs::remove_file(log);
-        stored.map(|_| ())
+        stored
     }
 
     fn report_run(&self, spec: &commonty_git::dispatch::JobSpec, passed: bool, outputs: BTreeMap<String, String>) -> Result<(), String> {
@@ -647,7 +651,7 @@ impl Ci<'_> {
 
     /// A job's opened results stored as the repository's CI run (Logs)
     #[allow(clippy::too_many_arguments)]
-    fn store_run(&self, repo: &str, job: &str, revision: &str, workflow: &str, job_name: &str, started: u64,
+    fn store_run(&self, repo: &str, job: &str, revision: &str, workflow: &str, job_name: &str, started: u64, spec: Option<&commonty_git::dispatch::JobSpec>,
         output: &commonty_ci_client::Output, log: &[u8], artifacts: &[u8]) -> Result<serde_json::Value, String> {
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
@@ -677,7 +681,12 @@ impl Ci<'_> {
         self.git_ahead(repo, false);
         let r = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, repo, run.clone(), &files, &[], &fresh)
+            let rec = commonty_git::ci::store(c, repo, run.clone(), &files, &[], &fresh)?;
+            // the results are kept, whether or not the note can be
+            if let Some(Err(e)) = spec.map(|s| commonty_git::starts::keep(c, repo, s, &fresh)) {
+                eprintln!("git: {repo}: what started a run was not written down: {e}");
+            }
+            Ok(rec)
         });
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
@@ -1163,7 +1172,7 @@ impl Ci<'_> {
             &p.made.kept(assignment), &result, &get("log")?.ok_or("no log")?, &get("artifacts")?.ok_or("no artifacts")?,
         )?;
         let name = p.spec.name.as_deref().unwrap_or(&p.spec.job_name);
-        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, name, p.submitted, &output, &log, &artifacts)?;
+        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, name, p.submitted, Some(&p.spec), &output, &log, &artifacts)?;
         if let Some(bytes) = get("check")? {
             self.keep_check(&p.spec.repo, &assignment_runner(p), &bytes)?;
         }
