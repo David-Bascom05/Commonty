@@ -37,6 +37,7 @@ crate: pub mod openfiles
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
+crate: pub mod presses
 crate: pub mod privnet
 crate: pub mod reads
 crate: pub mod recovery_test
@@ -119,12 +120,12 @@ crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_he
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
-crate::android: pub fn archive_noted() -> Option<String>
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
+crate::android: pub fn gather_presses()
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn is_tv() -> bool
 crate::android: pub fn keystore_test()
@@ -136,7 +137,6 @@ crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
 crate::android: pub fn note(note: &Value)
 crate::android: pub fn note_pressed() -> Option<String>
-crate::android: pub fn note_taken(note: &commonty_app_core::commands::Noted) -> bool
 crate::android: pub fn notes_taken(keys: &Value)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(said: Value)
@@ -145,7 +145,6 @@ crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
-crate::android: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
@@ -868,6 +867,15 @@ crate::played: pub struct Played
 crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64
 crate::played: pub struct Played :: pub total: u64
+crate::presses: impl Default for Presses
+crate::presses: impl Presses
+crate::presses: impl Presses :: pub const fn new() -> Self
+crate::presses: impl Presses :: pub fn add(&self, note: Noted, ago: Duration)
+crate::presses: impl Presses :: pub fn done(&self, note: &Noted)
+crate::presses: impl Presses :: pub fn first(&self) -> Option<Noted>
+crate::presses: pub static ARCHIVED: Presses
+crate::presses: pub static OPENED: Presses
+crate::presses: pub struct Presses(Mutex<Vec<(Noted, Instant)>>)
 crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub all: bool
