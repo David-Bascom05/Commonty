@@ -54,7 +54,7 @@ struct Wire {
     tx: Vec<Vec<u8>>,
 }
 
-struct Rx(Bytes);
+pub(crate) struct Rx(pub Bytes);
 struct Tx<'a>(&'a mut Vec<Vec<u8>>);
 
 impl RxToken for Rx {
@@ -93,17 +93,19 @@ impl Device for Wire {
     }
 }
 
-struct Flow {
-    handle: SocketHandle,
+pub(crate) struct Flow {
+    pub handle: SocketHandle,
     // bytes from the local side, waiting for room in the socket
-    up: VecDeque<u8>,
-    from_local: mpsc::Receiver<Vec<u8>>,
-    to_local: Option<mpsc::Sender<Vec<u8>>>,
-    local_done: bool,
+    pub up: VecDeque<u8>,
+    pub from_local: mpsc::Receiver<Vec<u8>>,
+    pub to_local: Option<mpsc::Sender<Vec<u8>>>,
+    pub local_done: bool,
+    // how much of it is held
+    pub most: usize,
 }
 
 // datagrams between one program here and one address there
-struct Datagrams {
+pub(crate) struct Datagrams {
     handle: SocketHandle,
     port: u16,
     to: SocketAddr,
@@ -183,7 +185,7 @@ impl Stack {
                                 between(local, up, down).await;
                             }
                         });
-                        flows.push(Flow { handle, up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false });
+                        flows.push(Flow { handle, up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false, most: WINDOW });
                     }
                     if flows.len() >= SERVED {
                         if let Some(h) = waiting.remove(&taken) {
@@ -203,7 +205,7 @@ impl Stack {
                 for p in wire.tx.drain(..) {
                     r.send(&port.net, &port.node, p.into());
                 }
-                flows.retain_mut(|f| pump(&mut sockets, f));
+                flows.retain_mut(|f| pump(&mut sockets, f, |_| true));
                 datagrams.retain_mut(|d| {
                     let from = if d.to.is_ipv6() { Some(IpAddr::V6(x.v6)) } else { x.v4.map(IpAddr::V4) };
                     pump_datagrams(&mut sockets, d, |port, b, to| {
@@ -247,7 +249,7 @@ impl Stack {
                         let mut s = buffers();
                         if s.connect(iface.context(), (IpAddress::from(o.to.ip()), o.to.port()), next_port).is_ok() {
                             let handle = sockets.add(s);
-                            flows.push(Flow { handle, up: VecDeque::new(), from_local: o.from_local, to_local: Some(o.to_local), local_done: false });
+                            flows.push(Flow { handle, up: VecDeque::new(), from_local: o.from_local, to_local: Some(o.to_local), local_done: false, most: WINDOW });
                         }
                     }
                     _ = said(&mut flows, &mut datagrams) => {}
@@ -389,7 +391,7 @@ impl Drop for Program {
 }
 
 // one local connection's bytes and a flow's, both ways, until both ended
-async fn between(local: impl Local, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
+pub(crate) async fn between(local: impl Local, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
     let (mut lr, mut lw) = tokio::io::split(local);
     let up = async {
         let mut buf = vec![0u8; 16384];
@@ -413,10 +415,10 @@ async fn between(local: impl Local, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: m
 
 // waits until a local side says something, which its flow then holds: a letter
 // typed goes at once, not when the stack next wakes
-async fn said(flows: &mut [Flow], datagrams: &mut [Datagrams]) {
+pub(crate) async fn said(flows: &mut [Flow], datagrams: &mut [Datagrams]) {
     std::future::poll_fn(|cx| {
         let mut any = false;
-        for f in flows.iter_mut().filter(|f| !f.local_done && f.up.len() < 1 << 18) {
+        for f in flows.iter_mut().filter(|f| !f.local_done && f.up.len() < f.most) {
             match f.from_local.poll_recv(cx) {
                 Poll::Ready(Some(b)) => f.up.extend(b),
                 Poll::Ready(None) => f.local_done = true,
@@ -438,9 +440,9 @@ async fn said(flows: &mut [Flow], datagrams: &mut [Datagrams]) {
 
 // moves what is ready between one flow's socket and its local side; false
 // once both are done
-fn pump(sockets: &mut SocketSet<'_>, f: &mut Flow) -> bool {
+pub(crate) fn pump(sockets: &mut SocketSet<'_>, f: &mut Flow, mut may: impl FnMut(usize) -> bool) -> bool {
     let s = sockets.get_mut::<tcp::Socket>(f.handle);
-    while !f.local_done && f.up.len() < 1 << 18 {
+    while !f.local_done && f.up.len() < f.most {
         match f.from_local.try_recv() {
             Ok(b) => f.up.extend(b),
             Err(mpsc::error::TryRecvError::Empty) => break,
@@ -459,6 +461,9 @@ fn pump(sockets: &mut SocketSet<'_>, f: &mut Flow) -> bool {
     if let Some(tx) = &f.to_local {
         while s.can_recv() {
             let Ok(permit) = tx.try_reserve() else { break };
+            if !may(s.recv_queue()) {
+                break;
+            }
             let mut out = vec![];
             let _ = s.recv(|b| {
                 out.extend_from_slice(b);

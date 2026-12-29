@@ -2,22 +2,27 @@
 // network code carries (tests/network/way-out-speed.py):
 //   privnet way stack <bind> <site>       the box: each connection opened by itself
 //   privnet way kernel <bind> <tun>       the box: an interface, for its system
-//   privnet way device <bind> <box> <tun>
+//   privnet way out <bind> <site>         the box: as the way out does it, with its limit
+//   privnet way device <bind> <box> <tun> [out]
 //   privnet way far <ms> <netns> <tun> <netns> <tun>   a line this long, between two interfaces
 // IPv4 alone, so that it runs on a kernel without IPv6.
 // The box's own names and rules are left out: only how fast it goes is asked.
 use super::{public, seed_key};
 use commonty_network::addr::NetId;
 use commonty_network::rules::{Entry, Kind, Network, Role};
+use commonty_network::out::share::Share;
+use commonty_network::out::way::{self, Ends};
+use commonty_network::out::link;
 use commonty_network::userspace::{Local, Stack};
 use commonty_network::{tun, NetTrust, Router};
 use commonty_transport::iroh::{Config, IrohTransport};
-use commonty_transport::{NodeAddr, NodeKey};
+use commonty_transport::{Conn, NodeAddr, NodeKey, Transport};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 
 const PORTS: [u16; 2] = [5201, 5202];
 
@@ -29,17 +34,43 @@ pub async fn run(args: &[String]) {
     let (me, seed) = if what == "device" { ("laptop.alice", "1") } else { ("home.alice", "2") };
     let trust = NetTrust::new();
     let mut c = Config::new(seed_key(seed).to_bytes(), trust.clone());
-    c.alpns = vec![commonty_network::ALPN.to_vec()];
+    let out = what == "out" || args.last().is_some_and(|a| a == "out");
+    let args = &args[..args.len() - (what == "device" && out) as usize];
+    c.alpns = vec![if out { link::ALPN } else { commonty_network::ALPN }.to_vec()];
     c.bind = vec![bind];
     let t = IrohTransport::bind(c).await.unwrap();
-    let router = Router::new(t);
+    let router = Router::new(t.clone());
     trust.set(&router);
     router.set(vec![net.clone()]);
-    tokio::spawn(router.clone().serve());
+    if !out {
+        tokio::spawn(router.clone().serve());
+    }
     super::log_refused(router.clone());
     let port = router.attach(&net.id, me).unwrap();
     let v4 = net.nodes.iter().find(|n| n.key() == me).unwrap().v4.unwrap();
     println!("{v4}");
+    let laptop = net.nodes.iter().find(|n| n.name == "laptop").unwrap();
+    if what == "out" {
+        let share = Arc::new(Share::default());
+        let (site, ends) = (args[2].parse::<IpAddr>().unwrap(), Ends { v4: laptop.v4.unwrap(), v6: laptop.v6 });
+        let home = net.nodes.iter().find(|n| n.key() == me).unwrap().v4.unwrap();
+        let s = share.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                eprintln!("{}", s.says());
+            }
+        });
+        while let Some(conn) = t.accept().await {
+            let (from_device, rx) = mpsc::channel(link::QUEUE);
+            let (tx, to_device) = mpsc::channel(link::QUEUE);
+            tokio::spawn(link::tell(conn.clone(), share.clone(), 1));
+            tokio::spawn(link::carry(conn, to_device, from_device));
+            // the box's own address stands for the site's
+            tokio::spawn(way::carry(ends, rx, tx, share.clone(), Arc::new(move |a: SocketAddr| (a.ip() == home).then_some(SocketAddr::new(site, a.port()))), way::MOST));
+        }
+        return;
+    }
     if what == "stack" {
         let site: IpAddr = args[2].parse().unwrap();
         let dial = Arc::new(move |p| {
@@ -57,7 +88,32 @@ pub async fn run(args: &[String]) {
     for a in [format!("link set {name} mtu {} up", commonty_network::packet::MTU), format!("addr add {v4}/16 dev {name}")] {
         assert!(std::process::Command::new("ip").args(a.split(' ')).status().unwrap().success(), "{a}");
     }
+    if out {
+        let at = NodeAddr { direct: vec![args[2].parse().unwrap()], ..NodeAddr::new(key("2")) };
+        return whole(t.dial(&at, link::ALPN).await.unwrap(), fd).await;
+    }
     tun::run(router, port, fd).await.unwrap();
+}
+
+// an interface's packets, all of them, on the way out's connection
+async fn whole(conn: Conn, fd: std::os::fd::OwnedFd) {
+    use tokio::io::unix::AsyncFd;
+    // SAFETY: the descriptor is this one's alone
+    let fd = Arc::new(unsafe { AsyncFd::register(std::fs::File::from(fd)) }.unwrap());
+    let (out, rx) = mpsc::channel(link::QUEUE);
+    let (tx, mut back) = mpsc::channel::<bytes::Bytes>(link::QUEUE);
+    let w = fd.clone();
+    tokio::spawn(async move {
+        while let Some(p) = back.recv().await {
+            let _ = w.async_io(tokio::io::Interest::WRITABLE, |f| (&*f).write(&p)).await;
+        }
+    });
+    tokio::spawn(link::carry(conn, rx, tx));
+    let mut b = [0; 2000];
+    loop {
+        let n = fd.async_io(tokio::io::Interest::READABLE, |f| (&*f).read(&mut b)).await.unwrap();
+        let _ = out.send(b[..n].to_vec().into()).await;
+    }
 }
 
 /// Each packet that comes out of one interface goes into the other `ms` later

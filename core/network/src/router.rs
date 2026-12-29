@@ -19,7 +19,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Semaphore, OwnedSemaphorePermit};
 
-pub const ALPN: &[u8] = commonty_transport::WITH_DATAGRAMS;
+pub const ALPN: &[u8] = commonty_transport::NETWORKS;
 
 /// The `owner` of a peer let in only because a network carries it: a node
 /// that serves other protocols takes nothing else from it (`only_network`).

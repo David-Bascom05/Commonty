@@ -13,6 +13,7 @@ crate: pub mod locked
 crate: pub mod marks
 crate: pub mod net_records
 crate: pub mod netkey
+crate: pub mod out
 crate: pub mod packet
 crate: pub mod records
 crate: pub mod router
@@ -343,6 +344,37 @@ crate::netkey: pub fn is_token(t: &str) -> bool
 crate::netkey: pub fn sign(account: Key, device: Key, by: impl Fn(&[u8]) -> [u8; 64], own: Option<&SigningKey>, number: u64) -> Rec
 crate::netkey: pub fn sign_until(account: Key, device: Key, by: impl Fn(&[u8]) -> [u8; 64], own: Option<&SigningKey>, number: u64, until: u64) -> Rec
 crate::netkey: pub fn token(chain: &[u8], rec: &Rec) -> String
+crate::out: pub mod link
+crate::out: pub mod share
+crate::out: pub mod way
+crate::out::link: pub async fn carry(conn: Conn, mut out: mpsc::Receiver<Bytes>, into: mpsc::Sender<Bytes>)
+crate::out::link: pub async fn tell(conn: Conn, share: Arc<Share>, way: u64)
+crate::out::link: pub const ALPN: &[u8]
+crate::out::link: pub const QUEUE: usize
+crate::out::share: impl Default for Share
+crate::out::share: impl Kept
+crate::out::share: impl Share
+crate::out::share: impl Share :: pub async fn turn(&self, n: usize) -> bool
+crate::out::share: impl Share :: pub fn gone(&self, way: u64)
+crate::out::share: impl Share :: pub fn hear(&self, way: u64, answer: Duration, sent: u64, lost: u64)
+crate::out::share: impl Share :: pub fn rate(&self) -> f64
+crate::out::share: impl Share :: pub fn says(&self) -> String
+crate::out::share: impl Share :: pub fn spend(&self, n: usize) -> bool
+crate::out::share: impl Share :: pub fn through(&self, n: usize)
+crate::out::share: impl Share :: pub fn wait(&self) -> Duration
+crate::out::share: impl State
+crate::out::share: impl Way
+crate::out::share: pub const LEAST: f64
+crate::out::share: pub struct Share(Mutex<State>)
+crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends
+crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends :: pub v4: Ipv4Addr
+crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends :: pub v6: Ipv6Addr
+crate::out::way: impl Device for Wire<'_>
+crate::out::way: impl Ends
+crate::out::way: impl TxToken for Tx<'_>
+crate::out::way: pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<Bytes>, share: Arc<Share>, reach: Reach, most: usize)
+crate::out::way: pub const MOST: usize
+crate::out::way: pub type Reach = Arc<dyn Fn(SocketAddr) -> Option<SocketAddr> + Send + Sync>
 crate::packet: #[derive(Default)] pub struct Join(std::collections::VecDeque<Piece>)
 crate::packet: impl Join
 crate::packet: impl Join :: pub fn take(&mut self, p: &[u8]) -> Joined

@@ -11549,6 +11549,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/network/testing; };
         dependencies = [
           {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
           }

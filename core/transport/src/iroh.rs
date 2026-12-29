@@ -3,8 +3,8 @@
 // from the signed records the caller already holds).
 
 use crate::{
-    Conn, Connection, Error, NodeAddr, NodeKey, Path, Peer, RecvHalf, RelaySpec, SendHalf, Stream,
-    Transport, Trust, REFUSED, WITH_DATAGRAMS,
+    Conn, Connection, Error, Line, NodeAddr, NodeKey, Path, Peer, RecvHalf, RelaySpec, SendHalf, Stream,
+    Transport, Trust, NETWORKS, REFUSED, WAY_OUT,
 };
 use ::iroh::endpoint::{
     presets, AfterHandshakeOutcome, BeforeConnectOutcome, EndpointHooks, QuicTransportConfig,
@@ -491,7 +491,7 @@ async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: tok
         return None;
     };
     let alpn = conn.alpn().to_vec();
-    if alpn != WITH_DATAGRAMS {
+    if !with_datagrams(&alpn) {
         // ends with the connection, which its owner closes
         let c = conn.clone();
         tokio::spawn(async move { while c.read_datagram().await.is_ok() {} });
@@ -589,6 +589,10 @@ impl Drop for IrohConn {
     }
 }
 
+fn with_datagrams(alpn: &[u8]) -> bool {
+    alpn == NETWORKS || alpn == WAY_OUT
+}
+
 fn no_datagrams() -> Error {
     Error::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, "this protocol has no datagrams"))
 }
@@ -632,7 +636,7 @@ impl Connection for IrohConn {
     }
 
     fn send_datagram(&self, data: Bytes) -> Result<(), Error> {
-        if self.alpn != WITH_DATAGRAMS {
+        if !with_datagrams(&self.alpn) {
             return Err(no_datagrams());
         }
         self.conn.send_datagram(data).map_err(closed)
@@ -640,7 +644,7 @@ impl Connection for IrohConn {
 
     fn recv_datagram(&self) -> BoxFuture<'_, Result<Bytes, Error>> {
         Box::pin(async move {
-            if self.alpn != WITH_DATAGRAMS {
+            if !with_datagrams(&self.alpn) {
                 return Err(no_datagrams());
             }
             self.conn.read_datagram().await.map_err(closed)
@@ -648,11 +652,18 @@ impl Connection for IrohConn {
     }
 
     fn max_datagram(&self) -> Option<usize> {
-        self.conn.max_datagram_size().filter(|_| self.alpn == WITH_DATAGRAMS)
+        self.conn.max_datagram_size().filter(|_| with_datagrams(&self.alpn))
     }
 
     fn heard(&self) -> Option<u64> {
         Some(self.conn.stats().udp_rx.datagrams)
+    }
+    fn line(&self) -> Option<Line> {
+        // the connection's counts go on over a change of path, whose answers
+        // are the new one's
+        let answer = self.conn.paths().iter().find(|p| p.is_selected())?.stats().rtt;
+        let all = self.conn.stats();
+        Some(Line { answer, sent: all.udp_tx.bytes, lost: all.lost_bytes })
     }
     fn path(&self) -> Path {
         let paths = self.conn.paths();

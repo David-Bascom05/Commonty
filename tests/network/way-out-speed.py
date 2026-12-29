@@ -6,6 +6,7 @@
 import json, os, subprocess, sys, time
 
 PRIVNET = os.path.abspath(sys.argv[1])
+HOW = os.environ.get("HOW", "kernel stack out").split()
 SECONDS = int(os.environ.get("SECONDS_EACH", "8"))
 run = lambda *a: subprocess.run(a, check=True, capture_output=True, text=True).stdout
 N = ["w-device", "w-home", "w-box", "w-site"]
@@ -71,7 +72,7 @@ def iperf(ns, to, *a, port=5201, seconds=SECONDS):
 
 def rate(p):
     r = json.loads(p.communicate()[0])
-    if "error" in r: return None
+    if "error" in r: return r["error"]
     e = r["end"]
     return round((e.get("sum_received") or e["sum"])["bits_per_second"] / 1e6, 1)
 
@@ -86,11 +87,11 @@ def ends():
 
 def pair(how, cores):
     g = cpu(cores)
-    box, at = start("box", how, "10.9.2.2:7000", "10.9.3.2" if how == "stack" else "way0", group=g)
+    box, at = start("box", how, "10.9.2.2:7000", "way0" if how == "kernel" else "10.9.3.2", group=g)
     if how == "kernel":
         for p in ("5201", "5202"):
             going.append(subprocess.Popen(inside("box", "iperf3", "-s", "-p", p), stdout=subprocess.DEVNULL))
-    device, _ = start("device", "device", "0.0.0.0:7000", "10.9.2.2:7000", "way0")
+    device, _ = start("device", "device", "0.0.0.0:7000", "10.9.2.2:7000", "way0", *(["out"] if how == "out" else []))
     for p in ("5201", "5202"):
         going.append(subprocess.Popen(inside("site", "iperf3", "-s", "-p", p), stdout=subprocess.DEVNULL))
     time.sleep(2)
@@ -118,7 +119,7 @@ try:
     for ms in map(int, os.environ.get("MS", "0 10").split()):
         upload(None, ms)
         if ms: say(f"the made-up network by itself, {ms} ms each way:", *plain())
-        for how in ("kernel", "stack"):
+        for how in HOW:
             for cores in (4, 1, .5):
                 box, device, at = pair(how, cores)
                 for what, a in [("down, 1 connection", ["-R"]), ("down, 8", ["-R", "-P", "8"]), ("up, 1", [])]:
@@ -126,16 +127,17 @@ try:
                 ends()
     say("\na home's upload of 20 Mbit/s, the device 10 ms away each way")
     upload(20, None)
-    for how in ("kernel", "stack"):
+    for how in HOW:
         box, device, at = pair(how, 1)
         say(f"{how}: the way out by itself:", rate(iperf("device", at, "-R")))
         say(f"{how}: the box's own upload by itself:", rate(iperf("box", "10.9.3.2", port=5202)), "a round trip with nothing going, ms:", ping("box", "10.9.3.2"))
-        for many, a in [(1, []), (8, []), ("1, held to half", ["-b", "10M"])]:
-            w = iperf("device", at, "-R", *(["-P", "8"] if many == 8 else a), seconds=SECONDS + 4)
+        # the box's own by either way TCP has of finding its speed
+        for many, how_tcp in [(1, "cubic"), (8, "cubic"), (1, "bbr"), (8, "bbr")]:
+            w = iperf("device", at, "-R", "-P", str(many), seconds=SECONDS + 4)
             time.sleep(2)
-            o = iperf("box", "10.9.3.2", port=5202, seconds=SECONDS)
+            o = iperf("box", "10.9.3.2", "-C", how_tcp, port=5202, seconds=SECONDS)
             ms = ping("box", "10.9.3.2")
-            say(f"{how}: both, the way out with {many}: the way out {rate(w)}, the box's own upload {rate(o)}, its round trip {ms} ms")
+            say(f"{how}: both, the way out with {many}: {rate(w)}, the box's own upload by {how_tcp} {rate(o)}, its round trip {ms} ms")
         ends()
 finally:
     ends()

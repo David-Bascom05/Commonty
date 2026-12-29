@@ -343,6 +343,10 @@ pub trait Connection: Send + Sync {
     fn heard(&self) -> Option<u64> {
         None
     }
+    /// None where there is no line
+    fn line(&self) -> Option<Line> {
+        None
+    }
     fn close(&self, reason: &str);
     /// resolves once the connection has ended, from either side
     fn closed(&self) -> BoxFuture<'_, ()>;
@@ -364,9 +368,22 @@ pub trait Transport: Send + Sync {
     fn close(&self) -> BoxFuture<'_, ()>;
 }
 
-/// The one protocol whose connections carry datagrams, the private networks'
-/// (commonty_network::ALPN). On any other they are thrown away as they come.
-pub const WITH_DATAGRAMS: &[u8] = b"commonty/net/1";
+/// The two protocols whose connections carry datagrams: the private
+/// networks' (commonty_network::ALPN), and a device's way out through its
+/// owner's box (commonty_network::out). On any other they are thrown away as
+/// they come.
+pub const NETWORKS: &[u8] = b"commonty/net/1";
+pub const WAY_OUT: &[u8] = b"commonty/way-out/1";
+
+/// What a connection says of the line it goes over
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// how long the peer's answers take
+    pub answer: std::time::Duration,
+    /// bytes sent so far, and those of them that were lost
+    pub sent: u64,
+    pub lost: u64,
+}
 
 /// The close code a node sends a key it refuses.
 pub const REFUSED: u32 = 403;

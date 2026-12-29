@@ -1,5 +1,9 @@
 # commonty-transport: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(feature = "relay")] pub mod relay
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Line
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Line :: pub answer: std::time::Duration
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Line :: pub lost: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Line :: pub sent: u64
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Box
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Device
@@ -56,8 +60,9 @@ crate: impl fmt::Display for Error
 crate: impl fmt::Display for NodeKey
 crate: impl fmt::Display for RelaySpec
 crate: impl std::error::Error for Error
+crate: pub const NETWORKS: &[u8]
 crate: pub const REFUSED: u32
-crate: pub const WITH_DATAGRAMS: &[u8]
+crate: pub const WAY_OUT: &[u8]
 crate: pub mod iroh
 crate: pub mod mem
 crate: pub struct Stream
@@ -70,6 +75,7 @@ crate: pub trait Connection: Send + Sync :: fn close(&self, reason: &str)
 crate: pub trait Connection: Send + Sync :: fn closed(&self) -> BoxFuture<'_, ()>
 crate: pub trait Connection: Send + Sync :: fn heard(&self) -> Option<u64>
 crate: pub trait Connection: Send + Sync :: fn key(&self) -> NodeKey
+crate: pub trait Connection: Send + Sync :: fn line(&self) -> Option<Line>
 crate: pub trait Connection: Send + Sync :: fn max_datagram(&self) -> Option<usize>
 crate: pub trait Connection: Send + Sync :: fn open(&self) -> BoxFuture<'_, Result<Stream, Error>>
 crate: pub trait Connection: Send + Sync :: fn path(&self) -> Path

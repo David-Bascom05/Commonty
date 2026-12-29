@@ -85,7 +85,28 @@ switched the box on: that needs an unlocked device.
   memory. Past that a new connection is refused, and none that runs is cut.
 - It can be no faster than the home's upload. The page says so.
 
-Nothing on a box measures its upload yet. That comes before the limit.
+**How it knows** (`core/network/src/out/share.rs`). Nobody is asked how fast the
+line is, and nothing else in the home has to say that it uses it. When the line
+is full, what is sent waits or is lost, and the device's answers come later;
+the way out then sends less, down to 45% of the most it has carried in the last
+12 to 24 hours, and no further. A full line on which less than usual gets
+through carries somebody else's traffic too, so it gives way then as well, and
+grows slowly for ten seconds after. It never goes under 1 Mbit/s. All devices
+share the one limit, both what goes to them and what they send to a site. A
+line first used while others fill it is learned too low, and corrected once it
+is free.
+
+**The box's end** (`core/network/src/out/way.rs`) is not switched on anywhere.
+Each connection is opened to the site first and only then answered to the
+device, so a refusal is the site's own. Memory: at most 59 MiB of windows each
+way for a device's 1024 connections.
+
+| Threat | Test |
+|---|---|
+| it takes the line from the box, or never gives it back | `alone_it_takes_the_line_and_beside_others_half`, `an_upload_that_grows_slowly_gets_its_half_too` |
+| what may not be reached is reached, or a packet of another's address carried | `what_may_not_be_reached_is_refused_at_once_and_so_is_a_site_that_refuses`, `datagrams_go_and_come_back_whole_and_only_the_devices_own` (`core/network/tests/out.rs`) |
+| one device opens connections without end | `one_more_than_the_most_is_refused_and_those_that_run_go_on` |
+| a malformed packet stops it | `what_is_no_packet_is_passed_over` |
 
 ## Measured (2026-12-29)
 
@@ -119,12 +140,22 @@ the way out it got:
 | the tunnel, eight | 17.5 | 0.3 |
 | the tunnel, held to 10 | 10.0 | 7.5 |
 
-So without a limit one device takes nearly everything, and the limit above is
-no nicety: it is built with the first piece. Held to half, the box's round trip
-was still 40 ms, by its own upload in the line's queue.
+So without a limit one device takes nearly everything. With the limit built,
+over seven runs of one download or eight, beside an upload by either of TCP's two
+common ways (cubic and BBR), some with the device 20 ms away:
 
-The runs differ among themselves by up to a third, and a few of our stack's
-ended without a result, for a reason not found yet. The box's own upload went
+| | Mbit/s |
+|---|---|
+| the way out by itself, its first seconds included | 11.5, 14.5 |
+| left for the box beside it | 9.6 to 12.3 in all but one |
+| the one: right after its start at 20 ms | 5.9 |
+
+At 20 ms and with half a core the way out carried 50 in one download, 81
+in eight and 95 up. The box's round trip stayed at 20 to 71 ms while the
+line was full.
+
+The runs differ among themselves by up to a third. The few that ended without a
+result met a test site still busy with the run before. The box's own upload went
 to a nearer place than the device's, which favours it.
 
 ## What we refuse
@@ -158,7 +189,7 @@ to a nearer place than the device's, which favours it.
 
 ## Order
 
-Measured, and the two queues mended. Next the limit, then Linux, where a machine
+Measured, the two queues mended, and the limit built. Next Linux, where a machine
 can test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
 [never sets a default route](network-windows.md). A Mac needs its first
 interface at all. The box's side needs a box release.

@@ -20,6 +20,7 @@ pub mod locked;
 pub mod marks;
 pub mod net_records;
 pub mod netkey;
+pub mod out;
 pub mod packet;
 pub mod records;
 pub mod router;
