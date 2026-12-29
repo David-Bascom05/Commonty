@@ -381,3 +381,8 @@ open StorageCore
 #print axioms RecordsRules.replaces_again_spec
 #print axioms RecordsRules.made_again_replaces_only_seen
 #print axioms RecordsRules.made_again_replaces_all_it_did
+#print axioms RecordsRules.gives_way_eq
+#print axioms RecordsRules.back_gives_way_to_newer
+#print axioms RecordsRules.back_gives_way_to_who_saw
+#print axioms RecordsRules.back_stands_where_first_stood
+#print axioms RecordsRules.any_order_same

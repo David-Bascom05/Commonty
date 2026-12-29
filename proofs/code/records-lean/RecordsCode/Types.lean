@@ -82,4 +82,21 @@ structure Place where
   n : Std.U64
   index : Std.U32
 
+/-- [commonty_records_rules::Stamp]
+    Source: 'core/records/rules/src/lib.rs', lines 232:0-237:1
+    Visibility: public -/
+structure Stamp where
+  num : Std.U64
+  log : Std.U128
+  n : Std.U64
+  index : Std.U32
+
+/-- [commonty_records_rules::Ranked]
+    Source: 'core/records/rules/src/lib.rs', lines 256:0-260:1
+    Visibility: public -/
+structure Ranked where
+  own : Stamp
+  repeats : Bool
+  first : Stamp
+
 end RecordsRules

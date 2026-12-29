@@ -611,4 +611,125 @@ theorem made_again_replaces_all_it_did (own : U128) (before : Slice Place) :
     rw [e] at spec
     exact (WP.spec_div |>.mp spec).elim
 
+/-! ### The order of writes, and of those a record brought back repeats -/
+
+/-- A stamp in the order of its parts: the number, then the fixed tie-break -/
+def key (s : Stamp) : ℕ ×ₗ ℕ ×ₗ ℕ ×ₗ ℕ :=
+  toLex (s.num.val, toLex (s.log.val, toLex (s.n.val, s.index.val)))
+
+theorem key_inj {a b : Stamp} (h : key a = key b) : a = b := by
+  cases a; cases b
+  simp only [key, EmbeddingLike.apply_eq_iff_eq, Prod.mk.injEq] at h
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  congr <;> scalar_tac
+
+theorem stamp_before_eq (a b : Stamp) : stamp_before a b = ok (decide (key a < key b)) := by
+  unfold stamp_before
+  simp only [key, Prod.Lex.toLex_lt_toLex]
+  split_ifs with h1 h2 h3 <;> simp only [bne_iff_ne, ne_eq, not_not] at * <;> congr 1 <;>
+    simp only [decide_eq_decide] <;> simp_all
+
+/-- The stamp a write counts by -/
+def counted (w : Ranked) : Stamp :=
+  if w.repeats = true ∧ w.first.num.val < w.own.num.val then w.first else w.own
+
+theorem counts_as_eq (w : Ranked) : counts_as w = ok (counted w) := by
+  unfold counts_as counted
+  split_ifs <;> simp_all
+
+/-- The place of a write among all -/
+def rank (w : Ranked) := toLex (key (counted w), key w.own)
+
+/-- The rule is a strict order by `rank`, the same on every device -/
+theorem gives_way_eq (a b : Ranked) : gives_way a b = ok (decide (rank a < rank b)) := by
+  unfold gives_way
+  simp only [counts_as_eq, stamp_before_eq, rank, Prod.Lex.toLex_lt_toLex]
+  rcases lt_trichotomy (key (counted a)) (key (counted b)) with h | h | h
+  · simp [h]
+  · simp [h]
+  · simp [h, h.not_gt, h.ne']
+
+/-- Bringing back never beats a newer write: `back` repeats a write of a deleted record, and
+`w` is a person's own write (it repeats nothing) that stood after the repeated one. Then
+`back` gives way to `w`, whatever number the batch that brought the record back has. -/
+theorem back_gives_way_to_newer (back w : Ranked) (rep : back.repeats = true)
+    (older : back.first.num.val < back.own.num.val) (own : w.repeats = false)
+    (newer : key back.first < key w.own) :
+    gives_way back w = ok true ∧ gives_way w back = ok false := by
+  have c1 : counted back = back.first := by simp [counted, rep, older]
+  have c2 : counted w = w.own := by simp [counted, own]
+  have lt : rank back < rank w := by
+    simp only [rank, Prod.Lex.toLex_lt_toLex, c1, c2]; exact Or.inl newer
+  simp [gives_way_eq, lt, lt.le]
+
+/-- So to every write whose writer had seen the repeated one: its number is higher. -/
+theorem back_gives_way_to_who_saw (back w : Ranked) (rep : back.repeats = true)
+    (older : back.first.num.val < back.own.num.val) (own : w.repeats = false)
+    (saw : back.first.num.val < w.own.num.val) : gives_way back w = ok true :=
+  (back_gives_way_to_newer back w rep older own
+    (by simp only [key, Prod.Lex.toLex_lt_toLex]; exact Or.inl saw)).1
+
+/-- And it changes nothing against the older ones: it stands wherever the write it repeats
+stood, before and after the same others. -/
+theorem back_stands_where_first_stood (back orig w : Ranked) (rep : back.repeats = true)
+    (older : back.first.num.val < back.own.num.val) (is : orig.own = back.first)
+    (plain : orig.repeats = false) (own : w.repeats = false) (other : w.own ≠ orig.own) :
+    gives_way back w = gives_way orig w ∧ gives_way w back = gives_way w orig := by
+  have c1 : counted back = back.first := by simp [counted, rep, older]
+  have c2 : counted w = w.own := by simp [counted, own]
+  have c3 : counted orig = back.first := by simp [counted, plain, is]
+  have ne : key back.first ≠ key w.own := fun e => other (by rw [is]; exact (key_inj e).symm)
+  simp [gives_way_eq, rank, Prod.Lex.toLex_lt_toLex, c1, c2, c3, ne, ne.symm]
+
+open Classical in
+/-- One write taken in, as `Cells::apply` does for a cell that shows the latest: the one there
+stays unless it gives way. -/
+noncomputable def take (there : Option Ranked) (new : Ranked) : Option Ranked :=
+  match there with
+  | none => some new
+  | some old => if gives_way old new = ok true then some new else some old
+
+theorem take_greatest (l : List Ranked) (z : Ranked) :
+    ∃ m, l.foldl take (some z) = some m ∧ m ∈ z :: l ∧ ∀ x ∈ z :: l, rank x ≤ rank m := by
+  induction l generalizing z with
+  | nil => exact ⟨z, rfl, by simp, by simp⟩
+  | cons a l ih =>
+    by_cases h : rank z < rank a
+    · obtain ⟨m, e, hm, top⟩ := ih a
+      refine ⟨m, by simpa [take, gives_way_eq, h] using e, List.mem_cons_of_mem _ hm, ?_⟩
+      intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact h.le.trans (top a (by simp))
+      · exact top x hx
+    · obtain ⟨m, e, hm, top⟩ := ih z
+      refine ⟨m, by simpa [take, gives_way_eq, h] using e, ?_, ?_⟩
+      · rcases List.mem_cons.1 hm with rfl | hm
+        · simp
+        · simp [hm]
+      · intro x hx
+        rcases List.mem_cons.1 hx with rfl | hx
+        · exact top x (by simp)
+        rcases List.mem_cons.1 hx with rfl | hx
+        · exact (not_lt.1 h).trans (top z (by simp))
+        · exact top x (by simp [hx])
+
+/-- All devices agree: the same writes to a cell, repeated ones among them, taken in in any
+order, leave the same one showing. `one`: no two writes have one place (B3). -/
+theorem any_order_same (l m : List Ranked) (perm : l.Perm m)
+    (one : ∀ a ∈ l, ∀ b ∈ l, a.own = b.own → a = b) : l.foldl take none = m.foldl take none := by
+  cases l with
+  | nil => simp [List.nil_perm.1 perm]
+  | cons a l =>
+    cases m with
+    | nil => simp at perm
+    | cons b m =>
+      obtain ⟨x, ex, hx, tx⟩ := take_greatest l a
+      obtain ⟨y, ey, hy, ty⟩ := take_greatest m b
+      have same : rank x = rank y := le_antisymm (ty x (perm.mem_iff.1 hx)) (tx y (perm.mem_iff.2 hy))
+      have own : x.own = y.own := by
+        have := congrArg (fun r => (ofLex r).2) same
+        exact key_inj this
+      have : x = y := one x hx y (perm.mem_iff.2 hy) own
+      simp only [List.foldl_cons, take, ex, ey, this]
+
 end RecordsRules
