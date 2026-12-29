@@ -396,7 +396,7 @@ impl Host {
             }
             // one that is off with its world inside starts once more to have
             // it taken out
-            (Order::Start { .. } | Order::Leave { .. }, Some(r)) if matches!(order, Order::Start { .. }) || !(r.running || crate::games::world_out(&dirs(&self.config, &id).disks)) => {
+            (Order::Start { .. } | Order::Leave { .. }, Some(r)) if matches!(order, Order::Start { .. }) || !(r.running || crate::games::world_out(&dirs(&self.config, &id).disks)?) => {
                 // what the owners want running, and what is starting, fits
                 let (cpu, mem) = self
                     .state
@@ -830,7 +830,7 @@ impl Job {
         // cut short from here on, the box does not start it by itself
         (r.running, r.asleep) = (false, false);
         keep(r.clone())?;
-        let taken = if !up && crate::games::world_out(&disks) {
+        let taken = if !up && crate::games::world_out(&disks)? {
             Ok(())
         } else {
             let take = self.take.as_ref().ok_or("this box takes no worlds out")?;
@@ -843,11 +843,11 @@ impl Job {
         };
         self.shut_down(&r, 90);
         r.moving = None;
-        if taken.is_ok() && !crate::games::world_out(&disks) {
-            keep(r)?;
-            return Err("its world did not come out whole".into());
-        }
-        if let Err(e) = taken {
+        let out = taken.and_then(|_| match crate::games::world_out(&disks)? {
+            true => Ok(()),
+            false => Err("its world did not come out whole".into()),
+        });
+        if let Err(e) = out {
             keep(r)?;
             return Err(e);
         }
@@ -1336,7 +1336,7 @@ mod tests {
         // a stop takes the world out, so one that is off leaves without room
         fs::write(&up, "").unwrap();
         order(Some(whole.clone()), Order::Stop { id: id.into() }).unwrap();
-        assert!(crate::games::world_out(&disks));
+        assert!(crate::games::world_out(&disks).unwrap());
         order(None, leave()).unwrap();
         assert_eq!(now(&host).moving, Some(Moving::Leaving));
         // never started, resized or made anew, also by a box back from a boot

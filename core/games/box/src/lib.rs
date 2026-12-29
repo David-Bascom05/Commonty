@@ -1194,11 +1194,11 @@ mod tests {
         let meta = asleep_meta(&cfg, id).unwrap();
         assert_eq!((meta["save"].as_u64(), meta["final"].as_bool()), (Some(3), Some(true)));
         assert_eq!(meta["sha256"], hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"world")));
-        assert!(commonty_compute_box::games::world_out(&dir));
+        assert!(commonty_compute_box::games::world_out(&dir).unwrap());
         // a game that goes on: nothing is taken for its world, not the last
         // stop's either
         assert_eq!(run(&leaving, &mut vec![], 0, false).unwrap_err(), "its game did not stop");
-        assert!(!commonty_compute_box::games::world_out(&dir) && !dir.join(ASLEEP_COPY).exists());
+        assert!(!commonty_compute_box::games::world_out(&dir).unwrap() && !dir.join(ASLEEP_COPY).exists());
         // an owner's stop never waits for a guest that says nothing
         assert_eq!(run(&r, &mut vec![], 1, true).unwrap_err(), "no answer");
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());

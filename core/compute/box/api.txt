@@ -63,7 +63,7 @@ crate::games: pub const FILES: [&str; 5]
 crate::games: pub const SETTINGS: &str
 crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
 crate::games: pub fn forget_copy(disks: &std::path::Path) -> Result<(), String>
-crate::games: pub fn world_out(disks: &std::path::Path) -> bool
+crate::games: pub fn world_out(disks: &std::path::Path) -> Result<bool, String>
 crate::host: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Moving
 crate::host: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Moving :: Arrived
 crate::host: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Moving :: Arriving
