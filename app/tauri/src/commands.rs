@@ -973,7 +973,7 @@ pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         });
     }
     let out = crate::pdf::handle(&device, &action)?;
-    if ["save", "redacted", "extract"].iter().any(|a| action["do"] == *a) {
+    if crate::pdf::WRITES.iter().any(|a| action["do"] == *a) {
         sync_soon(&app);
     }
     Ok(out)
@@ -1548,6 +1548,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         }
     }
     if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
+    if let commonty_app_device::files::Action::Sheet { ask } = &action { return commonty_app_files::sheet(&device, ask); }
     if let commonty_app_device::files::Action::Download { names } = &action {
         device.unlocked_here()?;
         let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));

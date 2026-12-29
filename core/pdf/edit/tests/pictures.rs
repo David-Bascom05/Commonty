@@ -2,7 +2,7 @@
 mod support;
 use commonty_pdf::photo::{packed, raw};
 use commonty_pdf::{Cancel, Document, Limits, Page};
-use commonty_pdf_edit::{mark, marks, pictured, redact, save, Arrangement, Bounds, Change, Mark, Photo, Refused, Shape};
+use commonty_pdf_edit::{album, mark, marks, pictured, redact, save, Arrangement, Bounds, Change, Mark, Photo, Refused, Shape};
 use std::sync::Arc;
 use support::{objects, open, stream, swap};
 
@@ -203,4 +203,36 @@ fn a_look_that_is_not_ours_stays_in_the_picture_of_the_page() {
         assert!(marks(&other, &first(&other)).is_empty(), "{from}");
         assert!(pictured(&other, &first(&other), 0, &Cancel::new()).is_err() || from.starts_with("Commonty"), "{from}");
     }
+}
+
+#[test]
+fn pictures_become_a_pdf_a_page_each() {
+    let c = Cancel::new();
+    let see = [230u8, 20, 20, 128].repeat(6 * 40);
+    let all = [jpeg(1, true), jpeg(6, false), png(&dots(), 40, 24, 2, 3), png(&see, 6, 40, 6, 4)].map(|f| Photo::read(&f, &c).unwrap());
+    let d = open(album(&all, &c).unwrap().data().to_vec());
+    let pages = d.pages(&c).unwrap();
+    // each as its picture is seen: the second was held on its side
+    let sizes: Vec<(i64, i64)> = pages.iter().map(|p| (p.size().0.round() as i64, p.size().1.round() as i64)).collect();
+    assert_eq!(sizes, [(842, 505), (505, 842), (842, 505), (126, 842)]);
+    let dot = |n: usize, x: f64, y: f64| {
+        let m = d.render_page(&pages[n], 0.5, &c).unwrap();
+        let at = ((y * m.height as f64) as usize * m.width + (x * m.width as f64) as usize) * 4;
+        [m.data[at], m.data[at + 1], m.data[at + 2]]
+    };
+    let red = |p: [u8; 3]| p[0] > 180 && p[2] < 80;
+    // the red quarter is at the left top, and at the right top once turned
+    assert!(red(dot(0, 0.1, 0.1)) && !red(dot(0, 0.9, 0.9)) && red(dot(1, 0.9, 0.1)) && !red(dot(1, 0.1, 0.9)) && red(dot(2, 0.1, 0.1)));
+    // what is half seen through lies on white
+    assert!((130..=145).contains(&dot(3, 0.5, 0.5)[1]), "{:?}", dot(3, 0.5, 0.5));
+    // nothing of what the camera wrote beside it, and another program draws it
+    assert!(!d.data().windows(5).any(|w| w == b"WHERE"));
+    let f = std::env::temp_dir().join(format!("commonty-album-{}.pdf", std::process::id()));
+    std::fs::write(&f, d.data()).unwrap();
+    let run = |p: &str, a: &str| std::process::Command::new(p).arg(a).arg(&f).output().unwrap();
+    assert!(run("qpdf", "--check").status.success());
+    let list = String::from_utf8(run("pdfimages", "-list").stdout).unwrap();
+    std::fs::remove_file(&f).unwrap();
+    assert_eq!(list.lines().filter(|l| l.contains(" rgb ")).count(), 4, "{list}");
+    assert_eq!(album(&[], &c).err(), Some(Refused::TooMuch));
 }

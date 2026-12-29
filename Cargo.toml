@@ -83,6 +83,7 @@ members = [
     "core/pdf",
     "core/pdf/edit",
     "app/shared/notify",
+    "core/sheets",
     "core/words",
     "app/shared/pdf",
     "core/pages/engine",
