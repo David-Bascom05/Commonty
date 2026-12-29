@@ -80,9 +80,9 @@ Rules that follow:
 
 ## A site with a server
 
-Off, and not whole: a server is found, built, packed and signed, and a box can
-start one, but its sites program does not ask for it yet. Setting up such a site is still refused with what would make it
-static.
+Off, and not whole: a server is found, built, packed and signed, and a box
+starts it for a visitor where `commonty.sites.servers.enable` is set, which no
+box has. Setting up such a site is still refused with what would make it static.
 
 - **Found** (`served`, `detect.rs`), never by running anything: Next.js, Nuxt,
   Astro and SvelteKit with their Node adapters, and any other repository whose
@@ -105,8 +105,7 @@ static.
 - The server listens on `PORT`, and learns the visitor's address, host and
   protocol from the usual `x-forwarded-` headers. The box writes those itself
   and drops what the visitor says of them.
-- **Passed on** (`core/sites/box/src/forward.rs`; the box's program does not use
-  it yet): one connection a request, the answer sent on as it comes. A preview
+- **Passed on** (`core/sites/box/src/forward.rs`): one connection a request, the answer sent on as it comes. A preview
   and what is live never share a server. A server answers 128 requests at once
   on a box, all sites' together 1,024; it has 60 seconds to begin, and is sent
   100 MB at most. What it sends counts in the visitor's and the site's share as
@@ -122,8 +121,7 @@ own forms unless its config names its address (`security.allowedDomains`),
 since only then does it believe the forwarded headers; setting one up has to
 say so. The others need nothing.
 
-- **Awake only when asked** (`core/sites/box/src/awake.rs`; the box's program does
-  not use it yet): the first request starts a deployment's server and waits for
+- **Awake only when asked** (`core/sites/box/src/awake.rs`): the first request starts a deployment's server and waits for
   it, one start however many ask. After 10 minutes with no request and none open
   it is stopped. At most 16 on a box and 4 of one site's, its previews with them:
   where all are taken the one unused longest makes room, a site's own first, and
@@ -131,8 +129,7 @@ say so. The others need nothing.
   started again for 10 seconds. A deployment that is shown no more has a minute
   to finish its answers.
 
-- **Reached** (`core/sites/box/src/channel.rs`; the box's program does not use it
-  yet) over the VM's own vsock, whose host side is a Unix socket (decided by
+- **Reached** (`core/sites/box/src/channel.rs`) over the VM's own vsock, whose host side is a Unix socket (decided by
   David 2026-12-28): the box opens no port. Each deployment's VM has a folder of
   its own for it. The VM's user makes the socket there and lets the sites
   program's group connect once the server answers; nobody else can look inside,
@@ -150,6 +147,12 @@ say so. The others need nothing.
   at all yet: it answers, and reaches nothing. The archive's space on the box is
   free again once the VM has it open. A server has 60 seconds to answer; one
   that does not is stopped, and why is said to the sites program.
+
+- **Its archive** (`core/sites/box/src/asked.rs`) is read out of the box's store
+  a chunk at a time, each held against what the member signed before it is
+  passed on. One that is not that starts nothing. Every 5 seconds the box looks
+  which servers no address shows any more: those of an earlier deployment, a
+  preview that is closed, a suspended site.
 
 - **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
   program when the sites program, and nobody else, connects to a free place's
@@ -180,6 +183,10 @@ say so. The others need nothing.
 Tried on small apps of all five kinds: the workflow's own steps, the archive
 unpacked elsewhere, the server started from it alone. First answers came within
 half a second, and every script a page named was among the files.
+
+A box that knows servers but runs none answers for such a site's files and 503
+for the rest, and doors send visitors there all the same: servers are to be
+switched on for all boxes that hold sites at once.
 
 A box that does not know servers takes no deployment that has one, and an older
 app does not read such a site's record: neither may be set up before both are
@@ -792,8 +799,8 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: running a site's server, the tunnel itself (its code is tested against a stand-in for Cloudflare,
-refusals included, and no controller is set to make it), the users Worker's order for withdrawals, reports and automatic
+Not yet: a server on a member's box (its code runs in the VM test alone), the tunnel
+itself (its code is tested against a stand-in for Cloudflare, refusals included, and no controller is set to make it), the users Worker's order for withdrawals, reports and automatic
 scanning. Members' own domains are built and tested against a made-up DNS and
 Cloudflare, and no controller is set to take any. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as

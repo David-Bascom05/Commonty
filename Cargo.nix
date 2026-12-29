@@ -12123,8 +12123,16 @@ rec {
             packageId = "commonty-sites";
           }
           {
+            name = "commonty-sites-box";
+            packageId = "commonty-sites-box";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
           {
             name = "tokio";

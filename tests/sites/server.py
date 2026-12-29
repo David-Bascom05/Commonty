@@ -219,3 +219,21 @@ with subtest("one that never listens is said so and leaves nothing"):
     begin("d", "exit 1")
     t.assertTrue(json.loads(said("d", 1))[0].startswith("no "))
     nothing_left("d")
+
+with subtest("a visitor of a site has its server's answer, by the sites program's own code"):
+    box.succeed("python3 - <<'EOF'\nimport io, tarfile\nfrom json import dumps\nwith tarfile.open('/etc/site-server.tar.gz', 'w:gz') as t:\n    for name, text in {'server.js': open('/etc/site-server.js').read(), 'package.json': dumps(dict(scripts=dict(start='node server.js'))), 'tool': '#!/bin/sh'}.items():\n        i = tarfile.TarInfo('web app/' + name); i.size = len(text.encode()); i.mode = 0o755\n        t.addfile(i, io.BytesIO(text.encode()))\nEOF")
+    box.succeed("systemctl start site")
+    ask = "curl -sS --max-time 60 -H 'host: page--test.test' http://127.0.0.1:7497"
+    # a file starts nothing
+    t.assertEqual(box.wait_until_succeeds(f"{ask}/about", timeout=30), "a file")
+    box.fail("pgrep cloud-hyperviso")
+    first, began = box.succeed(f"{ask}/cart?a=b -w ' %{{time_total}}'").rsplit(" ", 1)
+    is_ = json.loads(first)
+    print(f"the first visitor of a site waited {began} s")
+    t.assertEqual((is_["url"], is_["word"], is_["nets"]), ("/cart?a=b", "site", ["lo"]))
+    t.assertLess(float(began), 4)
+    t.assertEqual(json.loads(box.succeed(f"{ask}/cart -d x=1"))["kept"], "true")
+    # gone with the program
+    box.succeed("systemctl stop site")
+    box.wait_until_succeeds(f"! ls {WITHIN} | grep .", timeout=20)
+    box.wait_until_fails("pgrep cloud-hyperviso", timeout=20)

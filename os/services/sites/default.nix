@@ -17,19 +17,22 @@ let
   # a users service on this machine (the VM tests'): its port, else null
   here = builtins.match "http://127\\.0\\.0\\.1:([0-9]+)/?" (toString (fleet.usersUrl or ""));
   file = pkgs.writeText "commonty-site-box.json" (
-    builtins.toJSON {
-      inherit (cfg) domain every;
-      inherit (storage.copies.member_sites) doors;
-      kept = "/var/lib/commonty-sites/visits.json";
-      owner_only = cfg.ownerOnly;
-      listen = storage.copies.member_sites.local;
-      data = storage.dataDir;
-      users_url = fleet.usersUrl or null;
-      users_owner = fleet.usersOwner or null;
-      names_key = fleet.usersNamesKey or null;
-      admins = fleet.adminKeys or [ ];
-      control_key = fleet.controlKey or null;
-    }
+    builtins.toJSON (
+      {
+        inherit (cfg) domain every;
+        inherit (storage.copies.member_sites) doors;
+        kept = "/var/lib/commonty-sites/visits.json";
+        owner_only = cfg.ownerOnly;
+        listen = storage.copies.member_sites.local;
+        data = storage.dataDir;
+        users_url = fleet.usersUrl or null;
+        users_owner = fleet.usersOwner or null;
+        names_key = fleet.usersNamesKey or null;
+        admins = fleet.adminKeys or [ ];
+        control_key = fleet.controlKey or null;
+      }
+      // lib.optionalAttrs cfg.servers.enable { servers = cfg.servers.asked; }
+    )
   );
 in
 {
@@ -81,7 +84,10 @@ in
         message = "commonty.sites serves what members put in the box's store, through its front door: it needs commonty.storage with copies";
       }
       {
-        assertion = (fleet.usersUrl or null) != null && (fleet.usersOwner or null) != null && (fleet.usersNamesKey or null) != null;
+        assertion =
+          (fleet.usersUrl or null) != null
+          && (fleet.usersOwner or null) != null
+          && (fleet.usersNamesKey or null) != null;
         message = "commonty.sites needs the users service (fleet usersUrl, usersOwner and usersNamesKey) to know whose a username is";
       }
     ];
