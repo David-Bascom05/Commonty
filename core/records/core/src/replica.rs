@@ -1895,13 +1895,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         let mut untils: BTreeMap<Key, Option<(u64, u64)>> = BTreeMap::new();
         let mut doubtful: BTreeMap<Key, Op> = BTreeMap::new();
+        // under the number its writer had read another batch may count than the
+        // one read, where a folder was put back. Where both are here now, what
+        // these changes replaced tells which it was
+        let named: BTreeMap<crate::batch::OpRef, u64> = own().flat_map(|(n, h)| self.ops(&self.log, n, h).iter().flat_map(|o| o.replaces.clone()).map(|r| (r, n)).collect::<Vec<_>>()).fold(BTreeMap::new(), |mut all, (r, n)| { all.entry(r).or_insert(n); all });
+        let read = |n: u64, k: &Key, v: &crate::state::Value| {
+            let Some(there) = self.held.get(&(v.at.log, v.at.n)) else { return true };
+            let holds = |x: &Held| x.batch.num == v.num && self.ops(&v.at.log, v.at.n, x).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && o.value.as_ref() == Some(&v.bytes));
+            there.iter().any(holds) && (there.len() == 1 || named.get(&v.at).is_some_and(|first| *first <= n))
+        };
         for (n, h) in own() {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
             // its own there is the same cell: another copy may have written another
             // thing at that place
-            let seen = |k: &Key, v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n, v.at.index) < along.to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && (o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes)))))))));
+            let seen = |k: &Key, v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log) && read(n, k, v)) || (v.at.log == self.log && (v.at.n < from || (v.at.n, v.at.index) < along.to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && (o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes)))))))));
             let before = if n == first { skip as u32 } else { 0 };
             for (index, mut op) in (before..).zip(left(n, h)) {
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };

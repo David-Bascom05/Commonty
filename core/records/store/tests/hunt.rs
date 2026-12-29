@@ -6637,3 +6637,78 @@ fn a_play_under_a_later_checkpoint_not_yet_readable_is_counted_once() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A device has read what one self of a folder sent under a number, and another
+/// self's counts there, with a value the first lacks. What the device writes in
+/// that cell, made again in a new log, does not take that value away
+#[test]
+fn a_value_its_writer_never_saw_is_not_replaced() {
+    const CODE: Kept = Kept::new("code");
+    const B: Text = Text::new("b");
+    let id = [1; 16];
+    let mut wrong = Vec::new();
+    for way in 0..16 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
+        let mut c = open_with_keys(&home("c"), 13, 0);
+        sync(&mut c, &boxes, days(0));
+        c.edit(&T, |e| e.put(id, A, "it")).unwrap();
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        c.edit(&T, |e| { e.put(id, CODE, "of c"); e.put(id, B, "text of c") }).unwrap();
+        sync(&mut c, &boxes, days(0));
+        drop(c);
+        for db in [&mut a, &mut b] {
+            sync(db, &boxes, days(1));
+        }
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        sync(&mut c, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        // nothing is heard of the first for half a year: its log is closed, and
+        // it does not know, as that is said under the new keys
+        for n in [2, 100, 250] {
+            sync(&mut c, &boxes, days(n));
+        }
+        a.edit(&T, |e| { e.put(id, CODE, "of a"); e.put(id, B, "text of a") }).unwrap();
+        if on(0) {
+            let _ = a.syncer().unwrap().sync_at(&boxes, days(250));
+        }
+        if on(1) {
+            let _ = b.syncer().unwrap().sync_at(&boxes, days(250));
+        }
+        drop((a, b));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        for _ in 0..4 {
+            let mut all = [&mut a, &mut b, &mut c];
+            if on(2) {
+                all.reverse();
+            }
+            if on(3) {
+                all.swap(0, 1);
+            }
+            for db in all {
+                sync(db, &boxes, days(251));
+            }
+        }
+        let asked = |text: &str| a.unsent().iter().chain(&c.unsent()).any(|u| u.value.as_deref() == Some(text.as_bytes()));
+        // of a text only the later shows: the other is asked about
+        let texts = [&a, &b, &c].map(|db| db.text(&T, id, B));
+        if !asked("text of a") && !asked("text of c") {
+            wrong.push(format!("way {way:04b}: the text is {texts:?}, not asked"));
+        }
+        for text in ["of a", "of c"] {
+            let shown = [&a, &b, &c].map(|db| db.kept(&T, id, CODE).iter().any(|v| v == text));
+            if shown != [true; 3] && !asked(text) {
+                wrong.push(format!("way {way:04b}: \"{text}\" shows to a, b and c {shown:?}, not asked"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
