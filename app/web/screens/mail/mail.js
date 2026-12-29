@@ -299,11 +299,15 @@ const own = folders({
 });
 // what was dragged onto a place in the column
 function dropped(list, to) {
-  if (to === TRASHED) throwAway(...list);
-  else if (to === " spam") asSpam(...list);
+  // out of the Trash or Spam, where a move does not reach: back first
+  const out = list.every(trashed) ? "trashed" : list.every((e) => e.spam) ? "spam" : null;
+  if (to === TRASHED) { if (out !== "trashed") throwAway(...list); }
+  else if (to === " spam") { if (!out) asSpam(...list); }
+  else if (out) { const mine = list.filter((e) => !e.sent && (out === "spam" || !e.spam)); if (mine.length) move(mine, { to, out }, saysMoved(mine, to)); }
   else if (to === "" && list.some((e) => e.snoozed)) snooze(list, null);
-  else if (list.some((e) => placeOf(e) !== to)) move(list, { to }, `${several(list, "Moved", "moved")} to ${{ "": "the inbox", [ARCHIVED]: "the archive" }[to] ?? ownName(to)}`);
+  else if (list.some((e) => placeOf(e) !== to)) move(list, { to }, saysMoved(list, to));
 }
+const saysMoved = (list, to) => `${several(list, "Moved", "moved")} to ${{ "": "the inbox", [ARCHIVED]: "the archive" }[to] ?? ownName(to)}`;
 
 // the list of a search, or without one the folder's own
 // searched as it is typed, once the person rests a moment
@@ -668,7 +672,7 @@ function drawList(from = 0) {
     // on a phone: only out of the inbox, and not while some are picked
     const pushed = swipes(row, { may: () => phone.matches && !screen.picked.size && canArchive(e) && !archived(e), done: () => putAway(entryFor(e.id) ?? e), begins: stop });
     row.dataset.id = e.id;
-    own.drags(row, () => (screen.picked.has(e.id) ? pickedOnes() : [entryFor(e.id) ?? e]).filter(canArchive), dropped);
+    own.drags(row, () => (screen.picked.has(e.id) ? pickedOnes() : [entryFor(e.id) ?? e]).filter((x) => canArchive(x) || (!x.sent && (x.spam || trashed(x)))), dropped);
     return row;
   };
   if (!from || !moreRows(items, listed(from), make)) rows(items, listed(0), make);
@@ -1452,7 +1456,11 @@ async function move(list, change, said) {
       return {};
     }
     if (c.to === undefined) return await mailDo({ do: "markAll", ids, ...c });
+    const { out } = change, first = !was;
+    // (only those that were in there, for Undo)
+    if (out && first) ids = (await mailDo({ do: "markAll", ids, [out]: false })).ids ?? ids;
     ({ was } = await mailDo({ do: "move", moves: was ?? [{ ids, to: c.to }] }));
+    if (out && !first) await mailDo({ do: "markAll", ids, [out]: true });
     return {};
   };
   const [what, on] = Object.entries(change)[0];
