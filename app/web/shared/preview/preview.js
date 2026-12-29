@@ -101,7 +101,7 @@ class Preview extends HTMLElement {
     this.style.minHeight = `${this.offsetHeight}px`;
     open.delete(this);
     this.leave?.();
-    this.leave = this.view = null;
+    this.leave = this.view = this.holds = null;
     delete this.dataset.state;
     this.replaceChildren(el("div", { className: "pv-wait", text: "Loading…" }));
   }
@@ -121,7 +121,7 @@ class Preview extends HTMLElement {
     if (kept.get(this.key) === this) kept.delete(this.key);
     open.delete(this);
     this.leave?.();
-    this.leave = this.of = this.view = null;
+    this.leave = this.of = this.view = this.holds = null;
     this.replaceChildren();
   }
 }
@@ -161,15 +161,16 @@ function instead(bytes, plain) {
 // by the app (core/shapes), where the app can; `beside(path)` the bytes of
 // another file, of the same version as this one; `fill`: it has all the room of
 // where it is put, and that place saves the file; `none(why)` makes the element shown
-// where it can't be drawn after all; `found`: what a search found in it (shared/file/found.js), to begin there. null: no viewer for this
-export function preview({ id, name, size, text, bytes, shapes, plain, link, beside, fill, none, found }) {
+// where it can't be drawn after all; `found`: what a search found in it (shared/file/found.js), to begin there; `edit(ask)`:
+// what a change of a spreadsheet is asked of (sheets-edit.js), where it may be changed. null: no viewer for this
+export function preview({ id, name, size, text, bytes, shapes, plain, link, beside, fill, none, found, edit }) {
   const kind = kindOf(name), made = MADE.has(kind);
   if (!kind || (made && !shapes)) return null;
   if (kind === "fg" && shapes) {
     const code = () => preview({ id, name, size, text, bytes, plain, link, fill });
     return one(`${id} ${name} 3D`, { kind: "step", name, size, text: "Code", made: true, file: bytes, now: shapes, plain: code, as: instead(bytes, code), fill });
   }
-  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside, fill, none, found });
+  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside, fill, none, found, edit });
 }
 
 // a change of a file: `old` and `now` are the ways to its bytes, null where

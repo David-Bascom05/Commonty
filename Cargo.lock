@@ -1599,6 +1599,7 @@ dependencies = [
  "commonty-shapes",
  "commonty-shared-notify",
  "commonty-shared-pdf",
+ "commonty-sheets",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1792,6 +1793,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-power",
+ "commonty-sheets",
  "commonty-storage",
  "commonty-words",
  "fuser",
@@ -3173,6 +3175,14 @@ dependencies = [
  "commonty-pdf",
  "commonty-pdf-edit",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-sheets"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "tempfile",
 ]
 
 [[package]]
