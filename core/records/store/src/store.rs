@@ -1491,7 +1491,8 @@ impl Syncing<'_> {
         let mut heads = Vec::new();
         while let Some((total, log, name)) = settled.pop() {
             // one of nothing is still what the others go on from
-            if total <= have && self.replica.settled().is_some() {
+            // but for one that stands beside this, which may count less
+            if total <= have && self.replica.settled().is_some() && !self.replica.settled_past_an_end() {
                 break;
             }
             let Some(bytes) = self.away(|| get(b, &name))? else { continue };
@@ -1507,6 +1508,11 @@ impl Syncing<'_> {
             // copy of this device wrote them. Not taken up, or what was written
             // here would go with it
             if self.apart(&plain)? {
+                break;
+            }
+            // what of this log stood on the one left is made again on that
+            if self.listed() && self.replica.stands_beside(&plain) {
+                self.note_fork(0)?;
                 break;
             }
             if !self.replica.would_take(&plain) {

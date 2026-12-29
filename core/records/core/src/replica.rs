@@ -294,9 +294,27 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         cp.frontier.iter().any(|(log, h)| h.count > self.access.cut(log).map_or(u64::MAX, |cut| cut.0))
     }
 
+    /// The same of what is settled here
+    pub fn settled_past_an_end(&self) -> bool {
+        self.base.id.is_some() && self.past_an_end(&self.base.checkpoint)
+    }
+
     /// The same of a [`Replica::settled_head`]
     pub fn contradicts(&self, head: &[u8]) -> bool {
         read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).is_some_and(|cp| self.past_an_end(&cp))
+    }
+
+    /// Whether what is settled here counts more of a log than the list does, and
+    /// such a checkpoint does not and is no later or earlier one of it: all go on
+    /// from that one, and this log only by beginning anew
+    pub fn stands_beside(&self, head: &[u8]) -> bool {
+        let Some((acks, manifest)) = read_acks(head) else { return false };
+        let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
+        let ours = &self.base.checkpoint;
+        // one that this grew from counts no more, and knew of no later list
+        let earlier = checkpoint.access <= ours.access && checkpoint.frontier.iter().all(|(log, h)| count(&ours.frontier, log) >= h.count);
+        let base = Base { id: Some(hash(manifest)), checkpoint, acks };
+        self.settled_past_an_end() && !self.past_an_end(&base.checkpoint) && !self.ahead_of_base(&base.checkpoint.frontier) && !earlier && (self.agreed(&base) || self.vouched(&base))
     }
 
     /// The version of the list such a checkpoint settled under

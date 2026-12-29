@@ -1043,6 +1043,7 @@ const WEEKS: [(&str, u64); 6] = [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), (
 #[test]
 fn an_own_note_outlasts_a_long_history_over_weeks() {
     found(19100147, &WEEKS);
+    found(21100117, &WEEKS);
 }
 
 /// What the others show reaches a device that was put back
