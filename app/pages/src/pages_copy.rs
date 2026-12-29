@@ -2,7 +2,7 @@
 // was. Words go with their marks, blocks with all they carry
 use super::*;
 
-const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED];
+const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size", "icon", "tone", "depth", "column", COLWIDTH, "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED];
 
 // Adds blocks at the end, the first in the place of `first`. `to`: the page a
 // line stands for here, or None where there is none
@@ -19,8 +19,11 @@ pub(super) fn write(d: &mut Doc, blocks: &[Block], mut first: Option<String>, to
         };
         // a link to a page that is copied with this one leads to its copy
         let mut text = words::part(&b.text, table::lead(b), usize::MAX);
-        for v in text.iter_mut().filter_map(|s| s.marks.get_mut(links::LINK)) {
-            if let Some(p) = v.as_str().and_then(&to) { *v = json!(p); }
+        for s in text.iter_mut() {
+            let Some(p) = s.marks.get(links::LINK).and_then(|v| v.as_str()).and_then(&to) else { continue };
+            s.marks.insert(links::LINK.into(), json!(p));
+            // (its lines have names of their own there)
+            s.marks.remove(links::LINE);
         }
         words::put(d, &id, 0, &text)?;
         for k in PROPS { if let Some(v) = b.props.get(*k) { d.set_block_prop(&id, k, v).map_err(err)?; } }

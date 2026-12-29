@@ -17,6 +17,7 @@ crate::org: pub struct Names<'a> :: pub person: &'a dyn Fn(&str) -> Option<Key>
 crate::org: pub struct Read
 crate::org: pub struct Read :: pub access: Access
 crate::org: pub struct Read :: pub next: u64
+crate::org: pub struct Read :: pub unknown: Vec<String>
 crate::org: pub struct Read :: pub whose: Key
 crate::org: pub trait OrgExt
 crate::org: pub trait OrgExt :: fn load_access_seen(&self, users: &Users) -> Result<(), String>

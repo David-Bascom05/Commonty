@@ -483,8 +483,7 @@ function storageTab() {
   const used = el("span", { className: "used" });
   const fill = el("div", { className: "fill" });
   const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
-  const usage = el("section", { className: "card storage wide", hidden: true },
-    el("div", { className: "storage-head" }, el("h2", { text: "Used" }), used), meter);
+  const usage = el("section", { className: "sect wide", hidden: true }, el("h2", { text: "Used" }), el("div", { className: "card storage" }, used, meter));
   invoke("storage_usage").then((u) => {
     used.replaceChildren(size(u.used), el("span", { text: ` of ${size(u.limit)}` }));
     fill.style.width = `${u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0}%`;

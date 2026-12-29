@@ -143,6 +143,7 @@ impl Pages {
                     let mut b = all[j].clone();
                     b.props.insert("depth".into(), json!((level[j] - level[i] - 1 + deep).min(DEEPEST)));
                     b.props.remove("column");
+                    b.props.remove(COLWIDTH);
                     if let Some(n) = column { b.props.insert("column".into(), json!(n)); }
                     lines.push(b);
                 }

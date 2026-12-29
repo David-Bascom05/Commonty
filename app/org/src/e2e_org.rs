@@ -125,6 +125,39 @@ impl Transport for Changes {
     }
 }
 
+fn invited(d: &Device) -> Value {
+    org(d, json!({ "do": "spaces" })).unwrap()["invited"].clone()
+}
+
+// the answer to the invitation into `id` as the person's page shows it now
+fn answer(d: &Device, id: &str, yes: bool) -> Result<Value, String> {
+    let all = invited(d);
+    let i = all.as_array().unwrap().iter().find(|i| i["id"] == id).ok_or("no such invitation")?;
+    org(d, json!({ "do": "answer", "id": id, "shown": i["shown"], "yes": yes }))
+}
+
+// An invitation changed after the page showed it: neither a yes nor a no
+// counts for the new one, which is shown and answered by itself
+#[test]
+fn threat_an_answer_counts_only_for_the_invitation_that_was_shown() {
+    let w = World::new();
+    let (ann, ravi) = (w.member("ann"), w.member("ravi"));
+    let id = org(&ann, json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap()["id"].as_str().unwrap().to_string();
+    let asks = |role: &str| org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": role, "pin": PIN })).unwrap();
+    asks("member");
+    let old = invited(&ravi);
+    asks("admin");
+    for yes in [true, false] {
+        let e = org(&ravi, json!({ "do": "answer", "id": id, "shown": old[0]["shown"], "yes": yes })).unwrap_err();
+        assert!(e.contains("changed"), "{e}");
+        let now = invited(&ravi);
+        assert_eq!((&now[0]["role"], &now[0]["accepted"]), (&json!("admin"), &json!(false)));
+    }
+    answer(&ravi, &id, true).unwrap();
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    assert_eq!(org(&ravi, json!({ "do": "list" })).unwrap()[0]["role"], "admin");
+}
+
 // Two said yes, and the way is gone after the first of them: that one is in,
 // and in what the box is handed, without waiting for the other
 #[test]
@@ -139,7 +172,7 @@ fn who_came_in_before_it_stopped_is_handed_to_the_box() {
         d
     });
     for d in &two {
-        org(d, json!({ "do": "answer", "id": id, "yes": true })).unwrap();
+        answer(d, &id, true).unwrap();
     }
     let told = || ann.feed.offered().into_iter().filter(|r| matches!(Rec::decode(r), Some(Rec::Access { .. }))).collect::<Vec<_>>();
     let before = told();
@@ -170,7 +203,7 @@ fn a_change_is_handed_to_the_box_as_it_is_made() {
     assert!(!on(&ann));
     org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": "member", "pin": PIN })).unwrap();
     assert!(!on(&ann), "invited is not in");
-    org(&ravi, json!({ "do": "answer", "id": id, "yes": true })).unwrap();
+    answer(&ravi, &id, true).unwrap();
     // taken in by the upkeep, with nobody looking
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     assert!(on(&ann));
@@ -231,16 +264,19 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     let role = |d: &Device| org(d, json!({ "do": "list" })).unwrap()[0]["role"].clone();
     assert_eq!(role(&ravi), Value::Null, "in before his yes");
-    let his = || org(&ravi, json!({ "do": "spaces" })).unwrap()["invited"].clone();
-    assert_eq!(his(), json!([{ "id": id, "title": "acme", "kind": "work", "role": "member", "gives": "Member", "by": "ann", "accepted": false }]));
+    let his = || invited(&ravi);
+    let first = his();
+    assert!(first[0]["shown"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(first, json!([{ "id": id, "title": "acme", "kind": "work", "role": "member", "gives": "Member", "by": "ann", "accepted": false, "shown": first[0]["shown"] }]));
     // no, and asked again; taken back, and his yes comes too late
-    let answer = |yes: bool| org(&ravi, json!({ "do": "answer", "id": id, "yes": yes }));
+    let answer = |yes: bool| answer(&ravi, &id, yes);
     answer(false).unwrap();
     assert_eq!((his(), &org(&ann, json!({ "do": "read", "id": id })).unwrap()["invited"]), (json!([]), &json!([])));
     org(&ann, member.clone()).unwrap();
     let v = org(&ann, json!({ "do": "withdraw", "id": id, "person": people[1]["key"] })).unwrap();
     assert_eq!(v["invited"], json!([]));
-    assert!(answer(true).is_err());
+    let late = json!({ "do": "answer", "id": id, "shown": first[0]["shown"], "yes": true });
+    assert!(org(&ravi, late).is_err());
     // yes: ann's device takes him in at its next pass, without her
     org(&ann, member).unwrap();
     answer(true).unwrap();

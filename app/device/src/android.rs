@@ -563,6 +563,15 @@ pub fn memory_short() -> bool {
     call("memory", "").ok().is_some_and(|v| v["short"] == true)
 }
 
+/// What the battery has left, in percent; None while it is charged
+pub fn battery() -> Option<u8> {
+    let v = call("battery", "").ok()?;
+    if v["plugged"] != false {
+        return None;
+    }
+    u8::try_from(v["left"].as_u64()?).ok()
+}
+
 /// On a network that counts what it carries
 pub fn metered() -> bool {
     call("metered", "").ok().and_then(|v| v["metered"].as_bool()).unwrap_or(true)
