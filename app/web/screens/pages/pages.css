@@ -657,8 +657,8 @@
 .plook img { width: 100%; height: 100%; object-fit: contain; }
 
 /* the page's headings at its right edge: marks, and their words with the pointer or the keys there */
-.pages-screen .poutside { position: sticky; top: 96px; z-index: 2; height: 0; display: flex; justify-content: flex-end; pointer-events: none; }
-.pages-screen .poutline { max-width: 260px; max-height: 60vh; height: max-content; margin-right: 8px; padding: 6px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid transparent; border-radius: var(--r); pointer-events: auto; }
+.pages-screen .poutside { position: sticky; top: 96px; z-index: 2; height: 0; pointer-events: none; }
+.pages-screen .poutline { position: absolute; top: 0; right: 8px; max-width: 260px; max-height: 60vh; padding: 6px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid transparent; border-radius: var(--r); pointer-events: auto; }
 .pages-screen .poutline[hidden] { display: none; }
 .pages-screen .poutline button { flex: none; display: flex; align-items: center; justify-content: flex-end; min-height: 14px; padding: 0 2px; border: 0; background: none; color: var(--ink-3); font: var(--t-sm)/1.4 var(--sans); text-align: left; cursor: pointer; }
 .pages-screen .poutline .dash { width: 18px; height: 2px; border-radius: 1px; background: var(--ink-off); }
