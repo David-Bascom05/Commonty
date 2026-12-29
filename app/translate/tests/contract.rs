@@ -501,12 +501,12 @@ fn only_a_save_writes_the_words_and_only_text() {
     with_files(dir.path());
     let (t, _) = translator(dir.path(), Plan::default(), phone());
     let never = |_: &str, _: &[u8]| -> Result<(), String> { panic!("nothing to write") };
-    assert!(t.save("2026-12-23 14.05.09", never).is_err());
+    assert!(t.save("2026-12-23 14.05.09", "", never).is_err());
     ask(&t, json!({ "do": "start" }));
     hear_lines(&t, 1);
-    assert!(t.save("../../etc", never).is_err());
+    assert!(t.save("../../etc", "", never).is_err());
     let mut written = Vec::new();
-    t.save("2026-12-23 14.05.09", |name, bytes| {
+    t.save("2026-12-23 14.05.09", "", |name, bytes| {
         written.push((name.to_string(), String::from_utf8(bytes.to_vec()).unwrap()));
         Ok(())
     })
@@ -1365,4 +1365,46 @@ fn a_place_too_loud_for_the_talk_is_said_until_it_is_quieter() {
     until(1500, true);
     ask(&t, json!({ "do": "stop" }));
     assert_eq!(state(&t)["noisy"], json!(false));
+}
+
+#[test]
+fn a_talk_is_saved_under_what_it_is_called_and_said_more_into_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    assert_eq!(state(&t)["unsaved"], false, "not asked while it goes on");
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!((&state(&t)["unsaved"], &state(&t)["file"]), (&json!(true), &json!(null)));
+    // what could not be written is not taken for saved
+    assert!(t.save("2026-12-23 14.05.09", "x", |_, _| Err("full".into())).is_err());
+    assert_eq!((&state(&t)["unsaved"], &state(&t)["file"]), (&json!(true), &json!(null)));
+    let save = |when: &str, called: &str| {
+        let mut out = (String::new(), 0);
+        t.save(when, called, |name, bytes| {
+            out = (name.into(), bytes.len());
+            Ok(())
+        })
+        .unwrap();
+        out
+    };
+    let (name, first) = save("2026-12-23 14.05.09", " ../Hotel: 9/F\n");
+    assert_eq!(name, "Translations/2026-12-23 14.05.09 .. Hotel 9 F.txt");
+    assert_eq!((&state(&t)["unsaved"], &state(&t)["file"]), (&json!(false), &json!(name)));
+    // it goes on, and is saved again: one file, with all of it
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 2);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(state(&t)["unsaved"], true);
+    let (again, more) = save("2026-12-23 15.00.00", "other");
+    assert_eq!(again, name);
+    assert!(more > first, "{more} {first}");
+    assert_eq!(state(&t)["unsaved"], false);
+    // the next talk is another file
+    ask(&t, json!({ "do": "clear" }));
+    assert_eq!((&state(&t)["unsaved"], &state(&t)["file"]), (&json!(false), &json!(null)));
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    assert_eq!(save("2026-12-23 16.00.00", "").0, "Translations/2026-12-23 16.00.00.txt");
 }

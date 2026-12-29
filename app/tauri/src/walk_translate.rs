@@ -208,7 +208,7 @@ pub fn translate(action: &Value) -> Result<Value, String> {
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if action["do"] == "save" {
-        return translator().save(action["when"].as_str().unwrap_or_default(), |_, _| Ok(()));
+        return translator().save(action["when"].as_str().unwrap_or_default(), action["called"].as_str().unwrap_or_default(), |_, _| Ok(()));
     }
     translator().handle(action)
 }

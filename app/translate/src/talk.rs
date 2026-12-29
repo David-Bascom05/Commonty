@@ -51,6 +51,8 @@ pub struct Talk {
     base: u64,
     /// how many lines were typed, over every talk: no number comes twice
     told: u64,
+    /// the file it was saved to, and the mark of the text in it
+    pub saved: Option<(String, u64)>,
 }
 
 /// Typed lines are counted from here, beyond every spoken one
@@ -138,6 +140,11 @@ impl Talk {
         self.lines.iter().filter(|l| l.rev > rev).collect()
     }
 
+    /// Whether something is said that the saved file has not
+    pub fn unsaved(&self) -> bool {
+        !self.lines.is_empty() && self.saved.as_ref().is_none_or(|(_, text)| *text != mark(&self.text()))
+    }
+
     /// The text as saved: who, what was said, and its translation
     pub fn text(&self) -> String {
         let mut out = String::new();
@@ -158,7 +165,7 @@ impl Talk {
             return self.clear(Some(mine));
         }
         let base = self.lines.iter().filter(|l| !l.typed).map(|l| l.line + 1).max().unwrap_or(self.base);
-        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base, told: self.told, low: self.low, ..Talk::default() };
+        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base, told: self.told, low: self.low, saved: self.saved.take(), ..Talk::default() };
     }
 
     /// Everything gone, the words wiped; the next talk, of a person whose
@@ -167,6 +174,12 @@ impl Talk {
         self.lines.iter_mut().for_each(wipe);
         *self = Talk { id: self.id + 1, mine, told: self.told, ..Talk::default() };
     }
+}
+
+/// Tells one text from another; kept in the talk alone, and gone with it
+pub fn mark(text: &str) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(text)
 }
 
 fn wipe(l: &mut Line) {
