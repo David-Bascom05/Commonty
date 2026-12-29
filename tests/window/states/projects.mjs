@@ -54,7 +54,7 @@ const APP = `(() => {
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, started: 1, carried: 0, people: [["ann", 1, 3], ["bo", 1, 2], [null, 0, 1]] }]), today: day(0) }),
-      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, kind: "comments", what: "comment", teamName: "House", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
+      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, kind: "comments", what: "comment", teamName: "House", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), later: window.__later ?? [], unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false, status: { name: "Todo", kind: "unstarted" } }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
@@ -620,6 +620,18 @@ async function beside(p, width) {
     no("the inbox's filter is not kept", window.__sent.some((a) => a.do === "shape" && a.place === "inbox" && a.shape.filter === "type:mentioned"));
     $(".pj-inbox .all-read button")?.click(); await wait(200); no("all read reads what the filter hides", sent("read", "b"));
     $(".pj-chips-clear button")?.click(); await wait(300); no("Clear does not bring all back", ids() === "a,n" && $(".pj-due-row"));
+    // the unread first, where one read stays until the inbox is left; the snoozed under their own head
+    window.__more.unshift({ ...note("r", "i8", "assigned"), key: "HM-8", read: true }); window.__later = [{ ...note("z", "i7", "assigned"), key: "HM-7", snoozed: Date.now() / 1000 + 9e4 }];
+    m.go("projects", { place: { kind: "mine" } }); await wait(200); m.go("projects", { place: { kind: "inbox" } }); await wait(300);
+    const rows = () => [...document.querySelectorAll(".pj-note-row[data-note]")].map((r) => r.dataset.note).join(), open = async () => { $(".pj-inbox .pj-display button").click(); await wait(350); }, shut = async () => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(250); };
+    no("the newest are not first", rows() === "r,a,n");
+    await open(); $(".pj-display-panel [data-choice=Order]")?.click(); await wait(350); no("no unread first", await pick("Unread first")); await shut();
+    no("the unread are not first", rows() === "a,n,r");
+    const read = (on) => window.__more.forEach((n) => { if (n.issue === "i9") n.read = on; });
+    read(true); $('.pj-note-row[data-note="a"] .read button')?.click(); await wait(250); no("one read goes from under the reader", rows() === "a,n,r" && !$('.pj-note-row[data-note="a"].unread'));
+    if (!$(".pj-display-panel")) await open(); $(".pj-display-panel c-toggle button")?.click(); await wait(250); await shut();
+    no("the snoozed are not shown", rows() === "a,n,r,z"); $('.pj-note-row[data-note="z"] .back button')?.click(); await wait(250); no("a snoozed one does not come back", sent("unsnooze", "z"));
+    read(false); window.__later = []; window.__more = window.__more.filter((n) => n.id !== "r"); m.go("projects", { place: { kind: "mine" } }); await wait(200); m.go("projects", { place: { kind: "inbox" } }); await wait(300);
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
     no("what is opened is not read", sent("read", "a,b"));

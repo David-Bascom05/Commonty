@@ -6,7 +6,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { markOfStatus, nearDay, projectIcon, statusMark } from "./symbols.js";
+import { dayFrom, markOfStatus, nearDay, projectIcon, statusMark } from "./symbols.js";
 import { has } from "./filters.js";
 import { invoke, refresh, settingsWrite, status, when } from "../../app.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
@@ -20,7 +20,7 @@ let alarmsAns = null;
 let settingsAns = null;
 let showArchived = false;
 // a lock: what was read goes
-export function forget() { inboxAns = null; archivedAns = null; alarmsAns = null; settingsAns = null; showArchived = false; }
+export function forget() { inboxAns = null; archivedAns = null; alarmsAns = null; settingsAns = null; showArchived = false; front = new Set(); }
 
 export function init(c) { ctx = c; }
 
@@ -53,16 +53,19 @@ const SAID = ["comment", "mentioned", "update", "answered"];
 const shown = () => (showArchived ? archivedAns : inboxAns);
 // the issues the inbox leads to, each once, as they stand in it
 export function issues() {
-  const { alarms, notes } = listed();
-  return [...new Set([...alarms, ...notes].map((x) => x.issue).filter(Boolean))];
+  const { alarms, notes, later } = listed();
+  return [...new Set([...alarms, ...ordered(notes).flat(), ...later].map((x) => x.issue).filter(Boolean))];
 }
 const notesOf = (issue) => (shown()?.notes ?? []).filter((n) => n.issue === issue);
 
 const send = (notes, action, extra = {}) => ctx.ask({ do: "note", ids: notes.map((n) => n.id), action, archived: showArchived, ...extra });
-function mark(notes, action) {
+function mark(notes, action, { until } = {}) {
   for (const a of [inboxAns, archivedAns]) {
     if (!a) continue;
     for (const x of a.notes) if (notes.some((n) => n.id === x.id)) x.read = action === "unread" ? false : action === "read" || x.read;
+    const some = (l) => (l ?? []).filter((x) => notes.some((n) => n.id === x.id));
+    if (action === "snooze" && a === inboxAns) a.later = [...some(a.notes).map((x) => ({ ...x, snoozed: until })), ...(a.later ?? [])].sort((x, y) => x.snoozed - y.snoozed);
+    if (action === "unsnooze") { a.notes = [...a.notes, ...some(a.later)].sort((x, y) => y.at - x.at); a.later = a.later?.filter((x) => !notes.some((n) => n.id === x.id)); }
     if (GONE.includes(action)) a.notes = a.notes.filter((x) => !notes.some((n) => n.id === x.id));
     a.unread = rowsOf(a.notes.filter((x) => !x.read && !x.archived)).length;
   }
@@ -70,7 +73,7 @@ function mark(notes, action) {
 const GONE = ["archive", "snooze", "unarchive"];
 async function noteDo(notes, action, extra) {
   const open = ctx.open(), before = issues();
-  mark(notes, action);
+  mark(notes, action, extra);
   const said = send(notes, action, extra);
   // the open one went: the next is read
   const left = issues();
@@ -135,7 +138,28 @@ function fits(n, list) {
   const is = { type: [n.kind ?? "due"], team: [n.teamName], project: [n.projectName ?? "none"], status: n.status ? [n.status.name, closed ? "closed" : "open"] : [] };
   return list.every((t) => !is[t.key] || is[t.key].some((v) => v && has(t, v)) !== t.not);
 }
-const listed = () => { const list = ctx.filter.terms(); return { list, notes: (shown()?.notes ?? []).filter((n) => fits(n, list)), alarms: showArchived ? [] : (alarmsAns?.alarms ?? []).filter((a) => fits(a, list)) }; };
+const listed = () => { const list = ctx.filter.terms(); return { list, notes: (shown()?.notes ?? []).filter((n) => fits(n, list)), alarms: showArchived ? [] : (alarmsAns?.alarms ?? []).filter((a) => fits(a, list)),
+  later: showArchived || ctx.filter.shape().hide.includes("snoozed") ? [] : (inboxAns?.later ?? []).filter((n) => fits(n, list)) }; };
+
+// The rows as they are ordered. Unread first: one read here keeps its place
+// until the inbox is left, or it would go from under the reader
+let front = new Set();
+export function left() { front = new Set(); }
+function ordered(notes) {
+  const rows = rowsOf(notes);
+  if (ctx.filter.shape().order !== "unread") return rows;
+  const key = (r) => r[0].issue ?? r[0].id;
+  for (const r of rows) if (r.some((n) => !n.read)) front.add(key(r));
+  return [...rows.filter((r) => front.has(key(r))), ...rows.filter((r) => !front.has(key(r)))];
+}
+const ORDERS = [["newest", "Newest first", "clock"], ["unread", "Unread first", "bell"]];
+// how the inbox is shown, in the lists' own panel
+export function display(shownBy, again, close) {
+  const s = ctx.filter.shape(), on = !s.hide.includes("snoozed");
+  return [shownBy("Order", s.order, ORDERS, (v) => { s.order = v; left(); again(); }),
+    el("div", { className: "pj-select" }, el("span", { text: "Snoozed" }), el("c-toggle", { label: "Show snoozed", checked: on, onchange: (e) => { s.hide = e.detail ? [] : ["snoozed"]; again(); } })),
+    el("div", { className: "foot" }, showArchived ? null : act("Mark all read", () => { close(); readAll(); }, { ic: "read" }), act("Settings", () => { close(); ctx.moveTo({ kind: "notify" }); }, { ic: "gear", title: "Notification settings" }))];
+}
 
 // how an issue stands, as its list shows it
 const stand = (s) => { if (!s) return null; const i = statusMark(s.kind, s.later); i.classList.add("stand"); return el("span", { className: "standing", title: s.name, role: "img", ariaLabel: s.name }, i); };
@@ -147,7 +171,7 @@ function rowsOf(notes) {
   return [...by.values()];
 }
 
-function noteRow(all) {
+function noteRow(all, later = false) {
   const [n] = all, unread = all.some((x) => !x.read);
   const open = () => {
     if (n.issue) { ctx.openIssue(n.issue); return; }
@@ -162,8 +186,8 @@ function noteRow(all) {
   el("span", { className: "title" }, stand(n.status), n.key ? el("span", { className: "key", text: n.key }) : null, el("span", { className: "ttl", text: name })),
   el("span", { className: "line" }, el("span", { className: "what" }, el("strong", { text: n.byName }), ` ${noteLine(n)}`), said ? el("span", { className: "said", text: said }) : null),
   all.length > 1 ? el("span", { className: "more", title: `${all.length} notifications`, text: String(all.length) }) : null,
-  el("time", { text: when(n.at) }),
-  el("span", { className: "acts" }, ...(showArchived ? [small("back", "inbox", "Back to inbox", () => noteDo(all, "unarchive"))]
+  later ? el("time", { title: "Snoozed until then", text: nearDay(dayFrom(0, new Date(n.snoozed * 1000))) }) : el("time", { text: when(n.at) }),
+  el("span", { className: "acts" }, ...(showArchived || later ? [small("back", "inbox", "Back to inbox", () => noteDo(all, later ? "unsnooze" : "unarchive"))]
     : [small("read", unread ? "read" : "mail", unread ? "Read" : "Unread", () => noteDo(all, unread ? "read" : "unread")), small("snooze", "clock", "Snooze", () => snooze(all)), small("archive", "box", "Archive", () => noteDo(all, "archive"))])));
 }
 
@@ -173,33 +197,35 @@ function dueRow(a) {
     el("span", { className: "line" }, el("span", { className: "what", text: a.overdue ? "Overdue" : "Due" })), el("time", { text: nearDay(a.due) }));
 }
 
+async function readAll() {
+  // those the filter shows, and no others
+  const { list, notes } = listed();
+  if (list.length) { const left = notes.filter((n) => !n.read); if (left.length) noteDo(left, "read"); return; }
+  if (inboxAns) { inboxAns.notes.forEach((n) => { n.read = true; }); inboxAns.unread = 0; ctx.draw(); }
+  try { inboxAns = await ctx.ask({ do: "readAll" }); } catch (e) { ctx.fail(e); }
+  ctx.draw();
+}
+
 function drawInbox() {
   const ans = shown();
   const bar = el("div", { className: "pj-bar" },
     el("h1", { className: "pj-title", text: "Inbox" }),
     seg("Which", [[false, "Inbox"], [true, "Archived"]], showArchived, (v) => { showArchived = v; ctx.moveTo({ kind: "inbox" }); }),
     el("span", { className: "pj-grow" }), ctx.filter.button(),
-    showArchived ? null : small("all-read", "read", "Mark all read", async () => {
-      // those the filter shows, and no others
-      const { list, notes } = listed();
-      if (list.length) { const left = notes.filter((n) => !n.read); if (left.length) noteDo(left, "read"); return; }
-      if (inboxAns) { inboxAns.notes.forEach((n) => { n.read = true; }); inboxAns.unread = 0; ctx.draw(); }
-      try { inboxAns = await ctx.ask({ do: "readAll" }); } catch (e) { ctx.fail(e); }
-      ctx.draw();
-    }),
-    small("set", "gear", "Notification settings", () => ctx.moveTo({ kind: "notify" })));
+    showArchived ? null : small("all-read", "read", "Mark all read", readAll), ctx.filter.display());
   const box = el("div", { className: "pj-listwrap pj-inbox" }, bar);
   if (ctx.filter.terms().length) bar.append(ctx.filter.chips(ctx.filter.terms()));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
-  const { list: by, notes, alarms } = listed(), rows = rowsOf(notes);
+  const { list: by, notes, alarms, later } = listed(), rows = ordered(notes), waiting = rowsOf(later);
   const list = el("div", { className: "pj-list", role: "grid", ariaLabel: "Notifications" });
   const head = (name, n) => el("div", { className: "pj-group", role: "rowgroup" }, el("span", { className: "name", text: name }), el("span", { className: "n", text: String(n) }));
   if (alarms.length) list.append(head("Due soon", alarms.length), ...alarms.map(dueRow), ...(rows.length || !by.length ? [head("Notifications", rows.length)] : []));
-  list.append(...rows.map(noteRow));
-  if (by.length && !rows.length && !alarms.length) {
+  list.append(...rows.map((r) => noteRow(r)));
+  if (by.length && !rows.length && !alarms.length && !waiting.length) {
     import("../../kit/empty.js");
     list.append(el("c-empty", { icon: "filter", title: "Nothing matches the filter", action: el("c-button", { label: "Clear filter", variant: "secondary", onclick: () => ctx.filter.clear() }) }));
   } else if (!rows.length && !by.length) list.append(el("div", { className: "pj-none", text: showArchived ? "Nothing archived" : "Nothing new" }));
+  if (waiting.length) list.append(head("Snoozed", waiting.length), ...waiting.map((r) => noteRow(r, true)));
   box.append(list);
   return box;
 }

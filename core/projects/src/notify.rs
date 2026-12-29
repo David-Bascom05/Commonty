@@ -342,6 +342,14 @@ impl Personal {
         out
     }
 
+    /// What waits until a time to come back, the first to come back first
+    pub fn snoozed(&self, now: i64) -> Vec<(&Note, NoteState)> {
+        let state = |n: &Note| self.state.get(&n.id).cloned().unwrap_or_default();
+        let mut out: Vec<_> = self.inbox.iter().map(|n| (n, state(n))).filter(|(_, s)| !s.archived && s.snoozed.is_some_and(|t| t > now)).collect();
+        out.sort_by_key(|x| x.1.snoozed);
+        out
+    }
+
     /// How many of the inbox's rows are unread: an issue is one, whatever is
     /// said of it
     pub fn unread(&self, now: i64) -> usize {

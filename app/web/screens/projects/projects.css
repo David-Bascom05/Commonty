@@ -404,7 +404,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-bar.first > .pj-title { flex: 1 1 60px; min-width: 60px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* what a page is of goes under its name, which is read whole */
   .pj-bar.first:has(> .pj-chooser) > .pj-title { flex-basis: calc(100% - 120px); } .pj-bar.first > .pj-chooser, .pj-bar.first > .pj-chooser ~ .pj-make { order: 2; }
-  .pj-bar.first > .pj-gap, .pj-inbox > .pj-bar.first > .set { display: none; } /* the menu has Notifications */
+  .pj-bar.first > .pj-gap, .pj-inbox > .pj-bar.first > .all-read { display: none; } /* its Display has it */
   /* the page's name and its symbols on one line, its parts and layouts on the next */
   .pj-bar > .pj-which, .pj-bar > .pj-layout { order: 2; } .pj-bar.first > .pj-which { flex: 1 0 calc(100% - 120px); } .pj-bar > .pj-layout { margin-left: auto; }
   .pj-bar > .pj-create-one { order: 1; } .pj-bar:has(> .pj-make.alone) > .pj-create-one { display: none; } /* one plus: what the page is of */ .pj-bar > .pj-which::before { content: none; }

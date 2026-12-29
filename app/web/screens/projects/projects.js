@@ -224,7 +224,7 @@ function sayBroken(main) {
 
 const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, face: (name) => face(name), open: () => (besideInbox() ? place.id : null), has: () => home?.links ?? {} };
 inbox.init({ ...kit, teams: () => (home?.teams ?? []).map((t) => meta(t.id)).filter(Boolean),
-  filter: { terms: () => filterTerms(shape(listAt())), button: () => filterButtonOf(shape(listAt())), chips: (list) => filterChips(shape(listAt()), list), clear: () => setFilter(shape(listAt()), []) } });
+  filter: { shape: () => shape(listAt()), display: () => displayFor(shape(listAt())), terms: () => filterTerms(shape(listAt())), button: () => filterButtonOf(shape(listAt())), chips: (list) => filterChips(shape(listAt()), list), clear: () => setFilter(shape(listAt()), []) } });
 links.init({ ...kit, go, openSite });
 // an issue named in a text by its key: one that is held, or asked for
 lendTexts({
@@ -300,6 +300,7 @@ function draw() {
   if (!root) return;
   settle();
   keepShape();
+  if (listAt().kind !== "inbox") inbox.left();
   // each layout has its own place, and comes back to it
   const page = JSON.stringify(place), at = ["list", "project", "mine"].includes(place.kind) ? `${page} ${shape().layout}` : page;
   if (root.childElementCount) seenAt.set(drawnAt, scrolled(drawnAt).map((q) => { const e = root.querySelector(q); return [q, e?.scrollLeft, e?.scrollTop]; }).filter(([, x, y]) => x || y));
@@ -779,13 +780,14 @@ async function openDisplay() {
   const s = shownFor, calendar = s.layout === "calendar" && place.kind !== "mine", again = () => { draw(); refresh(); };
   const groups = [...GROUPS.slice(0, -1).filter((g) => place.kind !== "project" || g[0] !== "project"),
     ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name, "label"]), GROUPS.at(-1)];
-  const body = el("div", { className: "pj-display-body" });
-  if (!calendar) {
+  const body = el("div", { className: "pj-display-body" }), own = listAt().kind === "inbox";
+  if (own) body.append(...inbox.display(shownBy, again, () => shown?.close(false)));
+  if (!calendar && !own) {
     body.append(shownBy("Group", s.group, groups, (v) => { s.group = v; again(); }));
     if (s.layout === "board" && place.kind !== "mine") body.append(shownBy("Lanes", s.lanes, [["", "None", "minus"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; again(); }));
     body.append(shownBy("Order", s.order, ORDERS, (v) => { s.order = v; again(); }));
   }
-  if (s.layout === "list" || place.kind === "mine") body.append(el("div", { className: "pj-shown", role: "group", ariaLabel: "Shown in the list" }, ...SHOWN.filter(([k]) => k !== "project" || place.kind !== "project").map(([k, label]) =>
+  if (!own && (s.layout === "list" || place.kind === "mine")) body.append(el("div", { className: "pj-shown", role: "group", ariaLabel: "Shown in the list" }, ...SHOWN.filter(([k]) => k !== "project" || place.kind !== "project").map(([k, label]) =>
     el("button", { type: "button", ariaPressed: String(!s.hide.includes(k)), onclick: (e) => { // small and many, each on or off: not the kit's buttons
       const off = s.hide.includes(k);
       s.hide = off ? s.hide.filter((x) => x !== k) : [...s.hide, k];
@@ -2742,7 +2744,7 @@ function find(text, first) {
       { name: "Projects", typed: true, items: teams.flatMap((t) => (meta(t.id)?.projects ?? []).map((p) => foundProject(p, meta(t.id)))) },
       { name: "Views", typed: true, items: teams.flatMap((t) => t.views.map((v) => ({ label: v.name, sub: t.name, mark: () => icon("filter", 16), run: () => moveTo({ kind: "list", team: t.id, scope: "", view: v.id }) }))) },
       { name: "Do", items: [...(open ? [c("Delete project", () => deleteProject(open.project, open.team.id), undefined, "trash")] : []), c("New issue", () => createIssue(), "C", "plus"),
-        ...(filterButton() ? [c("Filter", () => filterMenu(shape(listAt())), "F", "filter")] : []), ...(root.querySelector(".pj-filter") ? [c("Display", () => openDisplay(), "Shift V", "sliders")] : []), c("Undo", () => undoLast(), "Ctrl Z", "undo"), c("Do again", () => undoLast(true), "Ctrl Shift Z", "redo"),
+        ...(filterButton() ? [c("Filter", () => filterMenu(shape(listAt())), "F", "filter")] : []), ...(displayButton?.isConnected ? [c("Display", () => openDisplay(), "Shift V", "sliders")] : []), c("Undo", () => undoLast(), "Ctrl Z", "undo"), c("Do again", () => undoLast(true), "Ctrl Shift Z", "redo"),
         c("New team", () => newTeam(), undefined, "plus"), ...(place.team ? [c("New project", () => newProject(), undefined, "plus")] : []), ...teams.map((t) => c(`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id }), undefined, "upload")), c("Keys", keyList, "?", "key")] },
       { name: "Go to", items: [to("Inbox", { kind: "inbox" }, "G then I", "inbox"), to("My issues", { kind: "mine" }, "G then M", "person"), to("Roadmap", { kind: "roadmap" }, "G then R", "calendar"), to("Initiatives", { kind: "initiatives" }, undefined, "globe"),
         ...teams.flatMap((t) => [["triage", "inbox", "list", "triage"], ["issues", "issue", "list", ""], ["projects", "repo", "projects"], ["cycles", "cycle", "cycles"], ["Gantt", "gantt", "gantt"], ["time and money", "clock", "time"], ["reports", "chart", "reports"], ["deleted issues", "trash", "list", "deleted"]]

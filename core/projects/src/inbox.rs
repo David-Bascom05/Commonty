@@ -5,7 +5,7 @@
 //! written to the person's own file, never to a team's records (P12)
 use crate::links::{self, From, Link, To};
 use crate::model::*;
-use crate::notify::{NoteKind, Reach, Say, Scope, KINDS};
+use crate::notify::{Note, NoteKind, NoteState, Reach, Say, Scope, KINDS};
 use crate::store::{Entity, Key, NOW};
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
@@ -322,29 +322,26 @@ impl Workspace {
     }
 
     fn inbox(&self, now: i64, archived: bool) -> Value {
-        let notes: Vec<Value> = self
-            .personal
-            .shown(now, archived)
-            .into_iter()
-            .map(|(n, st)| {
-                let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
-                let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
-                let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
-                let detail = match n.what.as_str() {
-                    "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
-                    "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
-                    _ => n.detail.clone(),
-                };
-                json!({
-                    "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
-                    "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
-                    "status": issue.as_ref().map(|(t, i)| self.standing(*t, i)),
-                    "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
-                    "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
-                })
+        let told = |(n, st): (&Note, NoteState)| {
+            let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
+            let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
+            let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
+            let detail = match n.what.as_str() {
+                "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
+                "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
+                _ => n.detail.clone(),
+            };
+            json!({
+                "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
+                "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
+                "status": issue.as_ref().map(|(t, i)| self.standing(*t, i)),
+                "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
+                "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
             })
-            .collect();
-        json!({ "notes": notes, "unread": self.personal.unread(now) })
+        };
+        let notes: Vec<Value> = self.personal.shown(now, archived).into_iter().map(told).collect();
+        let later: Vec<Value> = if archived { vec![] } else { self.personal.snoozed(now).into_iter().map(told).collect() };
+        json!({ "notes": notes, "later": later, "unread": self.personal.unread(now) })
     }
 
     fn note(&mut self, a: &Value, now: i64) -> Result<Value, String> {
