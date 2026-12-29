@@ -157,7 +157,7 @@ function addresses() {
   const own = () => el("c-row", { icon: "at", title: full(status.username), badge: "Main" });
   const draw = async () => {
     problem.hidden = true;
-    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: el("span", { className: "two-acts" },
+    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: el("span", { className: "addr-acts" },
       el("c-iconbutton", { icon: "copy", label: `Copy ${full(a.name)}`, size: "small", onclick: () => copies(full(a.name)) }), toggle(full(a.name), a.on, (on) => turn(a.name, on))) }))); }
     catch (e) { rows.replaceChildren(own()); problem.failure = e; problem.hidden = false; }
   };
