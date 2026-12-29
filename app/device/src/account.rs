@@ -1052,7 +1052,7 @@ impl Device {
         self.lock(commonty_app_core::lock::Why::Asked);
         // from here on the next start goes on with it, wherever this stops
         let before = crate::again::taking(&self.dir, name).map_err(|e| e.to_string())?;
-        if let Err(e) = crate::devkey::promote(self.store.as_ref(), name, pin(p)) {
+        if let Err(e) = crate::devkey::promote(self.store.as_ref(), &self.dir, name, pin(p)) {
             let _ = crate::again::not_taken(&self.dir, before);
             return Err(e);
         }
@@ -1079,7 +1079,7 @@ impl Device {
     /// its sign-in goes on, under the PIN it was made with
     pub(crate) fn go_on_again(&self, p: Option<&str>) -> Result<(), String> {
         let Some(name) = crate::again::taking_key(&self.dir).map_err(|e| e.to_string())? else { return Ok(()) };
-        crate::devkey::promote(self.store.as_ref(), name, p)?;
+        crate::devkey::promote(self.store.as_ref(), &self.dir, name, p)?;
         crate::again::place(&self.dir).map_err(|e| e.to_string())?;
         self.set_up_anew()?;
         if let Err(e) = crate::again::carry(&self.dir) {

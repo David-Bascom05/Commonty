@@ -53,6 +53,12 @@ MAY = {
     },
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
+    "app/device/src/devkey.rs": {
+        "Passwords' keys for this device's apps, made again when gone: only once this PIN opened the device key and not them, and no unfinished entry or password made lately is sealed with them": "passwords_out",
+        "the second copy of Passwords' keys, while a new PIN is put in place: the one in place was read back the same, or is the one the device's PIN opens": "change_pin next_in_place",
+        "a spare of the device key: the device's own opened with this PIN, and no sign-in still needs the spare": "spares_out",
+        SPENT: "not_one_pin",
+    },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
@@ -70,6 +76,9 @@ MAY = {
     "app/git/src/beside.rs": {CARRIES: "delete"},
     "app/git/src/ci.rs": {OWN: "send_to_box store_run unrun_run"},
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
+    "app/keystore/src/file.rs": {CARRIES: "delete_key"},
+    "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
+    "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
         ASKED: "remove",
         SPENT: "keep_open not_sent",

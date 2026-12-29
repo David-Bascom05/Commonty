@@ -373,6 +373,12 @@ The 0.12 app, for one release:
   (`core/storage/store/src/unsent.rs`). Nothing resets or wipes a device without a
   sign-in. Tested end to end with real boxes, the Worker's code and a
   software TPM (`app/tauri/src/e2e_recovery.rs`).
+- A new PIN (Settings, This device): every key kept under the PIN goes under
+  the new one, the device's own last, and the spare ones a setting up again
+  left go. Stopped before that, the PIN it had still opens the device; the
+  next unlock takes away what is under any other (`app/device/src/devkey.rs`).
+  Passwords' keys stay while an unfinished entry or a password made lately is
+  sealed with them
 - Passkeys all lost: a device already signed in can register new ones.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:

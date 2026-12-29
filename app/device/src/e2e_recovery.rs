@@ -54,7 +54,7 @@ fn free_port() -> u16 {
 
 // A software TPM of this test's own, on ports of its own: started fresh, it
 // has a new seed, as a TPM cleared in the firmware does
-struct Swtpm {
+pub(crate) struct Swtpm {
     child: Child,
     tcti: String,
     _state: tempfile::TempDir,
@@ -68,22 +68,22 @@ impl Drop for Swtpm {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn swtpm() -> Option<Swtpm> {
+pub(crate) fn swtpm() -> Option<Swtpm> {
     None
 }
 
 #[cfg(not(target_os = "linux"))]
-fn tpm_store(_: &std::path::Path, _: &Swtpm) -> Box<dyn KeyStore> {
+pub(crate) fn tpm_store(_: &std::path::Path, _: &Swtpm) -> Box<dyn KeyStore> {
     unreachable!("no TPM store here")
 }
 
 #[cfg(target_os = "linux")]
-fn tpm_store(dir: &std::path::Path, t: &Swtpm) -> Box<dyn KeyStore> {
+pub(crate) fn tpm_store(dir: &std::path::Path, t: &Swtpm) -> Box<dyn KeyStore> {
     Box::new(commonty_app_keystore::TpmStore::with_tcti(dir.join("keys"), &t.tcti).unwrap())
 }
 
 #[cfg(target_os = "linux")]
-fn swtpm() -> Option<Swtpm> {
+pub(crate) fn swtpm() -> Option<Swtpm> {
     // only where the test session runs one (keystore/test-session.sh): swtpm is there
     std::env::var_os("COMMONTY_TEST_TCTI")?;
     let state = tempfile::tempdir().ok()?;
