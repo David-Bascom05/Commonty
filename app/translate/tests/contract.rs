@@ -34,6 +34,13 @@ struct Phone {
     used: std::sync::atomic::AtomicU64,
     /// a lock comes before the first step of its work
     dropped: AtomicBool,
+    /// its work waits here until the test does it
+    late: AtomicBool,
+    kept: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    /// the person is still being asked for the microphone
+    asked: AtomicBool,
+    /// closing the microphone takes the phone a moment
+    slow: AtomicBool,
     // the voice's answers go back to the translator
     to: OnceLock<std::sync::Weak<Translate>>,
 }
@@ -56,10 +63,16 @@ impl Host for Shared {
         if self.0.refuse.load(Ordering::SeqCst) {
             return Err("Allow the microphone to translate.".into());
         }
+        while self.0.asked.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.0.mic.store(true, Ordering::SeqCst);
         Ok(())
     }
     fn mic_stop(&self) {
+        if self.0.slow.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
         self.0.mic.store(false, Ordering::SeqCst);
     }
     fn voice(&self) -> &dyn Voice {
@@ -67,6 +80,10 @@ impl Host for Shared {
     }
     fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool {
         if self.0.dropped.load(Ordering::SeqCst) {
+            return true;
+        }
+        if self.0.late.load(Ordering::SeqCst) {
+            self.0.kept.lock().unwrap().push(work);
             return true;
         }
         if let Some(device) = &self.0.device {
@@ -525,6 +542,87 @@ fn stop_answers_at_once_and_drops_what_was_not_yet_translated() {
 
 // the engine's own list and its own load: with no native libraries here it
 // refuses, as a phone it cannot run on would
+#[test]
+fn a_start_while_a_stop_is_still_closing_the_microphone_is_a_whole_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    p.slow.store(true, Ordering::SeqCst);
+    t.start().unwrap();
+    hear_lines(&t, 1);
+    let stopping = std::thread::spawn({
+        let t = t.clone();
+        move || t.stop()
+    });
+    // Start is offered again from here on
+    while t.running() {
+        std::thread::yield_now();
+    }
+    t.start().unwrap();
+    stopping.join().unwrap();
+    assert!(t.running() && p.mic.load(Ordering::SeqCst), "the old stop closed the new talk's microphone");
+    assert_eq!(lines(&t).len(), 0, "the old talk's words stand in the new one");
+    hear_lines(&t, 1);
+    t.stop();
+    assert!(!p.mic.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_lock_waits_for_no_start_and_closes_the_microphone_it_comes_back_with() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    p.asked.store(true, Ordering::SeqCst);
+    let starting = std::thread::spawn({
+        let t = t.clone();
+        move || t.start()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let from = Instant::now();
+    t.over();
+    assert!(from.elapsed() < Duration::from_millis(200), "{:?}", from.elapsed());
+    p.asked.store(false, Ordering::SeqCst);
+    let _ = starting.join().unwrap();
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_microphone_the_phone_closed_ends_its_own_talk_and_no_later_one() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let kept = || std::mem::take(&mut *p.kept.lock().unwrap()).into_iter().for_each(|work| work());
+    t.start().unwrap();
+    // told, and stopped and started again before that is worked on
+    p.late.store(true, Ordering::SeqCst);
+    t.closed();
+    p.late.store(false, Ordering::SeqCst);
+    t.stop();
+    t.start().unwrap();
+    kept();
+    assert!(t.running() && p.mic.load(Ordering::SeqCst), "an old end closed the new talk's microphone");
+    // its own
+    p.late.store(true, Ordering::SeqCst);
+    t.closed();
+    p.late.store(false, Ordering::SeqCst);
+    kept();
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst));
+    // while the talk is still being started: it does not come to run
+    p.asked.store(true, Ordering::SeqCst);
+    let starting = std::thread::spawn({
+        let t = t.clone();
+        move || t.start()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    p.late.store(true, Ordering::SeqCst);
+    t.closed();
+    p.late.store(false, Ordering::SeqCst);
+    kept();
+    p.asked.store(false, Ordering::SeqCst);
+    starting.join().unwrap().unwrap();
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst), "it runs with no microphone");
+}
+
 #[test]
 fn the_real_engine_refusing_to_load_is_said_in_plain_words() {
     let dir = tempfile::tempdir().unwrap();

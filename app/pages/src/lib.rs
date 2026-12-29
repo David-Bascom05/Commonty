@@ -57,6 +57,10 @@ impl Drop for Docs {
     }
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
+}
+
 fn read_prefs(p: &mut Pages, b: &Boxes) {
     if let Ok(bytes) = b.get(PREFS) {
         if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {

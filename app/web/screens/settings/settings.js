@@ -9,18 +9,22 @@ import { invoke, take, status, go, refresh, toast, fail, phone, when, here, sett
 import { drawQr } from "../../kit/qr.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
-import { orgsTab } from "./org.js";
+import { orgsTab, orgInside } from "./org.js";
 import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
-import { programsTab } from "./programs.js";
+import { keyList, keysUse } from "../../shared/keys/keys.js";
 import { montyTab } from "./monty.js";
 import { keptHere } from "./here.js";
 import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
+keysUse({ invoke, fail, when });
+
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
 let opened = false;
+// what is opened inside a section: an organisation, a person in it
+let inside = null;
 const needsPin = () => Boolean(status?.needsPin);
 const offers = (way) => Boolean(status?.signIn.includes(way));
 const kindIcon = { device: "laptop", passkey: "passkey", "security key": "key", password: "password" };
@@ -69,7 +73,7 @@ function account() {
     el("div", { className: "me-line" },
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
-    section("Devices", rows(...ways),
+    section("Signing in", rows(...ways),
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "settings.add-device-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
@@ -115,7 +119,7 @@ function closeRow() {
   return row;
 }
 
-const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const askerText = (r) => ({ me: "this device", root: "your recovery key", unapproved: "a way your devices never approved" })[r.asker] ?? `“${r.by}”`;
 
 // a removal asked of one of the account's ways: shown on every device
@@ -325,7 +329,7 @@ function fleetBoxes() {
   const render = (v) => {
     shown = true;
     const row = el("c-row", {
-      icon: "key", title: "Your key for box records",
+      icon: "key", title: "Your key to see whose each box is",
       badge: v.published ? "Published" : v.publishing ? "Publishing" : undefined, badgeTone: v.published ? "green" : "grey",
       action: v.published || v.publishing ? undefined : "Publish",
       // its device has a key of its own that no other device can read with
@@ -363,7 +367,7 @@ function fleetBoxes() {
   };
   window.addEventListener("commonty-changed", again);
   invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
-  return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
+  return section("Boxes in the fleet", el("div", { className: "fleet" }, list, key));
 }
 
 const units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
@@ -408,7 +412,7 @@ function hardware() {
     let list;
     try { list = await invoke("control", { action: { do: "joined" } }); }
     catch (e) { joined.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
-    if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "No boxes added by code yet" })); return; }
+    if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "You have added no boxes to the fleet yet" })); return; }
     joined.replaceChildren(...list.map((b) => {
       const row = el("c-row", {
         icon: "box", title: shortKey(b.key),
@@ -436,9 +440,20 @@ function hardware() {
   };
   draw();
   drawJoined();
+  // a claim ticket for `commonty stick --claim`: the box installed from
+  // that stick is added to this account when this app is next unlocked
+  const ticket = el("c-row", { icon: "key", title: "Claim ticket for an install stick", meta: "Single use, three days", action: "Make" });
+  ticket.onaction = async () => {
+    try {
+      const path = await invoke("control", { action: { do: "claimTicket" } });
+      toast(`Saved ${path}: commonty stick --claim ${path}`);
+    } catch (e) { fail(e); }
+  };
   return el("c-sections", { className: "tab" }, section("Your boxes", boxes,
     el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
-    section("In the fleet", joined));
+    section("Boxes you added to the fleet", joined),
+    // (made by the program in a terminal, so where there is one)
+    status.developer ? section("Install sticks", rows(ticket)) : null);
 }
 
 async function setting(name, value) {
@@ -471,7 +486,7 @@ function storageTab() {
     meter.ariaValueMax = String(u.limit);
     meter.ariaValueNow = String(u.used);
     usage.hidden = false;
-  }, () => {});
+  }, (e) => { meter.replaceWith(says(el("div", { className: "empty" }), e)); usage.hidden = false; });
   // what is kept of recently viewed things held on the boxes (photos,
   // films' pictures, the map), least recently used going first; none at 0
   const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
@@ -503,7 +518,7 @@ function storageTab() {
     icon: "file", title: "Shared storage protection",
     badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
     badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",
-    meta: sharedOverdue ? "Unlock and connect to verify shared storage." :
+    meta: sharedOverdue ? "Checked once your boxes answer." :
       `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
   }) : null;
   const lost = status.notOnBoxes ?? [];
@@ -533,7 +548,10 @@ function storageTab() {
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
   return el("c-sections", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)), keptHere(section, rows, toggle));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread)),
+    keptHere(section, rows, toggle),
+    // about the account's boxes, not this device
+    notOnBoxes || homes || sharedRow ? section("Protection", rows(notOnBoxes, homes, sharedRow)) : null);
 }
 
 function toggle(label, on, name) {
@@ -541,6 +559,8 @@ function toggle(label, on, name) {
   t.addEventListener("change", (e) => setting(name, e.detail));
   return t;
 }
+
+const onPhone = () => Boolean(status?.lockPreviews);
 
 function device() {
   const s = status.settings;
@@ -550,7 +570,8 @@ function device() {
   const idle = el("c-select", { bare: true, size: "small", label: "Lock after", value: String(s.idleMinutes), onchange: () => setting("idleMinutes", Number(idle.value)),
     options: minutes.sort((a, b) => a - b).map((m) => ({ value: String(m), label: words(m) })) });
   return el("c-sections", { className: "tab" },
-    section("Running", rows(
+    // a phone starts and keeps its apps itself: neither does anything there
+    onPhone() ? null : section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
@@ -559,7 +580,7 @@ function device() {
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
-      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
+      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore?.replace(/^(?:the|a) (.)/, (_, c) => c.toUpperCase()), badgeTone: "grey" }),
       el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
       el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
@@ -580,7 +601,7 @@ function crashReports(s, toggle) {
 // A phone's lock screen (docs/design/feed.md, Notify-only key): with the app
 // locked, each service says who and what, or only that something is new
 function lockScreen(s) {
-  if (!status.lockPreviews) return null;
+  if (!onPhone()) return null;
   const row = (service, icon, title) => {
     const t = el("c-toggle", { label: title, checked: s.previews?.[service] !== false });
     t.addEventListener("change", (e) => setting("previews", { [service]: e.detail }));
@@ -676,20 +697,9 @@ function developer() {
   };
   devRedraw = draw;
   draw();
-  // a claim ticket for `commonty stick --claim`: the box installed from
-  // that stick is added to this account when this app is next unlocked
-  const ticket = el("c-row", { icon: "key", title: "Claim ticket for an install stick", meta: "Single use, three days", action: "Make" });
-  ticket.onaction = async () => {
-    try {
-      const path = await invoke("control", { action: { do: "claimTicket" } });
-      toast(`Saved ${path}: commonty stick --claim ${path}`);
-    } catch (e) { fail(e); }
-  };
   return el("c-sections", { className: "tab developer" },
-    section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
-    services,
-    section("Install sticks", rows(ticket)),
-    left, programs);
+    section("This computer", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
+    left, services, programs);
 }
 
 // redrawn when the agent says something changed
@@ -702,16 +712,17 @@ const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Se
 // what a search looks for in each tab: its rows and headings by their titles,
 // and what else they may be called (kit/settings.js)
 const FIND = {
-  account: () => ["Devices", "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
+  account: () => [["Signing in", "devices"], "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
   apps: () => built().map((a) => a.name),
-  admin: () => [["Invites", "email people"], "Members", ["Box records", "key"], "Boxes in the fleet"],
+  admin: () => [["Invites", "email people"], "Members", ["Boxes in the fleet", "key records owner"]],
   storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
-  hardware: () => ["Your boxes", ["In the fleet", "boxes"]],
+  hardware: () => ["Your boxes", ["Boxes you added to the fleet", "code pause retire"], ...(status?.developer ? [["Claim ticket for an install stick", "box"]] : [])],
   monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
-  device: () => [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"], ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []), ["Lock screen", "previews notifications"],
+  device: () => [...(onPhone() ? [["Lock screen", "previews notifications"]] : [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"]]), ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []),
     ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
-  network: () => ["Networks", ["Forwards", "port localhost"], ["Join through the system", "vpn"]],
-  developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services", ["Claim ticket for an install stick", "box"]],
+  network: () => [["Forwarded ports", "forwards localhost"], ["Use your networks in every program", "vpn system join"]],
+  keys: () => [["New key", "programs s3 buckets git repositories access token secret deploy"]],
+  developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services"],
 };
 
 export const settings = {
@@ -730,22 +741,24 @@ export const settings = {
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
-    if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "person" });
+    if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "comment" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
-    if (status.account) tabs.push({ key: "programs", label: "Programs", icon: "key" });
+    if (status.account) tabs.push({ key: "keys", label: "API keys", icon: "key" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
-    let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    // the keys' name until 0.14
+    let tab = (p.tab === "programs" ? "keys" : p.tab) ?? lastTab;
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "network", "keys", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     // what Monty may know of this page: which one, and the apps that are off
     unshare?.();
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
-    return el("c-settings", { className: "settings", sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, keys: () => el("c-sections", { className: "tab" }, el("section", { className: "sect wide" }, keyList())), admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    inside = tab === "orgs" ? orgInside(p) : null;
+    return el("c-settings", { className: "settings", inside, sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
       onpick: (e) => go("settings", { tab: e.detail }), onback: (e) => { if (e.detail === "list") go("settings"); } });
   },
   sub: (p) => p.tab !== undefined,
@@ -753,6 +766,7 @@ export const settings = {
   leave() { unshare?.(); unshare = null; },
   back() {
     if (!opened) return false;
+    if (inside) { inside.onup(); return true; }
     go("settings");
     return true;
   },
@@ -763,7 +777,7 @@ function flow(title, wide, ...children) {
   return flowFrom("account", title, wide, ...children);
 }
 
-function flowFrom(tab, title, wide, ...children) {
+export function flowFrom(tab, title, wide, ...children) {
   return el("div", { className: `flow${wide ? " wide" : ""}` },
     el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("settings", { tab }) }, icon("back"), "Settings")),
     el("div", { className: "card-in" }, el("h1", { text: title }), ...children));
@@ -787,6 +801,7 @@ function form(fn, ...children) {
 
 const again = () => (needsPin() ? el("c-pin", { id: "again", label: "Device PIN" }) : null);
 const back = () => { go("settings", { tab: "account" }); return true; };
+export const toDevice = () => { go("settings", { tab: "device" }); return true; };
 
 // the approving side: this device shows a code for the new one (or reads the
 // new one's), says who is asking, and lets them in only when told to
@@ -978,16 +993,16 @@ export const licences = {
   sub: true,
   render() {
     const text = el("pre", { className: "licence-text" });
-    const show = (file) => fetch(`licences/${file}`).then((r) => r.text()).then((t) => { text.textContent = t; }, fail);
-    const pick = (label, file) => el("button", { type: "button", className: "act", text: label, onclick: () => show(file) });
+    const show = (file) => fetch(`licences/${file}`).then((r) => r.text()).then((t) => { if (pick.value === file) text.textContent = t; }, fail);
+    const pick = el("c-select", { label: "Licence", value: "NOTICES.txt", options: [["Notices", "NOTICES.txt"], ["AGPL 3.0", "AGPL-3.0.txt"], ["LGPL 2.1", "LGPL-2.1.txt"],
+      ["GPL 2.0", "GPL-2.0.txt"], ["MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"], ["BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"], ["Apache 2.0 (fonts)", "Apache-2.0.txt"], ["OFL 1.1 (fonts)", "OFL-1.1.txt"], ["Translator", "translator.txt"], ["Unicode", "unicode.txt"]].map(([label, value]) => ({ value, label })) });
+    pick.addEventListener("change", () => show(pick.value));
     show("NOTICES.txt");
-    return el("div", { className: "licences" },
-      el("h1", { className: "page-title", text: "Licences" }),
-      el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
-        pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"),
-        pick("Apache 2.0 (fonts)", "Apache-2.0.txt"), pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Translator", "translator.txt"), pick("Unicode", "unicode.txt")),
-      text);
+    const page = flowFrom("device", "Licences", true, pick, text);
+    page.classList.add("licences");
+    return page;
   },
+  back: toDevice,
 };
 
 export const replaceRecovery = {
@@ -995,7 +1010,7 @@ export const replaceRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     const ask = form(async () => {
       const s = await invoke("manage", { action: { do: "newRecovery", key: take("current-recovery"), pin: status.needsPin ? take("again") : null } });
       const code = el("c-codebox", { value: s.recovery ?? "" });
@@ -1033,7 +1048,7 @@ export const cancelAskRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "cancelAskRecovery", pin: status.needsPin ? take("again") : null } });
       await refresh();
@@ -1052,7 +1067,7 @@ export const askRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       const s = await invoke("manage", { action: { do: "askRecovery", pin: status.needsPin ? take("again") : null } });
       const code = el("c-codebox", { value: s.recovery ?? "" });
@@ -1086,7 +1101,7 @@ export const finishAskRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       const r = await invoke("manage", { action: { do: "finishAskRecovery", key: take("asked-recovery"), pin: status.needsPin ? take("again") : null } });
       await replaced(r, body);
@@ -1104,7 +1119,7 @@ export const checkRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "checkRecovery", key: take("check-recovery") } });
       await refresh();
@@ -1166,7 +1181,7 @@ export const finishRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       const r = await invoke("manage", { action: { do: "finishRecovery", old: take("old-recovery"), new: take("new-recovery"), pin: status.needsPin ? take("again") : null } });
       await replaced(r, body);
@@ -1187,9 +1202,10 @@ export const decideRemoval = {
   sub: true,
   render(p) {
     const r = status.account?.removals?.find((x) => x.key === p.key);
-    if (!r) { go("settings", { tab: "account" }); return el("div", {}); }
+    // settled meanwhile: back to Account, once this page is drawn (a go inside it would be drawn over)
+    if (!r) { queueMicrotask(() => go("settings", { tab: "account" })); return el("div", {}); }
     let remove = false;
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "decideRemoval", key: r.key, recovery: take("decide-recovery"), remove, pin: status.needsPin ? take("again") : null } });
       await refresh();
@@ -1230,7 +1246,7 @@ export const renewRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "renewWithRecovery", recovery: take("renew-recovery"), pin: status.needsPin ? take("again") : null } });
       await refresh();

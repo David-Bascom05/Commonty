@@ -16,6 +16,7 @@ picture() {
     FilesUploads) echo apps/files/upload ;;
     FilesTrash) echo apps/files/trash ;;
     FilesBuckets) echo apps/files/buckets ;;
+    ApiKeyNew) echo developers/new-key ;;
     GamesLibrary) echo apps/games/library ;;
     GamesRibbon) echo apps/games/start ;;
     GameServerPage) echo apps/games/server ;;

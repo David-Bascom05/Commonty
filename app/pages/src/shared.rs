@@ -9,7 +9,7 @@
 //! No two devices write one name, so people who write at once keep every word
 use crate::pages::{file_parts, parse_object, signed_now, Chain, Covered, Objects, Pages, PRIVATE, ROOT};
 use crate::pages_boxes::{keep_file, own_devices, restored_in, Boxes as Store, Disk};
-use crate::{close, writes, Docs, Open, PagesExt};
+use crate::{close, now_ms, writes, Docs, Open, PagesExt};
 use commonty_accounts::users::hex32;
 use commonty_accounts_keys::content::Content;
 use commonty_accounts_core::access::{allows, Access, Kind, Rung, Service, Where, Who as AWho};
@@ -42,10 +42,6 @@ const SHARED: &str = "shared";
 // words that could not go out for this long are said in their page (at once where shared content
 // has no room for them: nothing passes by itself)
 const SAID_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 60 });
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
-}
 
 type Read = BTreeMap<String, Result<Vec<u8>, String>>;
 

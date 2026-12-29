@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use voice::{Out, Voice};
 use zeroize::Zeroize;
@@ -119,6 +119,10 @@ pub struct Translate {
     drained: Mutex<Option<Receiver<()>>>,
     /// one start at a time
     starting: Mutex<()>,
+    /// held by a stop until the microphone is closed and the engine let go:
+    /// `running` is false before that. A start only waits for it, and never
+    /// holds it, so a lock waits for no start
+    stopping: Mutex<()>,
     talk: Mutex<talk::Talk>,
     speech: Mutex<voice::Queue>,
     typed: Mutex<typed::Typed>,
@@ -153,6 +157,7 @@ impl Translate {
             engine: Mutex::default(),
             drained: Mutex::default(),
             starting: Mutex::default(),
+            stopping: Mutex::default(),
             talk: Mutex::default(),
             speech: Mutex::default(),
             typed: Mutex::default(),
@@ -341,6 +346,8 @@ impl Translate {
         if self.running() {
             return Ok(());
         }
+        // a stop still at work would close this talk's microphone
+        drop(lock(&self.stopping));
         let mine = self.epoch.load(Ordering::SeqCst);
         let c = self.choices();
         let engine = self.loaded()?;
@@ -376,8 +383,9 @@ impl Translate {
         };
         let (done, drained) = std::sync::mpsc::channel();
         *lock(&self.drained) = Some(drained);
+        let of = Arc::downgrade(&engine);
         if !self.aside(move |me| {
-            me.drain(&events, id);
+            me.drain(&events, id, &of);
             drop(done);
         }) {
             self.forget();
@@ -392,8 +400,8 @@ impl Translate {
         self.host.behind(Box::new(move || f(&me)))
     }
 
-    // the engine's events, put in conversation `id` and spoken
-    fn drain(&self, events: &Receiver<Event>, id: u64) {
+    // the events of engine `of`, put in conversation `id` and spoken
+    fn drain(&self, events: &Receiver<Event>, id: u64, of: &Weak<Engine>) {
         for event in events {
             let failed = matches!(event, Event::Failed { .. });
             {
@@ -408,12 +416,20 @@ impl Translate {
                 talk.take(event);
             }
             if failed {
-                // it took the models with it
-                if self.halt() {
+                let _stopping = lock(&self.stopping);
+                // stopped meanwhile, the next talk may be on: it goes on
+                let mine = {
+                    let talk = lock(&self.talk);
+                    talk.id == id && self.running()
+                };
+                if mine && self.halt(None) {
                     self.host.mic_stop();
                 }
-                *lock(&self.engine) = None;
-                self.hush();
+                // it took the models with it
+                lock(&self.engine).take_if(|l| std::ptr::eq(Arc::as_ptr(&l.engine), of.as_ptr()));
+                if mine {
+                    self.hush();
+                }
             }
             self.speak();
         }
@@ -491,16 +507,32 @@ impl Translate {
     }
 
     // one more stop, and whether it was running: under the talk's lock, so a
-    // start cannot come in between
-    fn halt(&self) -> bool {
+    // start cannot come in between. `only`: nothing where one came since then
+    fn halt(&self, only: Option<u64>) -> bool {
         let _talk = lock(&self.talk);
+        if only.is_some_and(|epoch| epoch != self.epoch.load(Ordering::SeqCst)) {
+            return false;
+        }
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.running.swap(false, Ordering::SeqCst)
     }
 
     /// The microphone closed, and what was not yet translated dropped, at once
     pub fn stop(&self) {
-        if !self.halt() {
+        self.stop_of(None);
+    }
+
+    /// The phone closed the microphone itself: the talk it was open for is
+    /// over, or the start still at work on one. Told on the screen's thread,
+    /// so the stopping is another's, which leaves a later talk alone
+    pub fn closed(self: &Arc<Self>) {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        self.aside(move |t| t.stop_of(Some(epoch)));
+    }
+
+    fn stop_of(&self, only: Option<u64>) {
+        let _stopping = lock(&self.stopping);
+        if !self.halt(only) {
             return;
         }
         self.host.mic_stop();
@@ -524,7 +556,8 @@ impl Translate {
 
     /// The microphone closed and every word gone, at once
     fn forget(&self) {
-        if self.halt() {
+        let _stopping = lock(&self.stopping);
+        if self.halt(None) {
             self.host.mic_stop();
         }
         self.hush();

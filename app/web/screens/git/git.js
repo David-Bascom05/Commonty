@@ -22,7 +22,6 @@ import "../../kit/field.js";
 import "../../kit/tabs.js";
 import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
-import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
 import { releasesPage } from "./releases.js";
@@ -43,6 +42,7 @@ export const to = {
   newRepo: () => "/new",
   notifications: () => "/notifications",
   // `settings` is nobody's username
+  // the account's, in the app's own Settings (inapp.js)
   keys: () => "/settings/keys",
   account: (section) => `/settings/${section}`,
   profile: (o) => `/${enc(o)}`,
@@ -86,7 +86,7 @@ export function parse(href) {
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
-  if (segs[0] === "settings") return segs.length <= 2 && ACCOUNT.some(([key]) => key === (segs[1] ?? "keys")) ? { view: "keys", section: segs[1] ?? "keys" } : { view: "missing" };
+  if (segs[0] === "settings") return segs.length <= 2 && (segs[1] ?? "notifications") === "notifications" ? { view: "account", section: "notifications" } : { view: "missing" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -132,7 +132,7 @@ export function up(href) {
   const p = parse(href);
   switch (p.view) {
     case "home": case "missing": return null;
-    case "search": case "new": case "profile": case "notifications": case "keys": return to.home();
+    case "search": case "new": case "profile": case "notifications": case "account": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
       const cut = p.path.lastIndexOf("/");
@@ -158,7 +158,7 @@ export function title(href) {
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
     case "notifications": return "Notifications";
-    case "keys": return p.section === "keys" ? "Keys" : "Git settings";
+    case "account": return "Git settings";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -313,13 +313,13 @@ export function render(href, outer) {
   const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
   const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, account };
   // the site brings screens of its own (site/public.js)
   const view = host.screens?.[p.view] ?? views[p.view];
   // the site's front page leads on by itself
   if (!(host.web && p.view === "home")) root.append(frameRow(p, host, to, up(href)));
   const appOnly = ["newIssue", "newPull", "notifications"].includes(p.view) && !host.screens?.[p.view];
-  if (!view || ((host.web || host.readOnly) && (["new", "settings", "keys"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
+  if (!view || ((host.web || host.readOnly) && (["new", "settings"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -1735,18 +1735,17 @@ function images(p, host, root) {
   });
 }
 
-// the account's Git settings: its keys first
-const ACCOUNT = [["keys", "Keys"], ["notifications", "Notifications"]];
+// the account's Git settings. Its API keys are in the app's own Settings, and lead there
+const ACCOUNT = [["keys", "API keys"], ["notifications", "Notifications"]];
 
-function keys(p, host, root) {
+function account(p, host, root) {
   const main = el("main", { className: "git-page settings-main" });
   root.append(main);
   main.append(sideNav(ACCOUNT, p.section, to.account));
-  if (p.section === "keys") keysPage(host, main);
-  else main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
+  main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
 }
 
-const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings" }, sections.map(([key, label]) =>
+const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings", dataset: { sideways: "" } }, sections.map(([key, label]) =>
   link(at(key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: on === key ? "page" : null })));
 
 // what is heard from a repository, saved as it is chosen
@@ -1771,7 +1770,7 @@ function heard(host) {
 
 // a repository's settings: a section each, listed beside it. A change is
 // saved where it is made, and says so there
-const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["notifications", "Notifications"], ["danger", "Danger zone"]];
+const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "API keys"], ["notifications", "Notifications"], ["danger", "Danger zone"]];
 
 // one setting: what it is, what saves it, and "Saved" beside it for a while
 // A setting on its own row, saved where it is changed. Saves go one after
@@ -1946,7 +1945,7 @@ function settings(p, host, root) {
       access: () => access(p, host, repo),
       rules: () => [rulesPage(host, p.repo)],
       actions: () => ciSettings(p, host),
-      keys: () => [deployKeys(host, p.repo, to.keys())],
+      keys: () => [host.keysOf(p.repo)],
       notifications: () => [el("div", { className: "card" }, hearing("What you hear of", host, p.owner, p.repo))],
       danger: () => danger(p, host, repo),
     };

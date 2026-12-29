@@ -8,7 +8,7 @@ pub mod server;
 
 use commonty_accounts_limited::check::{check, Answer, Ask, Checker, Permit};
 use commonty_accounts_limited::level::Level;
-use commonty_accounts_limited::rules::{Grant, Maker, Now, Reach};
+use commonty_accounts_limited::rules::{Maker, Now, Part, Reach};
 use commonty_accounts_limited::services::{Actions, Place, Repository};
 use commonty_accounts_limited::store::Store;
 use commonty_git::device::Settings;
@@ -116,23 +116,17 @@ pub fn workflows_kept(dir: &Path, tip: &str, tips: &[String], new_ref: bool) -> 
     Ok(false)
 }
 
-/// The most one push of a key may carry.
+/// The most one push of a key, or one release or package, may carry, whatever
+/// more a key that is for buckets too may keep there.
 pub const MOST_PUSH: u64 = 2 << 30;
 
-/// A new key's grant: the named repositories, every branch of them.
-pub fn grant(name: &str, repos: &[[u8; 16]], may: May, life: u64, now: u64) -> Grant {
-    let mut actions: Vec<String> = may.actions().iter().map(|a| a.def().id.to_string()).collect();
-    actions.sort();
-    Grant {
-        name: name.into(),
-        reach: repos.iter().map(|r| Reach { service: Repository::SERVICE.id.into(), thing: thing(r), parts: vec!["*".into()] }).collect(),
-        actions,
+/// What a new key gets of these repositories, by their ids: every branch.
+pub fn chosen(repos: &[[u8; 16]], may: May) -> Part {
+    Part {
+        reach: repos.iter().map(|r| Reach { service: Repository::SERVICE.id.into(), thing: thing(r), parts: vec!["*".into()], level: None }).collect(),
+        actions: may.actions().iter().map(|a| a.def().id.to_string()).collect(),
         // nobody is at a program to be asked: what was chosen is done
         level: Level::All,
-        no_asking: false,
-        made: now,
-        ends: now.saturating_add(life),
-        from: Vec::new(),
         max_bytes: MOST_PUSH,
     }
 }
@@ -148,6 +142,9 @@ pub fn door(checker: &Checker, ask: &Ask<Repository>, now: &Now) -> Option<Permi
 /// Whether the key `id` of this computer's store may do `action` to the
 /// repository `thing` now.
 pub fn may(keys: &Store, id: &str, thing: [u8; 32], action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>> {
+    if adds > MOST_PUSH {
+        return None;
+    }
     keys.keep_fresh(time);
     let live = keys.live.read().unwrap_or_else(|p| p.into_inner());
     let checker = Checker { place: Place::Device, list: &live.list, seen: &live.seen, space: None };

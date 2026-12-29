@@ -132,6 +132,7 @@ KEEPS = {
     "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
     "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/projects/src/beside.rs": (["BESIDE"], "no: the app's own functions, which read the titles of pages, files and photos"),
     "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
                                "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
                                "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),
@@ -221,6 +222,9 @@ WRITES = {
     "app/pages/src/lib.rs": (0, 1, "no: which objects of a device that left still count, written down from what the boxes have"),
     "app/pages/src/shared.rs": (0, 3, "no: a shared page's words are in its journal and among what waits, sealed on this device's disk, until shared content has them"),
     "app/pages/src/shared_files.rs": (0, 3, "no: a shared page's file is on this device, or in one's own storage, until shared content has it"),
+    "app/projects/src/together.rs": (0, 1, "no: a shared team's changes, saved with core's saves in one's own storage first; put for the others until they are there"),
+    "app/projects/src/together/given.rs": (0, 3, "no: a project's copy for its guest, made from what is saved with core's saves, until it is there"),
+    "app/projects/src/together/pictures.rs": (0, 2, "no: a picture for the others in a team, from the writer's own, which stays"),
     "app/pages/src/pages_columns.rs": (1, 0, "no: a test's, which writes what an older app is given"),
     "app/mail/src/mail.rs": (4, 1, "no: mail the boxes keep until it is in storage; the files: what the mail service was told and addresses heard again, a file the person saves, and a second copy of the members' mail keys seen"),
     "app/mail/src/drafts.rs": (3, 1, "yes: that Send was pressed on a draft while nothing answered, on this device alone; it stays a draft, whose text is in core's saves; the rest: no, which draft is open, which was being sent, and a mail or file put straight into storage when much waits already, which is told if it fails"),

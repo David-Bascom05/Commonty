@@ -27,7 +27,8 @@ pub(super) fn found(d: &Device, name: &str) {
         org(d, json!({ "do": "add", "id": space, "username": person, "role": "member", "pin": PIN }));
     }
     let owner = d.users().unwrap().state().unwrap().account_named(name).unwrap();
-    commonty_git::order::set(&owner, Some(Arc::new(Ordered)));
+    // for as long as the tests run: another test's lock takes away its own way alone
+    commonty_git::order::set_for(&owner, Arc::new(Ordered), || Some(u64::MAX));
     // the album and the repository; the folder comes with its first file
     photos(d, json!({ "do": "sharedNew", "org": space, "name": format!("Album of {name}") }));
     let made = d.git_in(Some(&space), commonty_app_git::git::action(json!({ "do": "create", "repo": "songs", "description": format!("Songs of {name}"), "public": false })).unwrap());

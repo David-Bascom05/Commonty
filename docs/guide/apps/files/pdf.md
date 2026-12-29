@@ -88,7 +88,7 @@ To send a filled-in form so that nobody changes the answers by accident, choose 
 3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
 4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.
 
-**Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
+**Delete** also takes off a field the PDF already had. To change how its answer is written, click the field and choose **Change**: its letters, size and colour change, and the answer stays. A field you saved cannot be moved: delete it and add it again.
 
 ## Compare two PDFs, or two versions of one
 
@@ -226,6 +226,17 @@ The original stays as it is. To put the redacted PDF in its place, choose **Repl
 
 Check the new PDF before you send it. A black box shows how wide the words under it were, and the text around it can give them away.
 
+## Mend a damaged PDF
+
+A PDF can be damaged when a download stops early or a disk fails. Commonty says so when you open one, and shows what can still be read.
+
+1. Open the PDF in Files.
+2. Choose **More**, then **Save a mended copy**.
+
+The copy is saved beside the original, which is not touched. A sentence says what could not be saved: pages that were not found, pages on which words, pictures or links may be missing, or a form, a contents list or attached files. The mended copy can be changed like any other PDF. If it had a password, the copy has the same one.
+
+If the sentence says that the place of some pages was not sure, check their order.
+
 ## Print or save a copy
 
 Open the PDF and choose **Print**, or **Save** at the top. In Mail it is **Save a copy**. In a narrow window they are under **More** (the three dots).
@@ -248,7 +259,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 - The PDF is signed. Deleting a page breaks the signature, and Commonty says so first. Marks, and pages moved or turned, leave the signed part as it is.
 - A letter cannot be written. Text on a page has the letters of Western Europe only, so far. A note takes any letter.
 - A page cannot be redacted. Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
-- The PDF cannot be changed. A damaged PDF can be read but not changed. Nor can a PDF you open from a mail or a page.
+- The PDF cannot be changed. A damaged PDF can be read, and changed once you have [a mended copy](#mend-a-damaged-pdf). A PDF you open from a mail or a page can only be read.
 - A mark from another program cannot be changed. Stamps, shapes and styled text only show, so far.
 
 ## Related

@@ -267,7 +267,7 @@ let on = "";
 function nowOn(name) {
   if (!status?.unlocked || name === on) return;
   on = name;
-  invoke("notices", { action: { do: "screen", app: name } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
+  invoke("notices", { action: { do: "screen", app: name, ahead: -new Date().getTimezoneOffset() } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
 }
 async function openNote() {
   if (!status?.unlocked) return;
