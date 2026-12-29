@@ -115,6 +115,8 @@ pub struct Hold {
     delay: Duration,
     last: Option<Instant>,
     down: bool,
+    /// the last one may have been a finger's: only after such a one a first repeat comes
+    pressed: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -130,17 +132,19 @@ impl Hold {
     pub const NEXT: Duration = Duration::from_millis(150);
 
     pub fn new(delay: Duration) -> Hold {
-        Hold { delay, last: None, down: false }
+        Hold { delay, last: None, down: false, pressed: false }
     }
 
     pub fn came(&mut self, at: Instant) -> Came {
         let gap = self.last.replace(at).map(|l| at.saturating_duration_since(l));
         if gap.is_some_and(|g| g < REPEAT) {
             self.down = true;
+            self.pressed = false;
             return Came::Again;
         }
-        let first = !self.down && gap.is_some_and(|g| g + Duration::from_millis(50) >= self.delay && g < self.delay + REPEAT);
+        let first = self.pressed && gap.is_some_and(|g| g + Duration::from_millis(50) >= self.delay && g < self.delay + REPEAT);
         self.down = false;
+        self.pressed = true;
         if first { Came::Unsure } else { Came::Press }
     }
 
@@ -148,6 +152,7 @@ impl Hold {
     pub fn passed(&mut self, at: Instant) {
         self.last = Some(at);
         self.down = true;
+        self.pressed = true;
     }
 
     pub fn held(&self) -> bool {
