@@ -5,6 +5,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
+import * as device from "../../here.js";
 import { extraSections } from "./settings-extras.js";
 import { popup } from "../../kit/popup.js";
 import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
@@ -25,6 +26,12 @@ export function forget() { teams = null; git = false; metas.clear(); picked = nu
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
+}
+
+// every team, with the pictures in its texts; a box beside those of `mine`
+function onDevice() {
+  return el("section", { className: "pj-box pj-here" }, el("h3", { text: "On this device" }),
+    el("div", { className: "pj-notify-row" }, el("span", { className: "name", text: "All of Projects" }), device.button([{ app: "projects", id: "all", title: "Projects" }])));
 }
 
 // `mark`: what stands before its name, as wherever else it is shown
@@ -153,7 +160,7 @@ export function page(place, { title, names, mine, moveTo, askDay, issueForm }) {
   form = issueForm;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
   const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
-  if (!place.team) { box.append(mine()); return box; }
+  if (!place.team) { const own = mine(); own.append(onDevice()); box.append(own); return box; }
   if (picked !== place.team || !root) {
     picked = place.team;
     root = el("div", { className: "pj-settings" });

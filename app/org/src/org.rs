@@ -642,6 +642,10 @@ impl OrgExt for Device {
         // what was read stands only once it is remembered; a change made at
         // the users service is made, whatever this disk says
         let kept = self.save_access_seen(&users);
+        let out = match action {
+            Org::Spaces => self.spaces_or_last(out),
+            _ => out,
+        };
         let mut value = out?;
         match kept {
             Err(e) if value.is_object() => value["syncError"] = json!(e),

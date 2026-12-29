@@ -75,10 +75,12 @@ pub fn files(action: &Value) -> Result<Value, String> {
     let texts = |k: &str| action[k].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect::<Vec<_>>();
     let act = text("do");
     if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "arranges": true, "apps": [] }) }); }
-    // a shared space's files, as the device answers them (files.rs): no change there
+    // a shared space's files, as the device answers them (files.rs)
     if let Some(things) = crate::walk::of_a_space() {
         return match act.as_str() {
-            "list" => Ok(json!({ "things": things, "folders": [] })),
+            "list" => Ok(json!({ "things": things, "folders": [], "renames": true, "bins": true })),
+            "trash" => Ok(json!([{ "name": "Design/old plan.txt", "size": 24, "time": now() - 86_400, "unsent": false, "thing": "d1".repeat(32),
+                "bin": format!(".commonty/trash/{}/Design/old plan.txt", now() - 86_400), "version": "old" }])),
             "uploads" => Ok(uploads(&act)),
             "who" => Ok(json!({ "people": [{ "name": "david", "change": true }, { "name": "sam", "change": false }], "all": true, "others": 0,
                 "mine": [{ "thing": "d1".repeat(32), "name": "Design/overview.txt", "size": 24, "time": now() }] })),
