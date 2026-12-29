@@ -32,7 +32,10 @@ pages use and their letters' outlines, up to 256 fonts and 32 MB.
 
 A layer the PDF has off as it opens (`layers.rs`, 8.11) is left out everywhere alike: the picture, the text and its
 search, links, marks and form fields, and what a redaction takes over. What is written in it still moves the pen, so that
-what follows stays in its place. There is no list of layers to turn on yet.
+what follows stays in its place. The person switches layers under More (`app/web/shared/pdf/layers.js`): the open document
+keeps what is on (`Document::show_layer`), and so does what an update makes of it, so all of the above follow. The list is the
+file's own (`/Order`), all layers where it has none; a locked one stays, and of a group of which one shows at a time the
+others go off. A redaction takes over what is shown then. The file changes only by Save (`keep_layers` in the editor).
 
 ## First version, later
 
@@ -194,8 +197,8 @@ it opened, the user's password or the owner's. A wrong one is an answer and not 
 
 The password is never kept: the field is emptied as it is read, the shell wipes it once it was tried, and it stands in
 no error, log or setting. What stays in memory is the key made from it, with the open PDF, until that is closed or the
-app locked. A file opened again asks again. A copy saved has the file's own bytes, so it wants the password too. Such
-a file cannot be changed yet.
+app locked. A file opened again asks again. A copy saved has the file's own bytes, so it wants the password too, and
+so does one that was changed (`docs/design/pdf-edit.md`, A password).
 
 A file with a handler or a version of another kind (public keys) says that it cannot be read here.
 
@@ -203,6 +206,8 @@ A file with a handler or a version of another kind (public keys) says that it ca
 
 Two pages side by side is a grid of two columns, the first page alone in the second one if it is a cover. It is a way to look and no change to the PDF, and
 the next PDF opens as the last was left, until the app is closed. The page being read is the left one of the two.
+
+Small pages at the side (`small.js`) go where the contents list and the comments do, one of the three at a time. Only those near are asked for.
 
 Full screen (`full.js`) is the viewer's own element on the whole screen, by the web view's own way, so the kit's popups open over it. Each page, or two, has
 one screenful, so a turn is a scroll by the view's height. While it is on, the keys and the wheel turn pages and nothing else of the viewer has them.

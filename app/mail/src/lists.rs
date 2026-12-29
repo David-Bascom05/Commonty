@@ -4,11 +4,12 @@
 //! goes through core's one way to save (`change`): kept at once, a sync under
 //! way or not. Mail taken in is written with the client that took it.
 use crate::arrived::{self, Seen};
+use crate::asked::Asked;
 use crate::mail::{message_file, spam_text, FILTER, INDEX};
 use crate::texts::Search;
 use commonty_app_core::message;
 use commonty_app_core::spam;
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
@@ -57,7 +58,7 @@ impl Mergeable for Training {
 
 /// What a person is told when the list or a message is not readable here yet:
 /// no file name or hash, which go to the log
-pub(crate) const BEHIND: &str = "Your mail is still catching up with your other devices. Try again in a moment.";
+pub(crate) const BEHIND: &str = "Your mail cannot be read now.";
 
 fn as_it_is(path: &str, e: commonty_storage::Error) -> String {
     eprintln!("mail: {path} cannot be read and is left as it is: {e}");
@@ -213,11 +214,16 @@ fn heads(c: &Client) -> String {
 
 /// The list changed by the person: kept on this device when it returns
 pub(crate) fn change<R>(d: &Device, f: impl FnOnce(&mut Index) -> Result<R, String>) -> Result<R, String> {
-    changed(d, INDEX, |l: Option<&List>| {
+    let mut unchecked = Vec::new();
+    let r = changed(d, INDEX, |l: Option<&List>| {
         let mut index = l.map(|l| l.0.clone()).unwrap_or_default();
+        let lent = arrived::lend(d, &mut index);
         let r = f(&mut index)?;
+        unchecked = arrived::out_of(&mut index, &lent);
         Ok((List(index), r))
-    })
+    })?;
+    arrived::back(d, unchecked);
+    Ok(r)
 }
 
 /// The same for the spam filter
@@ -232,12 +238,19 @@ pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(),
 /// Both, as one: false, and nothing done, when they can only be changed one
 /// after the other now
 pub(crate) fn change_and_train(d: &Device, f: impl FnOnce(&mut Index, &mut spam::Filter) -> Result<(), String>) -> Result<bool, String> {
-    crate::records::update_two(d, [INDEX, FILTER], |l: Option<&List>, t: Option<&Training>| {
+    let mut unchecked = Vec::new();
+    let done = crate::records::update_two(d, [INDEX, FILTER], |l: Option<&List>, t: Option<&Training>| {
         let mut index = l.map(|l| l.0.clone()).unwrap_or_default();
         let mut filter = t.map(|t| t.0.clone()).unwrap_or_default();
+        let lent = arrived::lend(d, &mut index);
         f(&mut index, &mut filter)?;
+        unchecked = arrived::out_of(&mut index, &lent);
         Ok((List(index), Training(filter)))
-    })
+    })?;
+    if done {
+        arrived::back(d, unchecked);
+    }
+    Ok(done)
 }
 
 fn changed<T: Mergeable + Send + Sync + 'static, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -> Result<(T, R), String>) -> Result<R, String> {
@@ -365,33 +378,49 @@ pub(crate) fn gone(c: &Client, e: &Entry) -> bool {
 /// The conversations of the list: mail to and from one member under one
 /// subject. Worked out from the list at each look and kept nowhere. A subject
 /// without its "Re:" begins another, so two that are only named alike stay
-/// apart; mail from outside, which nobody answers here, and spam are in none
+/// apart. Mail from outside is in one only with a mail the person sent to that
+/// address: what a shop sends each week under one name is no conversation. An
+/// answer from there has to be proved to come from that address. Spam is in none
 pub(crate) struct Threads<'a> {
     of: HashMap<&'a str, usize>,
     all: Vec<Vec<&'a Entry>>,
 }
 
 impl<'a> Threads<'a> {
-    pub(crate) fn new(list: &[&'a Entry]) -> Self {
-        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.member && (e.sent || e.spam != Some(true))).collect();
+    /// Of what is in the Trash, or of all that is not: what is thrown away
+    /// stands in no conversation that goes on
+    pub(crate) fn new(list: &[&'a Entry], trashed: bool) -> Self {
+        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.trashed() == trashed && (e.member || !e.from_address.is_empty()) && (e.sent || e.spam != Some(true))).collect();
         mail.sort_by_cached_key(|e| (e.received, answered(&e.subject).0, &e.id));
         let (mut of, mut all, mut now) = (HashMap::new(), Vec::<Vec<&Entry>>::new(), HashMap::new());
+        // the last from each outside address, which an answer sent there begins with
+        let mut alone: HashMap<(&str, String), &Entry> = HashMap::new();
         for e in mail {
             let (answer, subject) = answered(&e.subject);
             if subject.is_empty() {
                 continue;
             }
-            let with = if e.sent { &e.to } else { &e.from };
-            let at = now.entry((with.as_str(), subject)).or_insert(usize::MAX);
+            // sent to several, it goes on with each of them in one
+            let with: Vec<&str> = if e.sent { crate::send::names(&e.to).collect() } else { vec![if e.member { e.from.as_str() } else { e.from_address.as_str() }] };
+            let mut at = with.iter().filter_map(|w| now.get(&(*w, subject.clone()))).copied().max().unwrap_or(usize::MAX);
             // the two sides' clocks differ: an answer can seem a little older
             // than what it answers
             let early = |t: &Vec<&Entry>| t.iter().all(|m| answered(&m.subject).0 && e.received - m.received < 600);
-            if *at == usize::MAX || (!answer && !early(&all[*at])) {
-                *at = all.len();
-                all.push(Vec::new());
+            if !e.member && (at == usize::MAX || !answer || e.unverified || e.checks.dmarc != "pass") {
+                alone.insert((e.from_address.as_str(), subject), e);
+                continue;
             }
-            all[*at].push(e);
-            of.insert(e.id.as_str(), *at);
+            if at == usize::MAX || (!answer && !early(&all[at])) {
+                at = all.len();
+                all.push(Vec::new());
+                if let Some(first) = with.iter().filter(|_| answer).find_map(|w| alone.remove(&(*w, subject.clone()))) {
+                    all[at].push(first);
+                    of.insert(first.id.as_str(), at);
+                }
+            }
+            now.extend(with.into_iter().map(|w| ((w, subject.clone()), at)));
+            all[at].push(e);
+            of.insert(e.id.as_str(), at);
         }
         Threads { of, all }
     }
@@ -431,8 +460,8 @@ pub(crate) struct Page<'a> {
 
 // where an entry stands in the list, newest first: what a page goes on from,
 // so that mail coming in meanwhile neither repeats nor skips one
-fn place(e: &Entry) -> String {
-    format!("{}.{}", e.received, e.id)
+fn place(e: &Entry, at: u64) -> String {
+    format!("{at}.{}", e.id)
 }
 
 fn placed(at: &str) -> Option<(u64, &str)> {
@@ -444,10 +473,10 @@ fn placed(at: &str) -> Option<(u64, &str)> {
 /// `after` on, and a search gives up reading texts at `BODIES`: what a screen
 /// asks for costs the same however large the mailbox is. Without one, all.
 /// With `threads`, a conversation is its newest message here and no other.
+/// `at`: what `list` is in the order of, the greatest first
 /// `search` knows the texts this device keeps; other messages are read
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>, filter: &Filter, text: Option<&str>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
-    let text = text.map(str::to_lowercase).filter(|t| !t.is_empty());
+pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], at: &dyn Fn(&Entry) -> u64, threads: Option<&Threads>, filter: &Filter, asked: Option<&Asked>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
     let limit = limit.map(|l| l.max(1));
     let mut out = Page { entries: Vec::new(), next: None, bodies: 0, deleted: Vec::new(), texts: Default::default() };
     let mut last: Option<&Entry> = None;
@@ -464,43 +493,44 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
             }
             !gone && said.insert(*t)
         }))
-        .filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
+        .filter(|e| after.is_none_or(|a| (at(e), e.id.as_str()) < a));
     // taken from `rest` and not looked at yet, and the messages read
     let mut ahead: VecDeque<&Entry> = VecDeque::new();
     let mut read = HashSet::new();
     while let Some(e) = ahead.pop_front().or_else(|| rest.next()) {
         if limit.is_some_and(|l| out.entries.len() >= l) {
-            out.next = last.map(place);
+            out.next = last.map(|e| place(e, at(e)));
             break;
         }
         if gone(c, e) {
             out.deleted.push(e.id.clone());
             continue;
         }
-        let found = match &text {
-            None => true,
-            Some(t) => {
-                headed(e, t) || match search.says(&e.id) {
+        let found = match asked.map(|a| (a, a.left(e))) {
+            None | Some((_, Some(0))) => true,
+            Some((_, None)) => false,
+            Some((a, Some(left))) => {
+                match search.says(&e.id, left) {
                     Some(says) => says,
                     None => {
                         if !read.contains(&e.id) {
                             let left = if limit.is_some() { BODIES - out.bodies } else { TOGETHER };
                             if left == 0 {
-                                out.next = last.map(place);
+                                out.next = last.map(|e| place(e, at(e)));
                                 break;
                             }
                             // with the next ones that have to be read too: each
                             // may come from a box
                             let mut now = vec![e];
                             for e in ahead.iter().copied() {
-                                if now.len() < left.min(TOGETHER) && !read.contains(&e.id) && !headed(e, t) && search.says(&e.id).is_none() && !gone(c, e) {
+                                if now.len() < left.min(TOGETHER) && !read.contains(&e.id) && untold(a, e, search) && !gone(c, e) {
                                     now.push(e);
                                 }
                             }
                             while now.len() < left.min(TOGETHER) && ahead.len() < BODIES {
                                 let Some(e) = rest.next() else { break };
                                 ahead.push_back(e);
-                                if !headed(e, t) && search.says(&e.id).is_none() && !gone(c, e) {
+                                if untold(a, e, search) && !gone(c, e) {
                                     now.push(e);
                                 }
                             }
@@ -508,7 +538,7 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
                             read.extend(now.iter().map(|e| e.id.clone()));
                             out.texts.extend(texts_of(c, &now));
                         }
-                        out.texts.get(&e.id).is_some_and(|text| text.to_lowercase().contains(t))
+                        out.texts.get(&e.id).is_some_and(|text| { let text = text.to_lowercase(); left & a.bits(|w| text.contains(w)) == left })
                     }
                 }
             }
@@ -522,9 +552,9 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
     out
 }
 
-// what a search finds a message by without its text
-fn headed(e: &Entry, text: &str) -> bool {
-    message::decode_header(&e.subject).to_lowercase().contains(text) || e.from.to_lowercase().contains(text) || e.from_address.to_lowercase().contains(text)
+// only the message itself can tell whether it is asked for
+fn untold(a: &Asked, e: &Entry, search: &mut Search) -> bool {
+    a.left(e).is_some_and(|left| left != 0 && search.says(&e.id, left).is_none())
 }
 
 fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {
@@ -538,9 +568,9 @@ fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {
 /// Every label in use, on whatever page its message is
 pub(crate) fn labels(c: &Client, list: &[&Entry]) -> Vec<String> {
     let mut all: BTreeSet<&str> = BTreeSet::new();
-    for e in list {
+    for e in list.iter().filter(|e| !e.trashed()) {
         for l in &e.labels {
-            if l != "filtered" && l != ARCHIVED && !all.contains(l.as_str()) && !gone(c, e) {
+            if l != "filtered" && l != ARCHIVED && l != TRASHED && !all.contains(l.as_str()) && !gone(c, e) {
                 all.insert(l);
             }
         }
@@ -548,9 +578,20 @@ pub(crate) fn labels(c: &Client, list: &[&Entry]) -> Vec<String> {
     all.into_iter().map(String::from).collect()
 }
 
+/// Whom mail came from or went to between members, the latest first, each once;
+/// nobody by mail that was marked as spam
+pub(crate) fn people(list: &[&Entry]) -> Vec<String> {
+    // (sent mail out of a file went from another address)
+    let mut mail: Vec<_> = list.iter().filter(|e| (e.sent && !e.unverified) || (e.member && e.spam != Some(true))).collect();
+    mail.sort_by_key(|e| std::cmp::Reverse(e.received));
+    let mut met = std::collections::HashSet::new();
+    let whom = |e: &Entry| if e.sent { crate::send::names(&e.to).map(String::from).collect() } else { vec![e.from.clone()] };
+    mail.into_iter().flat_map(|e| whom(e)).filter(|n| !n.is_empty() && met.insert(n.clone())).collect()
+}
+
 /// Unread messages that are not spam
 pub(crate) fn unread(c: &Client, list: &[&Entry]) -> usize {
-    list.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !gone(c, e)).count()
+    list.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !e.trashed() && !gone(c, e)).count()
 }
 
 /// Both files' conflict copies folded in. One that cannot be read is left
@@ -670,13 +711,15 @@ pub(crate) fn repair(c: &mut Client, me: &str) -> Result<Repair, String> {
 // so it shows as unverified
 fn rebuilt(id: String, hash: String, received: u64, raw: &[u8], me: &str, filter: &spam::Filter) -> Entry {
     let h = message::headers(raw);
-    let sent = h.from_address == me && h.to != me;
+    let whom = message::people(raw);
+    let whom: Vec<&str> = [&whom.to, &whom.cc, &whom.bcc].into_iter().flatten().map(|a| a.split('@').next().unwrap_or_default()).collect();
+    let sent = h.from_address == me && (whom.len() > 1 || h.to != me);
     let mut e = Entry {
         id,
         received,
         from: h.from,
         from_address: h.from_address,
-        to: h.to.split('@').next().unwrap_or_default().to_string(),
+        to: if sent { whom.join(", ") } else { h.to.split('@').next().unwrap_or_default().to_string() },
         subject: h.subject,
         date: h.date,
         size: raw.len() as u64,

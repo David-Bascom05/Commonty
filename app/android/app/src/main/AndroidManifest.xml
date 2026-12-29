@@ -100,6 +100,8 @@
         </service>
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
+        <!-- Archive in a mail's notice, pressed while the app is unlocked -->
+        <receiver android:name=".Phone$NoteArchive" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"

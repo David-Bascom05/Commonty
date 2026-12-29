@@ -61,7 +61,7 @@ impl Service for Ear {
     fn closing(&self, _: &Device) {
         heard("closing");
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         heard("revoked");
     }
     fn users_ready(&self, _: &Device) {

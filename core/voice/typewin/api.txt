@@ -5,6 +5,7 @@ crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Blocked
 crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Clipboard(String)
 crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Hook(String)
 crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotAChord
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Stopped
 crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
 crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
 crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
@@ -16,5 +17,5 @@ crate::imp: pub fn keys_held() -> bool
 crate::imp: pub fn paste_keys() -> Result<(), Error>
 crate::imp: pub fn paste_text(text: &str, after: Duration) -> Result<(), Error>
 crate::imp: pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> Result<(), Error>
-crate::imp: pub fn type_plan(plan: &[Action]) -> Result<(), Error>
+crate::imp: pub fn type_plan(plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
 crate::imp: pub struct SystemClipboard

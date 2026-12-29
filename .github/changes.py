@@ -101,7 +101,7 @@ VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
-    "core/transport": ["transport"], "core/network": ["network"], "core/feed": ["network"],
+    "core/backup": ["backup"], "core/transport": ["transport"], "core/network": ["network"], "core/feed": ["network"],
     "core/git": ["git"], "os/services/git": ["git"], "core/mail": ["mail"], "os/services/mail": ["mail"], "workers/mail": ["mail"],
     "core/movies": ["movies"], "os/services/movies": ["movies"], "core/games": ["games"],
     # every service's sign-in; what it changes for one shows in that one's promises

@@ -37,7 +37,7 @@ fn aside(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn save(d: &Device, id: &str, body: &str, on: Option<&str>, files: Vec<DraftFile>) -> Result<Value, String> {
-    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files };
+    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files, ..DraftText::default() };
     d.mail(&Mail::DraftSave { id: id.into(), text, on: on.map(str::to_string), now: true })
 }
 
@@ -163,6 +163,23 @@ fn a_damaged_draft_nobody_has_open_is_said_by_the_list() {
     assert!(problems(&rows).contains("set aside"), "{rows:?}");
     assert_eq!(aside(&at).unwrap(), b"damaged");
     assert!(!at.exists());
+}
+
+#[test]
+fn what_is_pasted_is_attached_beside_what_there_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let paste = |files: &Value, name: &str, base64: &str| {
+        let ask = json!({ "do": "attachPasted", "files": files, "pasted": [{ "name": name, "base64": base64 }] });
+        ann.mail(&serde_json::from_value(ask).unwrap())
+    };
+    let one = paste(&json!([]), "../image.png", "c2hvdA==").unwrap();
+    let two = paste(&one, "image.png", "c2hvdHM=").unwrap();
+    let said: Vec<_> = two.as_array().unwrap().iter().map(|f| (f["mime"].as_str().unwrap(), f["size"].as_u64().unwrap())).collect();
+    assert_eq!(said, [("image/png", 4), ("image/png", 5)]);
+    assert!(!one[0]["name"].as_str().unwrap().contains('/'));
+    assert!(paste(&one, "image.png", "no base64!").is_err());
 }
 
 #[test]

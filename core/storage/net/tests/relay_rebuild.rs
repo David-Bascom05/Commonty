@@ -15,6 +15,9 @@ use commonty_storage_core::durable::Holder;
 use relay_world::{mixed, world, World, CLOCK};
 use std::sync::atomic::Ordering;
 
+// frames for one piece, its round's other questions included
+const A_REBUILD: u64 = 7;
+
 #[test]
 fn a_box_lost_behind_the_relay_is_rebuilt_and_pieces_are_looked_after() {
     let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -45,6 +48,29 @@ fn a_box_lost_behind_the_relay_is_rebuilt_and_pieces_are_looked_after() {
         assert!((0..BOOK.day).all(|i| b.budget.take(Urgency::Urgent, now() + 60 * u64::from(i / 2)).is_ok()));
         assert!(b.disk.list("").unwrap().iter().all(|n| !n.contains("rebuild/")), "a piece read stays");
     }
+}
+
+// The day's allowance held by a number: one box has 20 of the 30 to rebuild, and
+// 160 frames for them and for all else it asks
+#[test]
+fn a_first_rebuild_costs_no_more_frames_than_a_day_has_for_it() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 40);
+    w.day();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.midnight();
+    let (mut frames, mut rebuilt) = (0, 0);
+    for _ in 0..95 {
+        let before: Vec<u64> = w.boxes.iter().map(|b| b.budget.counts().0).collect();
+        for ((r, b), was) in w.rounds(1).iter().zip(&w.boxes).zip(before) {
+            if r.rebuilt > 0 {
+                rebuilt += r.rebuilt as u64;
+                frames += b.budget.counts().0 - was;
+            }
+        }
+    }
+    println!("in the rounds that rebuilt: {rebuilt} pieces, {frames} frames");
+    assert!(rebuilt > 0 && frames <= A_REBUILD * rebuilt, "{frames} frames for {rebuilt}");
 }
 
 // A box behind the relay is asked for its disks once a day. A disk pulled

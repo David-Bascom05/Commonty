@@ -35,6 +35,7 @@ crate: pub mod inbox
 crate: pub mod keeps
 crate: pub mod kept
 crate: pub mod keys
+crate: pub mod left
 crate: pub mod lists
 crate: pub mod locate
 crate: pub mod merged
@@ -895,6 +896,7 @@ crate::client::drive: impl Client :: pub fn delete_all(&mut self, names: &[Strin
 crate::client::drive: impl Client :: pub fn delete_folder(&mut self, path: &str) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn deleted(&self) -> Vec<Listed>
 crate::client::drive: impl Client :: pub fn folders(&self) -> Vec<String>
+crate::client::drive: impl Client :: pub fn followed(&self, path: &str, id: VersionId) -> (String, Option<VersionId>)
 crate::client::drive: impl Client :: pub fn make_folder(&mut self, path: &str) -> Result<VersionId, Error>
 crate::client::drive: impl Client :: pub fn moved_by(&self, by: u64, from: &str, to: &str) -> Vec<VersionId>
 crate::client::drive: impl Client :: pub fn rename(&mut self, from: &str, to: &str) -> Result<VersionId, Error>
@@ -931,12 +933,16 @@ crate::client::here: pub struct HereFile
 crate::client::last_word: impl Client
 crate::client::memo: impl Client
 crate::client::memo: impl Client :: pub fn wanted_ratios(&self) -> std::sync::Arc<HashMap<Hash, (u64, u64)>>
+crate::client::missing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Untold
+crate::client::missing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Untold :: pub silent: Vec<u64>
+crate::client::missing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Untold :: pub unfinished: Vec<u64>
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub bundle: Hash
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub cached: bool
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub missing: Vec<u32>
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub rebuildable: bool
 crate::client::missing: impl Client
+crate::client::missing: impl Client :: pub fn boxes_of(&self, places: &[u64]) -> Vec<String>
 crate::client::missing: impl Client :: pub fn files_not_on_boxes(&self) -> Vec<String>
 crate::client::missing: impl Client :: pub fn files_not_on_boxes_read(&self) -> Result<Vec<String>, Error>
 crate::client::missing: impl Client :: pub fn look_due(&self, unsure: bool) -> bool
@@ -944,6 +950,7 @@ crate::client::missing: impl Client :: pub fn look_for_pieces(&self) -> Option<L
 crate::client::missing: impl Client :: pub fn note_look(&self, short: &[ShortBundle], all_sent: bool) -> Result<(), Error>
 crate::client::missing: impl Client :: pub fn resend(&self, s: &ShortBundle) -> Option<Resend>
 crate::client::missing: impl Client :: pub fn short_of(&self, look: &Look) -> Vec<ShortBundle>
+crate::client::missing: impl Client :: pub fn spread_held(&self, within: Duration) -> Option<(Spread, Untold)>
 crate::client::missing: impl Look
 crate::client::missing: impl Look :: pub fn done(&self) -> bool
 crate::client::missing: impl Look :: pub fn step(&mut self) -> Result<bool, Error>
@@ -1232,6 +1239,7 @@ crate::kept: pub fn write_twice(path: &Path, bytes: &[u8]) -> io::Result<()>
 crate::keys: #[derive(Clone)] pub struct Keys
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers :: pub devices: Vec<Key>
+crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers :: pub left: crate::left::Stays
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers :: pub owner: Key
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers :: pub root: Option<Key>
 crate::keys: #[derive(Clone, Default)] pub struct Ring
@@ -1278,6 +1286,7 @@ crate::keys: impl Ring :: pub fn gen(&self, g: u64) -> Result<&GenKeys, Error>
 crate::keys: impl Ring :: pub fn naming(&self) -> &Key
 crate::keys: impl Signers
 crate::keys: impl Signers :: pub fn accepts(&self, signer: &Key) -> bool
+crate::keys: impl Signers :: pub fn counts(&self, signer: &Key, record: impl FnOnce() -> [u8; 32]) -> bool
 crate::keys: impl Signers :: pub fn root(owner: Key) -> Signers
 crate::keys: pub fn box_seal_public(box_key: &Key) -> Result<Key, Error>
 crate::keys: pub fn box_unseal(key: &SigningKey, sealed: &[u8]) -> Result<Vec<u8>, Error>
@@ -1296,6 +1305,34 @@ crate::keys: pub trait KeySigner: Send + Sync
 crate::keys: pub trait KeySigner: Send + Sync :: fn public(&self) -> Key
 crate::keys: pub trait KeySigner: Send + Sync :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::keys: pub type Key = [u8; 32]
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Stays(Arc<BTreeMap<Key, BTreeSet<Hash>>>)
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Waiting
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Waiting :: pub device: Key
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Waiting :: pub named: BTreeSet<Hash>
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub account: Key
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub device: Key
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub link: u64
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub records: Vec<Hash>
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub sig: [u8; 64]
+crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub signer: Key
+crate::left: impl Client
+crate::left: impl Client :: pub fn keep_left(&mut self, device: Key, records: &BTreeSet<Hash>) -> Result<usize, Error>
+crate::left: impl Client :: pub fn left_counts(&self, device: &Key, record: &Hash) -> bool
+crate::left: impl Client :: pub fn left_done(&self, waited: &Waiting, app: &str) -> Result<bool, Error>
+crate::left: impl Client :: pub fn left_files(&self, theirs: &dyn Fn(&str) -> bool) -> (BTreeSet<Hash>, bool)
+crate::left: impl Client :: pub fn left_lines(&self) -> usize
+crate::left: impl Client :: pub fn left_waiting(&self, app: &str) -> Result<Vec<Waiting>, Error>
+crate::left: impl Client :: pub fn signers_and_left(&self) -> Signers
+crate::left: impl Line
+crate::left: impl Line :: pub fn decode(bytes: &[u8]) -> Option<Line>
+crate::left: impl Line :: pub fn encode(&self) -> Vec<u8>
+crate::left: impl Line :: pub fn sign(account: Key, device: Key, link: u64, records: &BTreeSet<Hash>, by: &dyn KeySigner) -> Result<Line, Error>
+crate::left: impl Stays
+crate::left: impl Stays :: pub fn devices(&self) -> impl Iterator<Item = &Key>
+crate::left: impl Stays :: pub fn has(&self, device: &Key, record: &Hash) -> bool
+crate::left: pub const MOST: usize
+crate::left: pub type Hash = [u8; 32]
 crate::lists: #[derive(Clone)] pub struct Keys
 crate::lists: #[derive(Clone)] pub struct Keys :: pub cut: [u8; 32]
 crate::lists: #[derive(Clone)] pub struct Keys :: pub seal: [u8; 32]
@@ -2057,6 +2094,9 @@ crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Answered
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: NotAsked
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Silent
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Claim
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Claim :: Granted(Option<u64>)
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Claim :: Refused
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck :: pub every: u64
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck :: pub since: u64
@@ -2113,6 +2153,8 @@ crate::repair: impl Again
 crate::repair: impl Again :: pub fn round(&mut self, owners: &[Hash], now: u64, mut each: impl FnMut(&Hash, &mut Again) -> bool)
 crate::repair: impl Arbiter for LocalArbiter
 crate::repair: impl Arbiter for NoArbiter
+crate::repair: impl Claim
+crate::repair: impl Claim :: pub fn granted(self) -> bool
 crate::repair: impl Default for Quiet
 crate::repair: impl Fleet
 crate::repair: impl Frames for Unmetered
@@ -2155,6 +2197,7 @@ crate::repair: impl Throttle :: pub fn take(&self, rebuild: &Lease, bytes: u64, 
 crate::repair: impl Throttle :: pub fn waiting(&self) -> usize
 crate::repair: pub const EMPTIED: &str
 crate::repair: pub const LEASE_FOR: u64
+crate::repair: pub const MOVE_LEAVES: u64
 crate::repair: pub const NOTES: &str
 crate::repair: pub const READ: &str
 crate::repair: pub const SPOT_EVERY: u32
@@ -2196,7 +2239,7 @@ crate::repair: pub struct Throttle :: pub burst: u64
 crate::repair: pub struct Throttle :: pub rate: u64
 crate::repair: pub struct Unmetered
 crate::repair: pub trait Arbiter: Send + Sync
-crate::repair: pub trait Arbiter: Send + Sync :: fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool
+crate::repair: pub trait Arbiter: Send + Sync :: fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> Claim
 crate::repair: pub trait Arbiter: Send + Sync :: fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>
 crate::repair: pub trait Arbiter: Send + Sync :: fn release(&self, _lease: &Lease, _by: u64)
 crate::repair: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -> bool
@@ -2363,6 +2406,7 @@ crate::retention_rpc: #[cfg(target_os="linux")] pub fn custody_usage(root:&Path)
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn usage(store:&DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(unix)] pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>) -> io::Result<()>
+crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, readers:Vec<u32>) -> io::Result<()>
 crate::retention_rpc: #[derive(Clone)] pub struct Client
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub disk: u64
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub socket: PathBuf
@@ -2430,6 +2474,7 @@ crate::retention_rpc: impl Client :: pub fn value<T: serde::de::DeserializeOwned
 crate::retention_rpc: impl Disk
 crate::retention_rpc: impl Disk :: pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>>
 crate::retention_rpc: impl Disk :: pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self
+crate::retention_rpc: impl Op
 crate::retention_rpc: pub const MEMORY_FLOOR_MESSAGE:&str
 crate::retention_rpc: pub fn below_memory_floor() -> bool
 crate::retention_rpc: pub fn charged_namespace(store:&DirStore, namespace:&str) -> io::Result<u64>

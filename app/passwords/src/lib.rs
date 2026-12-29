@@ -4,7 +4,7 @@
 //! (commonty-app-device) and told what it does through its hooks. The window
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod checks;
-pub mod icons;
+pub mod folders;
 pub mod passwords;
 mod passwords_here;
 /// Reading other managers' files, as the server does (the window walk reads one with it)
@@ -15,6 +15,7 @@ pub mod prelude {
     pub use crate::passwords::PasswordsExt;
 }
 
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::Sitting;
@@ -30,8 +31,18 @@ impl Service for Passwords {
     fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         passwords::left();
+    }
+    // after the unlock's sync, and whenever one changes: the folders shared with the member
+    fn after_unlock(&self, device: &Device) {
+        passwords::folders_read(device, None);
+    }
+    fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
+        folders::is_one(ns).then(|| {
+            passwords::folders_read(device, Some(ns));
+            Ok(())
+        })
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         passwords_here::kept_files(device, id)

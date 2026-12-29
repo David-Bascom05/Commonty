@@ -479,7 +479,7 @@ pub fn read_back(store: &dyn BackupStore, vol: &VolumeImage, dev: &dyn ReadAt) -
     Ok(bad)
 }
 
-fn all_zero(dev: &dyn ReadAt, ranges: &RangeSet) -> Result<bool> {
+pub(crate) fn all_zero(dev: &dyn ReadAt, ranges: &RangeSet) -> Result<bool> {
     for (a, b) in ranges.iter() {
         let mut at = a;
         while at < b {

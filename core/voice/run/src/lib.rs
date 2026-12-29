@@ -304,6 +304,8 @@ struct Active {
     started: std::time::Instant,
     /// a dictation is written down while it is spoken
     hearing: Option<Hearing>,
+    /// for `quiet`, once it is asked
+    pauses: commonty_voice::pauses::Pauses,
 }
 
 /// Where the models are and how to start the process that holds them.
@@ -425,6 +427,14 @@ impl Recorder {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|a| a.run == run && (a.started.elapsed() >= a.most || a.buf.lock().unwrap_or_else(|e| e.into_inner()).is_full()))
     }
 
+    /// How long the person has said nothing in the recording `run`: none before the first word, or when it does not go on.
+    pub fn quiet(&self, run: u64) -> Option<std::time::Duration> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let a = active.as_mut().filter(|a| a.run == run)?;
+        a.pauses.hear(a.buf.lock().unwrap_or_else(|e| e.into_inner()).samples());
+        a.pauses.quiet().map(|n| std::time::Duration::from_secs_f64(n as f64 / commonty_voice::audio::RATE as f64))
+    }
+
     /// Opens the microphone, and says which recording this is. One at a time.
     pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<u64, String> {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -448,7 +458,7 @@ impl Recorder {
         });
         let run = self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let most = std::time::Duration::from_secs(seconds as u64);
-        *active = Some(Active { run, most, kind, buf, capture, started: std::time::Instant::now(), hearing });
+        *active = Some(Active { run, most, kind, buf, capture, started: std::time::Instant::now(), hearing, pauses: Default::default() });
         drop(active);
         self.warm(kind);
         Ok(run)

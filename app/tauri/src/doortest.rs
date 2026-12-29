@@ -11,7 +11,8 @@
 //! - every call answers within CALL_MOST.
 //!
 //! Between the two, the device is unlocked with its PIN and the marker is
-//! read back, so the two locked rounds cannot pass on an empty device.
+//! read back, so the two locked rounds cannot pass on an empty device; a
+//! backup is made and put back too (backupstest.rs).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_core::commands::WHILE_LOCKED;
@@ -234,6 +235,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "place", "id": "x", "to": "again" } })),
         ("files", json!({ "action": { "do": "name", "space": "00", "names": [{ "thing": "00", "from": "notes.txt", "to": "x" }] } })),
         ("files", json!({ "action": { "do": "bin", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }] } })),
+        ("files", json!({ "action": { "do": "acrossReaders", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }], "to": "00" } })),
+        ("files", json!({ "action": { "do": "across", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }], "to": "00" } })),
+        ("files", json!({ "action": { "do": "acrossBack", "ids": ["00"] } })),
         ("files", json!({ "action": { "do": "unbin", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }] } })),
         ("here", json!({ "action": { "do": "list" } })),
         ("here", json!({ "action": { "do": "size", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
@@ -263,6 +267,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
         ("scan_code", json!({})),
         ("opened_code", json!({})),
+        ("opened_note", json!({})),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
@@ -320,13 +325,16 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "markAll", "ids": [id], "archived": true }),
         json!({ "do": "label", "ids": [id], "label": "x", "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
+        json!({ "do": "people" }),
         json!({ "do": "attach" }),
         json!({ "do": "attachDropped" }),
+        json!({ "do": "attachPasted", "pasted": [{ "name": "a.png", "base64": "YQ==" }] }),
         json!({ "do": "drafts" }),
         json!({ "do": "draftOpen", "id": id }),
         json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),
         json!({ "do": "draftRemove", "draft": { "id": id, "stamp": "1" } }),
         json!({ "do": "draftKeepOpen", "open": null }),
+        json!({ "do": "checkSend", "to": "bob", "subject": "x", "body": "y" }),
         json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
         json!({ "do": "look", "id": id, "index": 0 }),
@@ -334,6 +342,32 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "aliases" }),
         json!({ "do": "makeAlias", "name": "shop.k7d2" }),
         json!({ "do": "switchAlias", "name": "shop.k7d2", "on": false }),
+        json!({ "do": "forward", "id": id }),
+        json!({ "do": "draftHold", "id": id, "held": true }),
+        json!({ "do": "sendWaiting", "but": [] }),
+        json!({ "do": "outside" }),
+        json!({ "do": "openedSize" }),
+        json!({ "do": "clearOpened" }),
+        json!({ "do": "move", "moves": [{ "ids": [id], "to": "x" }] }),
+        json!({ "do": "folderMake", "name": "x", "within": null }),
+        json!({ "do": "folderRename", "folder": "x", "name": "y" }),
+        json!({ "do": "folderRemove", "folder": "x" }),
+        json!({ "do": "rules" }),
+        json!({ "do": "ruleSave", "id": null, "rule": { "from": "bo", "archive": true } }),
+        json!({ "do": "ruleRemove", "id": "x" }),
+        json!({ "do": "ruleLook", "rule": { "from": "bo", "archive": true } }),
+        json!({ "do": "ruleRun", "rule": { "from": "bo", "archive": true } }),
+        json!({ "do": "bringOld" }),
+        json!({ "do": "bringFrom", "address": "a@example.invalid", "password": "x", "server": null }),
+        json!({ "do": "oldState" }),
+        json!({ "do": "stopOld" }),
+        json!({ "do": "labelColour", "label": "x", "colour": null }),
+        json!({ "do": "labelPut", "label": "x", "before": null }),
+        json!({ "do": "signature" }),
+        json!({ "do": "signatureSave", "text": "x" }),
+        json!({ "do": "signatureDrop", "text": "x" }),
+        json!({ "do": "snooze", "emails": [{ "ids": [id], "until": 1 }] }),
+        json!({ "do": "sendLater", "id": id, "when": 1 }),
     ];
     all.extend(mail.into_iter().map(|a| ("mail", json!({ "action": a }))));
     let admin = [
@@ -375,17 +409,18 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
-            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines",
+            "open", "read", "behind", "people", "share", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
+            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines", "put_template",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
-            "add_table", "add_col", "open_row", "copy_blocks", "fill", "move_row", "move_col",
-            "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "emoji_use",
+            "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
+            "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "runs", "details", "blanks", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
-            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
+            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
+            "sharedMove", "sharedPlaces", "sharedRefresh", "sharedNew", "sharedPeople", "sharedInvite", "sharedUninvite",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
             "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeUsed", "madeRead", "madeClear", "copy", "checks", "leaks",
         ]),
@@ -409,6 +444,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
+        ("backups", &[
+            "view", "estimate", "start", "pause", "resume", "cancel", "dismiss", "browse", "search", "versions", "restore",
+            "delete", "undelete", "settings", "suggest", "chooseFolders", "addFolders",
+        ]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
@@ -433,7 +472,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "add", "cancel", "delete", "save", "write"]),
@@ -767,6 +806,12 @@ pub fn run(app: tauri::AppHandle) {
         match ask(&window, n, "list_things", &json!({})) {
             Some((true, t)) if t.contains(MARKER) => {}
             other => bad.push(format!("unlocked, the marked file is not listed: {other:?}")),
+        }
+        // the one place with a real device in a real window: a backup through it
+        #[cfg(desktop)]
+        if let Err(e) = crate::backupstest::whole(&app) {
+            eprintln!("door test: {e}");
+            bad.push(e);
         }
         n += 1;
         match ask(&window, n, "lock", &json!({})) {
