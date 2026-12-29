@@ -349,7 +349,7 @@ mod said {
             ("<![CDATA[a<script>alert(1)</script>b<b", "ab"),
             ("<![CDATA[<style>p{}</p", ""),
         ] { assert_eq!(words(raw), says, "{raw}"); }
-        assert_eq!(words(&format!("<![CDATA[{}]]>", "<p>é</p>".repeat(20_000))).chars().count() <= MOST_FIELD, true);
+        assert!(words(&format!("<![CDATA[{}]]>", "<p>é</p>".repeat(20_000))).chars().count() <= MOST_FIELD);
     }
 
     #[test]

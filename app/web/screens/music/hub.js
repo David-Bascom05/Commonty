@@ -77,7 +77,7 @@ export function hub(music) {
   function chapters() {
     const all = known.chapters ?? [];
     return all.length > 0 && part("chapters", "Chapters", all.map((c, i) => ({ name: `${i}`, of: [c.ms, c.title], draw: () => {
-      const n = el("button", { type: "button", className: "mu-q", onclick: () => music.seek(c.ms) }, el("span", { className: "mu-when", text: music.clock(c.ms) }), el("b", { text: c.title })); // a row, as in the queue
+      const n = el("button", { type: "button", className: "mu-q", onclick: () => music.seek(c.ms) }, el("span", { className: "mu-chaptime", text: music.clock(c.ms) }), el("b", { text: c.title })); // a row, as in the queue
       n.__ms = c.ms;
       return n;
     } })), "mu-chapters");

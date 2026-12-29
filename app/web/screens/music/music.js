@@ -1147,7 +1147,7 @@ function episodeView() {
       if (view !== mine || !chapters.length) return;
       const is = ofThis(s.feed, e.id);
       body.append(el("section", { className: "mu-chapters" }, el("h2", { text: "Chapters" }), ...chapters.map((c) => el("button", { type: "button", className: "mu-q", // a row, as in the queue
-        onclick: () => (is() ? control("seek", { ms: c.ms }).then(() => { if (!status.playing) control("play"); }) : playEpisode(s, e, c.ms)) }, el("span", { className: "mu-when", text: clock(c.ms) }), el("b", { text: c.title })))));
+        onclick: () => (is() ? control("seek", { ms: c.ms }).then(() => { if (!status.playing) control("play"); }) : playEpisode(s, e, c.ms)) }, el("span", { className: "mu-chaptime", text: clock(c.ms) }), el("b", { text: c.title })))));
     }).catch(() => {}); // the part is left out; under Recent errors
     warmEpisode(s.feed, e.id);
     markNow();
