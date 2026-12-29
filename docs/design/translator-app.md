@@ -37,12 +37,14 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   data is chosen; a cut download goes on from where it stopped; a lock cuts it,
   and it goes on by itself when Translate is next opened; each file is
   checked against the pack's sha256 before it is used. Translate settings,
-  deletes them. The address is one constant, `apps::TRANSLATE_FILES`
+  deletes them. Without a network, or on mobile data that was not allowed, it says
+  so and waits; it looks again every 3 s and goes on by itself, until Cancel. A
+  full phone is told how much room is missing. The address is one constant, `apps::TRANSLATE_FILES`
   (app/core): a release of this repository, which sends on to another host, so
   a cut download asks anew and goes on there by a Range request. No answer is
   read for more than 20 s: a connection that went silent is asked anew by
   itself.
-- **The other way in.** Choose folder takes the files from a folder the person
+- **The other way in.** Add from a folder takes the files from a folder the person
   picks, and holds each to the same sha256. It needs no address.
 
 Pictures, from the walk with scripted words and two small made-up files (so
@@ -207,7 +209,9 @@ closed the translator.
 ## On the phone
 
 A foreground service of the microphone type, with its notification and Stop.
-The permission is asked at the first Start; the service starts only while the
+The permission is asked at the first Start, before the models are read. Refused,
+the screen says where to allow it, with a button to that page of the phone's
+settings: after two refusals Android asks no more. The service starts only while the
 app is in front; the screen stays awake. A lock closes the microphone, drops
 the engine and wipes every word.
 
@@ -215,6 +219,13 @@ While a talk runs and the app is on the screen, the talk counts as use: the
 idle time does not end it. With the screen off or the app left, the lock's
 rules are as they are everywhere else
 (`contract::a_running_talk_counts_as_use_and_nothing_else_of_it_does`).
+
+**A call.** Android gives an answered call the microphone, and any other app
+silence. The service sees that (`isClientSilenced`, Android 10 and later): the
+voice falls silent, the screen says "A call or another app has the microphone.
+This goes on after it.", and the talk goes on when the sound is back. The words
+stay, unless the lock's idle time (30 minutes at first) passes with the app off
+the screen. A microphone that fails ends the talk, and the screen says so.
 
 A release carries no scripted words: the engine's stand-in is in the
 emulator's build alone (the `stand-in` feature).
@@ -289,9 +300,11 @@ write down what is said and translate nothing. The voice is the phone's own,
 and nothing is downloaded for it here.
 
 Until they are there the screen has no Start. It says "Translation files:
-1.2 GB to download.", with Use mobile data (off), Download and Choose folder.
-While it downloads: how much of the 1.2 GB is here, a bar, Cancel. Cut off, it
-says how much is left, and Resume.
+1.2 GB to download.", with Use mobile data (off), Download and Add from a folder.
+While it downloads: how much of the 1.2 GB is here, a bar, Cancel. With the
+network gone: "No connection. It goes on by itself.", or "Waiting for Wi-Fi."
+where only mobile data is left. After Cancel it says how much is left, and
+Resume.
 
 ## Trying the engine alone
 
