@@ -5,6 +5,35 @@ The Files app: the person's own files, in folders. It sits on storage
 app may do, and beside files-drive.md, the same files in the system's own
 file manager.
 
+## Not there yet
+
+What Files lacks beside other file apps (compared 2026-12-26), who has it, and
+how far it is. A line goes once the feature is in main and described in its place.
+
+| Missing | Who has it | State on 2026-12-26 |
+|---|---|---|
+| A link to a file or folder for someone without Commonty | the links session | being built, not in main |
+| Files at hand offline | the offline session | being built, not in main; what the folder in the file manager does offline is designed in files-drive.md, Offline |
+| Search in what files say, not in their names alone | the search session | being built, not in main |
+| Word and Excel files open | the search session | being built, not in main; until then they are downloaded |
+| The Commonty folder in the file manager can be written to | the backups session | files-drive.md, Not there yet |
+| A computer's own folders are backed up | the backups session | the engine is a draft (#1670) that nothing calls yet |
+| A folder on the computer whose new files go into Files by themselves | the Photos session makes the part, Files then uses it | Photos has it for its own library (`app/photos/src/photos_backup.rs`); to become a part both share |
+| A phone's files of any size | the Photos session makes the part, Files then uses it | the picker holds whole files in memory, so 500 MB at once (Uploads); a picker that opens each file when it is read is begun (branch `claude/phone-pick-limit`), not tried on a phone |
+| Libraries of 20,000 files and more feel like small ones | the Files session | below |
+
+Large libraries, measured in the app's window on Linux with 20,000 files in
+2,000 folders, 8,500 rows in one list:
+
+- The list goes blank while the scroll bar is dragged (41 of 52 looks).
+  Mended, not in main yet.
+- A search answers 0.3 to 0.7 s after the last key, and most searches hold the
+  window still for 150 to 290 ms. Not mended; which step costs the time is not
+  known.
+- One search held it for 2.4 s. It did not come back in 41 more, and its cause
+  is not known.
+- Not measured: a phone, Windows, macOS, or more than 20,000 files.
+
 ## Names
 
 The apps and the person keep their files in one storage, under one flat set
