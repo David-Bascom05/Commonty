@@ -246,7 +246,7 @@ WRITES = {
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 5, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/folders.rs": (2, 3, "no: the form holds what is typed until the folder has it, and its sealed draft (core/passwords/src/draft.rs) over a lock; the file: a copy of what was read"),
-    "app/passwords/src/passwords.rs": (1, 4, "no: an attachment brought back from the storage's own history; an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),
+    "app/passwords/src/passwords.rs": (1, 3, "no: an attachment brought back from the storage's own history; an import is still at its source until storage has it, and files let go; the file: made from the keys"),
     "app/people/src/faces.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
     "app/people/src/kept.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
     "app/people/src/lib.rs": (1, 0, "no: the same record, through kept.rs"),

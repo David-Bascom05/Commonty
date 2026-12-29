@@ -262,6 +262,39 @@ mod files {
         assert!(s.stamp(&stored(&file).unwrap()).unwrap().is_none(), "nothing names it now");
     }
 
+    // Too large for a save, while a sync has the storage and does not give way:
+    // attached at once, there for the draft, and goes with it; one that stays
+    // is in storage after
+    #[test]
+    fn a_large_file_is_attached_while_a_sync_holds_the_storage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let bytes: Vec<u8> = (0..MOST_BYTES + 5).map(|i| (i / 997) as u8).collect();
+        let sync = commonty_app_device::testing::hold_client(&d);
+        let (told, done) = std::sync::mpsc::channel();
+        let files = std::thread::scope(|t| {
+            t.spawn(|| told.send(["a.txt", "b.txt"].map(|n| keep_file(&d, n, &bytes).unwrap())).unwrap());
+            done.recv_timeout(std::time::Duration::from_secs(15)).expect("it waited for the sync")
+        });
+        let (one, two) = ("1".repeat(32), "2".repeat(32));
+        let first = with_file(&d, &one, &files[0]);
+        with_file(&d, &two, &files[1]);
+        let here = |f: &DraftFile| attached(&d, std::slice::from_ref(f)).is_ok_and(|a| a[0].bytes == bytes);
+        assert!(here(&files[0]) && here(&files[1]));
+        assert!(open(&d, &two).unwrap().get("problem").is_none());
+        remove(&d, &one, &first).unwrap();
+        assert!(!here(&files[0]) && here(&files[1]), "gone with its draft alone");
+        drop(sync);
+        let at = files.each_ref().map(|f| stored(f).unwrap());
+        let there = || d.with_client(|c| Ok(at.each_ref().map(|n| c.resolve(n).is_ok()))).unwrap();
+        for _ in 0..200 {
+            if there()[1] && !saves(&d).held(&at[1]) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(there(), [false, true]);
+        assert!(here(&files[1]));
+    }
+
     // The version before kept an attached file by the hash of its bytes, and
     // its drafts name it by nothing else
     #[test]

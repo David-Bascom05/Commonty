@@ -248,6 +248,12 @@ impl Saves {
         k.range(name, account(self.device())?, offset, len)
     }
 
+    /// Whether a file added is still kept here (`add_file`): `range` reads it
+    /// and `delete` lets go of it, as of one in storage
+    pub fn held(&self, name: &str) -> bool {
+        of(self.device(), self.app()).at(name).is_some()
+    }
+
     /// Whether it was kept here; let go then
     pub(crate) fn held_let_go(&self, name: &str) -> Result<bool, String> {
         of(self.device(), self.app()).let_go(name)

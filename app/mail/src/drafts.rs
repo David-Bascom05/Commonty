@@ -8,7 +8,7 @@
 use commonty_app_core::commands::{Begun, DraftFile, DraftRef, DraftText};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_device::device::Device;
-use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_WAITING_BYTES};
+use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_BYTES, MOST_WAITING_BYTES};
 use commonty_storage::boxes::atomic_write;
 use commonty_storage::kept;
 use serde::de::DeserializeOwned;
@@ -228,7 +228,7 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
     let s = saves(d);
     // its files back where a removal that did not see this draft took them
     for file in files_of(&s, &name)? {
-        if s.stamp(&file)?.is_none() {
+        if !s.held(&file) && s.stamp(&file)?.is_none() {
             if let Err(e) = bring_back(d, &file) {
                 eprintln!("mail: an attached file not brought back: {e}");
             }
@@ -298,6 +298,9 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
         }
     }
     for file in had.difference(&kept) {
+        if s.held(file) {
+            s.delete(file)?;
+        }
         while let Some(stamp) = s.stamp(file)? {
             s.remove(file, stamp).map_err(|e| e.to_string())?;
         }
@@ -314,13 +317,8 @@ const ROOM: u64 = 64 << 20;
 /// soon as that is free: it is kept however long the boxes are away, and
 /// takes no draft's or list's room
 pub(crate) fn keep_whole(d: &Device, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let s = saves(d);
-    let waits: u64 = s.waiting().iter().map(|w| w.bytes).sum();
-    if waits + bytes.len() as u64 + ROOM <= MOST_WAITING_BYTES {
-        match s.save(name, bytes, None) {
-            Err(NotSaved::TooMuchWaiting) => {}
-            done => return done.map(drop).map_err(|e| e.to_string()),
-        }
+    if keep_soon(&saves(d), name, bytes)? {
+        return Ok(());
     }
     d.by("mail").with_client_mut(|c| {
         c.put(name, bytes).map_err(|e| e.to_string())?;
@@ -328,19 +326,40 @@ pub(crate) fn keep_whole(d: &Device, name: &str, bytes: &[u8]) -> Result<(), Str
     })
 }
 
+// into core's saves; no: too much waits there
+fn keep_soon(s: &Saves, name: &str, bytes: &[u8]) -> Result<bool, String> {
+    let waits: u64 = s.waiting().iter().map(|w| w.bytes).sum();
+    if bytes.len() > MOST_BYTES || waits + bytes.len() as u64 + ROOM > MOST_WAITING_BYTES {
+        return Ok(false);
+    }
+    match s.save(name, bytes, None) {
+        Err(NotSaved::TooMuchWaiting) => Ok(false),
+        done => done.map(|_| true).map_err(|e| e.to_string()),
+    }
+}
+
 /// A picked file kept, for a draft to name
 pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFile, String> {
     let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let name = message::safe_file_name(name);
     let file = DraftFile { id, mime: message::mime_for(&name).into(), size: bytes.len() as u64, name, hash: blake3::hash(bytes).to_hex().to_string() };
-    keep_whole(d, &stored(&file)?, bytes)?;
+    let at = stored(&file)?;
+    // much waits for the boxes, or it is too large for a save: a file, which
+    // waits for no sync either
+    if !keep_soon(&saves(d), &at, bytes)? {
+        saves(d).add_file(&at, Some(file.size), &mut &bytes[..])?;
+    }
     Ok(file)
 }
 
 /// An attached file's bytes
 fn bytes_of(d: &Device, file: &DraftFile) -> Result<Vec<u8>, String> {
     let name = stored(file)?;
-    let read = saves(d).read(&name).map(|t| t.map(|t| t.bytes));
+    let s = saves(d);
+    let read = match s.held(&name) {
+        true => s.range(&name, 0, u64::MAX).map(Some),
+        false => s.read(&name).map(|t| t.map(|t| t.bytes)),
+    };
     let bytes = read.and_then(|b| b.map_or_else(|| bring_back(d, &name), Ok)).map_err(|e| {
         eprintln!("mail: an attached file is not here: {e}");
         "an attached file has not reached this device yet".to_string()

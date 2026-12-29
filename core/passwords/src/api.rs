@@ -2270,7 +2270,7 @@ impl Api {
             let mut r = body.range(from + 49, to).map_err(|e| e.to_string())?;
             let mut plain = pending.key.open_stream(iv, &mut r, len - 49);
             let mut counted = Counting { from: &mut plain, n: &mut written };
-            store.put_from(&file, &mut counted)
+            store.put_from(&file, len - 49, &mut counted)
         })();
         if let Err(e) = put {
             let _ = store.delete(&file);

@@ -313,6 +313,7 @@ fn earlier_of(c: &Client, name: &str, most: usize, over: Option<VersionId>) -> R
     Ok(out)
 }
 
+#[cfg(test)]
 fn write_from(c: &mut Client, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
     c.put_reader(&path(name)?, reader).map_err(|e| e.to_string())?;
     c.save().map_err(|e| e.to_string())
@@ -381,7 +382,7 @@ impl Store for DeviceStore {
     }
 
     fn has(&self, name: &str) -> bool {
-        path(name).is_ok_and(|p| self.saves(|s| s.stamp(&p)).is_ok_and(|s| s.is_some()))
+        path(name).is_ok_and(|p| self.saves(|s| Ok(s.held(&p) || s.stamp(&p)?.is_some())) == Ok(true))
     }
 
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
@@ -400,7 +401,7 @@ impl Store for DeviceStore {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() > MOST_BYTES {
             // a large attachment: whoever adds it has the file until this answers
-            return self.put_from(name, &mut &bytes[..]);
+            return self.put_from(name, bytes.len() as u64, &mut &bytes[..]);
         }
         let p = path(name)?;
         self.saves(|s| s.save(&p, bytes, s.stamp(&p)?).map(|_| ()).map_err(|e| e.to_string()))
@@ -408,17 +409,25 @@ impl Store for DeviceStore {
 
     fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         let p = path(name)?;
-        self.saves(|s| s.read(&p)?.map(|t| t.bytes).ok_or_else(|| "no such file".into()))
+        self.saves(|s| match s.held(&p) {
+            true => s.range(&p, 0, u64::MAX),
+            false => s.read(&p)?.map(|t| t.bytes).ok_or_else(|| "no such file".into()),
+        })
     }
 
-    // an attachment as it arrives: the member's storage takes it a piece at a time, one save at the end
-    fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.with(|d| d.by("passwords").with_client_lent(|c| write_from(c, name, reader)))
+    // an attachment as it arrives, a piece at a time: into the member's storage, or kept
+    // on this device while a sync has that
+    fn put_from(&self, name: &str, size: u64, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        let p = path(name)?;
+        self.saves(|s| s.add_file(&p, Some(size), reader).map(drop))
     }
 
     // a piece of a file: the storage is taken for that piece only, so a slow reader holds nothing up
     fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
         let p = path(name)?;
+        if self.saves(|s| Ok(s.held(&p)))? {
+            return self.saves(|s| s.range(&p, from, len as u64));
+        }
         let stamp = self.saves(|s| s.stamp(&p))?.ok_or("no such file")?;
         if stamp.waits() {
             // not in storage yet: a small one, read whole
@@ -441,6 +450,9 @@ impl Store for DeviceStore {
     fn delete(&self, name: &str) -> Result<(), String> {
         let p = path(name)?;
         self.saves(|s| {
+            if s.held(&p) {
+                return s.delete(&p);
+            }
             let stamp = s.stamp(&p)?.ok_or("no such file")?;
             s.remove(&p, stamp).map_err(|e| e.to_string())
         })
@@ -1174,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn an_import_and_a_large_attachment_are_not_refused_while_a_sync_holds_the_storage() {
+    fn an_import_is_not_refused_while_a_sync_holds_the_storage() {
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
@@ -1195,12 +1207,49 @@ mod tests {
         let_go.join().unwrap();
         assert_eq!(store.get("items/new").unwrap(), b"imported");
         assert!(store.get("items/old").is_err(), "let go at once");
-        let let_go = ends_soon();
-        let large = vec![7u8; MOST_BYTES + 1];
-        store.put("files/large", &large).unwrap();
-        let_go.join().unwrap();
-        assert_eq!(store.get("files/large").unwrap().len(), large.len());
         assert_eq!(store.get("items/new").unwrap(), b"imported");
+    }
+
+    // A sync that never gives way: an attachment of any size is there at once,
+    // read whole and in pieces, one let go stays gone, and both are so in storage after
+    #[cfg(unix)]
+    #[test]
+    fn a_large_attachment_is_added_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let store = DeviceStore::new(Arc::new(OneDevice(d.clone())));
+        let large: Vec<u8> = (0..MOST_BYTES + 5).map(|i| (i / 997) as u8).collect();
+        let sync = commonty_app_device::testing::hold_client(&d);
+        let (told, done) = std::sync::mpsc::channel();
+        std::thread::scope(|t| {
+            t.spawn(|| {
+                store.put("files/x/large", &large).unwrap();
+                store.put_from("files/x/gone", 3, &mut &b"one"[..]).unwrap();
+                told.send(()).unwrap();
+            });
+            done.recv_timeout(std::time::Duration::from_secs(15)).expect("it waited for the sync");
+        });
+        let there = || {
+            assert!(store.has("files/x/large"));
+            assert!(store.get("files/x/large").unwrap() == large);
+            let at = 4 * 1024 * 1024 - 3;
+            assert_eq!(store.get_range("files/x/large", at as u64, 10).unwrap(), &large[at..at + 10]);
+            assert_eq!(store.get_range("files/x/large", large.len() as u64 - 4, 100).unwrap(), &large[large.len() - 4..]);
+            assert!(store.delete("files/x/gone").is_err() && !store.has("files/x/gone"), "let go once");
+        };
+        assert_eq!(store.get("files/x/gone").unwrap(), b"one");
+        store.delete("files/x/gone").unwrap();
+        there();
+        drop(sync);
+        let stored = || d.with_client(|c| Ok([c.resolve(&path("files/x/large").unwrap()).is_ok(), c.resolve(&path("files/x/gone").unwrap()).is_ok()])).unwrap();
+        for _ in 0..200 {
+            if stored()[0] && !d.saves("passwords").held(&path("files/x/large").unwrap()) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(stored(), [true, false]);
+        there();
     }
 
     impl Store for Mine {
@@ -1260,9 +1309,9 @@ mod tests {
                 Phone(c) => c.lock().unwrap().get(&path(name)?).map_err(|e| e.to_string()),
             }
         }
-        fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        fn put_from(&self, name: &str, size: u64, reader: &mut dyn std::io::Read) -> Result<(), String> {
             match self {
-                Laptop(s, _) => s.put_from(name, reader),
+                Laptop(s, _) => s.put_from(name, size, reader),
                 Phone(c) => write_from(&mut c.lock().unwrap(), name, reader),
             }
         }
@@ -1293,7 +1342,7 @@ mod tests {
             fn get(&self, name: &str) -> Result<Vec<u8>, String> {
                 self.0.lock().unwrap().get(&path(name)?).map_err(|e| e.to_string())
             }
-            fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+            fn put_from(&self, name: &str, _: u64, reader: &mut dyn std::io::Read) -> Result<(), String> {
                 write_from(&mut self.0.lock().unwrap(), name, reader)
             }
             fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
@@ -1314,7 +1363,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let (a, _) = two_devices(tmp.path());
             let plain: Vec<u8> = (0..9 * 1024 * 1024u64 + 17).map(|i| (i * 31 % 251) as u8).collect();
-            a.put_from("files/x/y", &mut std::io::Cursor::new(plain.clone())).unwrap();
+            a.put_from("files/x/y", plain.len() as u64, &mut std::io::Cursor::new(plain.clone())).unwrap();
             // what a person's storage holds is the file, whole
             assert!(a.get("files/x/y").unwrap() == plain);
             let mut back = Vec::new();
@@ -1341,13 +1390,13 @@ mod tests {
         a.put("files/x/y", b"abcdefghij").unwrap();
         assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"defg");
         // one that arrives while an older one waits is the one there is
-        a.put_from("files/x/y", &mut &b"streamed"[..]).unwrap();
+        a.put_from("files/x/y", 8, &mut &b"streamed"[..]).unwrap();
         assert_eq!(a.get_range("files/x/y", 0, 100).unwrap(), b"streamed");
         a.delete("files/x/y").unwrap();
         assert!(a.get_range("files/x/y", 0, 10).is_err());
         // a large one: in storage at once, nothing of it waits in the saves
         let plain: Vec<u8> = (0..9u32 << 20).map(|i| (i * 31 % 251) as u8).collect();
-        a.put_from("files/x/big", &mut &plain[..]).unwrap();
+        a.put_from("files/x/big", plain.len() as u64, &mut &plain[..]).unwrap();
         let Laptop(_, d) = &a else { unreachable!() };
         assert!(!d.saves("passwords").here(FOLDER).unwrap().contains(&path("files/x/big").unwrap()));
         let at = (4 << 20) - 3;

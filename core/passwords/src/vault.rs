@@ -73,8 +73,8 @@ pub trait Store: Send + Sync {
     /// One file's bytes (an attachment: `load` leaves `files/` out)
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     /// A file written from `reader` as it is read, not held whole: the member's storage takes it
-    /// a piece at a time. A store without that holds it
-    fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+    /// a piece at a time. A store without that holds it. `size`: at most that many bytes come
+    fn put_from(&self, name: &str, _size: u64, reader: &mut dyn std::io::Read) -> Result<(), String> {
         let mut bytes = Vec::new();
         std::io::Read::take(reader, MOST_ATTACHMENT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         self.put(name, &bytes)
