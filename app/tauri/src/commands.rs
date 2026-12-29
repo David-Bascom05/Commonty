@@ -600,17 +600,17 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
         return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths, false);
     }
-    // a world from another host, the zip the person picks
+    // a world the person has: its files, a zip of them or its folder
     #[cfg(not(target_os = "android"))]
     if action["do"] == "upload" {
         use tauri_plugin_dialog::DialogExt;
-        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip", "mcworld"]).blocking_pick_file() else {
-            return Ok(serde_json::json!({ "rolling": false }));
-        };
-        let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        let d = app.dialog().file();
+        let picked = if action["folder"] == true { d.set_title("Choose the world's folder").blocking_pick_folder().map(|p| vec![p]) } else { d.set_title("Choose the world's files").blocking_pick_files() };
+        let Some(picked) = picked else { return Ok(serde_json::json!({ "rolling": false })) };
+        let paths = picked.into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
         let src: std::sync::Arc<dyn commonty_app_games::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device));
-        return crate::games::live().upload(&src, id, &path);
+        return crate::games::live().upload(&src, id, &paths);
     }
     #[cfg(target_os = "android")]
     let _ = app;

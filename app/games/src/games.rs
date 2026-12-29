@@ -990,7 +990,7 @@ impl Games {
             p["fromBackup"] = if crate::games_moves::unreachable(c) { p["worlds"]["kept"][0]["at"].clone() } else { Value::Null };
         }
         // a world from another host: the owner's, where it can be laid out
-        let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
+        let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default());
         // a runner is as old as its server: one from before knows no mods for
         // this game, or not how its files lie, until the server is rebuilt
         let source = catalogue().game(p["game"].as_str().unwrap_or_default()).and_then(|g| g.mods.as_ref()).map(|m| m.source);
@@ -1005,7 +1005,13 @@ impl Games {
         p["rebuildFailed"] = heard.status["rebuildFailed"].clone();
         p["can"]["modCode"] = json!(p["can"]["join"] == true && p["can"]["up"] == true && p["game"].as_str().and_then(commonty_games_mods::thunderstore::loader).is_some());
         p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true && source != Some(ModSource::Ids));
-        p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
+        p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes.is_some() && p["owner"].is_null());
+        // which files those are, or how the game takes them itself
+        p["worldFiles"] = json!(match takes {
+            Some(kind) if p["can"]["upload"] == true => Some(kind.which()),
+            None if p["owner"].is_null() => crate::games_worlds::takes_itself(p["game"].as_str().unwrap_or_default()),
+            _ => None,
+        });
         // whom the owner may be offered: people of the servers this account
         // plays on or runs, not themselves and not one who can join. Never a
         // list of the fleet's members; anyone else goes by their username
@@ -1314,6 +1320,7 @@ impl Games {
             "modAdd" => self.mod_add(&*src, id, a["mod"].as_str().unwrap_or_default()),
             "modCode" => self.mod_code(&*src, id),
             "modDropped" if a["over"] == true => self.mods_put(&*src, id, &src.asked(id), true),
+            "worldDropped" => self.world_dropped(&src, id, a["over"] == true),
             "modDropped" => self.mods_put(&*src, id, &src.dropped(), false),
             what @ ("modSwitch" | "modRemove" | "modOrder") => {
                 let k = self.known(&*src, id)?;

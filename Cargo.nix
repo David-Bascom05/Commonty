@@ -7688,6 +7688,10 @@ rec {
             packageId = "commonty-transport";
           }
           {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -7707,6 +7711,11 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
           }
           {
             name = "tokio";

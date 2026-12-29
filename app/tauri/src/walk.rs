@@ -4231,6 +4231,9 @@ fn desktop() -> Vec<Step> {
         s("GameSizeForm", "document.querySelector('.size-form').scrollIntoView({ block: 'center' })", "=document.querySelector('.size-form').getBoundingClientRect().bottom <= innerHeight"),
         // the kept worlds, newest first, and a deleted server's beside them
         s("GameWorlds", "__w.click('.server-page c-tabs button', 'Worlds')", "=document.querySelectorAll('.gsection ul.plist')[0]?.children.length === 2 && [...document.querySelectorAll('.gsection h3')].some((h) => h.textContent === 'From oldworld, deleted') && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Back up now') && /^(Today|Yesterday), /.test(document.querySelector('.gsection .plist li').textContent)"),
+        // which files a world is of, and one dropped on the window asked about before it goes on
+        s("GameWorldDropped", "__w.world({ gamesDrop: 'Midgard.db' }).then(() => window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' })))", "=document.querySelector('.world-files')?.textContent.startsWith('The folder named after the world') && document.querySelector('.mod-asked:not([hidden]) span')?.textContent === 'Put Midgard.db on this server? It restarts, and the world it has now is kept.'"),
+        s("GameWorldNotNow", "__w.click('.mod-asked button', 'Not now')", "=document.querySelector('.mod-asked')?.hidden === true && document.querySelectorAll('.gsection ul.plist')[0]?.children.length === 2"),
         // the game does not say it saved: nothing ends until the person says so
         // a box that stops answering is said once, over every tab, and what is
         // known without it stays

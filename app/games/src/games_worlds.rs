@@ -14,7 +14,9 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use serde_json::{json, Value};
-use std::io::Write;
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -433,7 +435,7 @@ pub enum Uploads {
     /// a folder with level.dat and the db folder beside it, named after the
     /// world (Bedrock); .mcworld is a zip of one
     Bedrock,
-    /// two files named after the world (Valheim)
+    /// a folder named after the world, or two files of before 1.0 (Valheim)
     Valheim,
     /// one file named after the world (Terraria)
     Terraria,
@@ -464,6 +466,9 @@ pub enum Uploads {
     Sons,
     /// numbered saves, of which the server plays the last (V Rising)
     Rising,
+    /// a folder with map_meta.bin, by the server's own name, and its rules
+    /// beside (Project Zomboid)
+    Zomboid,
 }
 
 /// What a server plays, for a world to be laid out as its own
@@ -473,6 +478,8 @@ pub struct Plays {
     pub set: Vec<String>,
     /// the files of its newest backup, where `Uploads::by_own` asks for them
     pub own: Vec<String>,
+    /// of those, what goes back beside the new world as it is
+    pub keep: Vec<(String, Vec<u8>)>,
     /// when it is put on, in seconds
     pub at: u64,
 }
@@ -506,6 +513,7 @@ impl Uploads {
             "vintage-story" => Some(Uploads::Vintage),
             "sons-of-the-forest" => Some(Uploads::Sons),
             "v-rising" | "v-rising-bepinex" => Some(Uploads::Rising),
+            "project-zomboid" => Some(Uploads::Zomboid),
             // not Satisfactory: its saves lie beside what the server knows of
             // its owner, and it takes a save in the game itself
             _ => None,
@@ -515,7 +523,7 @@ impl Uploads {
     /// The settings that say which world the server plays
     pub fn settings(self) -> &'static [&'static str] {
         match self {
-            Uploads::Java | Uploads::Enshrouded | Uploads::Palworld | Uploads::SevenDays | Uploads::Starve | Uploads::Vintage | Uploads::Rising => &[],
+            Uploads::Java | Uploads::Enshrouded | Uploads::Palworld | Uploads::SevenDays | Uploads::Starve | Uploads::Vintage | Uploads::Rising | Uploads::Zomboid => &[],
             Uploads::Keeper => &["WORLD_INDEX"],
             Uploads::Sons => &["SAVE_SLOT"],
             Uploads::Bedrock => &["WORLDNAME"],
@@ -529,9 +537,59 @@ impl Uploads {
 
     /// Whether only the world a server has says where one of its own lies
     pub fn by_own(self) -> bool {
-        matches!(self, Uploads::Palworld | Uploads::SevenDays | Uploads::Keeper | Uploads::Vintage | Uploads::Sons | Uploads::Rising)
+        matches!(self, Uploads::Palworld | Uploads::SevenDays | Uploads::Keeper | Uploads::Vintage | Uploads::Sons | Uploads::Rising | Uploads::Zomboid)
+    }
+
+    /// Which files of a person's they are, and where the game keeps them on
+    /// their own computer (Windows, where most play)
+    pub fn which(self) -> &'static str {
+        match self {
+            Uploads::Java => "The world's folder, with level.dat in it. On your computer it is in %appdata%\\.minecraft\\saves.",
+            Uploads::Bedrock => "The world's folder, with level.dat and db in it, or the .mcworld file Minecraft exports.",
+            Uploads::Valheim => "The folder named after the world, or its .db and .fwl files from before Valheim 1.0. On your computer they are in %userprofile%\\AppData\\LocalLow\\IronGate\\Valheim\\worlds_local. A world in the Steam cloud is moved there under Manage saves in the game.",
+            Uploads::Terraria => "The world's .wld file. On your computer it is in Documents\\My Games\\Terraria\\Worlds.",
+            Uploads::Modded => "The world's .wld and .twld files. On your computer they are in Documents\\My Games\\Terraria\\tModLoader\\Worlds. Add the mods it was played with too.",
+            Uploads::Factorio => "The save, a .zip file. On your computer it is in %appdata%\\Factorio\\saves.",
+            Uploads::Ark | Uploads::Ascended => "The folder SavedArks, with the map's .ark file and the .arkprofile and .arktribe files in it.",
+            Uploads::Enshrouded => "The world's files, named by eight letters and digits, such as 3ad85aea.",
+            Uploads::Rust => "The server's folder, with the proceduralmap files and the player files in it. Rust does not read a world from before its last forced wipe.",
+            Uploads::Palworld => "The world's folder, with Level.sav in it. On your computer it is in %localappdata%\\Pal\\Saved\\SaveGames. Whoever hosted it there begins with a new character.",
+            Uploads::SevenDays => "The world's folder, with main.ttw in it, from the folder named after its map. On your computer it is in %appdata%\\7DaysToDie\\Saves. Only a world on the map this server plays.",
+            Uploads::Starve => "The Cluster folder, with Master in it. On your computer it is in Documents\\Klei\\DoNotStarveTogether.",
+            Uploads::Keeper => "The world's file, such as 0.world.gzip.",
+            Uploads::Vintage => "The world's .vcdbs file. On your computer it is in %appdata%\\VintagestoryData\\Saves.",
+            Uploads::Sons => "The save's folder, with SaveData.zip in it. A world that was played alone is first saved as a multiplayer game.",
+            Uploads::Rising => "The world's folder, with its AutoSave files in it, saved by the same version of the game.",
+            Uploads::Zomboid => "The world's folder, with map_meta.bin in it. On your computer it is in %userprofile%\\Zomboid\\Saves. This server keeps its own settings, mods and accounts. Whoever played it alone begins with a new character.",
+        }
+    }
+
+    // a file that marks the folder it is in as the world: picked by itself,
+    // the folder is meant
+    fn heart(self, name: &str) -> bool {
+        match self {
+            Uploads::Java | Uploads::Bedrock => name == "level.dat",
+            Uploads::Valheim => name.ends_with(".fwl2") || name.ends_with(".db2"),
+            Uploads::Palworld => name == "Level.sav",
+            Uploads::SevenDays => name == "main.ttw",
+            Uploads::Sons => name == "SaveData.zip",
+            Uploads::Zomboid => ZOMBOID.contains(&name),
+            Uploads::Ark | Uploads::Ascended => name.ends_with(".ark"),
+            Uploads::Rust => name.starts_with("proceduralmap."),
+            _ => false,
+        }
     }
 }
+
+/// What the page says of a game that takes a world in the game itself
+pub fn takes_itself(game: &str) -> Option<&'static str> {
+    (game == "satisfactory").then_some("Satisfactory takes a world itself: in the game open Server Manager, this server, Manage Saves, then Upload Save. Press Back up now first, so that the world it has now is kept.")
+}
+
+// files by where each is in what was picked, with its name there
+type Picks = Vec<(usize, String)>;
+// files read whole, by name
+type Kept = Vec<(String, Vec<u8>)>;
 
 // what the box takes back in (the runner's ARCHIVE_MAX), packed or not
 const UPLOAD_MOST: u64 = 2 << 30;
@@ -544,71 +602,261 @@ pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: 
     repack_within(UPLOAD_MOST, kind, plays, picked, out)
 }
 
-fn repack_within<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(most: u64, kind: Uploads, plays: &Plays, picked: R, out: W) -> Result<W, String> {
-    let odd = |e: zip::result::ZipError| format!("that zip does not read: {e}");
-    let mut from = zip::ZipArchive::new(picked).map_err(odd)?;
-    if from.len() > UPLOAD_FILES {
-        return Err("that zip holds too many files".into());
+fn repack_within<R: Read + Seek, W: Write + Seek>(most: u64, kind: Uploads, plays: &Plays, picked: R, out: W) -> Result<W, String> {
+    let (picked, names) = Picked::zip(picked)?;
+    picked.laid(most, kind, plays, &names, out)
+}
+
+/// What a person picked for a world, and each file in it by a number
+enum Picked<R> {
+    Zip(zip::ZipArchive<R>),
+    /// a whole server as another host packs it (.tar.gz)
+    Tar(R),
+    Files(Vec<PathBuf>),
+}
+
+// of a server's own files kept beside a new world, each
+const KEEP_MOST: u64 = 64 << 20;
+const OUTSIDE: &str = "that zip holds a file outside its own folder";
+const TOO_MANY: &str = "that zip holds too many files";
+// a host's backup is read to its end at least once: not for ever
+const TAR_MOST: u64 = 64 << 30;
+
+fn untar<R: Read>(r: R) -> tar::Archive<std::io::Take<flate2::read::GzDecoder<R>>> {
+    tar::Archive::new(flate2::read::GzDecoder::new(r).take(TAR_MOST))
+}
+
+fn odd_tar(e: std::io::Error) -> String {
+    format!("that zip does not read: {e}")
+}
+
+impl<R: Read + Seek> Picked<R> {
+    fn zip(picked: R) -> Result<(Picked<R>, Picks), String> {
+        let odd = |e: zip::result::ZipError| format!("that zip does not read: {e}");
+        let mut from = zip::ZipArchive::new(picked).map_err(odd)?;
+        if from.len() > UPLOAD_FILES {
+            return Err(TOO_MANY.into());
+        }
+        let mut names = Vec::new();
+        for i in 0..from.len() {
+            let e = from.by_index(i).map_err(odd)?;
+            if e.is_dir() || e.is_symlink() {
+                continue;
+            }
+            let name = e.name().map_err(odd)?.replace('\\', "/");
+            if name.starts_with("__MACOSX/") {
+                continue;
+            }
+            if !commonty_games_core::catalogue::is_inside(&name) {
+                return Err(OUTSIDE.into());
+            }
+            names.push((i, name));
+        }
+        Ok((Picked::Zip(from), names))
     }
-    let mut names = Vec::new();
-    for i in 0..from.len() {
-        let e = from.by_index(i).map_err(odd)?;
-        if e.is_dir() || e.is_symlink() {
+
+    fn tar(mut picked: R) -> Result<(Picked<R>, Picks), String> {
+        let mut names = Vec::new();
+        for (i, e) in untar(&mut picked).entries().map_err(odd_tar)?.enumerate() {
+            let e = e.map_err(odd_tar)?;
+            if i >= UPLOAD_FILES {
+                return Err(TOO_MANY.into());
+            }
+            if !e.header().entry_type().is_file() {
+                continue;
+            }
+            let path = e.path().map_err(odd_tar)?;
+            let name = path.to_str().ok_or("that zip holds a name that can't be read")?;
+            let name = name.strip_prefix("./").unwrap_or(name).to_string();
+            if !commonty_games_core::catalogue::is_inside(&name) {
+                return Err(OUTSIDE.into());
+            }
+            names.push((i, name));
+        }
+        Ok((Picked::Tar(picked), names))
+    }
+
+    /// The world in it laid out for the server, into the zip its box unpacks
+    fn laid<W: Write + Seek>(self, most: u64, kind: Uploads, plays: &Plays, names: &Names, out: W) -> Result<W, String> {
+        let odd = |e: zip::result::ZipError| format!("that zip does not read: {e}");
+        let put = layout(kind, plays, names)?;
+        let mut to = zip::ZipWriter::new(out);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
+        if kind == Uploads::Rust {
+            to.start_file("server/rust/cfg/server.cfg", opts).map_err(odd)?;
+            to.write_all(RUST_CFG.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        for (name, bytes) in plays.keep.iter().filter(|(n, _)| !put.iter().any(|(_, p)| p == n)) {
+            to.start_file(name.clone(), opts).map_err(odd)?;
+            to.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        let mut total = 0u64;
+        let mut one = |name: String, from: &mut dyn Read| -> Result<(), String> {
+            to.start_file(name, opts).map_err(odd)?;
+            total += std::io::copy(&mut from.take(most - total + 1), &mut to).map_err(odd_tar)?;
+            if total > most {
+                return Err("that world is larger than 2 GB, the most a server takes".into());
+            }
+            Ok(())
+        };
+        match self {
+            Picked::Zip(from) if matches!(put[..], [(WHOLE, _)]) => {
+                // the picked zip is the save
+                let mut picked = from.into_inner();
+                picked.seek(std::io::SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+                one(put[0].1.clone(), &mut picked)?;
+            }
+            _ if matches!(put[..], [(WHOLE, _)]) => return Err("choose the save as Factorio keeps it, a .zip file".into()),
+            Picked::Zip(mut from) => {
+                for (i, name) in put {
+                    one(name, &mut from.by_index(i).map_err(odd)?)?;
+                }
+            }
+            Picked::Files(paths) => {
+                for (i, name) in put {
+                    let mut f = paths.get(i).ok_or("no such file").and_then(|p| std::fs::File::open(p).map_err(|_| "a file of that world can't be read: close the game first"))?;
+                    one(name, &mut f)?;
+                }
+            }
+            Picked::Tar(mut picked) => {
+                picked.seek(std::io::SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+                let mut put: BTreeMap<usize, String> = put.into_iter().collect();
+                for (i, e) in untar(picked).entries().map_err(odd_tar)?.enumerate() {
+                    if put.is_empty() {
+                        break;
+                    }
+                    let mut e = e.map_err(odd_tar)?;
+                    if let Some(name) = put.remove(&i) {
+                        one(name, &mut e)?;
+                    }
+                }
+                if !put.is_empty() {
+                    return Err("that zip changed while it was read".into());
+                }
+            }
+        }
+        packed(to.finish().map_err(odd)?, most)
+    }
+}
+
+/// The files of what a person picked: one zip or host's backup is what it
+/// holds; else the files and folders themselves
+fn picked(kind: Uploads, paths: &[PathBuf]) -> Result<(Picked<std::fs::File>, Picks), String> {
+    let word = |p: &Path| p.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+    let heart = |p: &Path| p.is_file() && kind.heart(&word(p));
+    if let [one] = paths {
+        let name = word(one).to_ascii_lowercase();
+        let open = || std::fs::File::open(one).map_err(|e| e.to_string());
+        if one.is_file() && !heart(one) {
+            if name.ends_with(".zip") || name.ends_with(".mcworld") {
+                return Picked::zip(open()?);
+            }
+            if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+                return Picked::tar(open()?);
+            }
+        }
+    }
+    files(kind, paths).map_err(in_files)
+}
+
+// the same words where no zip was picked
+fn in_files(e: String) -> String {
+    e.replace("zip the one you want", "choose the one you want").replace("zip its Cluster folder", "choose its Cluster folder")
+        .replace("zip the folder named after the map, with the world's folder in it", "choose the world's folder where the game keeps it")
+        .replace("in that zip", "in what you chose").replace("that zip", "what you chose")
+}
+
+fn files(kind: Uploads, paths: &[PathBuf]) -> Result<(Picked<std::fs::File>, Picks), String> {
+    let word = |p: &Path| p.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+    // each with the name it goes by: a folder's own and the one it lies in
+    // say which world and which map it is
+    let mut left: Vec<(PathBuf, String)> = Vec::new();
+    let mut add = |p: PathBuf, name: String| if !left.iter().any(|(q, _)| *q == p) { left.push((p, name)) };
+    for p in paths {
+        let p = if p.is_file() && kind.heart(&word(p)) { p.parent().unwrap_or(p) } else { p };
+        let near = p.parent().map(word).filter(|n| !n.is_empty()).map_or(String::new(), |n| format!("{n}/"));
+        if p.is_dir() {
+            add(p.to_path_buf(), format!("{near}{}", word(p)));
+            // a server's rules, from Zomboid/Server to Zomboid/Saves/Multiplayer/<name>
+            if let Some(server) = p.ancestors().nth(3).filter(|_| kind == Uploads::Zomboid).map(|z| z.join("Server")) {
+                for rules in ZOMBOID_RULES {
+                    let name = format!("{}{rules}", word(p));
+                    if server.join(&name).is_file() {
+                        add(server.join(&name), format!("Server/{name}"));
+                    }
+                }
+            }
+            // Paper's other dimensions lie beside the world
+            if kind == Uploads::Java {
+                for more in ["_nether", "_the_end"] {
+                    let name = format!("{}{more}", word(p));
+                    let beside = p.with_file_name(&name);
+                    if beside.is_dir() {
+                        add(beside, format!("{near}{name}"));
+                    }
+                }
+            }
             continue;
         }
-        let name = e.name().map_err(odd)?.replace('\\', "/");
-        if name.starts_with("__MACOSX/") {
-            continue;
+        add(p.to_path_buf(), word(p));
+        // the files that belong to one picked: Midgard.fwl to Midgard.db
+        let name = word(p);
+        let stem = name.split('.').next().unwrap_or_default();
+        let Some(beside) = p.parent().filter(|_| !stem.is_empty()) else { continue };
+        for e in std::fs::read_dir(beside).map_err(|e| format!("{}: {e}", beside.display()))?.take(UPLOAD_FILES) {
+            let e = e.map_err(|e| format!("{}: {e}", beside.display()))?;
+            let other = e.file_name().to_str().unwrap_or_default().to_string();
+            if other.strip_prefix(stem).is_some_and(|r| r.starts_with(['.', '-', '_'])) && e.path().is_file() {
+                add(e.path(), other);
+            }
         }
-        if !commonty_games_core::catalogue::is_inside(&name) {
-            return Err("that zip holds a file outside its own folder".into());
-        }
-        names.push((i, name));
     }
+    let (mut at, mut names) = (Vec::new(), Vec::new());
+    let mut seen = 0;
+    while let Some((p, name)) = left.pop() {
+        seen += 1;
+        if seen > UPLOAD_FILES {
+            return Err("that zip holds too many files: choose the world's own folder".into());
+        }
+        let odd = |e: std::io::Error| format!("{name}: {e}");
+        let meta = std::fs::symlink_metadata(&p).map_err(odd)?;
+        if meta.is_dir() {
+            for e in std::fs::read_dir(&p).map_err(odd)? {
+                let e = e.map_err(odd)?;
+                if let Some(n) = e.file_name().to_str() {
+                    left.push((e.path(), format!("{name}/{n}")));
+                }
+            }
+        } else if meta.is_file() && commonty_games_core::catalogue::is_inside(&name) {
+            names.push((at.len(), name));
+            at.push(p);
+        }
+    }
+    Ok((Picked::Files(at), names))
+}
+
+fn layout(kind: Uploads, plays: &Plays, names: &Names) -> Put {
     let world = plays.set.first().map_or("", String::as_str);
-    let put = match kind {
-        Uploads::Java => java_world(&names)?,
-        Uploads::Bedrock => bedrock_world(world, &names)?,
-        Uploads::Valheim => named_world(".config/unity3d/IronGate/Valheim/worlds_local", &["db", "fwl"], &[], world, &names)?,
-        Uploads::Terraria => named_world("saves/Worlds", &["wld"], &[], world, &names)?,
-        Uploads::Modded => named_world("saves/Worlds", &["wld"], &["twld"], world, &names)?,
-        Uploads::Factorio => factorio_save(world, &names)?,
-        Uploads::Ark => ark_world("ShooterGame/Saved/SavedArks/", world, &names)?,
-        Uploads::Ascended => ark_world(&format!("ShooterGame/Saved/SavedArks/{world}/"), world, &names)?,
-        Uploads::Enshrouded => enshrouded_world(&names)?,
-        Uploads::Rust => rust_world(world, plays.set.get(1).map_or("", String::as_str), &names)?,
-        Uploads::Palworld => palworld_world(&plays.own, &names)?,
-        Uploads::SevenDays => seven_days_world(&plays.own, &names)?,
-        Uploads::Starve => starve_world(&names)?,
-        Uploads::Keeper => keeper_world(world, &plays.own, &names)?,
-        Uploads::Vintage => vintage_world(&plays.own, &names)?,
-        Uploads::Sons => sons_world(world, &plays.own, &names)?,
-        Uploads::Rising => rising_world(plays.at, &plays.own, &names)?,
-    };
-    let mut to = zip::ZipWriter::new(out);
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
-    if kind == Uploads::Rust {
-        to.start_file("server/rust/cfg/server.cfg", opts).map_err(odd)?;
-        to.write_all(RUST_CFG.as_bytes()).map_err(|e| e.to_string())?;
+    match kind {
+        Uploads::Java => java_world(names),
+        Uploads::Bedrock => bedrock_world(world, names),
+        Uploads::Valheim => valheim_world(world, names),
+        Uploads::Terraria => terraria_world(&["wld"], world, names),
+        Uploads::Modded => terraria_world(&["wld", "twld"], world, names),
+        Uploads::Factorio => factorio_save(world, names),
+        Uploads::Ark => ark_world("ShooterGame/Saved/SavedArks/", world, names),
+        Uploads::Ascended => ark_world(&format!("ShooterGame/Saved/SavedArks/{world}/"), world, names),
+        Uploads::Enshrouded => enshrouded_world(names),
+        Uploads::Rust => rust_world(world, plays.set.get(1).map_or("", String::as_str), names),
+        Uploads::Palworld => palworld_world(&plays.own, names),
+        Uploads::SevenDays => seven_days_world(&plays.own, names),
+        Uploads::Starve => starve_world(names),
+        Uploads::Keeper => keeper_world(world, &plays.own, names),
+        Uploads::Vintage => vintage_world(&plays.own, names),
+        Uploads::Sons => sons_world(world, &plays.own, names),
+        Uploads::Rising => rising_world(plays.at, &plays.own, names),
+        Uploads::Zomboid => zomboid_world(plays, names),
     }
-    if let [(WHOLE, name)] = &put[..] {
-        // the picked zip is the save
-        to.start_file(name.clone(), opts).map_err(odd)?;
-        let mut picked = from.into_inner();
-        picked.seek(std::io::SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut std::io::Read::take(picked, most + 1), &mut to).map_err(|e| e.to_string())?;
-        return packed(to.finish().map_err(odd)?, most);
-    }
-    let mut total = 0u64;
-    for (i, name) in put {
-        to.start_file(name, opts).map_err(odd)?;
-        let e = from.by_index(i).map_err(odd)?;
-        total += std::io::copy(&mut std::io::Read::take(e, most - total + 1), &mut to).map_err(|e| format!("that zip does not read: {e}"))?;
-        if total > most {
-            return Err("that world is larger than 2 GB, the most a server takes".into());
-        }
-    }
-    packed(to.finish().map_err(odd)?, most)
 }
 
 fn packed<W: std::io::Seek>(mut out: W, most: u64) -> Result<W, String> {
@@ -619,7 +867,7 @@ fn packed<W: std::io::Seek>(mut out: W, most: u64) -> Result<W, String> {
 }
 
 type Names = [(usize, String)];
-type Put = Result<Vec<(usize, String)>, String>;
+type Put = Result<Picks, String>;
 // in place of a file's number: the zip itself
 const WHOLE: usize = usize::MAX;
 
@@ -651,7 +899,7 @@ fn the_one<T: Copy>(found: &[T], none: &str) -> Result<T, String> {
 }
 
 // a folder's files, all of them, into another
-fn moved(names: &Names, from: &str, to: &str) -> Vec<(usize, String)> {
+fn moved(names: &Names, from: &str, to: &str) -> Picks {
     names.iter().filter_map(|(i, n)| n.strip_prefix(from).map(|rest| (*i, format!("{to}{rest}")))).collect()
 }
 
@@ -678,10 +926,15 @@ fn factorio_save(world: &str, names: &Names) -> Put {
     Ok(vec![(one.0, to)])
 }
 
-fn ark_world(to: &str, map: &str, names: &Names) -> Put {
+fn ark_maps(names: &Names) -> Vec<(&str, &str)> {
     // the game's own copies carry a date: TheIsland_01.02.2026_03.04.05.ark
     let mut maps: Vec<(&str, &str)> = names.iter().map(|(_, n)| split(n)).filter_map(|(d, f)| f.strip_suffix(".ark").filter(|m| !m.contains('.')).map(|m| (d, m))).collect();
     maps.sort_by_key(|(d, _)| d.len());
+    maps
+}
+
+fn ark_world(to: &str, map: &str, names: &Names) -> Put {
+    let maps = ark_maps(names);
     let Some((from, _)) = maps.iter().find(|(_, m)| *m == map) else {
         return Err(match maps.first() {
             Some((_, other)) => format!("that world is on the map {other}, and this server plays {map}: set its Server Map to {other} under Settings, then upload it again"),
@@ -709,12 +962,17 @@ fn enshrouded_world(names: &Names) -> Put {
     Ok(names.iter().filter(|(_, n)| split(n).0 == *from && digits(split(n).1).as_ref() == Some(id)).map(|(i, n)| (*i, format!("savegame/{ENSHROUDED}{}", &split(n).1[8..]))).collect())
 }
 
-fn rust_world(size: &str, seed: &str, names: &Names) -> Put {
+fn rust_saves(names: &Names) -> Vec<(&str, &str, &str)> {
     let mut saves: Vec<(&str, &str, &str)> = names.iter().map(|(_, n)| split(n)).filter_map(|(d, f)| {
         let mut p = f.strip_prefix("proceduralmap.")?.strip_suffix(".sav")?.split('.');
         Some((d, p.next()?, p.next()?))
     }).collect();
     saves.sort_by_key(|(d, ..)| d.len());
+    saves
+}
+
+fn rust_world(size: &str, seed: &str, names: &Names) -> Put {
+    let saves = rust_saves(names);
     let Some((from, ..)) = saves.iter().find(|(_, z, s)| (*z, *s) == (size, seed)) else {
         return Err(match saves.first() {
             Some((_, z, s)) => format!("that world has the size {z} and the seed {s}: set World Size to {z} and World Seed to {s} under Settings, then upload it again"),
@@ -875,30 +1133,102 @@ fn java_world(names: &Names) -> Put {
     Ok(names.iter().filter_map(|(i, n)| into.iter().find_map(|(from, to)| n.strip_prefix(from.as_str()).map(|rest| (*i, format!("{to}{rest}"))))).collect())
 }
 
-// the files named after the world the server plays, from the folder that
-// holds them all (the one nearest the top)
-fn named_world(folder: &str, files: &[&str], beside: &[&str], world: &str, names: &Names) -> Put {
-    let has = |dir: &str, file: &str| names.iter().find(|(_, n)| *n == format!("{dir}{file}"));
-    let mut found: Vec<(&str, &str)> = names
-        .iter()
-        .map(|(_, n)| split(n))
-        .filter_map(|(dir, file)| file.strip_suffix(&format!(".{}", files[0])).map(|stem| (dir, stem)))
-        .filter(|(dir, stem)| files.iter().all(|ext| has(dir, &format!("{stem}.{ext}")).is_some()))
-        .collect();
-    found.sort_by_key(|(dir, _)| dir.len());
-    let Some((dir, _)) = found.iter().find(|(_, stem)| *stem == world) else {
-        let others: Vec<&str> = found.iter().map(|(_, s)| *s).filter(|s| !s.contains("_backup")).collect();
-        return Err(match others.first() {
-            Some(other) => format!("that world is called {other}, and this server plays {world}: set its world name to {other} under Settings, then upload it again"),
-            None => format!("no world in that zip: it holds no {}", files.iter().map(|e| format!("{world}.{e}")).collect::<Vec<_>>().join(" and ")),
+const VALHEIM: &str = ".config/unity3d/IronGate/Valheim/worlds_local";
+
+// each world and the folder it lies in, nearest the top first: since 1.0 a
+// folder named after it (_main.3.fwl2, _main.3.db2 and its chunks), before
+// two files, which the game turns into such a folder as it starts. The game's
+// own copies are not taken for worlds
+fn valheim_worlds(names: &Names) -> Vec<(&str, &str)> {
+    let last = |d: &str| d.trim_end_matches('/').rsplit('/').next().unwrap_or_default().len();
+    let mut all: Vec<(&str, &str)> = Vec::new();
+    for (d, f) in names.iter().map(|(_, n)| split(n)) {
+        let world = if f.ends_with(".fwl2") {
+            (d, &d[d.len().saturating_sub(last(d) + 1)..d.len().saturating_sub(1)])
+        } else if let Some(stem) = f.strip_suffix(".fwl").filter(|s| names.iter().any(|(_, n)| n.strip_prefix(d) == Some(&format!("{s}.db")))) {
+            (d, stem)
+        } else {
+            continue;
+        };
+        if !world.1.contains("_backup") && !all.contains(&world) {
+            all.push(world);
+        }
+    }
+    all.sort_by_key(|(d, _)| d.matches('/').count());
+    all
+}
+
+fn valheim_world(world: &str, names: &Names) -> Put {
+    let all = valheim_worlds(names);
+    let Some((dir, name)) = all.iter().find(|(_, w)| *w == world).or(match &all[..] {
+        // a folder's files without the folder: which world only the server says
+        [one] if one.1.is_empty() => Some(one),
+        _ => None,
+    }) else {
+        return Err(match all.first() {
+            Some((_, other)) => format!("that world is called {other}, and this server plays {world}: set its world name to {other} under Settings, then upload it again"),
+            None => format!("no world in that zip: it holds no folder with a file that ends in .fwl2, and no {world}.db and {world}.fwl"),
         });
     };
-    Ok(files.iter().chain(beside).filter_map(|ext| has(dir, &format!("{world}.{ext}")).map(|(i, _)| (*i, format!("{folder}/{world}.{ext}")))).collect())
+    let folder = names.iter().any(|(_, n)| split(n).0 == *dir && n.ends_with(".fwl2"));
+    if folder {
+        return Ok(moved(names, dir, &format!("{VALHEIM}/{world}/")));
+    }
+    Ok(["db", "fwl"].iter().filter_map(|e| names.iter().find(|(_, n)| *n == format!("{dir}{name}.{e}")).map(|(i, _)| (*i, format!("{VALHEIM}/{world}.{e}")))).collect())
+}
+
+// the world named as the server's, else the only one, which takes its name:
+// the game goes by the file's
+fn terraria_world(files: &[&str], world: &str, names: &Names) -> Put {
+    let mut found: Vec<(&str, &str)> = names.iter().map(|(_, n)| split(n)).filter_map(|(d, f)| f.strip_suffix(".wld").map(|s| (d, s))).collect();
+    found.sort_by_key(|(d, _)| d.len());
+    let named = found.iter().find(|(_, s)| *s == world).copied();
+    let all: Vec<(&str, &str)> = found.into_iter().filter(|(_, s)| !s.contains("_backup")).collect();
+    let (dir, stem) = match named {
+        Some(w) => w,
+        None => the_one(&all, "no Terraria world in that zip: it holds no file that ends in .wld")?,
+    };
+    Ok(files.iter().filter_map(|e| names.iter().find(|(_, n)| *n == format!("{dir}{stem}.{e}")).map(|(i, _)| (*i, format!("saves/Worlds/{world}.{e}")))).collect())
+}
+
+// either marks a world's folder
+const ZOMBOID: &[&str] = &["map_meta.bin", "map_ver.bin"];
+const ZOMBOID_RULES: &[&str] = &["_SandboxVars.lua", "_spawnregions.lua", "_spawnpoints.lua"];
+const ZOMBOID_SAVES: &str = ".cache/Saves/Multiplayer/";
+// the name of the world the server plays (the runner's spec::named_worlds)
+const ZOMBOID_MARK: &str = ".cache/Server/.commonty-world";
+
+// the world by the name the server's own has, whose settings, mods and
+// accounts stay; the rules the other was played by come along where they lie
+// beside it
+fn zomboid_world(plays: &Plays, names: &Names) -> Put {
+    let mut ours: Vec<&str> = plays.own.iter().filter_map(|n| n.strip_prefix(ZOMBOID_SAVES)?.split_once('/').map(|(w, _)| w)).collect();
+    ours.sort_unstable();
+    ours.dedup();
+    let mark = plays.keep.iter().find(|(n, _)| n == ZOMBOID_MARK).and_then(|(_, b)| std::str::from_utf8(b).ok());
+    let to = match (ours.iter().find(|w| Some(**w) == mark), &ours[..]) {
+        (Some(w), _) | (None, [w]) => *w,
+        (None, []) => return Err(NO_WORLD_YET.into()),
+        _ => return Err("the server has more than one world, and does not say which it plays".into()),
+    };
+    let mut worlds: Vec<&str> = ZOMBOID.iter().flat_map(|f| folders_with(names, f)).filter(|d| !d.ends_with("_player/")).collect();
+    worlds.sort_unstable();
+    worlds.dedup();
+    let from = the_one(&worlds, "no Project Zomboid world in that zip: it holds no map_meta.bin")?;
+    let mut put = moved(names, from, &format!("{ZOMBOID_SAVES}{to}/"));
+    let theirs = from.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    for rules in ZOMBOID_RULES {
+        if let Some((i, _)) = names.iter().find(|(_, n)| split(n).1 == format!("{theirs}{rules}")).filter(|_| !theirs.is_empty()) {
+            put.push((*i, format!(".cache/Server/{to}{rules}")));
+        }
+    }
+    Ok(put)
 }
 
 impl Games {
-    // the files of a server's newest backup
-    fn own_world(&self, src: &dyn Source, k: &Known) -> Result<Vec<String>, String> {
+    // the files of a server's newest backup, and of a Project Zomboid
+    // server's what is its own beside its world: its settings and accounts
+    fn own_world(&self, src: &dyn Source, k: &Known, kind: Uploads) -> Result<(Vec<String>, Kept), String> {
         let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
         let (save, ..) = to_take(&list, &Index::default()).ok_or("back up the server first, then upload: its own world says where one lies")?;
@@ -906,15 +1236,46 @@ impl Games {
         let mut f = std::fs::File::create(&part.0).map_err(|e| e.to_string())?;
         fetch(src, &carrier, k, save, &mut f)?;
         drop(f);
-        let z = zip::ZipArchive::new(std::fs::File::open(&part.0).map_err(|e| e.to_string())?).map_err(|e| format!("the server's newest backup does not read: {e}"))?;
-        Ok(z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect())
+        let odd = |e: String| format!("the server's newest backup does not read: {e}");
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&part.0).map_err(|e| e.to_string())?).map_err(|e| odd(e.to_string()))?;
+        let names: Vec<String> = z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect();
+        let mut keep = Vec::new();
+        for n in names.iter().filter(|n| kind == Uploads::Zomboid && !n.ends_with('/') && [".cache/Server/", ".cache/db/"].iter().any(|d| n.starts_with(d))) {
+            let mut bytes = Vec::new();
+            let e = z.by_name(n).map_err(|e| odd(e.to_string()))?;
+            e.take(KEEP_MOST + 1).read_to_end(&mut bytes).map_err(|e| odd(e.to_string()))?;
+            if bytes.len() as u64 > KEEP_MOST {
+                return Err("the server's own settings are too large to keep beside another world".into());
+            }
+            keep.push((n.clone(), bytes));
+        }
+        Ok((names, keep))
     }
 
-    /// A world from another host, from the zip the person picked: kept in
+    /// What was dropped on the window is asked about first (`ask`: its name),
+    /// and put on once the page comes back with the person's yes (`over`)
+    pub(crate) fn world_dropped(&'static self, src: &Arc<dyn Source>, id: &str, over: bool) -> Result<Value, String> {
+        // apart from a mod that waits for its own answer
+        let waits = format!("{id} world");
+        if over {
+            let paths = src.asked(&waits);
+            return if paths.is_empty() { Err("add the world again: this waited too long".into()) } else { self.upload(src, id, &paths) };
+        }
+        let paths = src.dropped();
+        let Some(first) = paths.first() else { return Ok(json!({})) };
+        let mut name = first.file_name().and_then(|n| n.to_str()).unwrap_or("this").to_string();
+        if paths.len() > 1 {
+            name = format!("{name} and {} more", paths.len() - 1);
+        }
+        src.ask_first(&waits, paths);
+        Ok(json!({ "ask": name }))
+    }
+
+    /// A world from elsewhere, from the files, folder or zip the person picked: kept in
     /// the server's storage and put on the server as a roll back is (the
     /// world it had stays as a save). It counts among the server's worlds
     /// once it is on
-    pub fn upload(&'static self, src: &Arc<dyn Source>, id: &str, picked: &std::path::Path) -> Result<Value, String> {
+    pub fn upload(&'static self, src: &Arc<dyn Source>, id: &str, paths: &[PathBuf]) -> Result<Value, String> {
         let k = self.known(&**src, id)?;
         k.entry.as_ref().ok_or("only the server's owner may")?;
         let games = catalogue();
@@ -932,15 +1293,16 @@ impl Games {
             }
         }
         if kind.by_own() {
-            plays.own = self.own_world(&**src, &k)?;
+            (plays.own, plays.keep) = self.own_world(&**src, &k, kind)?;
         }
         if !self.roll_start(&**src, id) {
             return Err("a roll back of it is under way".into());
         }
         let kept = (|| {
             let part = src.scratch()?.join(format!("{}.upload.part", k.id));
-            let read = std::fs::File::open(picked).map_err(|e| e.to_string())?;
-            let made = std::fs::File::create(&part).map_err(|e| e.to_string()).and_then(|out| repack(kind, &plays, read, out));
+            let (from, names) = picked(kind, paths)?;
+            let files = matches!(from, Picked::Files(_));
+            let made = std::fs::File::create(&part).map_err(|e| e.to_string()).and_then(|out| from.laid(UPLOAD_MOST, kind, &plays, &names, out).map_err(|e| if files { in_files(e) } else { e }));
             let kept = made.and_then(|f| {
                 let bytes = f.metadata().map_err(|e| e.to_string())?.len();
                 f.sync_all().map_err(|e| e.to_string())?;
@@ -983,8 +1345,6 @@ fn shown(i: &Index, live: &[String], from: &str) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
     use commonty_accounts_guests::access::Place;
 
     fn index(worlds: &[(u64, u64)]) -> Index {
@@ -1008,7 +1368,7 @@ mod tests {
 
     fn laid(kind: Uploads, names: &[&str]) -> Result<Vec<String>, String> {
         let own = [".local/share/7DaysToDie/Saves/Navezgane/My Game/main.ttw", "Pal/Saved/SaveGames/0/AB12/Level.sav", "Pal/Saved/SaveGames/0/AB12/backup/world/1/Level.sav"];
-        let plays = Plays { set: if kind == Uploads::Rust { vec!["4000".into(), "77".into()] } else { vec!["Midgard".into()] }, own: own.map(String::from).to_vec(), at: 0 };
+        let plays = Plays { set: if kind == Uploads::Rust { vec!["4000".into(), "77".into()] } else { vec!["Midgard".into()] }, own: own.map(String::from).to_vec(), ..Plays::default() };
         let out = repack(kind, &plays, zip_of(names), std::io::Cursor::new(Vec::new()))?;
         let mut got: Vec<String> = zip::ZipArchive::new(out).unwrap().file_names().map(|n| n.unwrap().to_string()).collect();
         got.sort();
@@ -1016,7 +1376,7 @@ mod tests {
     }
 
     fn laid_as(kind: Uploads, set: &[&str], own: &[&str], names: &[&str]) -> Result<Vec<String>, String> {
-        let plays = Plays { set: set.iter().map(|s| s.to_string()).collect(), own: own.iter().map(|s| s.to_string()).collect(), at: RISING_FROM + 5_000_000 };
+        let plays = Plays { set: set.iter().map(|s| s.to_string()).collect(), own: own.iter().map(|s| s.to_string()).collect(), at: RISING_FROM + 5_000_000, ..Plays::default() };
         let out = repack(kind, &plays, zip_of(names), std::io::Cursor::new(Vec::new()))?;
         let mut got: Vec<String> = zip::ZipArchive::new(out).unwrap().file_names().map(|n| n.unwrap().to_string()).collect();
         got.sort();
@@ -1192,6 +1552,134 @@ mod tests {
         }
     }
 
+    fn unpacked(z: std::io::Cursor<Vec<u8>>) -> BTreeMap<String, String> {
+        let mut z = zip::ZipArchive::new(z).unwrap();
+        (0..z.len()).map(|i| {
+            let mut e = z.by_index(i).unwrap();
+            let mut s = String::new();
+            e.read_to_string(&mut s).unwrap();
+            (e.name().unwrap().to_string(), s)
+        }).collect()
+    }
+
+    // what a person has on their own computer, each file holding its own path
+    fn on_disk(files: &[&str]) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        for f in files {
+            let p = tmp.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, f).unwrap();
+        }
+        tmp
+    }
+
+    fn from_disk(kind: Uploads, plays: &Plays, dir: &Path, picks: &[&str]) -> Result<BTreeMap<String, String>, String> {
+        let paths: Vec<PathBuf> = picks.iter().map(|p| dir.join(p)).collect();
+        let (from, names) = picked(kind, &paths)?;
+        from.laid(UPLOAD_MOST, kind, plays, &names, std::io::Cursor::new(Vec::new())).map(unpacked).map_err(in_files)
+    }
+
+    fn plays(set: &[&str], own: &[&str]) -> Plays {
+        Plays { set: set.iter().map(|s| s.to_string()).collect(), own: own.iter().map(|s| s.to_string()).collect(), ..Plays::default() }
+    }
+
+    // a folder, some of its files or one of them: the same world comes of it
+    #[test]
+    fn a_world_comes_from_its_folder_or_its_files() {
+        let mc = on_disk(&["saves/Home/level.dat", "saves/Home/region/r.0.0.mca", "saves/Home_nether/level.dat", "saves/Other/level.dat"]);
+        for pick in ["saves/Home", "saves/Home/level.dat"] {
+            let got = from_disk(Uploads::Java, &Plays::default(), mc.path(), &[pick]).unwrap();
+            assert_eq!(got.into_iter().collect::<Vec<_>>(), [("world/level.dat", "saves/Home/level.dat"), ("world/region/r.0.0.mca", "saves/Home/region/r.0.0.mca"), ("world_nether/level.dat", "saves/Home_nether/level.dat")].map(|(a, b)| (a.to_string(), b.to_string())), "{pick}");
+        }
+        let e = from_disk(Uploads::Java, &Plays::default(), mc.path(), &["saves"]).unwrap_err();
+        assert!(e.contains("choose the one you want") && !e.contains("zip"), "{e}");
+
+        let t = on_disk(&["Worlds/My Land.wld", "Worlds/My Land.twld", "Worlds/My Land.wld.bak", "Worlds/My Land 2.wld"]);
+        let got = from_disk(Uploads::Modded, &plays(&["Midgard"], &[]), t.path(), &["Worlds/My Land.wld"]).unwrap();
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["saves/Worlds/Midgard.twld", "saves/Worlds/Midgard.wld"]);
+        assert_eq!(got["saves/Worlds/Midgard.wld"], "Worlds/My Land.wld");
+        assert!(from_disk(Uploads::Modded, &plays(&["Midgard"], &[]), t.path(), &["Worlds"]).unwrap_err().contains("more than one"));
+
+        // the map is known by the folder the world's lies in
+        let own = ".local/share/7DaysToDie/Saves/Navezgane/My Game/main.ttw";
+        let d = on_disk(&["Saves/Navezgane/Ours/main.ttw", "Saves/Pregen06k/Ours/main.ttw"]);
+        assert_eq!(from_disk(Uploads::SevenDays, &plays(&[], &[own]), d.path(), &["Saves/Navezgane/Ours"]).unwrap()[own], "Saves/Navezgane/Ours/main.ttw");
+        assert!(from_disk(Uploads::SevenDays, &plays(&[], &[own]), d.path(), &["Saves/Pregen06k/Ours"]).unwrap_err().contains("on the map Pregen06k"));
+
+        let f = on_disk(&["old/level.dat0"]);
+        assert!(from_disk(Uploads::Factorio, &plays(&["Base"], &[]), f.path(), &["old"]).unwrap_err().contains(".zip"));
+    }
+
+    // since 1.0 a world is a folder by its name, and before two files
+    #[test]
+    fn a_valheim_world_of_either_kind_goes_on() {
+        let at = |n: &str| format!(".config/unity3d/IronGate/Valheim/worlds_local/{n}");
+        let v = |names: &[&str]| laid(Uploads::Valheim, names);
+        let new = ["w/Midgard/_main.3.fwl2", "w/Midgard/_main.3.db2", "w/Midgard/00_01__3_1.chunk"];
+        assert_eq!(v(&new).unwrap(), ["Midgard/00_01__3_1.chunk", "Midgard/_main.3.db2", "Midgard/_main.3.fwl2"].map(at));
+        // zipped without its folder: nothing says it is another world
+        assert_eq!(v(&["_main.3.fwl2", "_main.3.db2"]).unwrap(), ["Midgard/_main.3.db2", "Midgard/_main.3.fwl2"].map(at));
+        assert!(v(&["Asgard/_main.3.fwl2", "Asgard/_main.3.db2"]).unwrap_err().contains("called Asgard"));
+        assert!(v(&["photo.png"]).unwrap_err().contains(".fwl2"));
+        let d = on_disk(&["worlds_local/Midgard/_main.3.fwl2", "worlds_local/Midgard/_main.3.db2", "worlds_local/Asgard/_main.1.fwl2"]);
+        for pick in ["worlds_local", "worlds_local/Midgard", "worlds_local/Midgard/_main.3.fwl2"] {
+            let got = from_disk(Uploads::Valheim, &plays(&["Midgard"], &[]), d.path(), &[pick]).unwrap();
+            assert_eq!(got.into_keys().collect::<Vec<_>>(), ["Midgard/_main.3.db2", "Midgard/_main.3.fwl2"].map(at), "{pick}");
+        }
+    }
+
+    // a Project Zomboid world goes under the name the server's own has: its
+    // settings, accounts and mark stay, the world's rules come along
+    #[test]
+    fn a_zomboid_world_takes_the_servers_name() {
+        let own = [".cache/Saves/Multiplayer/ours/map_meta.bin", ".cache/Saves/Multiplayer/old/map_meta.bin"];
+        let keep = [(".cache/Server/.commonty-world", "ours"), (".cache/Server/ours.ini", "settings"), (".cache/Server/ours_SandboxVars.lua", "old rules"), (".cache/db/ours.db", "accounts")];
+        let p = Plays { keep: keep.map(|(n, b)| (n.to_string(), b.as_bytes().to_vec())).to_vec(), ..plays(&[], &own) };
+        let d = on_disk(&["Zomboid/Saves/Multiplayer/fun/map_meta.bin", "Zomboid/Saves/Multiplayer/fun/map/1.bin", "Zomboid/Server/fun_SandboxVars.lua", "Zomboid/Server/fun.ini", "Zomboid/db/fun.db"]);
+        for pick in ["Zomboid", "Zomboid/Saves/Multiplayer/fun", "Zomboid/Saves/Multiplayer/fun/map_meta.bin"] {
+            let got = from_disk(Uploads::Zomboid, &p, d.path(), &[pick]).unwrap();
+            let want = [
+                (".cache/Saves/Multiplayer/ours/map/1.bin", "Zomboid/Saves/Multiplayer/fun/map/1.bin"),
+                (".cache/Saves/Multiplayer/ours/map_meta.bin", "Zomboid/Saves/Multiplayer/fun/map_meta.bin"),
+                (".cache/Server/.commonty-world", "ours"),
+                (".cache/Server/ours.ini", "settings"),
+                (".cache/Server/ours_SandboxVars.lua", "Zomboid/Server/fun_SandboxVars.lua"),
+                (".cache/db/ours.db", "accounts"),
+            ];
+            assert_eq!(got.into_iter().collect::<Vec<_>>(), want.map(|(a, b)| (a.to_string(), b.to_string())), "{pick}");
+        }
+        assert!(laid_as(Uploads::Zomboid, &[], &[], &["fun/map_meta.bin"]).unwrap_err().contains("back it up"));
+        assert!(laid_as(Uploads::Zomboid, &[], &own, &["fun/map_meta.bin"]).unwrap_err().contains("which it plays"));
+        assert!(laid_as(Uploads::Zomboid, &[], &own[..1], &["readme.txt"]).unwrap_err().contains("no Project Zomboid world"));
+    }
+
+    // a whole server as another host packs it: the world in it alone
+    #[test]
+    fn a_hosts_own_backup_is_read_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = |name: &str, files: &[&str]| {
+            let gz = flate2::write::GzEncoder::new(std::fs::File::create(tmp.path().join(name)).unwrap(), flate2::Compression::fast());
+            let mut t = tar::Builder::new(gz);
+            for f in files {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(f.len() as u64);
+                h.set_mode(0o644);
+                // as it is, for the name that climbs out
+                h.as_gnu_mut().unwrap().name[..f.len()].copy_from_slice(f.as_bytes());
+                h.set_cksum();
+                t.append(&h, f.as_bytes()).unwrap();
+            }
+            t.into_inner().unwrap().finish().unwrap();
+        };
+        pack("backup.tar.gz", &["./server.jar", "./world/level.dat", "./logs/a", "./world/region/r"]);
+        let got = from_disk(Uploads::Java, &Plays::default(), tmp.path(), &["backup.tar.gz"]).unwrap();
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), [("world/level.dat", "./world/level.dat"), ("world/region/r", "./world/region/r")].map(|(a, b)| (a.to_string(), b.to_string())));
+        pack("bad.tar.gz", &["world/level.dat", "../a"]);
+        assert!(from_disk(Uploads::Java, &Plays::default(), tmp.path(), &["bad.tar.gz"]).is_err());
+        std::fs::write(tmp.path().join("no.tgz"), "not packed").unwrap();
+        assert!(from_disk(Uploads::Java, &Plays::default(), tmp.path(), &["no.tgz"]).is_err());
+    }
+
     // a hostile zip writes nothing outside, and only games laid out for sure
     // take one
     #[test]
@@ -1199,7 +1687,7 @@ mod tests {
         for bad in ["../a", "world/../../a", "/etc/passwd"] {
             assert!(laid(Uploads::Java, &["level.dat", bad]).is_err(), "{bad}");
         }
-        for other in ["satisfactory", "rust-autowipe", "project-zomboid", "terraria-tshock", "cs2"] {
+        for other in ["satisfactory", "rust-autowipe", "terraria-tshock", "cs2"] {
             assert_eq!(Uploads::of(other), None);
         }
         assert!(repack(Uploads::Java, &Plays::default(), std::io::Cursor::new(b"not a zip".to_vec()), std::io::Cursor::new(Vec::new())).is_err());

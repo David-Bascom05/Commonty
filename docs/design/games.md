@@ -548,18 +548,22 @@ its config like any other setting.
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
 - Download a world, or upload one (a world from another host), on the same
-  section. The owner picks a zip of at most 2 GB (what a box takes back);
-  the app lays the world's files where the server reads them, keeps it as a
+  section. The owner chooses or drops the world's folder, its files, a zip or
+  another host's own backup (`.tar.gz`), of at most 2 GB (what a box takes
+  back); the page says for each game which files those are and where the game
+  keeps them. The app lays the world's files where the server reads them, keeps it as a
   version once the server has it, and puts it on as a roll back does, so
   the world it replaces stays. Each game's world is known by files only that
-  game writes, so a zip of something else, or of another game, is refused;
+  game writes, so files of something else, or of another game, are refused;
   one that needs another setting says which. Only the world is taken: not
   the other host's settings, passwords or mods. A name that climbs out
   refuses the whole zip.
   - Minecraft Java: the folder with `level.dat`, and Paper's `_nether` and
     `_the_end` beside it. Bedrock: the one with `level.dat` and `db`, or an
     `.mcworld`.
-  - Valheim, Terraria and tModLoader: the files named as the server's world.
+  - Valheim: the folder named as the server's world, or its `.db` and `.fwl`
+    from before 1.0. Terraria and tModLoader: the world's file, which takes
+    the name of the server's.
   - Factorio: the save's own zip, or one that holds it.
   - ARK (both): the map's file with its players and tribes; the server must
     play that map.
@@ -579,9 +583,32 @@ its config like any other setting.
   - V Rising: the last of the world's numbered saves, with a number after all
     of the server's own, since the server plays the last. It needs a backup
     first, and a world saved by the same version of the game.
-  - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
-    whose server takes a save in the game itself.
+  - Project Zomboid: the world's folder, under the name of the server's own
+    world, by its newest backup, so it needs a backup first. The server keeps
+    its settings, mods and accounts; the world's own rules come along.
+  - Satisfactory takes a save in the game itself, and the page says how. Not
+    yet: TShock.
 - Worlds show on the server page, not in Files.
+- The games people play most, by the code; none of it has been tried on a real
+  server yet. "Told" is whether players hear in the game of a planned restart,
+  of downtime and of a stop.
+
+  | Game | Bring a world | What to choose | Told in the game |
+  |---|---|---|---|
+  | Minecraft (Java) | folder, files, zip, `.tar.gz` | the folder with `level.dat` | yes |
+  | Minecraft Bedrock | the same, `.mcworld` | the folder with `level.dat` and `db` | yes |
+  | Rust | the same; the same map size and seed | the server's folder | not yet: it takes commands only over its web console |
+  | Palworld | the same; a backup first | the folder with `Level.sav` | only the first word: the game cuts a message at a space |
+  | Project Zomboid | the same; a backup first | the folder with `map_meta.bin` | not yet |
+  | Valheim | the same; the same world name | the world's folder, or `.db` and `.fwl` | cannot be: its server takes no commands |
+  | ARK: Survival Ascended | the same; the same map | `SavedArks` | not yet |
+  | 7 Days to Die | the same; the same map, a backup first | the folder with `main.ttw` | not yet |
+  | Terraria | the same | the `.wld` file | yes |
+  | Factorio | the save's `.zip` | the save | yes |
+  | Satisfactory | in the game's Server Manager | the save | cannot be: its server takes no commands |
+
+  Everywhere the world the server has is kept as a backup first, except by
+  Satisfactory's own upload, before which the page says to back up.
 - A server's VM can be rebuilt at any time: its world comes from storage. It
   moves to another box as below.
 

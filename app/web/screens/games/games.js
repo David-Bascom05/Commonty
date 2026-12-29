@@ -775,9 +775,8 @@ function worldRow(s, w, again, from) {
 function worldsSection(s, again) {
   const w = s.worlds ?? { kept: [], others: [] };
   return el("div", {},
-    el("div", { className: "row" }, s.can.backUp ? doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false) : null,
-      s.can.upload ? doing("Upload a world", { do: "upload", id: s.id }, (r) => { if (r?.rolling) toast("Putting it on: the server restarts with that world"); again(); }) : null),
-    s.can.upload ? el("p", { className: "spec", text: "From another host: a zip of the world's folder or files, up to 2 GB. The world it has now is kept." }) : null,
+    el("div", { className: "row" }, s.can.backUp ? doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false) : null),
+    s.worldFiles ? worldDrop(s, again) : null,
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
@@ -787,6 +786,24 @@ function worldsSection(s, again) {
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
     ...w.others.flatMap((o) => [el("h3", { text: o.away ? `From ${o.name}, whose box does not answer` : `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
+}
+
+// what a server's Worlds is adding or asking about, by server id
+const worldsAdded = new Map();
+
+function worldDrop(s, again) {
+  const words = el("p", { className: "spec world-files", text: `${s.worldFiles}${s.can.upload ? " Up to 2 GB. The world the server has now is kept." : ""}` });
+  const head = el("h3", { text: "Bring a world you have" });
+  if (!s.can.upload) return el("div", {}, head, words);
+  const kept = worldsAdded.get(s.id) ?? {};
+  worldsAdded.set(s.id, kept);
+  return el("div", {}, head, words, dropZone(s, kept, {
+    words: "Drop the world here: its folder, its files or a zip",
+    picks: [["Choose files", { do: "upload" }], ["Choose a folder", { do: "upload", folder: true }]],
+    dropped: "worldDropped",
+    ask: (name) => `Put ${name} on this server? It restarts, and the world it has now is kept.`, yes: "Put it on", no: "Not now",
+    took: (r) => { if (r?.rolling) { toast("Putting it on: the server restarts with that world"); again(); } },
+  }));
 }
 
 // what was searched, found and is to be restarted for on a server's Mods, by
@@ -825,40 +842,48 @@ function packCode(s, kept) {
   return root;
 }
 
-// the mods tab that takes what is dropped on the window (lib.rs keeps the
-// paths; the page only hears that something came)
+// the mods or worlds tab that takes what is dropped on the window (lib.rs
+// keeps the paths; the page only hears that something came)
 let modZone = null;
 window.addEventListener("commonty-drop", (e) => { if (modZone?.isConnected) modZone.took(e.detail); });
 
-function modDrop(s, g, kept, changed) {
-  const said = el("span", { className: "grow", text: g.modFolders ? "Drop a mod here: its file, zip or folder" : "Drop a mod's file here" });
+const modDrop = (s, g, kept, changed) => dropZone(s, kept, {
+  words: g.modFolders ? "Drop a mod here: its file, zip or folder" : "Drop a mod's file here",
+  picks: [["Choose files", { do: "modPick" }], ...g.modFolders ? [["Choose a folder", { do: "modPick", folder: true }]] : []],
+  dropped: "modDropped",
+  // one of its id is there that was put in the folder by hand: theirs to say
+  ask: (name) => `${name} is on this server already and was not added here. Replace it?`, yes: "Replace", no: "Keep it",
+  took: (r) => {
+    if (r?.leftOut) toast(`${r.leftOut} file${r.leftOut === 1 ? "" : "s"} in it ${r.leftOut === 1 ? "is" : "are"} no mod of this game and stayed out`);
+    if (r?.restart) kept.added?.();
+  },
+}, changed);
+
+function dropZone(s, kept, on, changed) {
+  const said = el("span", { className: "grow", text: on.words });
   const add = async (action) => {
     if (kept.adding) return;
     kept.adding = true;
     zone.busy();
     try {
       const r = await ask({ id: s.id, ...action });
-      if (r?.leftOut) toast(`${r.leftOut} file${r.leftOut === 1 ? "" : "s"} in it ${r.leftOut === 1 ? "is" : "are"} no mod of this game and stayed out`);
       kept.asked = r?.ask ?? "";
-      if (r?.restart) kept.added?.();
-      showAsked();
-    } catch (err) { fail(err); } finally { kept.adding = false; if (modZone?.isConnected) modZone.busy(); }
+      on.took(r);
+    } catch (err) { fail(err); } finally { kept.adding = false; if (modZone?.isConnected) { modZone.busy(); modZone.asks(); } }
   };
   const zone = el("div", { className: "mod-drop" }, said,
-    btn("Choose files", () => add({ do: "modPick" })),
-    g.modFolders ? btn("Choose a folder", () => add({ do: "modPick", folder: true })) : null);
-  const words = said.textContent;
-  zone.busy = () => { said.textContent = kept.adding ? "Adding…" : words; for (const b of zone.querySelectorAll("c-button")) b.disabled = kept.adding; };
-  zone.took = (what) => { zone.classList.toggle("over", what === true); if (what === "dropped") add({ do: "modDropped" }); };
-  // one of its id is there that was put in the folder by hand: theirs to say
+    ...on.picks.map(([label, action]) => btn(label, () => add(action))));
+  zone.busy = () => { said.textContent = kept.adding ? "Adding…" : on.words; for (const b of zone.querySelectorAll("c-button")) b.disabled = kept.adding; };
+  zone.took = (what) => { zone.classList.toggle("over", what === true); if (what === "dropped") add({ do: on.dropped }); };
   const asked = el("div", { className: "row mod-asked", role: "alert" });
   const showAsked = () => {
     asked.hidden = !kept.asked;
     asked.replaceChildren(...(kept.asked ? [
-      el("span", { text: `${kept.asked} is on this server already and was not added here. Replace it?` }),
-      main("Replace", () => { kept.asked = ""; showAsked(); add({ do: "modDropped", over: true }); }),
-      btn("Keep it", () => { kept.asked = ""; showAsked(); })] : []));
+      el("span", { text: on.ask(kept.asked) }),
+      main(on.yes, () => { kept.asked = ""; showAsked(); add({ do: on.dropped, over: true }); }),
+      btn(on.no, () => { kept.asked = ""; showAsked(); })] : []));
   };
+  zone.asks = showAsked;
   showAsked();
   kept.added = changed;
   modZone = zone;
