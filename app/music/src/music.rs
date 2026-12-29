@@ -1635,7 +1635,7 @@ impl MusicExt for Device {
                 let press = shelf.press();
                 let mut dice = Dice(u64::from_le_bytes(commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?));
                 // a family's song goes on into others of its library
-                let from_lib = action["track"].as_str().map_or_else(|| Ok(o.clone()), &of)?.lib;
+                let from_lib = action["track"].as_str().map_or_else(|| Ok(o.clone()), of)?.lib;
                 let maker = || Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) };
                 let own_near = |id: &str, dice: &mut Dice| near(id, o.lib.read().unwrap_or_else(|e| e.into_inner()).tracks(), dice);
                 let own = |ids: Vec<String>| ids.into_iter().map(Pick::Own).collect::<Vec<_>>();
