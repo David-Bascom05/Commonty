@@ -33,7 +33,7 @@ import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summe
 import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
 import { groupedBy, datesOf, views } from "./views.js";
-import { atOf, whenOf, whenSeen } from "./when.js";
+import { atOf, isWhen, whenOf, whenSeen } from "./when.js";
 import * as choices from "./options.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
@@ -357,7 +357,7 @@ function cellSeen(col, v, state) {
   if (kindOf(col) === "id") return numbered(col, v);
   if (dressed(col)) return inWords(col, v);
   if (v.moment != null) return `${dayName(v.moment / 1000)}, ${clock(v.moment / 1000)}`;
-  if (v.at) return whenSeen(v);
+  if (isWhen(v)) return whenSeen(v);
   if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return namesOf(v).join(", ") || null;
 }
