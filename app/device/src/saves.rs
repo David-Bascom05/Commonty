@@ -567,10 +567,15 @@ pub(crate) fn give_left(old: &Path, live: &Folder, c: &mut Client) -> Result<(),
             if text_here || k.kind == Kind::Removed {
                 let (name, bytes) = k.open(c.ring()).map_err(text)?;
                 let _held = live.free(&name).ok_or("one typed since goes first")?;
-                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
-                for v in &k.gone {
+                let put = |c: &mut Client| text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text);
+                // another device's with the same bytes is the text's too, and
+                // stays, though it was let go
+                let version = put(c)?;
+                for v in k.gone.iter().filter(|v| Some(**v) != version) {
                     c.delete_version(&name, *v).map_err(text)?;
                 }
+                // the same one, unless what was let go was made from it
+                let version = version.map(|_| put(c)).transpose()?.flatten();
                 c.save().map_err(text)?;
                 if let Some(v) = version {
                     let there = c.versions_of(&name).into_iter().find(|x| x.id == v).ok_or("not in storage")?;
@@ -2925,6 +2930,55 @@ mod tests {
         assert_eq!(record(&b).as_deref(), Some("dog house"), "the phone's had the name: {named}");
         assert_eq!(b.heads_of(M).len(), 1);
         named
+    }
+
+    // Two devices saved the same text, the person let the other's copy go, and
+    // this device is set up again before the boxes have its own: the storage
+    // it gets knows the other's alone. `more`: that one was typed on, and what
+    // it became was let go. `given`: this device's storage had the text already
+    fn the_same_text_twice(given: bool, more: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let first = save(&a, "first", None).unwrap();
+        sent(&mut a);
+        b.sync().unwrap();
+        let on = b.heads_of(N)[0].id;
+        let mut theirs = b.put_on(N, b"same", Some(on)).unwrap();
+        if more {
+            theirs = b.put_on(N, b"same, and more", Some(theirs)).unwrap();
+        }
+        b.sync().unwrap();
+        save(&a, "same", Some(first)).unwrap();
+        a.sync().unwrap();
+        at(&a).remove("mail", N, Stamp::stored(theirs)).unwrap();
+        assert_eq!(written(&a), ["same"]);
+        if given {
+            at(&a).give(&mut a, true);
+            assert_eq!(written(&a), ["same"]);
+        }
+        wait_again(a.dir()).unwrap();
+        let left = at(&a).kept(&file_of(N)).unwrap().unwrap();
+        assert_eq!((left.kind, left.gone), (Kind::Text, vec![theirs]));
+        // the phone stands for the storage that takes the other's place
+        give_left(a.dir(), &at(&b), &mut b).unwrap();
+        assert_eq!(written(&b), ["same"]);
+        assert_eq!(b.heads_of(N).len(), 1);
+    }
+
+    #[test]
+    fn a_text_that_waits_is_not_let_go_with_a_copy_that_says_the_same() {
+        the_same_text_twice(false, false);
+    }
+
+    #[test]
+    fn a_text_given_is_not_let_go_with_a_copy_that_says_the_same() {
+        the_same_text_twice(true, false);
+    }
+
+    #[test]
+    fn a_text_is_not_let_go_with_what_a_copy_of_it_became() {
+        the_same_text_twice(false, true);
+        the_same_text_twice(true, true);
     }
 
     // What a sent text took the place of is no list that grows with each save
