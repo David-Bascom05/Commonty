@@ -146,7 +146,6 @@ MAY = {
     # Passwords turned off, or this device removed: its copy of the shared folders
     "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
-        CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read; and a deleted Send's own file, by the same rule": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
