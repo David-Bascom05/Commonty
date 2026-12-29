@@ -300,6 +300,13 @@ struct Turn {
     outcome: Option<Result<Stamp, NotSaved>>,
 }
 
+#[derive(Clone)]
+struct Before {
+    kept: Kept,
+    // the version its text became; none for one only let go
+    became: Option<VersionId>,
+}
+
 /// The saves of one storage folder: one for the process, whoever asks
 pub struct Folder {
     dir: PathBuf,
@@ -308,6 +315,9 @@ pub struct Folder {
     // each file's head as it is on the disk, without its text: read once, so
     // that no save reads what others have waiting. Held for no disk but then
     heads: Mutex<Option<HashMap<String, Kept>>>,
+    // what storage was last given of each file, as it waited here (sealed): a
+    // copy of storage taken before that is still read from for a moment
+    before: Mutex<HashMap<String, Before>>,
     // the app ends: no save waits for its pace
     ending: AtomicBool,
     // the newest stamp given out: a name let go leaves nothing on the disk to
@@ -320,7 +330,7 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Folder>>>> = OnceLock::new();
     let mut all = guard(ALL.get_or_init(Default::default));
     all.entry(dir.to_path_buf())
-        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() }))
+        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), before: Default::default(), ending: Default::default(), last: Default::default() }))
         .clone()
 }
 
@@ -416,6 +426,25 @@ impl Folder {
     /// Another folder is under this one's name now (account.rs)
     pub(crate) fn replaced(&self) {
         *guard(&self.heads) = None;
+        guard(&self.before).clear();
+    }
+
+    // what is kept here of `name` for a reader of `c`, and the versions `c`
+    // still has that storage has let go of since. `c` may be older than what
+    // was given last: the text is then read from here, as before
+    fn kept_beside(&self, c: &Client, name: &str) -> Result<(Option<Kept>, Vec<VersionId>), Error> {
+        let k = self.kept(name)?;
+        let Some(b) = guard(&self.before).get(&file_of(name)).cloned() else { return Ok((k, vec![])) };
+        let known = match b.became {
+            Some(v) => c.versions_of(name).iter().any(|o| o.id == v),
+            None => !c.heads_of(name).iter().any(|o| b.kept.gone.contains(&o.id)),
+        };
+        if known {
+            return Ok((k, vec![]));
+        }
+        let gone = b.kept.base.into_iter().chain(b.kept.gone.iter().copied()).collect();
+        let given = k.as_ref().is_none_or(|k| matches!(k.kind, Kind::Sent | Kind::Done));
+        Ok((if given { Some(b.kept) } else { k }, gone))
     }
 
     // whether `app` may have one more waiting, of `bytes`, beside what it has
@@ -716,7 +745,9 @@ impl Folder {
     /// Whatever text of `name` waits here let go, the newest of the name or
     /// not: for one whose versions storage forgets too (`Client::purge`)
     pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved> {
-        self.remove(app, name, Stamp { at: u64::MAX, base: None })
+        self.remove(app, name, Stamp { at: u64::MAX, base: None })?;
+        guard(&self.before).remove(&file_of(name));
+        Ok(())
     }
 
     /// What the boxes do not have, oldest first; the names with a ring only
@@ -733,8 +764,8 @@ impl Folder {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
-        let k = self.kept(name).map_err(|e| e.to_string())?;
-        let mut all = Folder::texts(c, name, k.as_ref());
+        let (k, past) = self.kept_beside(c, name).map_err(|e| e.to_string())?;
+        let mut all = Folder::texts(c, name, k.as_ref(), &past);
         if all.is_empty() {
             return Ok(None);
         }
@@ -742,13 +773,14 @@ impl Folder {
         Ok(Some(Text { bytes: Folder::bytes_of(c, name, first.stamp, k)?, stamp: first.stamp, others: all }))
     }
 
-    // every text of a name, newest first; `k`: what is kept here of it
-    fn texts(c: &Client, name: &str, k: Option<&Kept>) -> Vec<Other> {
+    // every text of a name, newest first; `k`: what is kept here of it, and
+    // `past`: versions replaced since (`kept_beside`)
+    fn texts(c: &Client, name: &str, k: Option<&Kept>, past: &[VersionId]) -> Vec<Other> {
         let here = k.filter(|k| k.kind == Kind::Text);
         let mut all: Vec<Other> = c
             .heads_of(name)
             .into_iter()
-            .filter(|v| here.is_none_or(|k| k.base != Some(v.id)) && k.is_none_or(|k| !k.gone.contains(&v.id)))
+            .filter(|v| !past.contains(&v.id) && here.is_none_or(|k| k.base != Some(v.id)) && k.is_none_or(|k| !k.gone.contains(&v.id)))
             .map(|v| Other { stamp: Stamp { at: 0, base: Some(v.id) }, at: v.time, bytes: v.size })
             .collect();
         if let Some(k) = here {
@@ -763,8 +795,8 @@ impl Folder {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
-        let k = self.kept(name).map_err(|e| e.to_string())?;
-        let texts: Vec<Stamp> = Folder::texts(c, name, k.as_ref()).into_iter().map(|o| o.stamp).collect();
+        let (k, past) = self.kept_beside(c, name).map_err(|e| e.to_string())?;
+        let texts: Vec<Stamp> = Folder::texts(c, name, k.as_ref(), &past).into_iter().map(|o| o.stamp).collect();
         let Some(own) = k.filter(|k| k.kind == Kind::Text) else {
             let there: Vec<VersionId> = texts.iter().filter_map(|t| t.base).collect();
             if there.is_empty() {
@@ -785,7 +817,7 @@ impl Folder {
         // of the others, and has undone nothing
         let there: Vec<VersionId> = c.heads_of(name).into_iter().map(|v| v.id).collect();
         let known: BTreeSet<VersionId> = c.versions_of(name).into_iter().map(|v| v.id).collect();
-        let on: Vec<VersionId> = own.base.into_iter().chain(own.gone.iter().copied()).filter(|v| known.contains(v)).collect();
+        let on: Vec<VersionId> = own.base.into_iter().chain(own.gone.iter().copied()).chain(past).filter(|v| known.contains(v)).collect();
         let whole = |of: &[VersionId]| {
             let (bytes, read) = merged::joined(c, name, join, of)?;
             if read.len() == of.len() { Ok(bytes) } else { Err("not all of it can be read now".to_string()) }
@@ -809,7 +841,7 @@ impl Folder {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
-        let k = if stamp.at == 0 { None } else { self.kept(name).map_err(|e| e.to_string())? };
+        let k = if stamp.at == 0 { None } else { self.kept_beside(c, name).map_err(|e| e.to_string())?.0 };
         Folder::bytes_of(c, name, stamp, k)
     }
 
@@ -827,6 +859,8 @@ impl Folder {
     /// it goes in again as the same version. One that fails waits; the rest go
     pub fn give(&self, c: &mut Client, all: bool) -> usize {
         let mut given = 0;
+        // whoever gives has the client: what was given before is in the copy
+        guard(&self.before).clear();
         let mut due: Vec<(u64, String)> = self.heads(|all| all.iter().filter(|(_, k)| k.kind != Kind::Done).map(|(f, k)| (k.at, f.clone())).collect());
         due.sort();
         for (_, file) in due {
@@ -881,6 +915,7 @@ impl Folder {
             c.delete_version(&name, *v).map_err(text)?;
         }
         c.save().map_err(text)?;
+        guard(&self.before).insert(file.to_string(), Before { kept: k.clone(), became: version });
         match version {
             Some(v) => {
                 k = Kept { kind: Kind::Sent, since: 0, given: Some((k.at, v)), gone: vec![], ..k };
@@ -1244,7 +1279,7 @@ mod tests {
         at(&a).remove("mail", N, sa).unwrap();
         assert_eq!(read(&a), None);
         // the app quits before storage hears of it: the file says it
-        let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() };
+        let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), before: Default::default(), ending: Default::default(), last: Default::default() };
         assert_eq!(again.read(&a, "mail", N).unwrap(), None);
         // the phone, which had not heard, typed on
         save(&b, "sent soon, and more", Some(sb)).unwrap();
@@ -1336,6 +1371,46 @@ mod tests {
     }
 
     // the folder of a device set up again (account.rs) takes the first one's name
+    // A screen reads from a copy of storage that is renewed only once the
+    // client is back: until then what was just given is in neither, and what
+    // was just let go is still in it
+    #[test]
+    fn a_text_given_a_moment_ago_is_read_from_an_older_copy_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        save(&a, "one", None).unwrap();
+        let older = a.read_copy();
+        f.give(&mut a, true);
+        let t = read(&older).expect("the first text").1;
+        assert_eq!((t.bytes.as_slice(), t.others.len()), (&b"one"[..], 0));
+        assert_eq!(f.bytes(&older, "mail", N, t.stamp).unwrap(), b"one");
+        // typed on, read with the same copy: one text, no copy beside it
+        let s = save(&a, "one two", Some(t.stamp)).unwrap();
+        assert_eq!(read(&older).map(|(b, t)| (b, t.others.len())), Some(("one two".into(), 0)));
+        assert_eq!(read(&a).map(|(b, t)| (b, t.others.len())), Some(("one two".into(), 0)));
+        f.give(&mut a, true);
+        assert_eq!(written(&a), ["one two"]);
+        // on a text storage has: the one before is not shown again
+        let older = a.read_copy();
+        save(&a, "three", Some(s)).unwrap();
+        f.give(&mut a, true);
+        assert_eq!(read(&older).map(|(b, t)| (b, t.others.len())), Some(("three".into(), 0)));
+        save(&a, "four", Some(read(&older).unwrap().1.stamp)).unwrap();
+        assert_eq!(read(&older).map(|(b, t)| (b, t.others.len())), Some(("four".into(), 0)));
+        assert_eq!(f.joined(&older, "mail", N, |_, _, _| panic!("one text, nothing to join")).unwrap().unwrap().bytes, b"four");
+        f.give(&mut a, true);
+        assert_eq!(written(&a), ["four"]);
+        // let go: gone from the older copy too, and after the next save
+        let older = a.read_copy();
+        f.remove("mail", N, read(&a).unwrap().1.stamp).unwrap();
+        assert!(read(&older).is_none() && read(&a).is_none());
+        f.give(&mut a, true);
+        assert!(read(&older).is_none() && read(&a).is_none());
+        save(&a, "anew", None).unwrap();
+        assert_eq!(read(&older).map(|(b, t)| (b, t.others.len())), Some(("anew".into(), 0)));
+    }
+
     #[test]
     fn another_folder_under_the_name_is_read_again() {
         let dir = tempfile::tempdir().unwrap();

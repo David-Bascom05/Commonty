@@ -503,38 +503,32 @@ fn save_files(d: &Device) -> std::collections::BTreeSet<std::path::PathBuf> {
     std::fs::read_dir(d.storage_dir().join("saves")).unwrap().map(|e| e.unwrap().path()).collect()
 }
 
-#[cfg(unix)]
 #[test]
 fn an_undo_that_failed_can_be_tried_again() {
     let two = Two::new();
     let (a, album) = (&two.laptop, &two.album);
-    // what is in the way comes and goes in one step each time: a refresh
-    // behind the test never finds the saves gone, which no device has
-    let put_in_place = |target: &std::path::Path, at: &std::path::Path| {
-        let link = two.w.tmp.path().join("link");
-        std::os::unix::fs::symlink(target, &link).unwrap();
-        std::fs::rename(&link, at).unwrap();
-    };
-    let (saves, away) = (a.storage_dir().join("saves"), two.w.tmp.path().join("saves-away"));
-    let in_the_way = two.w.tmp.path().join("in-the-way");
-    std::fs::write(&in_the_way, b"no folder").unwrap();
-    std::fs::rename(&saves, &away).unwrap();
-    put_in_place(&away, &saves);
     let before = save_files(a);
     Two::ask(a, json!({ "do": "albumEdit", "album": album, "about": "Cabin" }));
     let details = save_files(a).difference(&before).next().cloned().expect("the details' save");
+    // a refresh behind the test finds them in storage too, whatever is in the
+    // save's way here
+    send(a);
     Two::ask(a, json!({ "do": "albumDelete", "album": album }));
-    // nothing can be written for a moment
-    put_in_place(&in_the_way, &saves);
+    // nothing can be written for a moment, and all of it still be read
+    let saves = a.storage_dir().join("saves");
+    let mode = |m: u32| std::fs::set_permissions(&saves, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+    mode(0o500);
     assert!(a.photos(&json!({ "do": "albumRestore", "album": album })).is_err());
-    put_in_place(&away, &saves);
+    mode(0o700);
     Two::ask(a, json!({ "do": "albumRestore", "album": album }));
     let v = Two::ask(a, json!({ "do": "album", "album": album }));
     assert_eq!((v["name"].as_str(), v["about"].as_str()), (Some("Start"), Some("Cabin")));
     // the album goes, but its details cannot be let go: Undo is still there
     let aside = two.w.tmp.path().join("details-aside");
     std::fs::copy(&details, &aside).unwrap();
-    put_in_place(two.w.tmp.path(), &details);
+    let link = two.w.tmp.path().join("link");
+    std::os::unix::fs::symlink(two.w.tmp.path(), &link).unwrap();
+    std::fs::rename(&link, &details).unwrap();
     assert!(a.photos(&json!({ "do": "albumDelete", "album": album })).is_err());
     assert!(Two::ask(a, json!({ "do": "albums" })).as_array().unwrap().is_empty());
     std::fs::rename(&aside, &details).unwrap();
