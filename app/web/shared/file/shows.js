@@ -14,10 +14,11 @@ import { bring, saidIn, unmark } from "./found.js";
 import { hasWords, isDrawn, languageOf } from "./kinds.js";
 
 const lastOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+const titleOf = (file) => file.title ?? lastOf(file.name);
 const address = async (f) => { const url = await f?.(); if (!url) throw new Error("not here"); return url; };
 
 export async function picture(stage, file) {
-  const img = el("img", { className: "fv-pic", src: await address(file.picture), alt: lastOf(file.name) });
+  const img = el("img", { className: "fv-pic", src: await address(file.picture), alt: titleOf(file) });
   await img.decode();
   stage.replaceChildren(img);
 }
@@ -84,7 +85,7 @@ export async function drawn(stage, file) {
   const own = isDrawn(file.name) ? await file.picture?.() : null;
   const none = own ? (why) => {
     const at = el("div", { className: "fv-own" });
-    at.append(el("img", { className: "fv-pic", src: own, alt: lastOf(file.name), onerror: () => at.replaceChildren(el("div", { className: "pv-said", role: "status", text: why })) }));
+    at.append(el("img", { className: "fv-pic", src: own, alt: titleOf(file), onerror: () => at.replaceChildren(el("div", { className: "pv-said", role: "status", text: why })) }));
     return at;
   } : undefined;
   const shapes = await file.shapes?.();
@@ -103,7 +104,7 @@ export async function drawn(stage, file) {
 
 export async function pdf(stage, file) {
   if (!file.pdf) throw new Error("not here");
-  const shown = mountPdf(stage, { title: lastOf(file.name), ...(await file.pdf(roomOf(stage))), saves: false, found: file.found && { page: file.found.page, query: saidIn(file.found) } });
+  const shown = mountPdf(stage, { title: titleOf(file), ...(await file.pdf(roomOf(stage))), saves: false, found: file.found && { page: file.found.page, query: saidIn(file.found) } });
   return Object.assign(() => shown.close(), { holds: shown.holds, save: shown.save });
 }
 

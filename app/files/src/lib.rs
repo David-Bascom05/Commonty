@@ -7,6 +7,8 @@
 mod fs;
 #[cfg(target_os = "linux")]
 mod mount;
+#[cfg(all(test, unix))]
+mod here_test;
 mod search;
 #[cfg(all(test, target_os = "linux"))]
 mod folder_test;
@@ -29,6 +31,10 @@ impl Service for Files {
     fn forget(&self, _: &Device, _: u64) {
         #[cfg(target_os = "linux")]
         mount::forget();
+    }
+
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        commonty_app_device::files::stored(device, id)
     }
 
     // what the search reads follows the files: behind the window, never here

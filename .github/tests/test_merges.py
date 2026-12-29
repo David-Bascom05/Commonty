@@ -59,6 +59,30 @@ class Merges(unittest.TestCase):
         # nothing here changed
         self.assertEqual(self.git("status", "--porcelain", at=self.d / "mine"), "")
 
+    def test_the_one_to_mend_for_many_is_named(self):
+        # 4 and 5 are built on 1, 5 with a place of its own; 6 changes the same line by itself
+        for n, on, files in ((4, "p1", {"c": "4\n"}), (5, "p4", {"b": "5\n"}), (6, "main", {"a": "6\n"})):
+            self.git("checkout", "-qb", f"p{n}", on)
+            self.commit(f"p{n}", **files)
+            self.git("update-ref", f"refs/pull/{n}/head", f"p{n}")
+        self.git("checkout", "-q", "main")
+        self.commit("main", a="4\n", b="4\n")
+        out = self.said(1, 2, 3, 4, 5, 6)[1]
+        self.assertEqual([line for line in out.splitlines() if line.startswith("mend")], ["mend #1 first: its places are also in #4 #5"])
+        # mended below and merged upwards, only what is its own is left
+        self.git("checkout", "-q", "p1")
+        self.git("merge", "-q", "-X", "ours", "main")
+        for a, b in (("p4", "p1"), ("p5", "p4")):
+            self.git("checkout", "-q", a)
+            subprocess.run(["git", "merge", "-q", b], cwd=self.origin, capture_output=True, env=os.environ | WHO)
+            if a == "p5":
+                (self.origin / "b").write_text("5\n")
+                self.git("add", "-A")
+                self.git("commit", "-qm", "mended")
+        for n in (1, 4, 5):
+            self.git("update-ref", f"refs/pull/{n}/head", f"p{n}")
+        self.assertEqual(self.said(1, 4, 5)[0], 0)
+
     def test_without_numbers_those_github_lists(self):
         with mock.patch.object(merges, "ready", return_value=[2]):
             self.assertIn("1 of 1 merge", self.said()[1])

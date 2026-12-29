@@ -55,4 +55,7 @@
   .home-page .tile { width: 76px; height: 76px; border-radius: 22px; }
   .results { padding: 20px 16px; }
   .hit { grid-template-columns: 24px minmax(0, 1fr) auto; padding: 0 16px; }
+  .hit.person { height: auto; min-height: 56px; padding-block: 8px; }
+  .hit.person .what { flex-direction: column; gap: 2px; }
+  .hit.person .what b, .hit.person .what span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
