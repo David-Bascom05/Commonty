@@ -714,12 +714,13 @@ fn plays_made_again_over_and_over_count_once() {
 }
 
 /// Notes of a folder put back, over weeks and with new keys, that no longer show
-/// to who wrote them, nobody asked. In the last one a checkpoint counted what a
-/// later self had sent under the number of the note
+/// to who wrote them, nobody asked. In the third a checkpoint counted what a
+/// later self had sent under the number of the note; in the last the note went up
+/// past where its log was closed, and is read back from the box
 #[test]
 fn own_notes_outlast_long_histories_with_new_keys() {
     let of = |days, kinds| [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_DAYS", days), ("BETWEEN_KINDS", kinds)];
-    let wrong: Vec<String> = [(900702, of(0, 1)), (920217, of(1, 0)), (921999, of(1, 0))].iter().filter_map(|(seed, set)| {
+    let wrong: Vec<String> = [(900702, of(0, 1)), (920217, of(1, 0)), (921999, of(1, 0)), (1020419, of(1, 0))].iter().filter_map(|(seed, set)| {
         let said = std::panic::catch_unwind(|| found(*seed, set)).err()?;
         Some(format!("{seed}: {}", said.downcast_ref::<String>().cloned().unwrap_or_default()))
     }).collect();

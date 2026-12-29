@@ -5766,3 +5766,72 @@ fn what_was_written_on_notes_that_do_not_count_shows() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder put back finds a play of its later self on the box, and plays on.
+/// One without the new keys settled a checkpoint meanwhile that forgets what was
+/// deleted, so nothing of that log can count, and played the same song. All plays
+/// are counted again, once, or asked about
+#[test]
+fn plays_found_on_the_box_outlast_a_checkpoint_that_shuts_their_log_out() {
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let play = |db: &mut Db| db.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        let (mut a, b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 1));
+        sync(&mut a, &boxes, days(0));
+        drop(b);
+        copy_dir(&home("b"), &home("copy"));
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        sync(&mut b, &boxes, days(0));
+        play(&mut b);
+        if on(0) {
+            play(&mut b);
+        }
+        sync(&mut b, &boxes, days(0));
+        drop(b);
+        std::fs::remove_dir_all(home("b")).unwrap();
+        copy_dir(&home("copy"), &home("b"));
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        sync(&mut b, &boxes, days(0));
+        for _ in 0..if on(1) { 2 } else { 1 } {
+            play(&mut b);
+            if on(2) {
+                sync(&mut b, &boxes, days(0));
+            }
+        }
+        play(&mut a);
+        let gone = add(&mut a, "gone");
+        if on(3) {
+            sync(&mut a, &boxes, days(1));
+        }
+        a.edit(&T, |e| e.delete(gone)).unwrap();
+        for n in [1, 2, 40] {
+            a.checkpoint(&boxes).unwrap();
+            sync(&mut a, &boxes, days(n));
+        }
+        if on(4) {
+            play(&mut b);
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..5 {
+            let mut all = [&mut a, &mut b];
+            if on(5) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(41));
+            }
+        }
+        let (want, total) = (3 + u64::from(on(0)) + u64::from(on(1)) + u64::from(on(4)), [&a, &b].map(|db| db.total(&T, [7; 16], PLAYS)));
+        let asked = b.unsent().iter().any(|u| u.field == "plays");
+        if total != [want; 2] && !asked {
+            wrong.push(format!("way {way:06b}: a and b show {total:?} of {want} plays, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
