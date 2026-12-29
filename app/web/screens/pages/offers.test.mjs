@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blank, mine } from "./templates.js";
+import { blank, mine } from "./offers.js";
 
 const tree = [{ id: "a", section: "private" }, { id: "t", section: "private", template: true }, { id: "u", section: "o1", template: true }, { id: "r", section: "private", row: true }, { id: "in", parent: "b", section: "private" }];
 

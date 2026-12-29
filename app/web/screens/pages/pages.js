@@ -41,7 +41,7 @@ import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from ".
 import { pageMenu } from "./menu.js";
 import { pageTop } from "./look.js";
 import { startBox, templateNote } from "./start.js";
-import { blank } from "./templates.js";
+import { blank } from "./offers.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
@@ -1312,7 +1312,9 @@ function exportPopup(page) {
 // a page new ones are made of, or no longer
 async function ownTemplate(page, on) {
   try { await flush(); await ask({ do: "own_form", page, on }); } catch (e) { fail(e); return; }
-  await pages.changed(["pages"]);
+  hear(await ask({ do: "open" }));
+  // (drawn anew: it says over its lines what it is)
+  go("pages", { page });
   if (on) toast("Every empty page offers it now");
 }
 // an empty page becomes a copy of a template

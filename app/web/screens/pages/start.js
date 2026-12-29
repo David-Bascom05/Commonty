@@ -3,7 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { blank, mine } from "./templates.js";
+import { blank, mine } from "./offers.js";
 
 export function startBox({ mirror, tree, sign, use }) {
   const all = blank(mirror, tree) ? mine(tree, mirror.id) : [];
