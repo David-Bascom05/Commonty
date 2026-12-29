@@ -9,13 +9,15 @@ You can mark a PDF in Files and change its pages. What you save is in the PDF it
 
 Choose **More**, then **Two pages side by side**. For a book, choose **First page by itself** there too: the cover then stands alone, and the pages that face each other in print do so here.
 
+**Small pages at the side**, also under **More**, shows every page small beside the one you read. Click one to go there.
+
 **Full screen**, also under **More** or with Ctrl+L, shows the PDF alone, a page at a time. Click or press an arrow key or the space bar to go on, and click on the left to go back. Esc ends it, at the page you were on.
 
 ## Open a PDF with a password
 
 Open it as any other file. Commonty asks for the password in its place: type it and choose **Open**. The one that opens the PDF works, and so does its owner's.
 
-Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
+Commonty does not keep the password. It asks again each time you open the PDF. You can change the PDF like any other. It keeps its password, and so does a copy.
 
 ## Make a PDF smaller
 
@@ -33,7 +35,7 @@ The copy is saved beside the original, and Commonty shows how large each is. Tex
 
 A copy is saved beside the original, and it opens only with that password, here and in other PDF programs. Commonty does not keep the password. If it is forgotten, no one can open the copy, and the original is still there.
 
-To take a password off, open the PDF with it, choose **More** and then **Save without the password**. You need this copy to change the PDF, too.
+To take a password off, open the PDF with it, choose **More** and then **Save without the password**.
 
 ## Mark a PDF
 
@@ -187,7 +189,7 @@ The PDF you added stays as it is. Its form fields, notes and contents come along
 2. Click the pages you want in a PDF of their own.
 3. Choose **Save as new PDF**. It is saved beside the original, such as “lease (pages 2 to 3).pdf”.
 
-To split it all at once, choose **More** and **Split into several PDFs**. Type how many pages each is to have, or split it by its contents list: each main line becomes a PDF with its name.
+To split it all at once, choose **More** and **Split into several PDFs**. Type how many pages each is to have, or how large each may be, such as for a mail. You can also split it by its contents list, if it has one: each main line becomes a PDF with its name.
 
 The original keeps all its pages. The new PDF has nothing of the others in it, but attached files and the title go along.
 
@@ -227,7 +229,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 - The PDF is signed. Deleting a page breaks the signature, and Commonty says so first. Marks, and pages moved or turned, leave the signed part as it is.
 - A letter cannot be written. Text on a page has the letters of Western Europe only, so far. A note takes any letter.
 - A page cannot be redacted. Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
-- The PDF cannot be changed. Damaged and encrypted PDFs can be read but not changed. Nor can a PDF you open from a mail or a page.
+- The PDF cannot be changed. A damaged PDF can be read but not changed. Nor can a PDF you open from a mail or a page.
 - A mark from another program cannot be changed. Stamps, shapes and styled text only show, so far.
 
 ## Related
