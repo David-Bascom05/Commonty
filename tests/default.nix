@@ -840,7 +840,10 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/outside.js} mail/outside.js
+        cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
         cp ${../core/mail/box/tests/limits.json} mail/limits.json
@@ -856,7 +859,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \

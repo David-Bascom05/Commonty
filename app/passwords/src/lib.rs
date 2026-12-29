@@ -30,7 +30,7 @@ impl Service for Passwords {
     fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         passwords::left();
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {

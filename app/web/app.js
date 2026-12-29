@@ -44,6 +44,7 @@ import * as dictationSettingsScreens from "./screens/dictation/settings.js";
 import * as translateScreens from "./screens/translate/translate.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
+import * as mailSettingsScreens from "./screens/mail/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import * as translateSettingsScreens from "./screens/translate/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -145,6 +146,7 @@ const screens = {
   ...dictationSettingsScreens.screens,
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
+  ...mailSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
   ...translateSettingsScreens.screens,
 };
@@ -296,7 +298,10 @@ function settle() {
     if (opened) { clear(); forgetErrors(); }
     opened = false;
   };
-  if (s.unlocked && s.setUp && !s.needsLock) opened = true;
+  if (s.unlocked && s.setUp && !s.needsLock && !opened) {
+    opened = true;
+    window.dispatchEvent(new CustomEvent("commonty-opened"));
+  }
   // no key can be made or opened without one
   if (s.needsLock) {
     forget();
@@ -367,6 +372,7 @@ export async function refresh() {
   clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
+  if (current?.screen.frame === "app") openedByNote();
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   if (opened) openNote();
   return status;
@@ -554,6 +560,7 @@ async function askLeaving(what, go) {
     onyes: async () => { gone = true; pagesScreens.letGo(); try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
+// "commonty-finish": what a screen left behind still has to do adds its promise.
 // What was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it. What
 // could not be is still held, and asked about.
@@ -567,7 +574,9 @@ const sent = async ({ covered = false, stays = false } = {}) => {
   if (!stays) still(true);
   if (covered) cover(true);
   else if (!stays) setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
-  const typed = Promise.all([pagesScreens.sendNow(), aiScreens.sendNow(), current?.screen.flush?.()]);
+  const more = [];
+  window.dispatchEvent(new CustomEvent("commonty-finish", { detail: more }));
+  const typed = Promise.all([...more, pagesScreens.sendNow(), aiScreens.sendNow(), current?.screen.flush?.()]);
   await Promise.allSettled([within(typed, 2000), within(filesStore.settled(), 2000)]);
 };
 // closing, quitting or locking from outside the window waits for this
@@ -673,6 +682,8 @@ header.addEventListener("home", () => {
 // popup closes, a screen deeper in goes back as its own way out does. Whether
 // it was for the page; if not, the phone does what it does
 function phoneBack() {
+  // a menu first, as Esc closes it
+  if (document.querySelector(".c-layer")) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); return true; }
   const popups = document.querySelectorAll(".c-veil .c-popup-x");
   if (popups.length) { popups[popups.length - 1].click(); return true; }
   return Boolean(current?.screen.back?.());
@@ -743,6 +754,14 @@ async function openedByCode() {
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openNote(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
+
+// a mail's notice pressed on the phone: the message, and what was asked
+async function openedByNote() {
+  if (!status?.unlocked) return;
+  let note = null;
+  try { note = await invoke("opened_note"); } catch { return; } // locked meanwhile: asked again once it is not
+  if (note && status?.unlocked) go("mail", { open: note.id, act: note.act });
+}
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

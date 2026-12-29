@@ -163,7 +163,7 @@ fn a_draft_sent_or_discarded_is_gone_on_both_devices_and_after_a_restart() {
     assert_eq!((drafts(&laptop), drafts(&phone)), (2, 2));
     let stamp = to_send.as_str().unwrap().to_string();
     laptop
-        .mail(&Mail::Send { to: "bob".into(), subject: "lunch".into(), body: "Dear Bob".into(), confirm: None, files: vec![], draft: Some(DraftRef { id: ID.into(), stamp }) })
+        .mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: "lunch".into(), body: "Dear Bob".into(), confirm: Default::default(), files: vec![], draft: Some(DraftRef { id: ID.into(), stamp }) })
         .unwrap();
     let discarded = draft(&phone, OTHER)["stamp"].as_str().unwrap().to_string();
     phone.mail(&Mail::DraftRemove { draft: DraftRef { id: OTHER.into(), stamp: discarded } }).unwrap();

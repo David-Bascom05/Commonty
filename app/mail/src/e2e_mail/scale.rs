@@ -182,7 +182,7 @@ fn fifty_thousand_real_messages() {
             }
         });
         // most messages left this device now: no search fetches them again
-        for (what, text) in [("search after it: a common word", "garden"), ("search after it: only the oldest", "aardvark"), ("search after it: nothing", "zyzzyva"), ("search after it: nothing, another", "zyzzyvb")] {
+        for (what, text) in [("search after it: a common word", "garden"), ("search after it: only the oldest", "aardvark"), ("search after it: nothing", "zyzzyva"), ("search after it: nothing, another", "zyzzyvb"), ("search after it: three words", "garden zyzzyvc market"), ("search after it: a sender's, nothing", "from:nobody")] {
             let (calls, found) = timed(what, || search(ann, text));
             println!("  {calls} calls, {found} found");
         }

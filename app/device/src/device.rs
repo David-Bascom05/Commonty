@@ -359,6 +359,8 @@ pub struct Parts {
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
     pub again: std::sync::atomic::AtomicBool,
+    // the account's mail key is still to be published (accountkey.rs)
+    pub(crate) mail_key_due: std::sync::atomic::AtomicBool,
     /// held by each call of such a sign-in: one at a time
     pub(crate) setting_up: Mutex<()>,
     /// how long signing in waits for an answer, in milliseconds
@@ -750,6 +752,7 @@ impl Device {
             telling: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
+            mail_key_due: Default::default(),
             setting_up: Default::default(),
             sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
@@ -1392,6 +1395,7 @@ impl Device {
         if let (Some(before), Ok(after)) = (before, self.read_copy()) {
             self.refreshed(&before, after);
         }
+        self.publish_mail_key_due();
         out
     }
 

@@ -1933,13 +1933,17 @@ dependencies = [
  "getrandom 0.2.17",
  "hex",
  "image",
+ "rcgen",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "ureq",
+ "webpki-roots 1.0.12",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
