@@ -295,6 +295,11 @@ impl Api {
         }
     }
 
+    /// The files the entries name, while open
+    pub fn files_named(&self) -> Vec<String> {
+        self.inner().open.as_ref().map(|o| o.vault.files_named()).unwrap_or_default()
+    }
+
     /// Whether anything is in Trash, while open
     pub fn has_trash(&self) -> bool {
         self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))

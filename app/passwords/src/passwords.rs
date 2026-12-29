@@ -448,6 +448,12 @@ pub(crate) fn let_files_go(device: &Device) {
     device.behind("passwords", |s| {
         let d = s.device();
         let heard = d.heard_whole();
+        let named = SERVER.get().and_then(|p| p.api()).map(|a| a.files_named()).unwrap_or_default();
+        if d.with_client(|c| Ok(!files_to_bring_back(c, &named).is_empty())) == Ok(true) {
+            if let Err(e) = d.by("passwords").with_client_lent(|c| bring_back(c, &named)) {
+                eprintln!("attachments are not back for now: {e}");
+            }
+        }
         // out of the memory while it is worked on: the storage takes its time
         let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
         let known = &mut noted;
@@ -460,6 +466,28 @@ pub(crate) fn let_files_go(device: &Device) {
         }
         s.memory(|u: &mut Unnamed| u.0 = noted);
     });
+}
+
+// The files that entries name and that are only in the storage's history: an entry
+// that is there has its files
+fn files_to_bring_back(c: &Client, named: &[String]) -> Vec<(String, commonty_storage::VersionId)> {
+    let lost = |name: &String| {
+        let file = format!("{FOLDER}{name}");
+        if !c.heads_of(&file).is_empty() {
+            return None;
+        }
+        let last = c.versions_of(&file).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| (v.time, v.id.device, v.id.seq))?;
+        Some((file, last.id))
+    };
+    named.iter().filter_map(lost).collect()
+}
+
+fn bring_back(c: &mut Client, named: &[String]) -> Result<(), String> {
+    let files = files_to_bring_back(c, named);
+    for (file, version) in &files {
+        c.restore(file, *version).map_err(|e| e.to_string())?;
+    }
+    if files.is_empty() { Ok(()) } else { c.save().map_err(|e| e.to_string()) }
 }
 
 // Whether every version of every entry could be read, and so is on this device
@@ -1664,6 +1692,8 @@ mod tests {
             self.look().unwrap();
         }
         fn look(&mut self) -> Result<(), String> {
+            let named = Vault::load(self.0)?.files_named();
+            bring_back(&mut self.0.c(), &named)?;
             let ready = {
                 let c = self.0.c();
                 look_for_unnamed(&c, &mut self.1, self.2, true) && entries_read(&c)
@@ -1773,6 +1803,44 @@ mod tests {
             assert_eq!(a.get(&file).is_ok(), changed);
             assert_eq!(a.get(&coming).unwrap(), b"on its way");
         }
+    }
+
+    // An entry has the files it names, on every device, also when two look for them at
+    // once. One taken off by a person stays off
+    #[test]
+    fn an_entry_has_the_files_it_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let (id, file) = with_a_deed(&a, &b);
+        let mut r = Vault::load(&b).unwrap().item(&id).unwrap().0;
+        r["name"] = "Bank, changed".into();
+        Vault::load(&b).unwrap().update(&b, &id, r, None).unwrap();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        let (mut here, mut there) = (Sitting(&a, BTreeMap::new(), None), Sitting(&b, BTreeMap::new(), None));
+        for _ in 0..3 {
+            here.sync();
+        }
+        assert!(a.get(&file).is_err());
+        b.sync();
+        a.sync();
+        b.sync();
+        here.look().unwrap();
+        there.look().unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        let att = file.rsplit('/').next().unwrap();
+        for d in [&a, &b] {
+            let (_, bytes) = Vault::load(d).unwrap().attachment(d, &id, att).unwrap();
+            assert_eq!(bytes, b"the deed");
+        }
+        Vault::load(&a).unwrap().remove_attachment(&a, &id, att).unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        assert!(a.get(&file).is_err() && b.get(&file).is_err());
     }
 
     // In the app: a box that says nothing takes nothing, however often it is

@@ -657,8 +657,9 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   and every other device's catalog was read, and if then no version of any
   entry names it, conflict copies and Trash included. An entry that cannot be
   read counts as naming it. Otherwise it stays until the next sync, and nobody
-  is told. A device that was away the whole time and put the entry back without
-  having told any box cannot be known of.
+  is told. An entry that is there has the files it names: one that is only in the
+  storage's history, which keeps what was deleted for at least 30 days, is
+  brought back after a sync while Passwords is open.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
