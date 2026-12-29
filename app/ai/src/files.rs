@@ -150,7 +150,7 @@ fn scan(bytes: Vec<u8>) -> Result<(Vec<Vec<u8>>, usize), String> {
 pub fn keep(d: &Device, action: &Value) -> Result<Value, String> {
     let text = action["text"].as_str().filter(|t| t.len() <= MOST_FILE).ok_or("the text is too long")?;
     let copy = d.read_copy()?;
-    let had: std::collections::HashSet<String> = commonty_app_device::files::shown(&*copy).into_iter().map(|f| f.name.to_lowercase()).collect();
+    let had: std::collections::HashSet<String> = commonty_app_device::files::shown(&copy).into_iter().map(|f| f.name.to_lowercase()).collect();
     let name = free(action["name"].as_str().unwrap_or(""), |n| had.contains(&n.to_lowercase()));
     // as an upload is stored: at the name's place, which may not be the name,
     // and never as a new version of a file that has it by then
