@@ -997,6 +997,10 @@ The first text stood in another program 1.6 to 1.7 s after the last word of a 5 
 1. **Start.** Commonty tells the desktop who it is (`org.commonty.app`, the desktop file's name, through the portal's
    registry, on the connection that then asks: since 1.20 the portal knows an app by that alone and refuses a shortcut without a name), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
    may use Ctrl+Alt+Space. Answer its question to go on."*
+   On KDE an AppImage has no desktop file, and is not known. Dictation settings then has *Set up the shortcut*, which says what it does: it
+   puts `~/.local/share/applications/org.commonty.app.desktop` there, hidden from the menu, and the desktop is asked at once. *Remove*
+   takes the file away and gives the shortcut back. Neither happens by itself; a file there that Commonty did not write, or that
+   somebody changed, is left as it is. If the AppImage is moved, the desktop knows it no longer and the button is there again.
 2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
    chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards
@@ -1017,7 +1021,7 @@ works in every case):
 | What happened | What the person reads |
 |---|---|
 | No GlobalShortcuts portal (a desktop that is neither GNOME nor KDE, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
-| The desktop has no desktop file of the app's name (an AppImage installs none; the .deb and .rpm do, `app/tauri/known.desktop`), and its portal is 1.20 or newer | *Your desktop sets a shortcut only for an installed app, and does not know Commonty as one, so Ctrl+Alt+Space is not available. Install Commonty's .deb or .rpm package to have it. Until then use the Record button.* On GNOME the shortcut of the person's own is offered instead |
+| The desktop has no desktop file of the app's name (the .deb and .rpm install `app/tauri/known.desktop`, an AppImage nothing), and its portal is 1.20 or newer | *Your desktop sets a shortcut only for an app it knows, and does not know Commonty yet, so Ctrl+Alt+Space is not available. Set the shortcut up in Dictation settings. Until then use the Record button.* On GNOME the shortcut of the person's own is offered instead |
 | The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.* Changing the shortcut asks again. |
 | The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.* |
 | Any other answer from the desktop | *Your desktop would not set Dictation's shortcut: (its words). Use the Record button.* |

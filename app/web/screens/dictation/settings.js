@@ -32,7 +32,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
 
   // is the shortcut held, and if not why (the page asks again while it is open)
   const keyNote = el("c-notice", { hidden: true });
-  // where the desktop lets no app set a shortcut (GNOME before 48), one is added to the person's own there
+  // where the desktop lets no app set a shortcut (GNOME before 48), one is added to the person's own there; where it gives one only to
+  // an app it has a file of (KDE, an AppImage), the file is made
   const keyRow = el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
     end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) });
   const KEY_NAMES = { Scroll_Lock: "Scroll Lock" };
@@ -40,10 +41,10 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   const ownRow = el("div", { hidden: true });
   let drawn;
   const drawOwn = (own) => {
-    const now = own ? `own ${own.key ?? ""}` : "";
+    const now = JSON.stringify(own ?? null);
     if (now === drawn) return;
     drawn = now;
-    keyRow.hidden = !!own;
+    keyRow.hidden = !!own?.keys;
     ownRow.hidden = !own;
     if (!own) return;
     const change = async (button, action) => {
@@ -51,6 +52,13 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       try { await ask(action); await tellKey(); } catch (e) { fail(e); }
       button.disabled = false;
     };
+    if (!own.keys) {
+      const set = el("c-button", { label: "Set up the shortcut", size: "small", hidden: own.works, onclick: () => change(set, { do: "setShortcut" }) });
+      const remove = el("c-button", { label: "Remove", size: "small", variant: "secondary", hidden: !own.set, onclick: () => change(remove, { do: "dropShortcut" }) });
+      ownRow.replaceChildren(el("c-row", { icon: "key", title: own.works ? "Shortcut set up" : "Set up the shortcut",
+        meta: `${own.works ? "A small file in your home folder tells" : "Puts a small file into your home folder that tells"} your desktop about Commonty: ${own.file}`, end: el("span", { className: "dic-fix" }, set, remove) }));
+      return;
+    }
     if (own.key) {
       const remove = el("c-button", { label: "Remove", size: "small", variant: "secondary", onclick: () => change(remove, { do: "dropShortcut" }) });
       ownRow.replaceChildren(el("c-row", { icon: "key", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop. Stay in the window and press no keys until it has written", end: remove }));

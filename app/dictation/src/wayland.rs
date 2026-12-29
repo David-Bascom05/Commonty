@@ -15,6 +15,7 @@ use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
 use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Sign};
 use crate::gnome::{self, Came, Gsettings, Hold};
+use crate::known::{self, Known};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -121,7 +122,7 @@ pub const APP_ID: &str = "org.commonty.app";
 pub fn shortcut_refused(e: &PortalError, chord: &str) -> String {
     match e {
         PortalError::NoPortal => format!("Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so {chord} is not available. Dictate with the Record button in Dictation."),
-        PortalError::Unknown => format!("Your desktop sets a shortcut only for an installed app, and does not know Commonty as one, so {chord} is not available. Install Commonty's .deb or .rpm package to have it. Until then use the Record button."),
+        PortalError::Unknown => format!("Your desktop sets a shortcut only for an app it knows, and does not know Commonty yet, so {chord} is not available. Set the shortcut up in Dictation settings. Until then use the Record button."),
         PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.".to_string(),
         PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.".to_string(),
         PortalError::Failed(why) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
@@ -141,10 +142,27 @@ pub(crate) fn token_path(id: &str) -> String {
     format!("{}portal-{id}", commonty_voice::settings::FOLDER)
 }
 
-/// Waits until the person changes the shortcut in Settings (to be asked again) or the sitting ends.
-fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
+/// Asks the desktop. It looks at the folder of desktop files now and then: one just written (`ours`) is given a few seconds.
+fn ask_again<T>(ours: &dyn Fn() -> bool, ask: &mut dyn FnMut() -> Result<T, PortalError>) -> Result<T, PortalError> {
+    for _ in 0..10 {
+        match ask() {
+            Err(PortalError::Unknown) if ours() => std::thread::sleep(Duration::from_millis(300)),
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
+/// Waits until the person changes the shortcut in Settings (to be asked again), or presses its button there after `turn`, or the
+/// sitting ends.
+fn until_changed(sitting: &Sitting, id: &str, chord: &str, turn: u64) -> bool {
     while working(sitting) {
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(200));
+            if sitting.memory(|l: &mut Live| l.asked).is_some_and(|a| a != turn) {
+                return true;
+            }
+        }
         let own = Own::new(sitting.device());
         let now_chord = Api { files: &own, now: now(), sure: None, device: id, mac: false }.current().map(|c| c.1.hotkey);
         if now_chord.is_ok_and(|c| c != chord) {
@@ -351,20 +369,26 @@ fn run(sitting: &Sitting) {
         };
         // the questions: the shortcut's, then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
+        let turn = sitting.memory(|l: &mut Live| l.asked).unwrap_or_default();
+        let ours = || known::path().is_some_and(|p| known::ours(&p));
         hotkey_state(device, &format!("Your desktop is asking whether Dictation may use {chord}. Answer its question to go on."));
-        let (mut shortcut, closer) = match bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord)) {
+        let (mut shortcut, closer) = match ask_again(&ours, &mut || bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord))) {
             Ok(b) => b,
             // GNOME before 48: a shortcut of the person's own instead
             Err(PortalError::NoPortal | PortalError::Unknown) if gnome::here(&Gsettings) => return own_key(sitting, &id),
             Err(e) => {
                 hotkey_state(device, &shortcut_refused(&e, &chord));
-                if until_changed(sitting, &id, &chord) {
+                let _ = sitting.memory(|l: &mut Live| l.known = (e == PortalError::Unknown || ours()).then(|| Known { set: ours(), works: e != PortalError::Unknown }));
+                if until_changed(sitting, &id, &chord, turn) {
                     continue;
                 }
                 return;
             }
         };
-        let _ = sitting.memory(|l: &mut Live| l.trigger = shortcut.trigger.clone());
+        let _ = sitting.memory(|l: &mut Live| {
+            l.trigger = shortcut.trigger.clone();
+            l.known = ours().then_some(Known { set: true, works: true });
+        });
         // the lock drops the closer with the sitting's memory, which ends the wait below
         if sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer))).is_none() {
             return;
