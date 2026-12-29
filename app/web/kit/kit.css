@@ -493,7 +493,7 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 .c-popup-x:hover { background: var(--line-soft); color: var(--ink); }
 .c-popup-body { padding: 18px 24px; overflow: auto; }
 .c-popup-text { margin: 0; color: var(--ink-3); }
-.c-popup-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
+.c-popup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
 .c-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border: 0; border-radius: var(--r-sm);
   font: 600 14px var(--sans); cursor: pointer; background: var(--navy); color: #fff; }
 .c-btn.primary { background: var(--green); }

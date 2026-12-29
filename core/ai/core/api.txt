@@ -14,6 +14,7 @@ crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
 crate: pub mod search
+crate: pub mod share
 crate: pub use commonty_ai_runtime as runtime
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof :: Attested
@@ -55,6 +56,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub no_memory: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub search: bool
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub shared: Vec<crate::share::Copy>
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub things: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub thorough: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub title: String
@@ -469,3 +471,15 @@ crate::search: pub const MOST_SOURCES: usize
 crate::search: pub fn anthropic(body: &mut Value)
 crate::search: pub fn has(provider: &str) -> bool
 crate::search: pub fn responses_body(model: &str, messages: &[Message], limits: &Limits) -> Result<Value, String>
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub files: Vec<String>
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub from: Vec<String>
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub messages: usize
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub pictures: usize
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub at: u64
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub name: String
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub size: u64
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub space: String
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub sum: String
+crate::share: pub fn text(title: &str, me: &str, path: &[&Record]) -> (String, Holds)

@@ -21,6 +21,7 @@
 mod away;
 #[cfg(target_os = "linux")]
 mod phone;
+mod chats;
 mod shared;
 
 use crate::services::prelude::*;

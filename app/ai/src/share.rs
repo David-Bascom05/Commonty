@@ -1,0 +1,92 @@
+//! A chat shared with a family or an organisation: a copy of it, an ordinary
+//! file of that space, put there as Files puts one (docs/design/ai.md, Sharing
+//! a chat). It is shown before it goes: who can read it, and what is in it.
+use crate::{change, files, now, still_there, AiDevice};
+use commonty_ai::chat::{id_ok, meta_path, Meta};
+use commonty_ai::provenance::hash;
+use commonty_ai::share::{text, Copy, Holds};
+use commonty_app_device::device::Device;
+use serde_json::{json, Value};
+
+const AGAIN: &str = "The chat, the space or who can read it has changed meanwhile. Look at it again";
+
+struct Now {
+    text: String,
+    holds: Holds,
+    name: String,
+    /// "new", "update"; "changed", "gone": somebody else had the copy, so a new one is made
+    state: &'static str,
+    last: Option<Copy>,
+}
+
+fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, String> {
+    still_there(d, chat)?;
+    let c = d.ai_chat(chat)?;
+    let leaf = match leaf {
+        Some(l) => c.records.get(l).ok_or("this message is not here any more")?.id.clone(),
+        None => c.latest_leaf().ok_or("nothing is in this chat yet")?.id.clone(),
+    };
+    let meta = d.ai_load_meta(chat).for_write(Meta::default())?;
+    let title = if meta.title.trim().is_empty() { "Chat" } else { &meta.title };
+    let (text, holds) = text(title, &d.username()?, &c.path(&leaf));
+    if holds.messages == 0 {
+        return Err("nothing is in this chat yet".into());
+    }
+    // what waits here to be sent, and the space as it is now: its list here may be older
+    let mut there: Vec<_> = d.space_things(space)?.into_iter().filter(|t| t.unsent).collect();
+    there.extend(d.shared_things(space)?);
+    let last = meta.shared.into_iter().find(|s| s.space == space);
+    let state = match &last {
+        None => "new",
+        Some(l) => match there.iter().find(|t| t.name == l.name) {
+            None => "gone",
+            // not sent yet: its size is all that is known
+            Some(t) => match t.namespace.as_ref().filter(|_| !t.unsent).and_then(|thing| {
+                let at = d.shared_namespaces(space, commonty_accounts_core::access::Service::Files).ok()?.into_iter().find(|n| n.thing == *thing)?;
+                d.with_shared(at, false, |c| c.get(&l.name)).ok()
+            }) {
+                Some(bytes) if hash(&bytes) == l.sum => "update",
+                None if t.size == l.size => "update",
+                _ => "changed",
+            },
+        },
+    };
+    let name = match &last {
+        Some(l) if state == "update" => l.name.clone(),
+        _ => {
+            let had: std::collections::HashSet<String> = there.iter().map(|t| t.name.to_lowercase()).collect();
+            files::free(&format!("{title}.md"), |n| had.contains(&n.to_lowercase()))
+        }
+    };
+    Ok(Now { text, holds, name, state, last })
+}
+
+/// `shareSee`: who could read the copy and what is in it, with `seen`, which
+/// `share` is given back: it puts there what was shown, and nothing that came since
+pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String> {
+    let chat = action["chat"].as_str().filter(|c| id_ok(c)).ok_or("which chat")?;
+    let space = action["space"].as_str().filter(|s| s.len() == 64).ok_or("which space")?;
+    let n = look(d, chat, action["leaf"].as_str(), space)?;
+    let to = d.shared_readers(space, std::slice::from_ref(&n.name))?.into_iter().next().map(|(_, who)| who).unwrap_or_default();
+    let seen = hash(serde_json::to_string(&json!([n.text, n.name, n.state, to])).unwrap_or_default().as_bytes());
+    let same = n.last.as_ref().is_some_and(|l| n.state == "update" && l.sum == hash(n.text.as_bytes()));
+    if what == "shareSee" {
+        return Ok(json!({ "seen": seen, "name": n.name, "state": n.state, "same": same, "at": n.last.map(|l| l.at), "holds": n.holds,
+            "readers": to.iter().map(|w| &w.0).collect::<Vec<_>>(), "change": to.iter().filter(|w| w.1).map(|w| &w.0).collect::<Vec<_>>() }));
+    }
+    if action["seen"].as_str() != Some(&seen) {
+        return Err(AGAIN.into());
+    }
+    // a new copy goes under a name that is free there at this moment, never over another's file
+    if n.state != "update" && d.shared_things(space)?.iter().any(|t| t.name.eq_ignore_ascii_case(&n.name)) {
+        return Err(AGAIN.into());
+    }
+    d.shared_save_file(space, &n.name, n.text.as_bytes())?;
+    let copy = Copy { space: space.into(), name: n.name.clone(), sum: hash(n.text.as_bytes()), size: n.text.len() as u64, at: now() };
+    change(d, &meta_path(chat).ok_or("which chat")?, Meta::parse, |a, b| Meta::merge(&a, &b), serde_json::to_vec, |m| {
+        m.shared.retain(|s| s.space != copy.space);
+        m.shared.push(copy.clone());
+        m.at = now().max(m.at);
+    })?;
+    Ok(json!({ "name": n.name, "meta": d.ai_meta(chat) }))
+}

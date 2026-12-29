@@ -6833,6 +6833,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
             name = "commonty-ai";
             packageId = "commonty-ai";
           }
