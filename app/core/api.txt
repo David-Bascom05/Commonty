@@ -458,7 +458,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Comm
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Commit { repo: String, id: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Commits { repo: String, at: Option<String>, path: Option<String>, limit: Option<u32>, after: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Create { repo: String, description: String, public: bool}
-crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Delete { repo: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Delete { repo: String, both: bool}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: DeleteBranch { repo: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Describe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: EnvironmentApprove { repo: String, run: String, environment: String }

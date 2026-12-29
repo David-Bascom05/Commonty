@@ -33,7 +33,7 @@ struct Out {
 pub struct Held {
     records: BTreeMap<String, Vec<u8>>,
     // those no box gave back, gone on without
-    without: BTreeSet<String>,
+    pub(crate) without: BTreeSet<String>,
     packs: Vec<String>,
 }
 
@@ -293,75 +293,250 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
     Ok(out.held)
 }
 
-/// What the public copy of a private repository has of a device that has left
-/// the account and the private side has not: that copy is not cleared then.
-/// What was moved is there under the same hash, signed anew under the same
-/// name, or followed by something newer
-pub(crate) fn only_in_the_clear(c: &mut dyn Storage, repo: &str) -> Result<Vec<String>, String> {
+/// What stands against clearing the public copy of a private repository
+#[derive(Default)]
+pub(crate) struct Unmoved {
+    /// each thing only that copy has
+    pub only: Vec<String>,
+    /// the boxes that said all they hold of it: the rest are left as they are
+    pub heard: BTreeSet<u64>,
+    /// comments the private side takes along first
+    pub comments: Vec<(String, Vec<u8>)>,
+}
+
+// The newest of one name of a kind: its number, and every record that has it,
+// by what it says: whether a device that left signed it, whether it says deleted
+#[derive(Default)]
+struct Top {
+    seq: u64,
+    said: BTreeMap<Vec<u8>, (bool, bool)>,
+}
+
+impl Top {
+    fn take(&mut self, seq: u64, says: Vec<u8>, gone: bool, deleted: bool) {
+        if seq > self.seq {
+            *self = Top { seq, said: BTreeMap::new() };
+        }
+        if seq == self.seq {
+            // one a device listed now signed too is no other's alone
+            let had = self.said.entry(says).or_insert((gone, deleted));
+            had.0 &= gone;
+        }
+    }
+}
+
+// a place's records, and those listed that nobody here can read
+struct Here {
+    metas: Vec<Meta>,
+    tips: Vec<TipRecord>,
+    named: [(&'static str, BTreeMap<String, Top>); 3],
+    talk: BTreeMap<String, Vec<u8>>,
+    unread: BTreeSet<String>,
+}
+
+/// What the public copy of a private repository has that the private side has
+/// not: of a device that has left the account, of a later version, unreadable
+/// here, or a comment. That copy is not cleared then. What was moved is there
+/// under the same hash, or signed anew saying the same. Caches and pinned
+/// actions are made again and hold nothing back. `without`: what the owner
+/// went on without
+pub(crate) fn only_in_the_clear(c: &mut dyn Storage, repo: &str, without: &BTreeSet<String>) -> Result<Unmoved, String> {
     let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
     let gone = |k: &Key| !signers.accepts(k) && known.as_ref().is_none_or(|s| s.accepts(k));
     let by = |k: &Key| Signers { owner, root: None, devices: vec![*k], left: Default::default() };
-    // the newest of each name a kind has: its number, whether it is of a
-    // device that left, whether it says deleted
-    fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, gone: &dyn Fn(&Key) -> bool, knows: &dyn Fn(&Key) -> bool, deleted: &dyn Fn(&R) -> bool) -> BTreeMap<String, (u64, bool, bool)> {
-        let mut out: BTreeMap<String, (u64, bool, bool)> = BTreeMap::new();
-        for b in all(a, R::DIR) {
-            let Ok((r, k)) = signed::by_its_signer::<R>(&b, owner, repo) else { continue };
-            if knows(&k) && out.get(&r.name()).is_none_or(|o| o.0 < r.seq()) {
-                out.insert(r.name(), (r.seq(), gone(&k), deleted(&r)));
+    let knows = |k: &Key| signers.accepts(k) || gone(k);
+    let mut out = Unmoved::default();
+    let base = crate::area::Public::of(c, repo).base().to_string();
+    let removing = crate::repo::not_removed(c, repo);
+    let mut stores = Vec::new();
+    for b in c.boxes().iter().filter(|b| !removing.contains(&b.place)) {
+        let Some(s) = c.store(b.place) else { continue };
+        let mut one = crate::area::Public::at(vec![s.clone()], &base);
+        if DIRS.iter().chain(&["packs", "lfs"]).all(|d| one.names_and_silent(d).1 == 0) {
+            out.heard.insert(b.place);
+            stores.push(s.clone());
+        }
+    }
+    fn newest<R: Record>(a: &mut dyn Area, unread: &mut BTreeSet<String>, owner: &Key, repo: &str, gone: &dyn Fn(&Key) -> bool, knows: &dyn Fn(&Key) -> bool, deleted: &dyn Fn(&R) -> bool) -> BTreeMap<String, Top> {
+        let mut out: BTreeMap<String, Top> = BTreeMap::new();
+        for (name, b) in all(a, R::DIR, unread) {
+            match signed::by_its_signer::<R>(&b, owner, repo) {
+                Err(signed::Not::Read) if signed::is_signed(&b) => { unread.insert(name); }
+                Ok((r, k)) if knows(&k) => out.entry(r.name()).or_default().take(r.seq(), serde_json::to_vec(&r.renamed(repo)).unwrap_or_default(), gone(&k), deleted(&r)),
+                _ => {}
             }
         }
         out
     }
-    let knows = |k: &Key| signers.accepts(k) || gone(k);
-    let mut found = Vec::new();
-    let mut apart = BTreeMap::new();
     let read = |a: &mut dyn Area| {
-        let metas: Vec<Meta> = all(a, "meta").iter().filter_map(|b| Meta::decode(b)).filter(|m| knows(&m.signer) && m.valid(&owner, repo, &by(&m.signer))).collect();
-        let tips: Vec<TipRecord> = all(a, "tips").iter().filter_map(|b| TipRecord::decode(b)).filter(|t| knows(&t.signer) && t.valid(&owner, repo, &by(&t.signer))).collect();
-        let mut runs: BTreeMap<String, (u64, bool, bool)> = BTreeMap::new();
-        for r in all(a, "ci").iter().filter_map(|b| RunRecord::decode(b)).filter(|r| knows(&r.signer) && r.valid(&owner, repo, &by(&r.signer))) {
-            if runs.get(&r.run).is_none_or(|o| o.0 < r.seq) {
-                runs.insert(r.run.clone(), (r.seq, gone(&r.signer), r.deleted));
+        let mut unread = BTreeSet::new();
+        let (mut metas, mut tips) = (Vec::new(), Vec::new());
+        for (name, b) in all(a, "meta", &mut unread) {
+            match Meta::decode(&b) {
+                None if later(&b, b"CGM", &[b"CGM1", b"CGM2", b"CGM3"]) => { unread.insert(name); }
+                Some(m) if knows(&m.signer) && m.valid(&owner, repo, &by(&m.signer)) => metas.push(m),
+                _ => {}
+            }
+        }
+        for (name, b) in all(a, "tips", &mut unread) {
+            match TipRecord::decode(&b) {
+                None if later(&b, b"CGT", &[b"CGT1", b"CGT2"]) => { unread.insert(name); }
+                Some(t) if knows(&t.signer) && t.valid(&owner, repo, &by(&t.signer)) => tips.push(t),
+                _ => {}
+            }
+        }
+        let mut runs: BTreeMap<String, Top> = BTreeMap::new();
+        for (name, b) in all(a, "ci", &mut unread) {
+            match RunRecord::decode(&b) {
+                None if later(&b, b"CGR", &[b"CGR1"]) => { unread.insert(name); }
+                Some(r) if knows(&r.signer) && r.valid(&owner, repo, &by(&r.signer)) => {
+                    let says = RunRecord { signer: [0; 32], sig: [0; 64], ..r.clone() }.encode();
+                    runs.entry(r.run.clone()).or_default().take(r.seq, says, gone(&r.signer), r.deleted);
+                }
+                _ => {}
             }
         }
         let named = [
             ("run", runs),
-            ("release", newest::<crate::releases::Release>(a, &owner, repo, &gone, &knows, &|r| r.deleted)),
-            ("package", newest::<crate::packages::Package>(a, &owner, repo, &gone, &knows, &|p| p.deleted)),
+            ("release", newest::<crate::releases::Release>(a, &mut unread, &owner, repo, &gone, &knows, &|r| r.deleted)),
+            ("package", newest::<crate::packages::Package>(a, &mut unread, &owner, repo, &gone, &knows, &|p| p.deleted)),
         ];
-        (metas, tips, named)
+        let talk = all(a, crate::talk::DIR, &mut unread).into_iter().collect();
+        Here { metas, tips, named, talk, unread }
     };
-    let public = read(&mut crate::area::Public::of(c, repo));
-    if !public.0.iter().any(|m| gone(&m.signer)) && !public.1.iter().any(|t| gone(&t.signer)) && !public.2.iter().any(|(_, n)| n.values().any(|v| v.1)) {
-        return Ok(found);
+    let public = read(&mut crate::area::Public::at(stores, &base));
+    let of_gone = public.metas.iter().any(|m| gone(&m.signer)) || public.tips.iter().any(|t| gone(&t.signer)) || public.named.iter().any(|(_, n)| n.values().any(|v| v.said.values().any(|s| s.0)));
+    if !of_gone && public.talk.is_empty() && public.unread.is_empty() {
+        return Ok(out);
     }
     let private = read(&mut crate::area::Private::new(c, repo));
-    if public.0.iter().any(|m| gone(&m.signer) && m.rid.is_some() && private.0.iter().all(|p| p.rid != m.rid)) {
-        found.push("another repository of this name".into());
+    // what was moved keeps its name
+    let mut own = crate::area::Private::new(c, repo);
+    let mut has = |name: &str| name.split_once('/').is_some_and(|(d, n)| own.names(d).iter().any(|o| o == n));
+    out.only.extend(public.unread.iter().filter(|n| !without.contains(*n) && !has(n)).map(|n| n[..n.len().min(24)].to_string()));
+    if public.metas.iter().any(|m| gone(&m.signer) && m.rid.is_some() && private.metas.iter().all(|p| p.rid != m.rid)) {
+        out.only.push("another repository of this name".into());
     }
-    let here: BTreeSet<Id> = private.1.iter().map(|t| id_of(&t.encode())).collect();
-    for t in public.1.iter().filter(|t| gone(&t.signer) && !here.contains(&id_of(&t.encode()))) {
+    let here: BTreeSet<Id> = private.tips.iter().map(|t| id_of(&t.encode())).collect();
+    let mut apart = BTreeMap::new();
+    for t in public.tips.iter().filter(|t| gone(&t.signer) && !here.contains(&id_of(&t.encode()))) {
         if let Some(o) = &t.target {
             apart.insert(o.clone(), t.refname.clone());
         }
     }
     if !apart.is_empty() {
         for o in crate::repo::not_reached(c, repo, false, apart.keys().cloned().collect())? {
-            found.push(apart[&o].clone());
+            out.only.push(apart[&o].clone());
         }
     }
-    for ((kind, there), (_, here)) in public.2.iter().zip(&private.2) {
-        found.extend(there.iter().filter(|(n, v)| v.1 && !v.2 && here.get(*n).is_none_or(|h| h.0 < v.0)).map(|(n, _)| format!("{kind} {n}")));
+    for ((kind, there), (_, here)) in public.named.iter().zip(&private.named) {
+        out.only.extend(there.iter().filter(|(name, v)| {
+            v.said.iter().any(|(says, (gone, deleted))| *gone && !*deleted && here.get(*name).is_none_or(|h| h.seq < v.seq || h.seq == v.seq && !h.said.contains_key(says)))
+        }).map(|(n, _)| format!("{kind} {n}")));
     }
-    Ok(found)
+    // comments: one that counts goes along, one that does not yet waits
+    let rid = crate::repo::locate(c, repo).0.and_then(|(_, m)| m.rid);
+    for (name, b) in public.talk.into_iter().filter(|(n, _)| !private.talk.contains_key(n)) {
+        let opens = |s: &Signers| rid.is_some_and(|rid| crate::talk::open(&b, &rid, &owner, &|_| s.clone()).is_ok());
+        let Some((header, _, _)) = commonty_git_core::collab::split_batch(&b) else {
+            if b.first().is_some_and(|v| *v == commonty_git_core::collab::VERSION + 1) && !without.contains(&name) {
+                out.only.push("comments of a later version".into());
+            }
+            continue;
+        };
+        if opens(&signers) {
+            out.comments.push((name, b));
+        } else if header.author.is_some_and(|a| a != owner) || known.as_ref().is_some_and(&opens) {
+            out.only.push("comments".into());
+        }
+    }
+    Ok(out)
 }
 
-// every record of a folder that is what its name says
-fn all(a: &mut dyn Area, dir: &str) -> Vec<Vec<u8>> {
+// every record of a folder that is what its name says; the others' names go
+// to `unread`
+fn all(a: &mut dyn Area, dir: &str, unread: &mut BTreeSet<String>) -> Vec<(String, Vec<u8>)> {
     let names: Vec<(String, Id)> = a.names(dir).into_iter().filter_map(|n| unhex32(&n).map(|id| (format!("{dir}/{n}"), id))).collect();
     let got = a.get_many(&names.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
-    names.into_iter().zip(got).filter_map(|((_, id), b)| b.ok().filter(|b| id_of(b) == id)).collect()
+    let mut out = Vec::new();
+    for ((name, id), b) in names.into_iter().zip(got) {
+        match b {
+            Ok(b) if id_of(&b) == id => out.push((name, b)),
+            _ => { unread.insert(name); }
+        }
+    }
+    out
+}
+
+/// Whether another repository of this name is stored beside the one that has
+/// it now, made by a device that has left the account. In doubt it is
+pub(crate) fn an_earlier_one(c: &mut dyn Storage, repo: &str) -> bool {
+    let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
+    let Some(known) = known else { return false };
+    let mut metas = Metas::default();
+    for public in [false, true] {
+        let mut unread = BTreeSet::new();
+        for (_, b) in all(area(c, repo, public).as_mut(), "meta", &mut unread) {
+            metas.note(&owner, &b, &signers, &|k| known.accepts(k));
+        }
+        metas.unread |= !unread.is_empty();
+    }
+    metas.which() == Which::Another
+}
+
+/// The same of one box's own files, `names`, before they are removed with a
+/// deleted repository, whose own settings may be on no box any more: what a
+/// device that left made and nothing that counts is of the same is not removed
+pub(crate) fn earlier_here(c: &dyn Storage, store: &dyn commonty_storage::boxes::PieceStore, names: &[String]) -> bool {
+    let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
+    let Some(known) = known else { return false };
+    let mut metas = Metas::default();
+    for n in names {
+        let Some((_, "meta", id)) = in_the_clear(n) else { continue };
+        if let Some(b) = store.get(n).ok().filter(|b| id_of(b) == id) {
+            metas.note(&owner, &b, &signers, &|k| known.accepts(k));
+        }
+    }
+    !metas.theirs.is_empty() && (metas.now.is_empty() || metas.which() == Which::Another)
+}
+
+/// One name's own records: of devices that left, those that count, and whether
+/// some are listed that cannot be read
+#[derive(Default)]
+struct Metas {
+    theirs: Vec<Meta>,
+    now: Vec<Meta>,
+    unread: bool,
+}
+
+#[derive(PartialEq)]
+enum Which {
+    One,
+    Another,
+    // what cannot be read may say either: nothing is joined
+    Open,
+}
+
+impl Metas {
+    // one its signer did not sign says nothing
+    fn note(&mut self, owner: &Key, b: &[u8], now: &Signers, left: &dyn Fn(&Key) -> bool) {
+        match Meta::decode(b) {
+            None => self.unread |= later(b, b"CGM", &[b"CGM1", b"CGM2", b"CGM3"]),
+            Some(m) if m.valid(owner, &m.repo, now) => self.now.push(m),
+            Some(m) if left(&m.signer) && m.valid(owner, &m.repo, &Signers { owner: *owner, root: None, devices: vec![m.signer], left: Default::default() }) => self.theirs.push(m),
+            Some(_) => {}
+        }
+    }
+
+    fn which(&self) -> Which {
+        if self.theirs.iter().any(|m| m.rid.is_some() && self.now.iter().any(|n| n.rid == m.rid)) {
+            return Which::One;
+        }
+        if another(&self.theirs, &self.now) {
+            return Which::Another;
+        }
+        if self.unread { Which::Open } else { Which::One }
+    }
 }
 
 /// Whether what a device that left calls by this name is another repository
@@ -472,16 +647,12 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
     let mut whole = true;
     let mut found: Vec<BTreeMap<Id, Found>> = waiting.iter().map(|_| BTreeMap::new()).collect();
     // each repository's own records: of devices that left, and those that count
-    let mut metas: BTreeMap<String, (Vec<Meta>, Vec<Meta>)> = BTreeMap::new();
+    let mut metas: BTreeMap<String, Metas> = BTreeMap::new();
+    let mut unread: BTreeSet<String> = BTreeSet::new();
     let owner = c.owner();
     let mut note = |dir: &str, repo: &str, b: &[u8], home: Option<&BTreeSet<String>>| {
-        if let Some(m) = (dir == "meta").then(|| Meta::decode(b)).flatten() {
-            let of = metas.entry(repo.to_string()).or_default();
-            if m.valid(&owner, &m.repo, &said) {
-                of.1.push(m);
-            } else if waiting.iter().any(|w| w.device == m.signer) {
-                of.0.push(m);
-            }
+        if dir == "meta" {
+            metas.entry(repo.to_string()).or_default().note(&owner, b, &said, &|k| waiting.iter().any(|w| w.device == *k));
         }
         for (w, all) in waiting.iter().zip(&mut found) {
             if signer_named(dir, &w.device, b) {
@@ -506,7 +677,10 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         if repo != "pub" && DIRS.contains(&dir) {
             match c.get(&l.name) {
                 Ok(b) => note(dir, repo, &b, None),
-                Err(_) => whole = false,
+                Err(_) => {
+                    whole = false;
+                    if dir == "meta" { unread.insert(repo.to_string()); }
+                }
             }
         }
     }
@@ -535,15 +709,25 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         }
         match bytes {
             Some(b) => note(dir, repo, &b, Some(&homes)),
-            None => whole = false,
+            None => {
+                whole = false;
+                if dir == "meta" { unread.insert(repo.to_string()); }
+            }
         }
     }
-    let earlier: BTreeSet<String> = metas.into_iter().filter(|(_, (theirs, now))| another(theirs, now)).map(|(r, _)| r).collect();
+    for r in unread {
+        metas.entry(r).or_default().unread = true;
+    }
+    let which: BTreeMap<String, Which> = metas.into_iter().map(|(r, m)| (r, m.which())).collect();
+    whole &= which.values().all(|w| *w != Which::Open);
     waiting.iter().zip(found).map(|(w, all)| {
         let mut j = Judged { waited: w.clone(), stay: BTreeSet::new(), ask: BTreeMap::new(), earlier: BTreeSet::new(), whole };
         for (id, f) in all {
-            if earlier.contains(&f.repo) && !said.left.has(&w.device, &id) {
+            let of = which.get(&f.repo).filter(|_| !said.left.has(&w.device, &id));
+            if of == Some(&Which::Another) {
                 j.earlier.insert(f.repo);
+            } else if of == Some(&Which::Open) {
+                // looked at again
             } else if f.ours || said.left.has(&w.device, &id) || w.named.contains(&id) || f.homes.len() > 1 || had(&id) {
                 j.stay.insert(id);
             } else {

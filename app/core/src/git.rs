@@ -123,7 +123,12 @@ pub enum Git {
         public: bool,
     },
     Rename { repo: String, to: String },
-    Delete { repo: String },
+    /// `both`: an earlier repository of the same name goes too
+    Delete {
+        repo: String,
+        #[serde(default)]
+        both: bool,
+    },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
     /// CI runs, releases and caches (docs/design/ci.md)
@@ -544,7 +549,7 @@ impl Git {
             Git::Repos | Git::Activity | Git::Left { .. } | Git::Search { .. } => Ok(()),
             Git::Refresh { repo: Some(r) } => repo(r),
             Git::Refresh { repo: None } => Ok(()),
-            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
+            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r, .. } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } | Git::Bytes { repo: r, at: a, path: p, .. } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
             Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } | Git::About { repo: r, at: a } => repo(r).and(at(a)),

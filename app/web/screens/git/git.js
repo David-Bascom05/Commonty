@@ -1897,18 +1897,24 @@ function access(p, host, repo) {
 function danger(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
   const typed = el("c-field", { label: "Type the repository name", bare: true });
-  const gone = el("c-button", { variant: "danger", label: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
-    if (typed.value.trim() !== full) return;
+  const removes = async (both) => {
     gone.disabled = true;
     try {
-      const r = await host.data.remove(p.repo);
+      const r = await host.data.remove(p.repo, both);
       const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
         r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
       host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
       host.go(to.home());
     }
-    catch (e) { host.fail(e); gone.disabled = false; }
-  } });
+    catch (e) {
+      gone.disabled = false;
+      if (!both && String(e).includes("an earlier repository of this name")) {
+        confirmPopup({ title: `Delete both repositories named ${p.repo}?`, yes: "Delete both", safe: true, onyes: () => removes(true),
+          text: "An earlier repository with the same name is still stored, made by a device you removed. They are stored together: deleting this one deletes the earlier one too. Nothing is deleted yet." });
+      } else host.fail(e);
+    }
+  };
+  const gone = el("c-button", { variant: "danger", label: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: () => { if (typed.value.trim() === full) removes(false); } });
   typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
   const confirm = el("div", { className: "confirm", hidden: true },
     el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
@@ -2610,7 +2616,7 @@ export function appData(call, me, onChange) {
     left: (keep) => (keep === undefined ? call({ do: "left" }) : wrote(call({ do: "left", keep }))),
     rename: (r, toName, loseMissing = false) => wrote(call({ do: "rename", repo: r, to: toName, loseMissing })),
     // gone from every list at once, not drawn from what was kept
-    remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
+    remove: (r, both = false) => wrote(call({ do: "delete", repo: r, both })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
     setPublic: (r, isPublic, loseMissing = false) => wrote(call({ do: "visibility", repo: r, public: isPublic, loseMissing })),
     rulesets: (r) => call({ do: "rulesets", repo: r }),
     rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),

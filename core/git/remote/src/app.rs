@@ -150,7 +150,12 @@ pub enum Action {
         #[serde(default)]
         lose_missing: bool,
     },
-    Delete { repo: String },
+    /// `both`: an earlier repository of the same name goes too
+    Delete {
+        repo: String,
+        #[serde(default)]
+        both: bool,
+    },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
     // CI runs, releases and caches (docs/design/ci.md)
@@ -1428,7 +1433,7 @@ impl Local {
         match a {
             Action::Rename { repo, to, .. } => later::replaced(self, repo, &Later { name: Some(to.clone()), ..Default::default() }),
             Action::Visibility { repo, public, .. } => later::replaced(self, repo, &Later { public: Some(*public), ..Default::default() }),
-            Action::Delete { repo } => later::ended(&self.dir, repo),
+            Action::Delete { repo, .. } => later::ended(&self.dir, repo),
             _ => Ok(()),
         }
     }
@@ -1813,12 +1818,12 @@ impl Local {
                 self.renamed(c, &repo, &to, &fresh, lose_missing)?;
                 to_json(self.mirror(c, &to)?.0)
             }
-            Action::Delete { repo } => {
-                self.forget(&repo);
+            Action::Delete { repo, both } => {
                 // filed under its id, which no later repository of the name has.
                 // Not inside `delete`: a rename deletes the old name too
                 let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
-                let deleted = repo::delete(c, &repo)?;
+                let deleted = repo::delete_with(c, &repo, both)?;
+                self.forget(&repo);
                 if let Some(rid) = rid {
                     if let Err(e) = crate::environments::forget(c, &rid) {
                         eprintln!("git {repo}: its environments are not removed: {e}");

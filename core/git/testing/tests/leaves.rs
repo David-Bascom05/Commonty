@@ -782,6 +782,31 @@ impl World {
         let sealed = c.list().into_iter().map(|l| l.path).filter(|p| p.starts_with("git/garden/"));
         sealed.chain(self.on_boxes().iter().map(|p| p.to_string_lossy().into_owned())).collect()
     }
+    // a repository of the phone's, and after it left another of the same name;
+    // with what was stored of the first
+    fn made_again(old: bool, new: bool) -> (World, Vec<String>) {
+        let w = World::new();
+        w.push("phone", "main", "one");
+        if old { w.goes("phone", true) }
+        w.issue("phone", "Which beans");
+        w.leaves_unsaid();
+        let had = w.stored();
+        let mut c = w.open("laptop");
+        let mut m = record::Meta::new(c.owner(), "garden", "ann");
+        (m.public, m.seq, m.time) = (new, 1, repo::now() + 1);
+        let b = m.sign(c.device_key().as_ref()).encode();
+        let mut a = repo::area(&mut c, "garden", new);
+        a.put_all(None, &[(format!("meta/{}", record::hex(&record::id_of(&b))), b)]).unwrap();
+        a.done().unwrap();
+        drop(a);
+        c.sync().unwrap();
+        drop(c);
+        std::fs::remove_dir_all(w.p("src")).unwrap();
+        w.git(&["init", "-q", "-b", "main"]);
+        w.push("laptop", "main", "another");
+        w.issue("laptop", "Which peas");
+        (w, had)
+    }
     fn looks(&self) {
         let mut c = self.open("laptop");
         commonty_git::app::Local::new(&self.p("app-git"), "ann").tidy(&mut c, "garden").unwrap();
@@ -817,26 +842,7 @@ fn what_a_device_that_left_had_made_is_all_there() {
 fn a_name_made_again_joins_and_clears_nothing() {
     for (old, new) in [(false, false), (true, true), (true, false), (false, true)] {
         let case = format!("before public {old}, now public {new}");
-        let w = World::new();
-        w.push("phone", "main", "one");
-        if old { w.goes("phone", true) }
-        w.issue("phone", "Which beans");
-        w.leaves_unsaid();
-        let had = w.stored();
-        let mut c = w.open("laptop");
-        let mut m = record::Meta::new(c.owner(), "garden", "ann");
-        (m.public, m.seq, m.time) = (new, 1, repo::now() + 1);
-        let b = m.sign(c.device_key().as_ref()).encode();
-        let mut a = repo::area(&mut c, "garden", new);
-        a.put_all(None, &[(format!("meta/{}", record::hex(&record::id_of(&b))), b)]).unwrap();
-        a.done().unwrap();
-        drop(a);
-        c.sync().unwrap();
-        drop(c);
-        std::fs::remove_dir_all(w.p("src")).unwrap();
-        w.git(&["init", "-q", "-b", "main"]);
-        w.push("laptop", "main", "another");
-        w.issue("laptop", "Which peas");
+        let (w, had) = World::made_again(old, new);
         let shown = w.shows();
         assert_eq!((shown.0, shown.1, shown.2.len(), &shown.3), (1, new, 1, &vec!["Which peas".to_string()]), "{case}");
         for _ in 0..2 {
@@ -895,4 +901,265 @@ fn a_public_copy_that_was_moved_is_cleared_when_its_maker_has_left() {
     assert!(left(&w) > 0);
     w.looks();
     assert_eq!(left(&w), 0);
+}
+
+impl World {
+    // the repository went private while box2 was away, which alone has what
+    // `makes` made meanwhile
+    fn only_on_box2(makes: impl Fn(&World)) -> World {
+        let w = World::public();
+        w.issue("laptop", "Which beans");
+        let before = w.on_boxes();
+        makes(&w);
+        for f in w.on_boxes() {
+            if !before.contains(&f) && f.starts_with(w.p("box1")) { std::fs::remove_file(f).unwrap() }
+        }
+        w.away("box2");
+        let mut c = w.open("laptop");
+        let f = repo::Fresh::sync(&mut c, 0);
+        repo::move_to_with(&mut c, "garden", false, &f, true).unwrap();
+        c.sync().unwrap();
+        drop(c);
+        w.back("box2");
+        w
+    }
+    // what box2 has of it in the clear, but for its settings
+    fn on_box2(&self) -> Vec<PathBuf> {
+        self.on_boxes().into_iter().filter(|p| p.starts_with(self.p("box2")) && !p.parent().unwrap().ends_with("meta")).collect()
+    }
+    // the phone's settings changed, still in its name and not signed by it
+    fn forged(&self, change: &dyn Fn(&mut record::Meta)) {
+        let me = self.open("laptop").device_key().public();
+        for b in ["box1", "box2"] {
+            let at = self.p(b).join("git/pub/garden/meta");
+            let phone = std::fs::read_dir(&at).unwrap().flatten().filter_map(|f| record::Meta::decode(&std::fs::read(f.path()).unwrap())).find(|m| m.signer != me).unwrap();
+            let mut m = phone;
+            change(&mut m);
+            let bytes = m.encode();
+            std::fs::write(at.join(record::hex(&record::id_of(&bytes))), bytes).unwrap();
+        }
+    }
+}
+
+/// Deleting the newer of two of one name says there is an earlier one, and
+/// deletes nothing yet
+#[test]
+fn deleting_the_newer_one_names_the_earlier_one() {
+    for (old, new) in [(false, false), (true, true), (true, false), (false, true)] {
+        let case = format!("before public {old}, now public {new}");
+        let (w, had) = World::made_again(old, new);
+        let before = w.stored();
+        let mut c = w.open("laptop");
+        let said = repo::delete(&mut c, "garden").map(|_| ());
+        c.sync().unwrap();
+        drop(c);
+        let now = w.stored();
+        assert!(had.iter().all(|p| now.contains(p)), "{case}: the earlier one is gone");
+        assert!(said.expect_err(&case).contains("earlier"), "{case}");
+        assert_eq!(now, before, "{case}");
+        assert_eq!(w.shows().0, 1, "{case}");
+        let mut c = w.open("laptop");
+        let f = repo::Fresh::sync(&mut c, 0);
+        assert!(repo::rename(&mut c, "garden", "yard", &f).unwrap_err().contains("nothing was changed"), "{case}");
+        assert!(repo::locate(&mut c, "yard").0.is_none(), "{case}");
+        // the person said both; a box that was away removes them once it is back
+        drop(c);
+        w.away("box2");
+        let mut c = w.open("laptop");
+        assert_eq!(repo::delete_with(&mut c, "garden", true).unwrap().waiting, 1, "{case}");
+        drop(c);
+        w.back("box2");
+        let mut c = w.open("laptop");
+        repo::retry_purges(&mut c, &|_| Ok(0));
+        drop(c);
+        assert_eq!(w.stored(), Vec::<String>::new(), "{case}");
+    }
+}
+
+/// A box that was away while the newer one was deleted has the earlier one
+/// alone: it is not removed there
+#[test]
+fn a_box_that_was_away_keeps_the_earlier_one() {
+    let (w, had) = World::made_again(true, false);
+    for f in w.on_boxes() {
+        if f.starts_with(w.p("box1")) { std::fs::remove_file(f).unwrap() }
+    }
+    w.away("box2");
+    let mut c = w.open("laptop");
+    for l in c.list().into_iter().filter(|l| l.path.starts_with("git/garden/meta/")) {
+        let theirs = record::Meta::decode(&c.get(&l.name).unwrap()).is_some_and(|m| m.signer != c.device_key().public());
+        if theirs { c.delete(&l.name).unwrap() }
+    }
+    repo::delete(&mut c, "garden").unwrap();
+    drop(c);
+    w.back("box2");
+    let mut c = w.open("laptop");
+    repo::retry_purges(&mut c, &|_| Ok(0));
+    drop(c);
+    let now = w.stored();
+    let gone: Vec<_> = had.iter().filter(|p| p.contains("box2/") && !now.contains(p)).collect();
+    assert!(gone.is_empty(), "{gone:?}");
+}
+
+/// A box that does not say what it holds keeps what it has
+#[test]
+fn a_box_that_does_not_say_what_it_holds_keeps_it() {
+    let w = World::only_on_box2(|w| w.makes("phone", "a", Some("release")));
+    w.leaves_unsaid();
+    let (at, aside) = (w.p("box2/git/pub/garden/releases"), w.p("aside"));
+    std::fs::rename(&at, &aside).unwrap();
+    std::fs::write(&at, b"no folder").unwrap();
+    let had = w.on_box2();
+    w.looks();
+    assert_eq!(w.on_box2(), had);
+    std::fs::remove_file(&at).unwrap();
+    std::fs::rename(&aside, &at).unwrap();
+    let had = w.on_box2();
+    w.looks();
+    assert_eq!(w.on_box2(), had);
+}
+
+/// A record nobody can read, and one of a later version, keep the copy
+#[test]
+fn a_record_that_is_not_understood_keeps_the_public_copy() {
+    let newer = serde_json::json!({ "body": "{\"of\":\"a later version\"}", "signer": "00".repeat(32), "sig": "00".repeat(64) }).to_string().into_bytes();
+    let of = |b: &[u8]| record::hex(&record::id_of(b));
+    for (what, dir, name, bytes) in [
+        ("damaged", "releases", "a".repeat(64), b"not what its name says".to_vec()),
+        ("a later release", "releases", of(&newer), newer.clone()),
+        ("a later run", "ci", of(b"CGR9 later"), b"CGR9 later".to_vec()),
+        ("a later branch", "tips", of(b"CGT9 later"), b"CGT9 later".to_vec()),
+        ("later settings", "meta", of(b"CGM9 later"), b"CGM9 later".to_vec()),
+    ] {
+        let w = World::only_on_box2(|_| ());
+        w.leaves_unsaid();
+        let at = w.p("box2/git/pub/garden").join(dir);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(name), bytes).unwrap();
+        let had = w.on_box2();
+        assert!(!had.is_empty());
+        w.looks();
+        assert_eq!(w.on_box2(), had, "{what}");
+    }
+}
+
+/// The same number is the same thing only where it says the same
+#[test]
+fn two_of_one_number_are_compared_by_what_they_say() {
+    for kind in ["release", "run"] {
+        for (same, stays) in [(true, false), (false, true)] {
+            let w = World::only_on_box2(|w| w.makes("phone", "a", Some(kind)));
+            if !same { w.git(&["commit", "-q", "--allow-empty", "-m", "another"]); }
+            w.makes("laptop", "a", Some(kind));
+            w.leaves_unsaid();
+            let had = w.on_box2();
+            w.looks();
+            let now = w.on_box2();
+            assert_eq!(now == had, stays, "{kind}, the same {same}");
+            assert_eq!(now.is_empty(), !stays, "{kind}, the same {same}");
+        }
+    }
+    // two of the phone's with one number, one of them known here
+    let w = World::only_on_box2(|w| {
+        w.makes("phone", "a", Some("release"));
+        let mut c = w.open("phone");
+        let other = releases::upload(&mut c, "garden", "tool.bin", &w.file("tool.bin", "another file")).unwrap();
+        w.release(&mut c, "a", other);
+        c.sync().unwrap();
+    });
+    w.makes("laptop", "a", Some("release"));
+    w.leaves_unsaid();
+    let had = w.on_box2();
+    w.looks();
+    assert_eq!(w.on_box2(), had);
+}
+
+/// A comment one box alone took goes along once that box is back, and the
+/// copy is cleared after it, not before
+#[test]
+fn a_comment_one_box_took_goes_along_when_it_is_back() {
+    for by in ["laptop", "phone"] {
+        let w = World::only_on_box2(|w| {
+            let mut c = w.open(by);
+            w.does(&mut c, serde_json::json!({ "do": "comment", "repo": "garden", "number": 1, "text": "The brown ones" }));
+            c.sync().unwrap();
+        });
+        let said = || {
+            let mut c = w.open("laptop");
+            c.sync().unwrap();
+            w.does(&mut c, serde_json::json!({ "do": "issue", "repo": "garden", "number": 1 })).to_string().contains("The brown ones")
+        };
+        assert!(!said());
+        w.leaves_unsaid();
+        w.looks();
+        if by == "phone" {
+            // one home alone has it: the person is asked, and it stays there until then
+            assert!(!w.on_box2().is_empty());
+            let mut c = w.open("laptop");
+            for j in left_out::judge(&c, &c.left_waiting("git").unwrap(), &|_| false) {
+                assert_eq!(j.ask.values().collect::<Vec<_>>(), ["garden: comments"]);
+                c.keep_left(j.waited.device, &j.ask.keys().copied().collect()).unwrap();
+            }
+            c.sync().unwrap();
+        }
+        w.looks();
+        w.looks();
+        assert!(said(), "by the {by}");
+        assert_eq!(w.on_box2(), Vec::<PathBuf>::new(), "by the {by}");
+    }
+}
+
+/// A record in a device's name it did not sign decides nothing: two stay two,
+/// and one is not held back
+#[test]
+fn settings_nobody_signed_decide_nothing() {
+    let (w, _) = World::made_again(true, true);
+    let shown = w.shows();
+    let mut c = w.open("laptop");
+    let rid = repo::locate(&mut c, "garden").0.unwrap().1.rid;
+    assert!(rid.is_some());
+    drop(c);
+    w.forged(&|m| m.rid = rid);
+    w.writes_down("laptop");
+    assert_eq!(w.shows(), shown);
+
+    let w = World::new();
+    w.push("phone", "main", "one");
+    w.goes("phone", true);
+    w.issue("phone", "Which beans");
+    w.push("laptop", "main", "two");
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    repo::describe(&mut c, "garden", Some("Beans".into()), None, None, &f).unwrap();
+    c.sync().unwrap();
+    drop(c);
+    let before = w.shows();
+    w.leaves_unsaid();
+    w.forged(&|m| m.rid = Some([9; 16]));
+    w.writes_down("laptop");
+    assert_eq!(w.shows(), before);
+}
+
+/// Settings that are listed and cannot be read leave it open which repository
+/// the rest is of: nothing is joined
+#[test]
+fn settings_that_cannot_be_read_join_nothing() {
+    let (w, _) = World::made_again(true, true);
+    let shown = w.shows();
+    let mut c = w.open("laptop");
+    let me = c.device_key().public();
+    let theirs = |b: &[u8]| record::Meta::decode(b).is_some_and(|m| m.signer != me);
+    // (what stayed private as it went public)
+    for l in c.list().into_iter().filter(|l| l.path.starts_with("git/garden/meta/")) {
+        if theirs(&c.get(&l.name).unwrap()) { c.delete(&l.name).unwrap() }
+    }
+    c.sync().unwrap();
+    drop(c);
+    for b in ["box1", "box2"] {
+        for f in std::fs::read_dir(w.p(b).join("git/pub/garden/meta")).unwrap().flatten() {
+            if theirs(&std::fs::read(f.path()).unwrap()) { std::fs::write(f.path(), b"damaged").unwrap() }
+        }
+    }
+    w.writes_down("laptop");
+    assert_eq!(w.shows(), shown);
 }

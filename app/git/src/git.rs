@@ -208,7 +208,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         Action::Rename { to, .. } => (to, true),
         Action::NewBranch { repo, .. }
         | Action::DeleteBranch { repo, .. }
-        | Action::Delete { repo }
+        | Action::Delete { repo, .. }
         | Action::NewIssue { repo, .. }
         | Action::Star { repo, .. }
         | Action::Merge { repo, .. }

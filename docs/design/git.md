@@ -86,7 +86,11 @@ leave the boxes once the encrypted copy is safe.
 - The public copy of a private repository is cleared and purged only when it
   holds nothing of a device that has left the account that the private side
   lacks (`only_in_the_clear`, left_out.rs): a branch, a release, a package, a
-  run, or a repository of another id.
+  run, or a repository of another id. Of one number, two records are the same
+  only where they say the same. A record of a later version, or one nobody can
+  read, keeps the copy, unless the person went private without it; a comment
+  that counts is taken along first. A box that does not say all it holds is
+  left as it is until it does.
 - What the person takes back or says otherwise meanwhile is dropped before
   anything else is done, also before the request waits for the storage: what
   is taken back never happens, not even for a moment. Each part that waits
@@ -129,6 +133,12 @@ leave the boxes once the encrypted copy is safe.
   (its whole copy is purged then), never for want of a record.
 
 ### Deleting
+
+Where an earlier repository of the same name is stored too, made by a device
+that has left the account (storage.md, A name made again), the app names it and
+asks before it deletes both; without a yes nothing is deleted. A box that was
+away and holds only the earlier one does not remove it. Renaming is refused
+while there is one: both are under the name.
 
 - The order is written in storage, so every device of the owner has it,
   before anything is removed, and said by names alone, so it counts where no

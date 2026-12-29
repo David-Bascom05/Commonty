@@ -56,6 +56,24 @@ const TESTS = {
     await press("Make public", document.querySelector(".c-popup"));
     must(p.asked("setPublic").length === 1, "not made public after yes");
   },
+  async "deleting one of two with one name asks about both"() {
+    const remove = (_, both) => { if (!both) throw new Error("an earlier repository of this name is still stored, made by a device you removed. It would be deleted too: nothing was deleted"); return {}; };
+    const p = await page("danger", { remove });
+    const all = () => [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length);
+    await press("Delete this repository").catch(() => press("Delete"));
+    type_("Type ann/garden", "ann/garden");
+    await settle();
+    all().filter((b) => b.textContent.trim() === "Delete" && !b.disabled).at(-1).click();
+    await settle();
+    const popup = () => document.querySelector(".c-popup");
+    must(popup()?.textContent.includes("earlier repository with the same name") && popup().textContent.includes("Nothing is deleted yet"), `asks: ${popup()?.textContent}`);
+    await press("Cancel", popup());
+    must(p.asked("remove").length === 1 && !p.went.length, "deleted after Cancel");
+    all().filter((b) => b.textContent.trim() === "Delete" && !b.disabled).at(-1).click();
+    await settle();
+    await press("Delete both", popup());
+    must(p.asked("remove").at(-1)[2] === true && p.went.length === 1, "not deleted after yes");
+  },
   async "making it private needs no question and says what stays"() {
     const p = await page("access", { repo: { public: true } });
     await press("Make private");

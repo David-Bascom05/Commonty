@@ -1195,6 +1195,11 @@ pub fn move_to_with(
     // what its owner wrote in issues and pull requests while public, read
     // before anything is ordered: where some of it is missing nothing changed
     let talk = if public { Vec::new() } else { crate::talk::for_move(area(c, repo, true).as_mut(), m.rid, lose_missing, Vec::new())? };
+    let mut without = held.without.clone();
+    if lose_missing && !public {
+        let listed = area(c, repo, true).names(crate::talk::DIR).into_iter().map(|n| format!("{}/{n}", crate::talk::DIR));
+        without.extend(listed.filter(|n| talk.iter().all(|(t, _)| t != n)));
+    }
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
@@ -1267,7 +1272,7 @@ pub fn move_to_with(
     for (oid, size) in run_objects {
         named.entry(oid).or_insert(size);
     }
-    let r = finish_move(c, repo, was_public, public, &named, &stays, &packs, &tips, next, lose_missing, proof, fresh.seen_meta);
+    let r = finish_move(c, repo, was_public, public, &named, &stays, &packs, &tips, next, lose_missing, proof, fresh.seen_meta, without);
     // going public failed part way: nothing of it stays in the clear
     if r.is_err() && public && !was_public {
         let mut p = Public::of(c, repo);
@@ -1292,6 +1297,7 @@ fn finish_move(
     lose_missing: bool,
     proof: bool,
     seen: u64,
+    without: BTreeSet<String>,
 ) -> Result<Meta, String> {
     transfer_lfs(c, named, (repo, was_public), (repo, public), lose_missing)?;
     let mb = m.encode();
@@ -1315,7 +1321,7 @@ fn finish_move(
         // the repository, on any device, clears what stays until then
         drop(old);
         if !public && !arrived(c, &m) {
-            purge_public(c, repo, &m, proof, seen);
+            purge_public(c, repo, &m, proof, seen, without);
             return Ok(m);
         }
         old = area(c, repo, was_public);
@@ -1343,7 +1349,7 @@ fn finish_move(
     // at once only on the users service's word that `m` is the current
     // record; otherwise written down, for retry_purges to confirm
     if was_public && !public {
-        purge_public(c, repo, &m, proof, seen);
+        purge_public(c, repo, &m, proof, seen, without);
     }
     Ok(m)
 }
@@ -1393,15 +1399,28 @@ fn arrived(c: &mut dyn Storage, m: &Meta) -> bool {
     there(c)
 }
 
-// Whether the public copy stays: it holds what a device that has left the
-// account made and the private side has not
-fn kept_in_the_clear(c: &mut dyn Storage, repo: &str) -> bool {
-    match crate::left_out::only_in_the_clear(c, repo) {
-        Ok(only) if only.is_empty() => return false,
-        Ok(only) => eprintln!("git {repo}: the public copy stays, a device that left the account made what only it holds: {}", only.join(", ")),
-        Err(e) => eprintln!("git {repo}: the public copy stays, it cannot be told whether it is all in the private one: {e}"),
+// The boxes whose public copy may be cleared: those that say all they hold of
+// it. None while it holds what the private side has not (left_out.rs); comments
+// are taken along first, and cleared at the next look, once they arrived
+fn may_clear(c: &mut dyn Storage, repo: &str, without: &BTreeSet<String>) -> Option<BTreeSet<u64>> {
+    match crate::left_out::only_in_the_clear(c, repo, without) {
+        Ok(u) if !u.comments.is_empty() => {
+            let mut a = crate::area::Private::new(c, repo);
+            let took = a.put_all(None, &u.comments).and_then(|()| a.done());
+            eprintln!("git {repo}: {} batches of comments only the public copy had: {}", u.comments.len(), took.map_or_else(|e| e, |()| "taken along".into()));
+            crate::changes::tell();
+            None
+        }
+        Ok(u) if u.only.is_empty() => Some(u.heard),
+        Ok(u) => {
+            eprintln!("git {repo}: the public copy stays, only it holds: {}", u.only.join(", "));
+            None
+        }
+        Err(e) => {
+            eprintln!("git {repo}: the public copy stays, it cannot be told whether it is all in the private one: {e}");
+            None
+        }
     }
-    true
 }
 
 // A private repository's public copy a box kept while it was away goes
@@ -1412,7 +1431,7 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
     let b = m.encode();
     if !arrived(c, m) {
         // written down, for when it is
-        purge_public(c, repo, m, false, fresh.seen_meta);
+        purge_public(c, repo, m, false, fresh.seen_meta, BTreeSet::new());
         return Ok(());
     }
     let mut p = Public::of(c, repo);
@@ -1422,10 +1441,10 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
         .collect();
     if !leftover.is_empty() {
         drop(p);
-        if kept_in_the_clear(c, repo) {
-            return Ok(());
-        }
-        p = Public::of(c, repo);
+        let without = pending(c, repo).filter(|p| p.seq == m.seq).map(|p| p.without).unwrap_or_default();
+        let Some(heard) = may_clear(c, repo, &without) else { return Ok(()) };
+        let base = Public::of(c, repo).base().to_string();
+        p = Public::at(heard.iter().filter_map(|b| c.store(*b).cloned()).collect(), &base);
         p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
         for n in leftover {
             p.delete(&n)?;
@@ -1435,7 +1454,7 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
     // a device with a stale view purges nothing: only while the users
     // service says this private record is current
     match fresh.may_purge(c, m) {
-        Ok(()) => purge_public(c, repo, m, true, fresh.seen_meta),
+        Ok(()) => purge_public(c, repo, m, true, fresh.seen_meta, BTreeSet::new()),
         Err(e) => eprintln!("git {repo}: the public copy is not purged now: {e}"),
     }
     Ok(())
@@ -1463,6 +1482,9 @@ struct Pending {
     // a history purge's versions: (name under git/pub/<repo>/, digest)
     #[serde(default)]
     drops: Vec<(String, String)>,
+    // records nobody could read, that the owner went private without
+    #[serde(default)]
+    without: BTreeSet<String>,
 }
 
 fn purges_dir(c: &dyn Storage) -> std::path::PathBuf {
@@ -1501,23 +1523,28 @@ fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
     std::fs::rename(&tmp, &at).map_err(|e| e.to_string())
 }
 
+// a repository's own purge, as this device wrote it down
+fn pending(c: &dyn Storage, repo: &str) -> Option<Pending> {
+    std::fs::read(purge_at(c, &commonty_git_core::name::repo_key(repo))).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
 // `verified`: the users service said `m` is the current record (or, for a
 // repository it does not order, every box answered); otherwise the purge
 // is written down and confirmed before it goes. `seen`: the newest record
 // number this device has seen of the repository
-fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen: u64) {
+fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen: u64, without: BTreeSet<String>) {
     if m.public {
         return;
     }
-    let at = purge_at(c, &commonty_git_core::name::repo_key(repo));
-    let held: Option<Pending> = std::fs::read(&at).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let held = pending(c, repo);
     if held.as_ref().is_some_and(|h| h.seq > m.seq) {
         return;
     }
-    let p = match held {
+    let mut p = match held {
         Some(h) if h.seq == m.seq => h,
-        _ => Pending { repo: repo.to_string(), seq: m.seq, done: BTreeSet::new(), history: false, drops: Vec::new() },
+        _ => Pending { repo: repo.to_string(), seq: m.seq, done: BTreeSet::new(), history: false, drops: Vec::new(), without: BTreeSet::new() },
     };
+    p.without.extend(without);
     if let Err(e) = write_pending(c, &p) {
         eprintln!("git {repo}: the public copy's purge not written down ({e}): going private again purges it");
     }
@@ -1553,12 +1580,10 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
         eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
         return;
     }
-    if kept_in_the_clear(c, &repo) {
-        return;
-    }
+    let Some(heard) = may_clear(c, &repo, &p.without) else { return };
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&repo));
     let purge = commonty_storage::purge::Purge::sign(c.owner(), &prefix, p.seq, c.device_key().as_ref()).encode();
-    send(c, p, &purge);
+    send(c, p, &purge, Some(&heard));
 }
 
 // A public repository's files deleted while it stays public (a CI run's
@@ -1570,7 +1595,7 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
 // box took it, like a whole purge.
 pub fn purge_history(c: &mut dyn Storage, repo: &str, drops: Vec<(String, String)>, seen: u64) {
     for part in drops.chunks(commonty_storage::purge::MOST_DROPS) {
-        let p = Pending { repo: repo.to_string(), seq: 0, done: BTreeSet::new(), history: true, drops: part.to_vec() };
+        let p = Pending { repo: repo.to_string(), seq: 0, done: BTreeSet::new(), history: true, drops: part.to_vec(), without: BTreeSet::new() };
         if let Err(e) = write_pending(c, &p) {
             eprintln!("git {repo}: the purge of deleted public files not written down ({e})");
         }
@@ -1607,12 +1632,13 @@ fn try_history(c: &mut dyn Storage, p: Pending, seen: u64) {
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&p.repo));
     let purge = commonty_storage::purge::Purge::sign_history(c.owner(), &prefix, p.drops.clone(), c.device_key().as_ref()).encode();
-    send(c, p, &purge);
+    send(c, p, &purge, None);
 }
 
 // a signed purge to every box that has not taken it yet; written down
 // until every box has
-fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8]) {
+// (`heard`: only to these)
+fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8], heard: Option<&BTreeSet<u64>>) {
     let repo = p.repo.clone();
     let at = pending_at(c, &p);
     let boxes: Vec<(u64, String)> = c.boxes().iter().map(|b| (b.place, b.name.clone())).collect();
@@ -1623,7 +1649,7 @@ fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8]) {
         if p.done.contains(place) || removing.contains(place) {
             continue;
         }
-        let r = match c.store(*place) {
+        let r = match c.store(*place).filter(|_| heard.is_none_or(|h| h.contains(place))) {
             Some(s) => s.put(commonty_storage::purge::NAME, purge).map_err(|e| e.to_string()),
             None => Err("not reached".into()),
         };
@@ -2096,6 +2122,7 @@ fn finish_delete(c: &mut dyn Storage, key: &str) -> Result<usize, String> {
             }
         }
         if left == 0 {
+            let _ = std::fs::remove_file(both_at(c, key));
             c.put(&format!("{under}gone-{seq}"), b"")?;
             changed = true;
         }
@@ -2115,7 +2142,12 @@ fn finish_delete(c: &mut dyn Storage, key: &str) -> Result<usize, String> {
 fn remove_from(c: &dyn Storage, store: &dyn PieceStore, prefix: &str, seq: u64) -> Result<(), String> {
     let e = |e: std::io::Error| e.to_string();
     store.free().map_err(e)?;
-    for name in store.list(prefix).map_err(e)? {
+    let names = store.list(prefix).map_err(e)?;
+    let key = prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    if !both_at(c, key).exists() && crate::left_out::earlier_here(c, store, &names) {
+        return Err(EARLIER.into());
+    }
+    for name in names {
         store.delete(&name).map_err(e)?;
     }
     let purge = commonty_storage::purge::Purge::sign(c.owner(), prefix, seq, c.device_key().as_ref());
@@ -2177,7 +2209,34 @@ pub struct Deleted {
 // before anything is removed: from then the repository is not listed, and
 // whatever is left to do is done at a later request
 pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
+    delete_with(c, repo, false)
+}
+
+/// Said where another repository of the name would go with this one: the app
+/// asks about both where it reads this
+pub const EARLIER: &str = "an earlier repository of this name is still stored, made by a device you removed";
+
+/// `both`: the person said the earlier one of this name goes too
+pub fn delete_with(c: &mut dyn Storage, repo: &str, both: bool) -> Result<Deleted, String> {
     if let Some(result) = c.delete_repository(repo) { return result.map(|()| Deleted { waiting: 0, finished: true }); }
+    if !both && crate::left_out::an_earlier_one(c, repo) {
+        return Err(format!("{EARLIER}. It would be deleted too: nothing was deleted"));
+    }
+    if both {
+        // for a box that is away now (`remove_from`)
+        let at = both_at(c, &commonty_git_core::name::repo_key(repo));
+        std::fs::create_dir_all(at.parent().unwrap()).and_then(|()| std::fs::write(&at, b"")).map_err(|e| e.to_string())?;
+    }
+    delete_now(c, repo)
+}
+
+// that the person deleted both of a name, in this device's folder: this device
+// then has the boxes that were away remove both
+fn both_at(c: &dyn Storage, key: &str) -> std::path::PathBuf {
+    c.dir().join("git-both").join(key)
+}
+
+fn delete_now(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
     let key = commonty_git_core::name::repo_key(repo);
@@ -2242,6 +2301,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
+    if crate::left_out::an_earlier_one(c, repo) {
+        return Err(format!("{EARLIER}, and both are kept under it: nothing was changed"));
+    }
     if crate::rulesets::needs_others(c, repo) {
         return Err(crate::rulesets::NAME_STAYS.into());
     }
@@ -2354,7 +2416,10 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     if on_failure.is_some() {
         crate::secrets::set_on_failure(c, to, on_failure)?;
     }
-    delete(c, repo)?;
+    match c.delete_repository(repo) {
+        Some(r) => r?,
+        None => { delete_now(c, repo)?; }
+    }
     Ok(m)
 }
 
