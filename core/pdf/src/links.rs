@@ -41,6 +41,8 @@ pub struct Heading {
     pub title: String,
     pub depth: usize,
     pub goal: Option<Goal>,
+    /// the object it is
+    pub at: ObjId,
 }
 
 /// The places a file has names for, and its pages by their objects: read once for all its links
@@ -161,7 +163,7 @@ impl Document {
                 Some(Object::String(s)) => text_string(&s.bytes).split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "),
                 _ => String::new(),
             };
-            out.push(Heading { title: title.chars().take(500).collect(), depth, goal: self.goal(d, "Dest", pages, places) });
+            out.push(Heading { title: title.chars().take(500).collect(), depth, goal: self.goal(d, "Dest", pages, places), at: id });
         }
         Ok(out)
     }

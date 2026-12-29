@@ -287,7 +287,8 @@ pub const VENDORED: &[Vendored] = &[
 /// (docs/design/previews.md), reviewed 2026-12-25: a file's bytes and its
 /// kind go in, a picture's numbers or a sentence shown as text come out;
 /// tests/web/preview.test.mjs holds the worker to reaching nothing else.
-/// Reviewed again 2026-12-26: a row's number for a line found
+/// Reviewed again 2026-12-26: a row's number for a line found, the sum of the
+/// bytes, chosen cells as words for the clipboard, a changed sheet's size
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
         ("shared/preview/fg-worker.js", "postMessage(", 1),
@@ -296,7 +297,7 @@ pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
         ("shared/preview/picture-worker.js", "postMessage(", 1),
         ("shared/preview/plan-worker.js", "postMessage(", 3),
         ("shared/preview/read/given.js", "postMessage(", 1),
-        ("shared/preview/sheets-worker.js", "postMessage(", 3),
+        ("shared/preview/sheets-worker.js", "postMessage(", 6),
         ("shared/preview/solid-worker.js", "postMessage(", 1),
         ("shared/preview/table-worker.js", "postMessage(", 4),
     ];

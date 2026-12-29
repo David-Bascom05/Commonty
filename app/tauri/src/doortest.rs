@@ -201,6 +201,16 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "copy", "names": ["notes.txt"], "to": "" } })),
         ("files", json!({ "action": { "do": "versions", "name": "notes.txt" } })),
         ("files", json!({ "action": { "do": "search", "query": "rent" } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "open", "name": "Budget.xlsx", "sum": 1 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "look", "session": 1, "sheet": "Budget", "row": 0, "column": 0, "order": "mdy", "now": 46382.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "set", "session": 1, "sheet": "Budget", "cells": [[0, 0, "1"]], "order": "mdy", "now": 46382.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "copy", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "cut": false } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "paste", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "now": 46382.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "fill", "session": 1, "sheet": "Budget", "area": [0, 0, 1, 0], "across": false, "now": 46382.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "undo", "session": 1 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "redo", "session": 1 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "save", "session": 1 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "close", "session": 1 } } })),
         ("files", json!({ "action": { "do": "restore", "name": "notes.txt", "version": "1.1" } })),
         ("files", json!({ "action": { "do": "uploads" } })),
         ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
@@ -359,7 +369,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "add_table", "add_col", "open_row", "copy_blocks", "fill", "move_row", "move_col",
             "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "emoji_use",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "add", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "runs", "details", "blanks", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
@@ -815,6 +825,8 @@ mod tests {
         assert_eq!(rows("mail", "do"), variants::<Mail>("do"));
         assert_eq!(rows("admin", "do"), variants::<Admin>("do"));
         assert_eq!(rows("files", "do"), variants::<commonty_app_device::files::Action>("do"));
+        let asks: BTreeSet<String> = calls().iter().filter_map(|c| c.1["action"]["ask"]["do"].as_str().map(String::from)).collect();
+        assert_eq!(asks, variants::<commonty_app_device::files::Sheet>("do"));
         assert_eq!(rows("git", "do"), variants::<Git>("do"));
         assert_eq!(rows("org", "do"), variants::<Org>("do"));
         for (command, args) in calls() {
@@ -834,7 +846,7 @@ mod tests {
     // every action the pages name outright is in the table
     #[test]
     fn every_action_the_pages_send_has_a_call() {
-        let named: BTreeSet<String> = calls().iter().filter_map(|c| c.1["action"]["do"].as_str().map(String::from)).collect();
+        let named: BTreeSet<String> = calls().iter().flat_map(|c| [&c.1["action"]["do"], &c.1["action"]["ask"]["do"]].map(|d| d.as_str().map(String::from))).flatten().collect();
         let mut missing = BTreeSet::new();
         for (file, text) in crate::smoke::web::SCRIPTS {
             if file.starts_with("vendor/") {
