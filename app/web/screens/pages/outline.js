@@ -21,7 +21,7 @@ export function outline(v) {
   let was = "", soon = 0;
   const lit = () => {
     const now = readNow([...box.children].map((b) => v.ed.rowOf(b.dataset.to)?.getBoundingClientRect().top ?? Infinity));
-    for (const [i, b] of [...box.children].entries()) if (i === now) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+    for (const [i, b] of [...box.children].entries()) b.ariaCurrent = i === now ? "true" : null;
   };
   const draw = () => {
     soon = 0;
