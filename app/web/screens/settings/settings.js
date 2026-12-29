@@ -6,7 +6,7 @@ import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
-import { drawQr } from "../signin/signin.js";
+import { drawQr } from "../../kit/qr.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
@@ -73,9 +73,40 @@ function account() {
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "settings.add-device-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
+    tvs(),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
     section("Recovery key", rows(recoveryRow(), testRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())),
     section("Close account", rows(closeRow())));
+}
+
+// the TVs let in (docs/design/tv.md): there once this device has read them,
+// and only when there are any
+function tvs() {
+  const list = rows();
+  const sect = section("TVs", list);
+  sect.hidden = true;
+  const draw = async () => {
+    const all = (await invoke("manage", { action: { do: "tvs" } })).tvs ?? [];
+    sect.hidden = !all.length;
+    list.replaceChildren(...all.map((t) => {
+      const row = el("c-row", {
+        icon: "cast", title: t.name, meta: ["Plays your films and series", t.albums.length ? "Shows photo albums" : "", t.pin ? "Asks for a PIN" : ""].filter(Boolean).join(" · "),
+        action: "Remove", danger: true, action2: "Change",
+        confirm: `${t.name} will stop playing within seconds.`,
+      });
+      row.onaction2 = () => go("tvChange", { tv: t });
+      row.onaction = async () => {
+        try {
+          await invoke("manage", { action: { do: "removeTv", key: t.key } });
+          toast(`${t.name} removed`);
+          await draw();
+        } catch (e) { fail(e); }
+      };
+      return row;
+    }));
+  };
+  draw().catch(fail);
+  return sect;
 }
 
 function closeRow() {
@@ -689,7 +720,7 @@ export const settings = {
   render(p) {
     // Passwords is no tab here: its settings are its own page, and an old link to the tab opens it
     // no app has a tab here: an app's settings are its own page, and an old link to such a tab opens it
-    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings" }[p.tab];
+    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings", dictation: "dictationSettings" }[p.tab];
     if (own) {
       queueMicrotask(() => go(own));
       return el("div", { className: "settings" });
@@ -779,12 +810,12 @@ export const addDevice = {
     };
     const other = form(async () => {
       const code = $code().value.trim();
-      if (!code) throw new Error("Type the code the new device shows.");
+      if (!code) throw new Error("Type the code the new device or TV shows.");
       problem.hidden = true;
       draw((await manage({ do: "read", code })).adding);
     },
-    el("h2", { text: "Or the new device shows a code" }),
-    el("c-field", { id: "approve-code", label: "The code on the new device", mono: true }),
+    el("h2", { text: "Or the new device or TV shows a code" }),
+    el("c-field", { id: "approve-code", label: "The code it shows", mono: true }),
     status?.canScan ? el("c-button", { label: "Scan its code", variant: "secondary", icon: "camera", full: true, onclick: scan }) : null,
     el("c-button", { label: "Continue", type: "submit", variant: "secondary", full: true }));
 
@@ -812,8 +843,9 @@ export const addDevice = {
         const no = el("c-button", { label: "No", full: true, autofocus: true, onclick: deny });
         const yes = el("c-button", { label: "Approve", variant: "secondary", full: true, disabled: true, onclick: allow });
         shown.replaceChildren(el("div", { className: "asking" },
-          el("h2", { text: "Let this device into your account?" }),
+          el("h2", { text: a.tv ? "Let this TV play your films?" : "Let this device into your account?" }),
           el("p", { className: "who", text: `“${a.name}” (${a.kind})` }),
+          a.tv ? el("p", { text: "Anyone at the TV can play all your films and series. It can't open anything else unless you choose it." }) : null,
           a.older
             ? el("c-notice", { tone: "warn", text: "It runs an older Commonty, so there is no number to compare. Approve only if it is your own and in front of you." })
             : el("div", {}, el("p", { text: "Its screen must show this number. If it doesn't, press No." }), el("div", { className: "check-number", text: a.check })),
@@ -832,7 +864,7 @@ export const addDevice = {
       clearInterval(watching);
       try {
         const s = await manage({ do: "allow" });
-        shown.replaceChildren(el("c-notice", { tone: "ok", text: `Added “${s.adding.name}”. It can now open your account.` }),
+        shown.replaceChildren(el("c-notice", { tone: "ok", text: s.adding.tv ? `Added “${s.adding.name}”. Your films will appear on it.` : `Added “${s.adding.name}”. It can now open your account.` }),
           el("c-button", { label: "Done", full: true, onclick: back }));
         other.hidden = true;
         await refresh();
@@ -1230,6 +1262,43 @@ export const changePin = {
     el("c-button", { label: "Save PIN", type: "submit", full: true })));
   },
   back() { go("settings", { tab: "device" }); return true; },
+};
+
+// what a TV shows beside films, and the PIN it asks for (docs/design/tv.md)
+export const tvChange = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render({ tv }) {
+    const set = (pin, said) => invoke("manage", { action: { do: "tvPin", key: tv.key, pin } }).then(() => {
+      toast(said);
+      go("settings", { tab: "account" });
+    });
+    const off = tv.pin ? el("c-button", { label: "Remove PIN", variant: "secondary", full: true, onclick: () => set(null, `${tv.name} will stop asking for a PIN`).catch(fail) }) : null;
+    // each switch is saved as it is turned, one after the other
+    const on = new Set(tv.albums);
+    const list = rows();
+    let saving = Promise.resolve();
+    const turn = (id, yes) => {
+      if (yes) on.add(id); else on.delete(id);
+      const albums = [...on];
+      saving = saving.then(() => invoke("manage", { action: { do: "tvPhotos", key: tv.key, albums } })).then(() => { tv.albums = albums; }, fail);
+    };
+    invoke("photos", { action: { do: "albums" } }).then((all) => {
+      list.replaceChildren(...(all.length ? all.map((a) => {
+        const t = el("c-toggle", { label: a.name, checked: on.has(a.id) });
+        t.addEventListener("change", (e) => turn(a.id, e.detail));
+        return el("c-row", { icon: "photos", title: a.name, meta: `${a.count} photo${a.count === 1 ? "" : "s"}`, end: t });
+      }) : [el("div", { className: "empty", text: "No albums yet" })]));
+    }, fail);
+    return flowFrom("account", tv.name, false,
+      section("Photo albums", el("div", {}, el("p", { text: "Anyone at the TV can look at the ones you turn on." }), list)),
+      section("PIN", form(() => set(take("tv-pin"), `${tv.name} will ask for this PIN`),
+      el("p", { text: "The TV asks for it whenever Commonty is opened there. Choose another than your own devices' PIN: someone who takes the TV apart could find it out." }),
+      el("c-pin", { id: "tv-pin", label: "PIN for the TV" }),
+      el("c-button", { label: "Save PIN", type: "submit", full: true }), off)));
+  },
+  back() { go("settings", { tab: "account" }); return true; },
 };
 
 // a box onto this account, by the name its screen shows; then waiting until

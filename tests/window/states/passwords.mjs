@@ -34,13 +34,16 @@ const APP = `(() => {
   ];
   const answers = {
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: true, sends: [] }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
+    earlier: () => ({ versions: [{ version: "v1", at: 1766000000000 }] }), settle: (a) => { window.__items = window.__items.filter((r) => r.id !== "d"); return { id: "a" }; },
+    compare: (a) => { const now = window.__items[0], other = { ...now, folderId: null, commontyAttachments: [], login: { ...now.login, username: "ana@new", password: "from the phone", fido2Credentials: [{ credentialId: "k", rpId: "bank.example" }] } };
+      return { id: "a", version: a.version ?? "v2", device: a.version ? null : "phone", at: "2026-12-20T10:00:00.000Z", now, other, differs: ["login.password", "login.username"], passkeys: other.login.fido2Credentials, attachments: [{ id: "f1", fileName: "key.txt" }, { id: "f2", fileName: "old.txt" }] }; },
     madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
-    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" + window.__items.length, editable: true }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
+    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" + window.__items.length, editable: true, beside: window.__beside }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
     if (name !== "passwords") return Promise.resolve(null);
-    if (!["status", "items", "sends", "emergency", "draftRead", "madeRead"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
+    if (!["status", "items", "sends", "emergency", "draftRead", "madeRead", "checks"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
     return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null));
   } } };
 })();`;
@@ -169,6 +172,23 @@ await step("Turn off loses no unfinished entry unasked", async (p) => {
   assert.deepEqual(await p.run("window.__turned[2]"), { do: "turn", on: false, lose: 2 });
 });
 
+// an import: what is left out is named, with why, before it and after it
+await step("an import names what does not come in", async (p) => {
+  await p.run(`(() => { const old = window.__TAURI__.core.invoke; const some = { format: "1Password 1PUX", count: 2, duplicates: 0, logins: 2, notes: 0, cards: 0, identities: 0, files: 0, passkeys: 0, folders: [], names: ["Shop", "Gym"], skipped: ["Shop: its passkey could not be read"], skippedCount: 1, token: "t" };
+    window.__TAURI__.core.invoke = (name, args) => args?.action?.do === "importPreview" ? Promise.resolve(some) : args?.action?.do === "importRun" ? Promise.resolve({ added: 1, files: 0, failed: ["Gym: the disk is full"], failedCount: 1 }) : old(name, args); })()`);
+  await p.run(`import("./app.js").then((m) => m.go("passwordsSettings"))`);
+  const row = `[...document.querySelectorAll("c-row")].find((x) => x.checkVisibility() && x.textContent.includes("Import and export"))`;
+  await p.until(row, "the row");
+  await p.run(`${row}.querySelector("button").click()`);
+  await p.until("document.querySelector('#import-file')", "the page");
+  await p.run(`(() => { const d = new DataTransfer(); d.items.add(new File(["x"], "a.1pux")); document.querySelector("#import-file").files = d.files; window.__press("Show what would be added"); })()`);
+  await p.until("document.querySelector('.import-result details')", "what is left out");
+  assert.match(await p.run("document.querySelector('.import-result').textContent"), /1 could not be read.*its passkey could not be read/);
+  await p.run(`window.__press("Add 2 items")`);
+  await p.until("document.querySelector('.import-result').textContent.includes('Added 1 item')", "added");
+  assert.match(await p.run("document.querySelector('.import-result').textContent"), /1 could not be added.*Gym: the disk is full/);
+});
+
 const trash = `[...document.querySelectorAll(".pw c-sidenav [role=option], .pw c-sidenav button, .pw c-sidenav a")].find((x) => x.checkVisibility() && x.textContent.includes("Trash"))`;
 const act = (p, words) => p.run(`(() => { const x = [...document.querySelectorAll(".pw-item c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === ${JSON.stringify(words)}); if (!x) throw new Error("no " + ${JSON.stringify(words)}); x.click(); })()`);
 
@@ -207,6 +227,44 @@ await step("another device's version of an entry is deleted, the entry stays", a
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
+});
+
+await step("of two devices' versions one is made: each part chosen, passkeys and attachments of both kept", async (p, { pick, sent, press }) => {
+  await pick("Bank (conflict, phone, 2026-12-20)");
+  await act(p, "Choose");
+  const box = `document.querySelector(".pw-choose")`;
+  await p.until(`${box}?.checkVisibility()`, "the question");
+  const said = await p.run(`${box}.innerText`);
+  for (const w of ["Password", "Username", "ana@new", "From phone", "bank.example", "As it is now", "Only from phone", "key.txt"]) assert.ok(said.includes(w), w);
+  assert.ok(!said.includes("from the phone") && !said.includes("correct horse"), "a password is hidden until asked for");
+  const tick = (words) => p.run(`[...document.querySelectorAll(".pw-choose c-check")].find((x) => x.textContent.includes(${JSON.stringify(words)})).querySelector("input").click()`);
+  await tick("Show what is hidden");
+  await p.until(`${box}.innerText.includes("from the phone")`, "shown");
+  await p.run(`document.querySelector('.pw-choose section[aria-label="Username"] input[value="other"]').click()`);
+  await tick("old.txt");
+  await press("Save this entry");
+  assert.deepEqual(await sent("settle"), { do: "settle", id: "d", take: ["login.username"], passkeys: ["k"], attachments: ["f1"] });
+  await p.until(`!document.querySelector(".pw-choose")?.checkVisibility() && document.querySelector(".pw-it h1")?.textContent === "Bank"`, "the one entry");
+});
+
+await step("a save that landed beside another device's change opens the choice", async (p, { pick, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await p.run(`window.__beside = "d"`);
+  await press("Save");
+  await p.until(`document.querySelector(".pw-it h1")?.textContent.includes("conflict") && [...document.querySelectorAll(".pw-item c-row button")].some((x) => x.textContent.trim() === "Choose")`, "the two versions");
+  assert.ok((await p.run(`document.querySelector("c-toast, .c-toast, .toast")?.textContent ?? ""`)).includes("Another device changed this entry too"));
+});
+
+await step("an earlier version of an entry is compared and nothing is chosen on Cancel", async (p, { pick, press }) => {
+  await pick("Cafe");
+  await act(p, "Show");
+  await p.until(`[...document.querySelectorAll("c-row button")].some((x) => x.checkVisibility() && x.textContent.trim() === "Compare")`, "the versions");
+  await p.run(`[...document.querySelectorAll("c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === "Compare").click()`);
+  await p.until(`document.querySelector(".pw-choose")?.checkVisibility()`, "the question");
+  await press("Cancel");
+  await p.until(`!document.querySelector(".pw-choose")?.checkVisibility()`, "closed");
+  assert.ok(!(await p.run(`window.__sent.some((a) => a.do === "settle")`)));
 });
 
 await step("a password made and used is there again, though the entry was never saved", async (p, { pick, sent, press }) => {

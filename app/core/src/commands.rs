@@ -55,11 +55,13 @@ pub const COMMANDS: &[&str] = &[
     "git_keys",
     "git_save",
     "projects",
+    "dictation",
     "passwords",
     "people",
     "explain",
     "emoji",
     "files",
+    "tv",
     "translate",
     "here",
 ];
@@ -389,6 +391,23 @@ pub struct Adding {
     pub check: Option<String>,
     /// an older app asks: there are no digits
     pub older: bool,
+    /// a TV asks: it gets films to play, and nothing of the account
+    /// (docs/design/tv.md)
+    pub tv: bool,
+}
+
+/// A TV that was let in, for Settings, Devices
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TvView {
+    /// its key, hex: what `manage` names it by
+    pub key: String,
+    pub name: String,
+    pub added: u64,
+    /// it asks for a PIN
+    pub pin: bool,
+    /// the photo albums it shows
+    pub albums: Vec<String>,
 }
 
 /// What a sign-in step gives back to show
@@ -409,6 +428,8 @@ pub struct Step {
     pub check: Option<Vec<u8>>,
     /// adding a device, on the device already in
     pub adding: Option<Adding>,
+    /// the TVs let in, when they were asked for
+    pub tvs: Option<Vec<TvView>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -536,6 +557,14 @@ pub enum Manage {
     Deny,
     /// a lost or stolen device or way in, cut off at the boxes and the users service
     Revoke { key: String, pin: Option<Zeroizing<String>> },
+    /// the TVs let in
+    Tvs,
+    /// a TV, cut off at every box within seconds
+    RemoveTv { key: String },
+    /// the PIN a TV asks for; none: it asks for none
+    TvPin { key: String, pin: Option<Zeroizing<String>> },
+    /// the photo albums a TV shows, all of them; none: it shows no photo
+    TvPhotos { key: String, albums: Vec<String> },
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },
@@ -858,6 +887,7 @@ mod tests {
         assert!(COMMANDS.iter().enumerate().all(|(i, c)| !COMMANDS[..i].contains(c)));
         assert!(COMMANDS.contains(&"monty"));
         assert!(COMMANDS.contains(&"opened_code"));
+        assert!(COMMANDS.contains(&"dictation"));
         assert!(COMMANDS.contains(&"ai"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));

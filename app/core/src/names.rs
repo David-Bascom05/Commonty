@@ -55,6 +55,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "movies/o/{hex32}",
             "movies/p/{id}/{hex32}",
             "movies/s/{hex32}/{n}",
+            "movies/s/{hex32}/{hex24}-made",
             "movies/t/{hex32}",
             "movies/v/{hex32}",
         ],
@@ -273,7 +274,7 @@ mod tests {
         let (h24, h32, h64) = ("c".repeat(24), "a".repeat(32), "0".repeat(64));
         let own = [
             "photos/state".into(), "photos/colours".into(), format!("photos/marks/{h64}"), format!("photos/a/{h32}"), format!("photos/o/{h64}"), format!("photos/o/{h64}-1"), format!("photos/gone/{h64}-12"), "photos/p/g2/202512-0".into(),
-            "movies/marks".into(), format!("movies/art/{h24}"), format!("movies/h/{h32}-0"), format!("movies/s/{h32}/12"), format!("movies/p/me/{h32}"),
+            "movies/marks".into(), format!("movies/art/{h24}"), format!("movies/h/{h32}-0"), format!("movies/s/{h32}/12"), format!("movies/s/{h32}/{h24}-made"), format!("movies/p/me/{h32}"),
             "music/settings".into(), format!("music/t/{h32}"), format!("music/art/{h24}"), "music/m/01234567-89ab-cdef-0123-456789abcdef".into(),
             "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(), format!("music/t/{h32} (conflict from desk)"),
             "mail/index.json".into(), "git/notes/tips/x".into(), ".commonty/apps".to_string(),
