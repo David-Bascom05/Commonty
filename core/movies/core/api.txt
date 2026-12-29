@@ -64,6 +64,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub copy: Option<String>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub duration_ms: u64
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub episode: Option<u32>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub from: Option<String>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub id: String
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub name: String
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub other: serde_json::Map<String, serde_json::Value>

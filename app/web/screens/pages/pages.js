@@ -12,6 +12,7 @@ import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
+import * as device from "../../here.js";
 import { currentSpace } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
@@ -424,9 +425,9 @@ const known = ({ type, sort, filter, group, date }) => Object.fromEntries(Object
 // the table of a page that is one, with its bar. `inside`: it stands in another
 // page, which stays the one looked at, and shows its first rows
 const INSIDE_MOST = 100;
-function databaseBox(page, inside = false) {
+function databaseBox(page, inside = false, month = undefined) {
   // made: rows made since what is shown was last chosen: they stay in sight
-  const state = { find: "", filters: [], made: [], columns: [], views: [], view: lookedAt(page), mode: "table" };
+  const state = { find: "", filters: [], made: [], columns: [], views: [], view: lookedAt(page), mode: "table", month };
   const holder = el("div", { className: "dbwrap" });
   const area = el("div");
   const read = async () => {
@@ -556,8 +557,9 @@ async function dropRow(page, r, redraw) {
   toast(`${r.cells.name || "Untitled"} is in Deleted`, "", () => dbEdit(page, [{ do: "put_back_row", row: r.id }]).then(redraw, () => null)); // `dbEdit` said why
 }
 
-async function databaseView(page, wrap) {
-  const { holder, draw, first } = databaseBox(page);
+// `month`: the one a calendar opens at, 2027-01; none: this one
+async function databaseView(page, wrap, month) {
+  const { holder, draw, first } = databaseBox(page, false, month);
   const d = await first();
   // the person may be on another page by now
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
@@ -804,7 +806,14 @@ async function moveOut(b, mirror) {
   } }) });
 }
 async function movePage(id, parent, page) {
-  try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
+  const at = document.querySelector(".pages-screen");
+  try {
+    await ask({ do: "move_page", page: id, parent: parent ?? undefined });
+    if (parent) open.add(parent);
+    // gone elsewhere before the answer: they stay there
+    if (at?.isConnected) go("pages", { page });
+    else if (here() === "pages") await pages.changed(["pages"]);
+  } catch (err) { fail(err); }
 }
 async function choosePlace(page, space) {
   const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
@@ -970,6 +979,8 @@ function menuOf(page, spaces, aside = false) {
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
+    // its files, and those of the pages inside it: the words are here anyway
+    node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);
@@ -1538,7 +1549,7 @@ export const pages = {
       }
       shown = page;
       if (tree.find((n) => n.id === page)?.kind === "database") {
-        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap)].filter(Boolean));
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap, p.month)].filter(Boolean));
         const from = el("div", { className: "pfrom" });
         main.querySelector(".pbody").append(from);
         linkedFrom(page, from);

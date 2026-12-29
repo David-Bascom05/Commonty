@@ -46,6 +46,10 @@ pub struct Video {
     pub parsed: Parsed,
     /// the title it belongs to
     pub title: String,
+    /// the show it came in as, where it was put together with others since:
+    /// what a device keeps by that show's id is still this episode
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub season: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

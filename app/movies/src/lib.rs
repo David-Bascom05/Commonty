@@ -3,16 +3,22 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_here;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 #[cfg(all(test, unix))]
-mod trash;
+mod named_on_a_device;
+#[cfg(all(test, unix))]
+mod e2e_trash;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;
 pub mod movies_cast_auth;
 pub mod movies_convert;
+mod movies_named;
+pub mod movies_here;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -40,10 +46,20 @@ impl Service for Movies {
     }
     // behind the unlock, which waits for no upload
     fn after_unlock(&self, device: &Device) {
+        movies_here::read_again(device);
         device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
     }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        movies_here::kept_files(device, id)
+    }
+    // what arrived while the library was not being watched
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains("movies") {
+            movies_here::read_again(device);
+        }
     }
 }
 

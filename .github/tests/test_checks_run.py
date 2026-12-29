@@ -35,7 +35,7 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+BY_CARGO = {"accounts", "app-audit", "backup", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
             "projects-monty", "provenance", "updates"}
 
@@ -82,6 +82,7 @@ FILES = {
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
     "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
+    "tests/extension/ownframe.test.mjs": (".github/tests/test_web.py", "tests/extension/ownframe.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
@@ -89,6 +90,7 @@ FILES = {
     "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
+    "tests/friends-whole/run.sh": ("tests/friends-whole/default.nix", "${./run.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),

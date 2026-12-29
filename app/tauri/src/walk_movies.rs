@@ -233,6 +233,8 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             l["unread"] = json!(UNREAD.load(Ordering::SeqCst));
             Ok(l)
         }
+        "named" => Ok(json!([{ "id": "v1", "title": library()["films"][0], "name": "Movies/Arrival (2016)/arrival.mkv", "size": 4_200_000_000u64, "time": 1_764_000_000 },
+            { "id": "v2", "title": library()["shows"][0], "name": "Movies/Otters/Season 1/otters 1x02.mkv", "size": 900_000_000u64, "time": 1_764_100_000 }])),
         // TMDB away: slow, then refused
         "lookup" if TMDB_DOWN.load(Ordering::SeqCst) => {
             std::thread::sleep(std::time::Duration::from_millis(TMDB_MS));

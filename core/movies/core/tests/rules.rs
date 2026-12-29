@@ -96,7 +96,7 @@ fn import_groups_films_and_episodes() {
 
 fn video(id: &str, title: &str, s: Option<u32>, e: Option<u32>, added: i64) -> Video {
     Video { id: id.into(), content: format!("c{id}"), name: format!("{id}.mkv"), size: 1, duration_ms: 3_000_000, container: "mkv".into(),
-        tracks: vec![], parsed: Parsed::default(), title: title.into(), season: s, episode: e, added, copy: None, subtitles: vec![], unread: vec![], trashed: None, other: Default::default() }
+        tracks: vec![], parsed: Parsed::default(), title: title.into(), from: None, season: s, episode: e, added, copy: None, subtitles: vec![], unread: vec![], trashed: None, other: Default::default() }
 }
 fn title(id: &str, kind: Kind, name: &str) -> Title {
     Title { id: id.into(), kind, name: name.into(), year: None, tmdb: None, unmatched: false, added: 0, main: None, still: None, trashed: None, other: Default::default() }

@@ -32,7 +32,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod here;
 mod record;
+pub use here::Kept;
 
 /// How much of a video plays from this device before the network is
 /// needed, from its start or from where it stopped.
@@ -176,6 +178,12 @@ pub struct Download {
     pub size: u64,
     /// every part is here
     pub done: bool,
+    /// kept as every app's things are now, under this id (`here.rs`): these
+    /// parts go once all of it is there
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kept_as: String,
 }
 
 /// Sends files to the library's storage with the library not held.
@@ -653,7 +661,7 @@ impl Movies {
         // a slow box holds storage, and must not wait for it
         for ((_, name), text) in sent.subtitles.iter().zip(&sent.texts) { let _ = self.disk.put(name, text.as_bytes()); }
         let v = Video { id: sent.id.clone(), content: sent.content.clone(), name: a.name, size: sent.len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles: sent.subtitles, unread: a.unread, trashed: None, other: Default::default() };
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), from: None, season, episode, added: now, copy: None, subtitles: sent.subtitles, unread: a.unread, trashed: None, other: Default::default() };
         self.put_new(b, &video_name(&sent.id), &v)?;
         self.local.lib.videos.insert(sent.id.clone(), v);
         self.local.prints.insert(sent.print, sent.content);
@@ -698,7 +706,7 @@ impl Movies {
         for id in videos {
             let was = self.local.lib.videos.get(id).ok_or("no such episode")?.clone();
             let v = self.change_here(b, &video_name(id), &was, |v: &mut Video| {
-                v.title.clone_from(&show);
+                if v.title != show { v.from = Some(std::mem::replace(&mut v.title, show.clone())); }
                 v.parsed.title = name.to_string();
             })?;
             self.local.lib.videos.insert(id.clone(), v);
@@ -1032,6 +1040,7 @@ impl Movies {
 
     /// The downloads on this device.
     pub fn downloads(&self) -> &BTreeMap<String, Download> { &self.local.downloads }
+    fn downloads_mut(&mut self) -> &mut BTreeMap<String, Download> { &mut self.local.downloads }
 
     /// Begin keeping a video here (its parts come with `download_part`).
     /// `copy`: the phone-friendly copy, when there is one, rather than the
@@ -1039,8 +1048,8 @@ impl Movies {
     pub fn download_start(&mut self, video: &str, copy: bool, now: i64) -> Result<Download, String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let content = match (&v.copy, copy) { (Some(c), true) => c.clone(), _ => v.content.clone() };
-        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, done: false });
-        if d.content != content { *d = Download { at: now, content, size: v.size, done: false }; }
+        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, ..Default::default() });
+        if d.content != content { *d = Download { at: now, content, size: v.size, ..Default::default() }; }
         let d = d.clone();
         self.save()?;
         Ok(d)

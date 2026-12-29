@@ -11,9 +11,10 @@ import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
-import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../photos/pieces.js";
+import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
+import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../../shared/video/pieces.js";
 import { currentSpace } from "../../space.js";
+import * as here from "../../here.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -323,7 +324,8 @@ async function openTitle(id, at, quiet = false) {
   const outline = (text, onclick) => el("button", { type: "button", className: "mv-btn outline", text, onclick });
   const primary = next ? el("button", { type: "button", className: "mv-btn white", onclick: () => play(t, next, true) },
     icon("play", 16), show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play") : null;
-  const download = downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === (next?.season ?? r.seasons?.[0] ?? 1)) : next ? [next] : [], next?.season ?? r.seasons?.[0] ?? 1);
+  const season = next?.season ?? r.seasons?.[0] ?? 1;
+  const download = keepButton(t, show, next, season) ?? downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === season) : next ? [next] : [], season);
   download?.classList.replace("quiet", "outline");
   const actions = el("div", { className: "mv-t-actions" }, primary,
     going ? outline("Start over", () => play(t, next, false)) : null,
@@ -380,7 +382,14 @@ function onTitleKey(e) {
   // the player or a popup over the card has Esc for itself
   if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player, .c-popup")) { e.stopPropagation(); closeRibbon(); }
 }
-// Download a film or a season to this device (movies.md, Downloads); a
+// Download a film or a season, as every app keeps things on this device
+// (here.js); none in a family's library, which has the one below
+function keepButton(t, show, next, season) {
+  if (spaceId() || !next) return null;
+  return here.button([show ? { app: "movies", id: `s/${t.id}/${season}`, title: `${t.name}, season ${season}` } : { app: "movies", id: `f/${t.id}`, title: t.name }], show ? { label: `Download season ${season}` } : {});
+}
+
+// Download a family's film or season to this device (movies.md, Downloads); a
 // second press takes it off again
 function downloadButton(show, videos, season) {
   if (!videos.length) return null;
@@ -418,7 +427,8 @@ function downloadButton(show, videos, season) {
 // What this device holds for offline, and whether a watched download goes
 // (and the next episodes come) by itself
 async function downloadsDialog(l) {
-  const [r] = await Promise.all([ask({ do: "downloads" }).catch(fail), import("../../kit/check.js")]);
+  const own = !spaceId();
+  const [r] = await Promise.all([(own ? here.read().then(() => ({ videos: [], bytes: 0 })) : ask({ do: "downloads" })).catch(fail), import("../../kit/check.js")]);
   if (!r) return;
   const name = (vid) => {
     for (const t of Object.values(l.titles)) { const v = l.next?.[t.id]?.id === vid ? l.next[t.id] : l.film?.[t.id]?.id === vid ? l.film[t.id] : null; if (v) return t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name; }
@@ -436,10 +446,17 @@ async function downloadsDialog(l) {
   const rows = r.videos.map((d) => el("li", {}, el("span", { text: name(d.video) }), el("span", { className: "grow" }),
     el("span", { className: "mv-spec", text: d.done ? gb(d.size) : "Downloading…" }),
     button("Remove", "quiet", (e) => { const li = e.target.closest("li"); ask({ do: "downloadRemove", video: d.video }).then(() => { li.remove(); if (lib?.downloads) delete lib.downloads.videos[d.video]; }, fail); })));
+  // the person's own, kept as every app keeps things: how far each is, as it comes
+  const mine = own ? here.kept()?.things.filter((t) => t.app === "movies") ?? [] : [];
+  const total = el("p", { className: "mv-spec" });
+  const count = () => { total.textContent = `${gb(own ? mine.reduce((n, t) => n + (here.find("movies", t.id)?.have ?? 0), 0) : r.bytes)} on this device`; };
+  count();
+  const stop = here.watch(count);
+  rows.push(...mine.map((t) => el("li", {}, el("span", { text: t.title }), el("span", { className: "grow" }), here.button([{ app: "movies", id: t.id, title: t.title }]))));
   const p = popup({ title: "Downloads", body: [
-    el("p", { className: "mv-spec", text: `${gb(r.bytes)} on this device` }),
+    total,
     rows.length ? el("ul", { className: "mv-dl-list" }, ...rows) : el("p", { text: "Nothing downloaded." }),
-    el("div", { className: "mv-check" }, auto, ahead)], foot: button("Done", "primary", () => p.close()), onclose: () => under(false) });
+    el("div", { className: "mv-check" }, auto, ahead)], foot: button("Done", "primary", () => p.close()), onclose: () => { stop(); under(false); } });
   under(true);
 }
 

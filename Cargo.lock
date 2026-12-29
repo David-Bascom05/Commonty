@@ -1490,6 +1490,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-box"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-ai-device"
 version = "0.1.0"
 dependencies = [
@@ -1509,6 +1523,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
  "sha2 0.10.9",
+ "tempfile",
  "ureq",
 ]
 
@@ -1581,10 +1596,13 @@ dependencies = [
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-projects",
+ "commonty-shapes",
+ "commonty-shared-notify",
  "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
+ "commonty-words",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1634,8 +1652,11 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
  "futures-util",
  "hex",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -1658,6 +1679,18 @@ dependencies = [
  "sha2 0.10.9",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-backup"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
+ "commonty-storage",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1725,6 +1758,7 @@ dependencies = [
  "commonty-feed",
  "commonty-held",
  "commonty-network",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1747,6 +1781,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1756,8 +1791,11 @@ dependencies = [
  "blake3",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-power",
  "commonty-storage",
+ "commonty-words",
  "fuser",
+ "hex",
  "libc",
  "serde_json",
  "tempfile",
@@ -1877,7 +1915,6 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
- "zstd",
 ]
 
 [[package]]
@@ -1955,7 +1992,9 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-network",
  "commonty-storage",
+ "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -2102,6 +2141,20 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-backup"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "getrandom 0.2.17",
+ "libc",
+ "proptest",
+ "serde_json",
+ "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -2343,7 +2396,13 @@ dependencies = [
 name = "commonty-decision-bench"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-box",
+ "commonty-ai-device",
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
  "commonty-decision-eval",
+ "commonty-monty",
+ "commonty-monty-all",
  "serde_json",
 ]
 
@@ -3095,6 +3154,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-shared-notify"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
+ "serde_json",
+ "windows",
+ "zbus",
+]
+
+[[package]]
 name = "commonty-shared-pdf"
 version = "0.1.0"
 dependencies = [
@@ -3255,6 +3327,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-words"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "flate2",
+ "quick-xml",
 ]
 
 [[package]]
@@ -9001,6 +9082,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]

@@ -73,7 +73,7 @@ struct Send {
 fn draft(ann: &Device, id: char, body: &str, on: Option<&str>) -> Send {
     let id = id.to_string().repeat(32);
     let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files: vec![] };
-    let saved = ann.mail(&Mail::DraftSave { id: id.clone(), text, on: on.map(str::to_string), now: true }).unwrap();
+    let saved = ann.mail(&Mail::DraftSave { id: id.clone(), text, on: on.map(str::to_string) }).unwrap();
     Send { id, body: body.into(), stamp: saved["stamp"].as_str().unwrap().into() }
 }
 
@@ -156,7 +156,7 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
         })
         .unwrap();
         assert_eq!(count(ann, true, &s.body), 0);
-        let copies = || ann.with_client(|c| Ok(c.list())).unwrap().into_iter().map(|l| l.name).filter(|n| n.starts_with("mail/") && n.ends_with(".eml")).collect::<Vec<_>>();
+        let copies = || crate::drafts::saves(ann).names("mail/").unwrap().into_iter().filter(|n| n.ends_with(".eml")).collect::<Vec<_>>();
         let before = copies();
         std::thread::sleep(std::time::Duration::from_millis(wait));
         assert_eq!(send(ann, &s).unwrap(), json!({ "ok": true }));

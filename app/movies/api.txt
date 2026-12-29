@@ -6,6 +6,7 @@ crate: pub mod movies_airplay
 crate: pub mod movies_cast
 crate: pub mod movies_cast_auth
 crate: pub mod movies_convert
+crate: pub mod movies_here
 crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(device: &Device) -> bool
@@ -22,6 +23,7 @@ crate::movies: impl LocalFile :: pub fn open(p: &std::path::Path) -> Option<Loca
 crate::movies: impl LocalFile :: pub fn try_clone(&self) -> Option<LocalFile>
 crate::movies: impl MoviesExt for Device
 crate::movies: impl OfSitting for Mem
+crate::movies: impl Store<'_>
 crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
 crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str, nth: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>
@@ -201,6 +203,12 @@ crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts_behind(&
 crate::movies_convert: pub trait MoviesConvertExt :: fn my_box_places(&self) -> Option<Vec<u64>>
 crate::movies_convert: pub type Shared = Arc<(Mutex<Pieces>, Condvar)>
 crate::movies_convert: pub use commonty_movies_convert::still::
+crate::movies_here: pub fn keep_one(device: &Device, video: &str) -> Result<(), String>
+crate::movies_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
+crate::movies_here: pub fn read_again(device: &Device)
+crate::movies_here: pub fn take_over(device: &Device) -> Result<(), String>
+crate::movies_here: pub fn watched(device: &Device, video: &str) -> Result<(), String>
+crate::movies_named: pub fn named(lib: &Library, called: impl Fn(&Title) -> (String, Option<u32>)) -> Vec<(String, &Video)>
 crate::prelude: pub use crate::movies::MoviesExt
 crate::prelude: pub use crate::movies_cast::MoviesCastExt
 crate::prelude: pub use crate::movies_convert::MoviesConvertExt

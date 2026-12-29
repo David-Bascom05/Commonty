@@ -418,7 +418,7 @@ that made them).
   casting, on closing the player, on the next video and on a lock (a lock ends
   the player). If it failed by the time a click takes it, the jump asks again the
   ordinary way, and only that failing is said.
-- A film played as it is (MP4, photos/video.js): its pictures are given to the
+- A film played as it is (MP4, shared/video/video.js): its pictures are given to the
   window at the time its edit list says, not at the file's raw time. x264 and
   phones write them two pictures late; the window reads no edit list of a piece,
   so a jump to a key picture's own second began at the key picture before it and
@@ -437,7 +437,7 @@ that made them).
   (some 95 ms drawn in software; a frame less, and black shows): not done until
   it costs a frame at most.
 - No decoder is given a picture without the ones it is made from
-  (`app/web/screens/photos/pieces.js`), or it shows a broken one until the next
+  (`app/web/shared/video/pieces.js`), or it shows a broken one until the next
   key picture, or stops:
   - Each piece of a rewrapped or converted stream is written again without
     composition offsets under zero: the window (GStreamer's qtdemux) moves a
@@ -802,15 +802,33 @@ Built:
   burned in by a converter (`plan::args` `burn`, on a box or here). The
   language and size chosen are the person's (`movies/prefs` in their own
   storage, every device), and a video in that language opens with it.
-- Downloads (`core/movies/store`, `movies_download`): Download in the
-  ribbon (a film, or the season shown) keeps the video on this device in
-  4 MiB parts sealed under its own cache key, the phone-friendly copy on a
-  phone when there is one; the player reads those parts first, with no
-  storage at all. Within a quarter of the free space; the oldest watched
-  downloads make room, never one not watched. A Downloads dialog lists
-  them, removes one, and sets auto-remove (a download watched to the end
-  goes, and the show's next episodes, up to a number set, come down).
-  They go with the device's sealed cache when it is locked out.
+- Downloads: "Keep on this device" is the shared piece (storage.md, Kept on
+  this device); Movies only says which stored files a thing is
+  (`app/movies/src/movies_here.rs`, `Movies::files_of`): each video as it was
+  added, with its subtitles.
+  - By ids that outlive a rename: a film (`f/<title>`), a season
+    (`s/<show>/<n>`), a show's next episodes (`n/<show>`), one file
+    (`v/<video>`). An episode added to a kept season comes by itself, after a
+    sync too, with Movies not opened.
+  - "Remove once watched" (off by default): a film watched to the end is let go
+    of, and a season is its episodes not watched and the show's next ones, as
+    many as were chosen.
+  - What Movies downloaded by itself before is taken over (`take_over`): kept
+    first, and its old parts go only once all of the video is there, or the
+    person let go of it. Until then it plays from them. An earlier version
+    finds what was not taken over as it left it, and downloads the rest anew.
+  - A family's library is another account's records, which the shared piece
+    does not keep yet: there Movies still keeps 4 MiB parts sealed under its
+    own cache key, within a quarter of the free space, the oldest watched
+    making room.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | A film downloaded before is lost, or does not play while it moves | its old parts go last | `a_download_of_before_is_taken_over_and_plays_all_the_while` |
+  | One let go of comes back by itself | what is taken over is marked, once | `a_download_of_before_let_go_of_does_not_come_back` |
+  | A library not read yet looks empty, and what is kept is thrown out | an error, on which nothing goes | `a_library_not_read_yet_lets_go_of_nothing` |
+  | A film in Trash stays on the disk | it is no file of what is kept until it is back | `a_film_in_trash_is_not_kept_and_is_again_once_put_back` |
+  | Watched films go though nobody chose that | only with "Remove once watched" | `a_film_watched_to_the_end_is_let_go_of_only_where_that_was_chosen` |
 - Checked under systemd in a VM (`tests/movies/convert-vm`, 2026-12-10):
   two conversions at once on the box's converter service, each as its own
   user id with no other group and no capability left (it drops them all,

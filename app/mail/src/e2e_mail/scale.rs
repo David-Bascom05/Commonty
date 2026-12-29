@@ -109,7 +109,7 @@ fn fifty_thousand_real_messages() {
         std::fs::write(out, serde_json::to_vec(&first).unwrap()).unwrap();
     }
     println!("rows returned: {}", first["entries"].as_array().unwrap().len());
-    let words = || crate::records::record::<crate::words::Words>(ann, crate::words::WORDS).unwrap();
+    let words = || crate::drafts::saves(ann).record::<crate::words::Words>(crate::words::WORDS).unwrap();
     timed("the first words of all, behind the window", || {
         while words().map_or(0, |w| w.words.len()) < n {
             std::thread::sleep(std::time::Duration::from_millis(20));

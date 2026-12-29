@@ -8,7 +8,7 @@ mod e2e_mail;
 mod fetchers;
 mod lists;
 pub mod mail;
-mod records;
+mod mail_here;
 mod texts;
 mod words;
 
@@ -30,5 +30,8 @@ impl commonty_app_device::hooks::Service for Mail {
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);
+    }
+    fn kept_files(&self, device: &commonty_app_device::device::Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        mail_here::kept_files(device, id)
     }
 }
