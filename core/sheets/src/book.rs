@@ -5,7 +5,7 @@ use crate::graph::{Around, Graph};
 use crate::load::{self, Loaded};
 use crate::package::Package;
 use crate::series::How;
-use crate::styles::{Look, Made, Numbers, Shape, Styles};
+use crate::styles::{Borders, Look, Made, Numbers, Shape, Styles};
 use crate::work::{year, Run};
 use crate::{functions, typed, Order, Refused, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -708,8 +708,15 @@ impl Book {
         }
     }
 
-    /// Cells given a look: what they hold stays, and nothing is worked out
-    pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>) -> Result<Changed, Refused> {
+    /// Cells given a look: what they hold stays, and nothing is worked out.
+    /// With letters of another size their rows are as high as they need
+    pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>, borders: Option<Borders>, now: f64) -> Result<Changed, Refused> {
+        if look.size.is_some_and(|n| !(2..=818).contains(&n)) {
+            return Err(Refused("Text can be from 1 to 409 points large."));
+        }
+        if look.size.is_some() { self.grown(sheet, a, look, numbers, borders, now) } else { self.dressed(sheet, a, look, numbers, borders) }
+    }
+    pub(crate) fn dressed(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>, borders: Option<Borders>) -> Result<Changed, Refused> {
         let s = self.sheets.get(sheet).filter(|s| s.file.is_some() && a.is_real()).ok_or(NONE)?;
         if s.locked {
             return Err(Refused("The sheet is protected in Excel, so how it looks can't be changed here."));
@@ -726,12 +733,13 @@ impl Book {
         for r in a.top..=a.bottom {
             for c in a.left..=a.right {
                 let old = self.sheets[sheet].style(r, c);
-                let to = match same.get(&old) {
+                let look = Look { edges: borders.map_or(look.edges, |b| b.of(a, r, c)), ..look };
+                let to = match same.get(&(old, look.edges)) {
                     Some(n) => *n,
                     None => {
                         let format = numbers.and_then(|to| self.styles.numbers(old, to, shown)).or(look.format);
                         let n = self.styles.dressed(old, Look { format, ..look }).ok_or(Refused("This file has no list of looks, or it is full. Open it in Excel to change how it looks."))?;
-                        same.insert(old, n);
+                        same.insert((old, look.edges), n);
                         n
                     }
                 };
@@ -739,6 +747,15 @@ impl Book {
                     let there = self.sheets[sheet].get(r, c).cloned().unwrap_or_default();
                     new.push(((sheet, r, c), Some(Cell { style: to, ..there })));
                 }
+            }
+        }
+        // the edge of a cell is that of the next one too
+        for (r, c, side) in borders.map_or_else(Vec::new, |b| b.beside(a)).into_iter().filter(|(r, c, _)| *r < ROWS && *c < COLUMNS) {
+            let Some(there) = self.sheets[sheet].get(r, c).filter(|x| self.styles.get(x.style).edges[side]).cloned() else { continue };
+            let mut edges = [None; 4];
+            edges[side] = Some(None);
+            if let Some(style) = self.styles.dressed(there.style, Look { edges, ..Look::default() }) {
+                new.push(((sheet, r, c), Some(Cell { style, ..there })));
             }
         }
         if new.is_empty() {

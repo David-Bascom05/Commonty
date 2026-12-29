@@ -26,6 +26,8 @@ const COLOURS = [["Black", "#000000"], ["Dark gray", "#595959"], ["Gray", "#a6a6
   ["Light red", "#f8cbcb"], ["Light orange", "#fbe0c8"], ["Light yellow", "#fff2b3"], ["Light green", "#d3ebd3"], ["Light blue", "#cfe0f7"], ["Light purple", "#e4d3f0"]];
 const NUMBERS = [["General", "general"], ["Number", "number", "1,234.50"], ["Percent", "percent", "12.50%"], ["Dollars", "dollars", "$1,234.50"], ["Euros", "euros", "€1,234.50"], ["Pounds", "pounds", "£1,234.50"],
   ["Date", "date"], ["Time", "time", "18:30"], ["Text", "text"], null, ["One decimal more", "more"], ["One decimal fewer", "fewer"]];
+const LINED = [["Bottom border", "bottom"], ["Top border", "top"], ["Left border", "left"], ["Right border", "right"], null, ["No border", "none"], ["All borders", "all"], ["Outside borders", "outside"], ["Thick outside borders", "thick"]];
+const POINTS = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72], LARGEST = 409; // of letters, as Excel offers them; the most it takes
 const LISTED = 300; // values of a column listed at once
 const REACH = 6; // px around the corner of what is chosen, where it is drawn on
 const PAGE = 0.9; // of what is in view, for Page Down
@@ -128,6 +130,21 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   // the one that is on, picked again, is taken off: numbers go right again, words left
   menuButton(sides, () => SIDES.map(([label, across]) => ({ label, icon: `align-${across}`, checked: has.look.across === across, onpick: () => dress({ across: has.look.across === across ? "" : across }) })));
   menuButton(numbers, () => NUMBERS.map((n) => (n ? { label: n[0], hint: n[2], onpick: () => dress({ numbers: n[1] }) } : "-")));
+  const letters_ = el("c-button", { label: "Text size", variant: "quiet", size: "small", disabled: true }), borders = el("c-button", { label: "Borders", variant: "quiet", size: "small", disabled: true });
+  menuButton(letters_, () => [...POINTS.map((n) => ({ label: String(n), checked: (has.look.size ?? 11) === n, onpick: () => dress({ size: n }) })), "-", { label: "Other size…", onpick: other }]);
+  menuButton(borders, () => LINED.map((n) => (n ? { label: n[0], onpick: () => dress({ borders: n[1] }) } : "-")));
+  function other() {
+    const field = el("c-field", { label: "Size in points", type: "number", inputmode: "decimal", min: 1, max: LARGEST, step: "any", value: String(has.look.size ?? 11) });
+    let shown = null;
+    const give = () => {
+      const n = field.value === "" ? NaN : Number(field.value);
+      if (!(n >= 1 && n <= LARGEST)) { field.error = `A number from 1 to ${LARGEST}.`; return; }
+      shown.close();
+      dress({ size: Math.round(n * 2) / 2 });
+    };
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); give(); } });
+    shown = popover(letters_, { label: "Text size", body: [field, el("c-button", { label: "Apply", variant: "primary", size: "small", onclick: give })] });
+  }
   const lines = el("c-button", { label: "Rows and columns", variant: "quiet", size: "small", disabled: true });
   menuButton(lines, () => LINES());
   const sorts = el("c-button", { label: "Sort", variant: "quiet", size: "small", disabled: true });
@@ -274,7 +291,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     field.input?.select();
   }
   contextMenu(tabs, (e) => { const b = e.target.closest("button"), i = b ? [...tabs.querySelectorAll("button")].indexOf(b) : -1; return i < 0 || !view.sheet() || moving() ? null : TABS(view.names()[i]); });
-  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, sorts, filters, lines, sizes, sheets] });
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), letters_, null, ink, ground, borders, null, sides, null, numbers, null, sorts, filters, lines, sizes, sheets] });
   // rows or columns put in beside those chosen, or those taken out. A row chosen whole offers no columns
   function LINES() {
     const [t, l, b, r] = joined(), s = view.sheet(), rows = b - t + 1, columns = r - l + 1, all = [l === 0 && r >= s.lefts.length - 2, t === 0 && b >= s.shown - 1];
@@ -302,13 +319,13 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   }
   function downs() {
     for (const [k, b] of Object.entries(marks)) { b.disabled = !at; b.pressed = Boolean(at && has.look[k]); }
-    for (const b of [ink, ground, sides, numbers, sorts, filters, lines, sizes]) b.disabled = !at;
+    for (const b of [letters_, ink, ground, borders, sides, numbers, sorts, filters, lines, sizes]) b.disabled = !at;
     sides.icon = `align-${["center", "right"].includes(has.look.across) ? has.look.across : "left"}`;
   }
   function dress(what) {
     if (!at) return;
     end(true);
-    changes({ do: "dress", area: joined(), look: what });
+    changes({ do: "dress", area: joined(), look: what, now: moment() });
     over.focus({ preventScroll: true });
   }
   const name = el("span", { className: "name" });
@@ -552,7 +569,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
           if (!all.length) { look(); return; }
           what = { ...rest, sizes: all.map(([c, texts]) => [c, c, Math.max(...texts.map(([t, l]) => view.needs(t, l)))]).sort((a, b) => a[0] - b[0]), hidden: null };
         }
-        if (what.filter) what = { do: "filter", ...(await lists({ filter: what.filter })).ask }; const out = await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) });
+        if (what.filter) what = { do: "filter", ...(await lists({ filter: what.filter })).ask }; const out = await asks({ do: what.do, sheet, ...what, now: moment() });
         // what was filled is chosen, unless something else is by now
         if (out.area && !now && at && view.name() === sheet && joined().join() === what.area.join()) { const [t, l, b, r] = out.area; at = { r: t, c: l, r2: b, c2: r }; known.key = ""; view.redraw(); }
         heard(out, tabbed, goes);

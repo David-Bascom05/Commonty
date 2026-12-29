@@ -34,8 +34,8 @@ a file is shown is previews.md's.
 - What is typed is what Excel makes of it: a number, a share, money, a day in
   the order of the region, TRUE, an error, else words. A day in a cell without a
   format gets the look of one. `'` before anything keeps it as words.
-- The cells chosen are made bold, italic or underlined, get a color for their
-  words or behind them, a side they stand to, and a format for their numbers, with
+- The cells chosen are made bold, italic or underlined, get a size and a color for
+  their words, a color behind them, borders, a side they stand to, and a format for their numbers, with
   a digit more or fewer after the point (Ctrl+B, Ctrl+I, Ctrl+U). What the first of
   them has is down. A look changes no value and works nothing out. Money is
   dollars, euros or pounds by name: Excel's own formats for money take the sign of
@@ -264,6 +264,15 @@ left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
   in it, and the letters, fill and number format that needs; no style of the file is
   touched, and looks taken back leave none. Of a cell that only looks otherwise
   only the number of its style differs: words of which some are bold keep that.
+- Borders are black, thin, or medium for the thick ones, as Excel's own menu
+  draws them; a line there is keeps its kind until another takes its place. The
+  edge between two cells is one: a line put on a cell or taken off it is taken off
+  the cell beside it too, so what was picked last is what is seen.
+- With another text size the heights Excel had worked out for these rows are taken
+  out, and Excel, LibreOffice and the page make them as high as the words need. One a
+  person gave (`customHeight`) stays. Words with a size of their own within a cell
+  keep it.
+- A file without a list of fonts, fills or borders gets one, with Excel's first ones.
 - A result that depends on a changed cell and could not be worked out is out
   of date. It is shown as "?", counted above the sheet, and left out of the file,
   and the file asks to be worked out when it is opened: Excel and LibreOffice do.
@@ -293,7 +302,9 @@ as any other.
 | a change damages the file: a cell lost, a formula, a chart, a macro | only the changed cells are put in, all else is copied; read back and compared before it is kept; the version before stays | `a_changed_cell_is_all_that_differs`, `a_formula_many_cells_share_outlives_its_first_cell` (core/sheets), `a_save_is_a_new_version_and_the_one_before_stays` (app/files) |
 | a look given loses what is in the cell, or changes cells that share it | only the number of the cell's style is put in; styles are added, none changed, and read back | `a_look_changes_only_the_look`, `a_look_on_a_look_is_one_and_can_be_taken_off`, `a_look_that_can_t_be_given_changes_nothing` |
 | a look is shown otherwise by other programs | LibreOffice shows what the test saved | `libreoffice_shows_the_looks_that_were_saved` (core/sheets) |
-| the window puts words of its own into the styles | a color is six digits, a side and a format are names of a list | `a_look_is_given_told_to_the_page_and_saved` (app/files) |
+| a border or a size loses other lines, or makes a file Excel calls broken | only the sides picked are written anew, in Excel's order; missing lists go in their places; LibreOffice shows them | `lines_there_are_keep_their_kind_their_colour_and_what_else_they_say`, `a_file_without_these_lists_gets_them_in_their_places`, `libreoffice_shows_the_lines_and_the_size` (core/sheets) |
+| large words are cut by a height worked out for small ones, or a person's own height is lost | the worked out one goes, the person's stays | `letters_of_another_size_make_their_row_as_high_as_they_need` (core/sheets) |
+| the window puts words of its own into the styles | a color is six digits, a side, a border and a format are names of a list, a size is a number from 1 to 409 | `a_look_is_given_told_to_the_page_and_saved` (app/files) |
 | other programs can't open it, or read other values in it | the order and names of the format are kept, and LibreOffice opens what the test saved | `libreoffice_reads_what_was_saved` (core/sheets) |
 | a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out; what stays from before is gray and counted | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | cells moved leave formulas that mean other cells | every formula is looked through, and follows by one rule; what can't follow refuses the move | `formulas_follow_cells_that_were_cut`, `an_area_follows_the_end_that_was_cut_as_in_excel`, `real_workbooks_come_to_the_same_once_cells_were_moved` |

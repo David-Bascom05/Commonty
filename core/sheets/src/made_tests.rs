@@ -6,7 +6,7 @@ fn a_file_made_here_takes_all_that_can_be_done_and_other_programs_read_it() {
     let mut b = Book::open(empty().unwrap()).unwrap();
     assert_eq!((b.sheet("Sheet1"), b.unsaved()), (Some(0), false));
     set(&mut b, 0, &[("A1", "Rent"), ("B1", "$1,250"), ("B2", "=B1*2")]).unwrap();
-    b.dress(0, Area { top: 0, left: 0, bottom: 0, right: 0 }, Look { bold: Some(true), ..Look::default() }, None).unwrap();
+    b.dress(0, Area { top: 0, left: 0, bottom: 0, right: 0 }, Look { bold: Some(true), ..Look::default() }, None, None, NOW).unwrap();
     b.lines(Lines { sheet: 0, columns: false, at: 0, count: 1, gone: false }, NOW).unwrap();
     b.tab(&Tab::Add { after: 0 }, NOW).unwrap();
     set(&mut b, 1, &[("A1", "=Sheet1!B3")]).unwrap();

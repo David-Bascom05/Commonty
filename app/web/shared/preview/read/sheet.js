@@ -182,6 +182,11 @@ export class Grid {
     const text = said.text.length > LONGEST ? `${said.text.slice(0, LONGEST)}…` : said.text;
     return { r, c, text, look: style, ...(said.colour ? { colour: said.colour } : {}), ...(kind === NUMBER ? { number: said.general ? this.value.a[i] : true } : kind === YES || kind === WRONG || kind === STALE ? { middle: true, ...(kind === STALE ? { stale: true } : {}) } : {}), ...(this.kept.size && this.kept.has(r * MOST_COLUMNS + c) ? { kept: true } : {}), ...more };
   }
+  // cells made one have the lines of those at their ends: the looks of the last in its first row, and of the first in its last
+  #rim([t, l, b, r]) {
+    const of = (y, x) => { const i = this.#at(y, x); return i < 0 ? 0 : this.style.a[i]; };
+    return [of(t, r), of(b, l)];
+  }
   // The cells of rows `from` to `to`, columns `left` to `right`, with the text
   // before them that runs into them and the merged ones that reach into them
   block(from, to, left, right) {
@@ -202,7 +207,7 @@ export class Grid {
         if (c < left && kind.a[i] === EMPTY) continue;
         const m = near.length ? within(r, c) : null;
         if (m && (m[0] !== r || m[1] !== c)) continue;
-        if (m) { done.add(m); out.push(this.#cell(i, r, c, { over: [m[2] - m[0] + 1, m[3] - m[1] + 1], link: this.links.get(r * MOST_COLUMNS + c) })); continue; }
+        if (m) { done.add(m); out.push(this.#cell(i, r, c, { over: [m[2] - m[0] + 1, m[3] - m[1] + 1], rim: this.#rim(m), link: this.links.get(r * MOST_COLUMNS + c) })); continue; }
         // how many columns after it are free
         let j = i + 1, room = 0;
         if (kind.a[i] === TEXT || kind.a[i] === OWN || kind.a[i] === SAID) {
@@ -221,7 +226,7 @@ export class Grid {
       const k = this.find(m[0]), over = [m[2] - m[0] + 1, m[3] - m[1] + 1];
       let i = -1;
       if (k < this.rows.n && this.rows.a[k] === m[0]) for (let j = this.first.a[k]; j < this.first.a[k + 1] && column.a[j] <= m[1]; j++) if (column.a[j] === m[1]) i = j;
-      out.push(i < 0 ? { r: m[0], c: m[1], text: "", look: 0, over } : this.#cell(i, m[0], m[1], { over, link: this.links.get(m[0] * MOST_COLUMNS + m[1]) }));
+      out.push(i < 0 ? { r: m[0], c: m[1], text: "", look: 0, over, rim: this.#rim(m) } : this.#cell(i, m[0], m[1], { over, rim: this.#rim(m), link: this.links.get(m[0] * MOST_COLUMNS + m[1]) }));
     }
     return out;
   }

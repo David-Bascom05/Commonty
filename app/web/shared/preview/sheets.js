@@ -191,7 +191,8 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     if (!w || !h) return null;
     const e = el("div", { className: "c" }), s = e.style;
     if (l.ground || cell.over) s.background = l.ground ?? "#fff"; // one cell of several has no lines in it
-    for (const k of ["left", "right", "top", "bottom"]) if (l[k]) s[`border-${k}`] = `${l[k][0]}px ${l[k][1]} ${l[k][2]}`;
+    const [end, foot] = (cell.rim ?? []).map((n) => looks[at.side].get(n)), edge = { left: l.left, right: end ? end.right : l.right, top: l.top, bottom: foot ? foot.bottom : l.bottom };
+    for (const [k, b] of Object.entries(edge)) if (b) s[`border-${k}`] = `${b[0]}px ${b[1]} ${b[2]}`;
     s.width = `${w}px`;
     s.height = `${h}px`;
     let spans = across, on = null;

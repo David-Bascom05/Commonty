@@ -72,7 +72,7 @@ async function styles(zip, file, colours, date, from1904) {
   const looks = later.map(({ f, l, e, n, across, down, wrap, indent }) => {
     const font = fonts[f] ?? {}, fill = fills[l] ?? {}, code = codes.get(n) ?? built(n, date), look = {};
     for (const k of ["bold", "italic", "struck", "under"]) if (font[k]) look[k] = true;
-    if (font.size > 0 && font.size !== 11) look.size = Math.min(100, font.size);
+    if (font.size > 0 && font.size !== 11) look.size = Math.min(409, font.size);
     const ink = known(font.colour);
     if (ink && ink !== "#000000") look.colour = ink;
     const ground = !fill.how || fill.how === "none" ? undefined : fill.how === "solid" || fill.how === "gradient" ? known(fill.on) ?? (fill.how === "solid" ? "#000000" : undefined) : known(fill.under) ?? "#ffffff";
@@ -189,7 +189,7 @@ async function sheet(book, { file }) {
         if (kind === NUMBER && looks[style] && !looks[style].write) left.add("some number formats");
         g.cell(c, kind, value, looks[style] ? style : 0);
         const look = looks[style];
-        if (needs >= 0 && kind !== EMPTY && (look?.size > 11 || look?.wrap)) needs = Math.max(needs, (look.size ?? 11) * 1.72 * (look.wrap && (kind === TEXT || kind === OWN) ? lines(kind, value, style, look) : 1));
+        if (needs >= 0 && (look?.size > 11 || (kind !== EMPTY && look?.wrap))) needs = Math.max(needs, (look.size ?? 11) * 1.72 * (look.wrap && (kind === TEXT || kind === OWN) ? lines(kind, value, style, look) : 1));
         break;
       }
       case "col": {
@@ -284,7 +284,7 @@ export async function xlsx(b, date) {
     style: (n, like, { format: id, code: own, ...more }) => {
       const l = book.looks[n] = { ...(book.looks[like] ?? book.looks[0]) };
       if (id !== undefined) { const code = own ?? book.looks.codes?.get(id) ?? built(id, date); l.format = undefined; l.write = code === null ? null : format(code, from1904); }
-      for (const k of ["bold", "italic", "under", "colour", "ground", "across"]) if (k in more) { if (more[k]) l[k] = more[k]; else delete l[k]; }
+      for (const k of ["bold", "italic", "under", "colour", "ground", "across", "size", "left", "right", "top", "bottom"]) if (k in more) { if (more[k]) l[k] = more[k]; else delete l[k]; }
       if ("across" in more) delete l.indent;
       l.seen = Boolean(l.ground || l.left || l.right || l.top || l.bottom);
     } };

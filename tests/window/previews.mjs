@@ -118,7 +118,7 @@ const APP = `() => {
   const cells = new Map(), steps = [];
   let done = 0, kept = 0, tabs = ["Budget", "Merged"];
   const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.as ?? v?.kept ?? (v?.stale ? null : v), v?.style ?? 0, v?.kept ? 2 : v?.stale ? 1 : 0]); } return out; };
-  const said = (sheets, at) => ({ sheets, at, styles: [[500, 0, { bold: true }], [501, 500, { ground: "#fff2b3" }], [502, 501, { across: "center" }]], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length, kept: [...cells.values()].filter((v) => v?.kept).length });
+  const said = (sheets, at) => ({ sheets, at, styles: [[500, 0, { bold: true }], [501, 500, { ground: "#fff2b3" }], [502, 501, { across: "center" }], [503, 0, { bottom: [2, "solid", "#000000"] }], [504, 503, { size: 20 }]], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length, kept: [...cells.values()].filter((v) => v?.kept).length });
   window.asked = [];
   window.back = null;
   window.app = async (ask) => {
@@ -140,7 +140,7 @@ const APP = `() => {
       return said(change(to), steps[done - 1].at);
     }
     if (ask.do === "dress") {
-      const k = [ask.sheet, ask.area[0], ask.area[1]].join("|"), was = get(k), to = [[k, { as: was?.as ?? was, style: ask.look.bold ? 500 : ask.look.ground ? 501 : 502 }]];
+      const k = [ask.sheet, ask.area[0], ask.area[1]].join("|"), was = get(k), to = [[k, { as: was?.as ?? was, style: ask.look.borders ? 503 : ask.look.size ? 504 : ask.look.bold ? 500 : ask.look.ground ? 501 : 502 }]];
       steps.length = done; steps.push({ at: [ask.sheet, ask.area[0], ask.area[1]], to, from: [[k, was]] }); done++;
       return said(change(to), steps[done - 1].at);
     }
@@ -550,12 +550,41 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`cell-formats-${width}`);
   await p.key("Escape", 27);
   hold(await asked("dress") === '[{"sheet":"Budget","area":[2,1,2,1],"look":{"bold":true}},{"sheet":"Budget","area":[2,1,2,1],"look":{"ground":"#fff2b3"}},{"sheet":"Budget","area":[2,1,2,1],"look":{"across":"center"}}]', `looks are asked for ${at}: ${await asked("dress")}`);
-  hold(await p.run("window.asked.filter((a) => a.do === 'dress').every((a) => Object.keys(a).sort().join() === 'area,do,look,session,sheet')"), `with nothing the app does not take ${at}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'dress').every((a) => Object.keys(a).sort().join() === 'area,do,look,now,session,sheet')"), `with nothing the app does not take ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `the tools fit the window ${at}`);
   for (let i = 0; i < 3; i++) await p.run("p.querySelector('[aria-label=Undo]').click()");
   await p.until("!p.holds() && p.view.still", "looks taken back");
   await p.rest();
   hold(await cell(3, "B") === "77" && Number(await look("font-weight")) < 700, `without them it says the same ${at}`);
+  // a line under it, and larger words
+  const named = (l) => `[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === '${l}')`, choice = (l) => p.run(`[...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === '${l}').click()`);
+  await p.run(`${named("Borders")}.click()`);
+  await p.until("document.querySelectorAll('.c-menu button').length === 8", "the borders");
+  await p.rest();
+  await p.keep(`cell-borders-${width}`);
+  await choice("Bottom border");
+  await p.until("p.holds() && p.view.still && window.asked.filter((a) => a.do === 'dress').length === 4", "a border picked");
+  await p.rest();
+  hold(await look("border-bottom-width") === "2px" && await look("border-top-width") === "0px", `the line is under it ${at}: ${await look("border-bottom-width")} ${await look("border-top-width")}`);
+  await p.run(`${named("Text size")}.click()`);
+  await p.until("document.querySelectorAll('.c-menu button').length === 15", "the sizes of words");
+  hold(await p.run("[...document.querySelectorAll('.c-menu [aria-checked=true]')].map((b) => b.textContent).join()") === "11", `the size it has is ticked ${at}`);
+  await p.rest();
+  await p.keep(`cell-letters-${width}`);
+  await choice("Other size…");
+  await p.until("document.querySelector('c-field input[type=number]')", "a size of one's own");
+  const own = (v) => p.run(`(() => { const f = document.querySelector('c-field input[type=number]'); f.value = '${v}'; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+  await own("410");
+  await p.rest();
+  hold(await p.run("document.body.innerText.includes('A number from 1 to 409.') && window.asked.filter((a) => a.do === 'dress').length === 4"), `no size there is none of ${at}`);
+  await own("20");
+  await p.until("p.view.still && window.asked.filter((a) => a.do === 'dress').length === 5 && !document.querySelector('c-field input[type=number]')", "a size typed");
+  await p.rest();
+  const large = await p.run("parseFloat(getComputedStyle([...p.querySelectorAll('.c')].find((e) => e.innerText === '77').querySelector('span')).fontSize) / parseFloat(getComputedStyle([...p.querySelectorAll('.c')].find((e) => e.innerText === 'Item' || e.innerText === '$1,300.00')).fontSize)");
+  hold(Math.abs(large - 20 / 11) < 0.02 && (await asked("dress")).endsWith('"look":{"borders":"bottom"}},{"sheet":"Budget","area":[2,1,2,1],"look":{"size":20}}]'), `the words are larger ${at}: ${large} ${await asked("dress")}`);
+  for (let i = 0; i < 2; i++) await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await p.until("!p.holds() && p.view.still", "the line and the size taken back");
+  await p.rest();
   // a row put in: the file is read anew, and what is there now is drawn
   const lines = "[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Rows and columns')", items = () => p.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join()"), name = () => p.run("p.querySelector('.pv-line .name').textContent");
   const pick = (l) => p.run(`[...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === '${l}').click()`);

@@ -292,3 +292,18 @@ test("how wide a column must be is told by the longest it says in each look, but
   const joined = await one('<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a title over them all</t></is></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>');
   assert.deepEqual(joined.grid.longest(0, 5), [[0, [["5", 0]]]]);
 });
+
+test("cells made one have the lines of those at their ends", async () => {
+  const styles = '<fonts><font/></fonts><fills><fill/></fills><borders><border/><border><left style="thin"/><top style="thin"/></border><border><right style="medium"/></border><border><bottom style="thin"/></border></borders><cellXfs><xf/><xf borderId="1"/><xf borderId="2"/><xf borderId="3"/></cellXfs>';
+  const joined = await one('<sheetData><row r="1"><c r="A1" s="1"><v>5</v></c><c r="B1" s="2"/></row><row r="2"><c r="A2" s="3"/></row></sheetData><mergeCells><mergeCell ref="A1:B2"/></mergeCells>', { styles });
+  const [cell] = joined.grid.block(0, 10, 0, 10);
+  assert.deepEqual([cell.look, cell.rim, cell.over], [1, [2, 3], [2, 2]]);
+});
+
+test("a row is as high as its largest letters, those yet to be typed too, unless it has a height", async () => {
+  const styles = '<fonts><font/><font><sz val="36"/></font></fonts><fills><fill/></fills><borders><border/></borders><cellXfs><xf/><xf fontId="1"/></cellXfs>';
+  const s = await one('<sheetData><row r="1"><c r="A1"><v>5</v></c></row><row r="2"><c r="A2" s="1"><v>5</v></c></row><row r="3"><c r="A3" s="1"/></row><row r="4" ht="15" customHeight="1"><c r="A4" s="1"/></row></sheetData>', { styles });
+  const high = [0, 1, 2, 3].map((r) => s.tops[r + 1] - s.tops[r]);
+  assert.deepEqual([high[1], high[2], high[3]], [62, 62, 20], String(high));
+  assert.ok(high[0] < 25);
+});

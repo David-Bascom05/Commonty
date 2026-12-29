@@ -248,7 +248,14 @@ fn a_look_is_given_told_to_the_page_and_saved() {
     assert_eq!((&style[2]["bold"], &style[2]["colour"], &style[2]["ground"], &style[2]["across"]), (&json!(true), &json!("#c00000"), &json!(null), &json!("center")));
     assert!(style[2]["code"].as_str().unwrap().contains('€') && out["sheets"]["Budget"] == json!([[0, 7, null, style[0], 0]]), "{out}");
     assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap()["style"], style[0]);
-    for bad in [json!({ "colour": "red" }), json!({ "colour": "#12345é" }), json!({ "across": "up" }), json!({ "numbers": "[$x]" })] {
+    let out = dress(json!({ "borders": "outside" })).unwrap();
+    assert_eq!((&out["styles"][0][2]["left"], &out["styles"][0][2]["bottom"]), (&json!([1, "solid", "#000000"]), &json!([1, "solid", "#000000"])));
+    let out = dress(json!({ "borders": "none" })).unwrap();
+    assert!(out["sheets"]["Budget"][0][3].is_number() && out["file"].is_null());
+    // with another size the file is shown anew
+    assert!(dress(json!({ "size": 18.5 })).unwrap()["file"].is_string());
+    ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+    for bad in [json!({ "size": 0 }), json!({ "size": 1e300 }), json!({ "size": -4 }), json!({ "borders": "double" }), json!({ "colour": "red" }), json!({ "colour": "#12345é" }), json!({ "across": "up" }), json!({ "numbers": "[$x]" })] {
         assert!(dress(bad).is_err());
     }
     assert!(serde_json::from_value::<Sheet>(json!({ "do": "dress", "session": s, "sheet": "Budget", "area": [0, 7, 0, 7], "look": { "font": "x" } })).is_err());

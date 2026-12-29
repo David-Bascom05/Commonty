@@ -77,7 +77,7 @@ serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
 async function answer({ side, no, block, sum, put, words, look: style, filter, fits, find }) {
   if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
   if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
-  if (style !== undefined) { const { bold, italic, under, colour, ground, across } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across } }); return; }
+  if (style !== undefined) { const { bold, italic, under, colour, ground, across, size } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across, size } }); return; }
   // the values of a column to choose from, or the rows hidden once some are; or what columns must have room for
   if (fits) { const of = books.now.read.get(no).grid.longest(...fits).map(([c, all]) => [c, all.map(([text, n]) => { const { bold, italic, size, indent } = books.now.looks[n] ?? {}; return [text, { bold, italic, size, indent }]; })]); postMessage({ is: "told", fits: of }); return; }
   if (find) { postMessage({ is: "told", showing: books.now.read.get(no).grid.showing(find, 100_000) }); return; }
@@ -93,6 +93,6 @@ async function answer({ side, no, block, sum, put, words, look: style, filter, f
   if (put) { const grown = changed(no, put); if (!put.file) { tells(no, grown); return; } side = "now"; }
   if (!block) { postMessage({ is: "sheet", sheet: { ...(await look(side, no)), was } }); return; }
   const book = books[side], [from, to, left, right] = block, cells = book.read.get(no).grid.block(from, to, left, right), looks = [];
-  for (const { look: n } of cells) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, ...l } = book.looks[n] ?? {}; void write; void format; void seen; looks.push([n, l]); }
+  for (const n of cells.flatMap((c) => [c.look, ...(c.rim ?? [])])) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, ...l } = book.looks[n] ?? {}; void write; void format; void seen; looks.push([n, l]); }
   postMessage({ is: "cells", side, no, key: `${from} ${left}`, cells, looks });
 }

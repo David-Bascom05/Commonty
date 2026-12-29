@@ -5,6 +5,8 @@
 //! caller gets bytes, already read back and compared
 #![forbid(unsafe_code)]
 mod book;
+#[cfg(test)]
+mod edges_tests;
 mod eval;
 mod filter;
 #[cfg(test)]
@@ -48,7 +50,7 @@ pub use filter::{Filter, Keep};
 pub use shift::Lines;
 pub use size::Size;
 pub use tabs::Tab;
-pub use styles::{Across, Colour, Look, Made, Numbers};
+pub use styles::{Across, Borders, Colour, Edges, Line, Look, Made, Numbers};
 use std::sync::Arc;
 
 /// Why a file, a cell or a change is refused, in words for a person

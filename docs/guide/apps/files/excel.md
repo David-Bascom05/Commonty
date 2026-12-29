@@ -63,7 +63,11 @@ If Commonty can't take a formula, it says why, and what you typed stays in the c
 
 ## Change how cells look
 
-Choose the cells, then use the tools above the sheet: bold, italic, underline, the color of the words, the color behind them, and the side they stand to. To take a color off, choose **Automatic** or **No fill**.
+Choose the cells, then use the tools above the sheet: bold, italic, underline, the size of the words, their color, the color behind them, borders, and the side they stand to. To take a color off, choose **Automatic** or **No fill**.
+
+**Text size** lists the usual sizes, and **Other size…** takes any from 1 to 409. Rows grow with their text, but one you gave a height keeps it.
+
+**Borders** draws a line on one side of the cells you chose, around all of them, or around each. **No border** takes them off.
 
 **Format** sets how numbers are written: as money, percent, a date or a time, and with one decimal more or fewer. The number itself stays the same.
 
@@ -113,7 +117,7 @@ If a formula uses a function Commonty doesn't know, the cell keeps the result th
 
 ## What can't be changed here
 
-Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Borders, fonts and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
+Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Fonts and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
 
 ## Go back to an earlier version
 

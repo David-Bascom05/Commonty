@@ -99,6 +99,7 @@ fn half_a_cell_every_step_and_undo_come_back() {
         json!({ "do": "copy", "area": [200, 0, 201, 0], "cut": false }), json!({ "do": "paste", "area": [200, 1, 200, 1], "now": 46382.5 }),
         json!({ "do": "series", "area": [200, 0, 200, 0], "to": [200, 0, 200, 3], "other": true, "now": 46382.5 }),
         json!({ "do": "dress", "area": [200, 0, 200, 0], "look": { "bold": true, "colour": "#c00000" } }),
+        json!({ "do": "dress", "area": [200, 0, 200, 0], "look": { "size": 18, "borders": "all" }, "now": 46382.5 }),
         json!({ "do": "lines", "columns": false, "at": 100, "count": 2, "gone": false, "now": 46382.5 }),
         json!({ "do": "size", "columns": true, "sizes": [[1, 1, 140.0]], "now": 46382.5 }),
         json!({ "do": "add", "now": 46382.5 }), json!({ "do": "move", "before": null, "now": 46382.5 }),
@@ -119,8 +120,8 @@ fn half_a_cell_every_step_and_undo_come_back() {
     let (s, out) = back(&d);
     assert_eq!(out["typing"], Value::Null);
     // undone as far as it goes, nothing is left to be kept
-    for i in 0..8 {
-        assert_eq!(undo(&d, s)["unsaved"], json!(i < 7), "{i}");
+    for i in 0..9 {
+        assert_eq!(undo(&d, s)["unsaved"], json!(i < 8), "{i}");
     }
     assert!(!kept(&d));
     let d = ended(d, tmp.path());

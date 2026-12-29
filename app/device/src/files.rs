@@ -113,7 +113,7 @@ pub enum Sheet {
     /// others in their place, in these cells of them
     Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 },
     /// how cells look
-    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
+    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress, #[serde(default)] now: f64 },
     /// rows, or columns, put in before `at` or taken out from it on
     Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
     /// the rows meant by the cells chosen, in the order of what a column holds; `down`: the last first
@@ -160,6 +160,10 @@ pub struct Dress {
     /// "general", "number", "percent", "dollars", "euros", "pounds", "date",
     /// "time", "text", or a digit "more" or "fewer" after the point
     pub numbers: Option<String>,
+    /// of its letters, in points
+    pub size: Option<f64>,
+    /// lines: "all", "outside", "thick", "left", "right", "top", "bottom" or "none"
+    pub borders: Option<String>,
 }
 
 impl Action {

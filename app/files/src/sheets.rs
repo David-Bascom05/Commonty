@@ -8,7 +8,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::files::{free_name, Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Seek, Size, Tab, Value as Holds};
+use commonty_sheets::{Across, Area, Book, Borders, Changed, Colour, Filter, Keep, Line as Drawn, Lines, Look, Made, Numbers, Order, Seek, Size, Tab, Value as Holds};
 use commonty_storage::client::{parse_version, show_version};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
@@ -114,9 +114,9 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
             out["replaced"] = json!([n, left]);
             return Ok(out);
         }
-        Sheet::Dress { sheet, area, look, .. } => {
-            let (look, numbers) = look_of(look)?;
-            book.dress(place(book, sheet)?, area_of(area), look, numbers).map_err(|e| e.0)?
+        Sheet::Dress { sheet, area, look, now, .. } => {
+            let (look, numbers, borders) = look_of(look)?;
+            book.dress(place(book, sheet)?, area_of(area), look, numbers, borders, *now).map_err(|e| e.0)?
         }
         Sheet::Lines { sheet, columns, at, count, gone, now, .. } => book.lines(Lines { sheet: place(book, sheet)?, columns: *columns, at: *at, count: *count, gone: *gone }, *now).map_err(|e| e.0)?,
         Sheet::Sort { sheet, area, column, down, now, .. } => {
@@ -297,7 +297,7 @@ fn colour_of(s: &str) -> Result<Option<Colour>, String> {
         None => Err("no such colour".into()),
     }
 }
-fn look_of(d: &Dress) -> Result<(Look, Option<Numbers>), String> {
+fn look_of(d: &Dress) -> Result<(Look, Option<Numbers>, Option<Borders>), String> {
     let across = match d.across.as_deref() {
         None => None,
         Some("") => Some(None),
@@ -320,8 +320,21 @@ fn look_of(d: &Dress) -> Result<(Look, Option<Numbers>), String> {
         "fewer" => Ok(Numbers::Fewer),
         _ => Err("no such format".to_string()),
     }).transpose()?;
+    let borders = d.borders.as_deref().map(|b| match b {
+        "none" => Ok(Borders::None),
+        "all" => Ok(Borders::All),
+        "outside" => Ok(Borders::Outside),
+        "thick" => Ok(Borders::Thick),
+        "left" => Ok(Borders::Left),
+        "right" => Ok(Borders::Right),
+        "top" => Ok(Borders::Top),
+        "bottom" => Ok(Borders::Bottom),
+        _ => Err("no such lines".to_string()),
+    }).transpose()?;
+    // (what is no size becomes none that can be)
+    let size = d.size.map(|n| (n * 2.0).round().clamp(0.0, 9999.0) as u16);
     let colour = |c: &Option<String>| c.as_deref().map(colour_of).transpose();
-    Ok((Look { bold: d.bold, italic: d.italic, under: d.under, colour: colour(&d.colour)?, ground: colour(&d.ground)?, across, format: None }, numbers))
+    Ok((Look { bold: d.bold, italic: d.italic, under: d.under, colour: colour(&d.colour)?, ground: colour(&d.ground)?, across, size, ..Look::default() }, numbers, borders))
 }
 // a style the page does not know yet: which one it is like, and what is
 // another in it, null for what was taken off
@@ -334,6 +347,11 @@ fn made(m: &Made) -> Value {
         out.extend(c.map(|c| (name.to_string(), json!(c.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))))));
     }
     out.extend(l.across.map(|a| ("across".to_string(), json!(a.map(Across::name)))));
+    out.extend(l.size.map(|n| ("size".to_string(), json!(f64::from(n) / 2.0))));
+    // as the page draws a line: how wide, which, its color
+    for (side, e) in ["left", "right", "top", "bottom"].into_iter().zip(l.edges) {
+        out.extend(e.map(|e| (side.to_string(), json!(e.map(|l| json!([if l == Drawn::Thin { 1 } else { 2 }, "solid", "#000000"]))))));
+    }
     out.extend(l.format.map(|id| ("format".to_string(), json!(id))));
     out.extend(m.code.as_ref().map(|c| ("code".to_string(), json!(c))));
     json!([m.style, m.like, out])
