@@ -10,6 +10,11 @@ import { invoke, go, fail, toast } from "../../app.js";
 const ask = (action) => invoke("computers", { action });
 const BUSY = { installing: "Installing", updating: "Updating", removing: "Removing", starting: "Starting" };
 let timer = 0;
+export function forgetApps() {
+  clearTimeout(timer);
+  timer = 0;
+}
+window.addEventListener("commonty-locked", forgetApps);
 
 // the menu's code is read when first needed
 const more = (items) => {
@@ -58,8 +63,8 @@ export const computerApps = {
       const p = popup({ title: `Remove ${a.name}?`, className: "small",
         body: el("div", { className: "cp-with" }, el("span", {}, el("span", { className: "lab", text: "Delete its data too" }),
           el("span", { className: "note", text: `Otherwise it stays in apps/${a.id}, and is there when you install it again` })), wipe),
-        foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }),
-          el("button", { type: "button", className: "c-btn danger", text: "Remove", onclick: () => { p.close(); tell(a, "appRemove", { wipe: wipe.checked }); } })] });
+        foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }),
+          el("c-button", { label: "Remove", variant: "danger", onclick: () => { p.close(); tell(a, "appRemove", { wipe: wipe.checked }); } })] });
     };
 
     const button = (label, onclick, variant = "secondary") => el("c-button", { label, size: "small", variant, onclick });

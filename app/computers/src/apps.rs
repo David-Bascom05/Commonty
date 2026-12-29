@@ -160,7 +160,8 @@ impl Recipe {
         // after a cut of the power all are still in the store, and the first is
         // not replaced while another names it
         let clear = if n == 0 && self.containers.len() > 1 { format!("ExecStartPre=-/usr/bin/podman rm -f -i --depend {}\n", named(c)) } else { String::new() };
-        u + "[Service]\n" + &clear + "Environment=CONTAINERS_STORAGE_CONF=%h/.config/commonty-apps/storage.conf\nRestart=always\nRestartSec=5\nTimeoutStartSec=300\n[Install]\nWantedBy=default.target\n"
+        // with its image gone it waits for the app instead of failing for ever
+        u + &format!("[Service]\nExecCondition=/usr/bin/podman image exists {}\n", self.local(c)) + &clear + "Environment=CONTAINERS_STORAGE_CONF=%h/.config/commonty-apps/storage.conf\nRestart=always\nRestartSec=5\nTimeoutStartSec=300\n[Install]\nWantedBy=default.target\n"
     }
 
     // what apps.sh reads of it
