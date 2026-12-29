@@ -322,13 +322,13 @@ fn a_record_that_outlived_a_deletion_is_named_until_it_is_said_to_stay() {
         let mut w = world(2);
         let was = w.devices[0].put(PATH, &on(&["was"])).unwrap();
         w.sync(&[0, 1]);
-        for d in 0..2 { w.devices[d].get(PATH).unwrap(); }
+        for d in &w.devices[..2] { d.get(PATH).unwrap(); }
         assert_eq!(named(&w), [[""; 0]; 2]);
         if twice { w.devices[0].put(PATH, &on(&["last", "was"])).unwrap(); }
         w.devices[0].delete(PATH).unwrap();
         merged::change_on(&mut w.devices[1], PATH, join, Some(was), &on(&["was"]), &on(&["mine", "was"])).unwrap();
         w.sync(&first);
-        for d in 0..2 { w.devices[d].get(PATH).unwrap(); }
+        for d in &w.devices[..2] { d.get(PATH).unwrap(); }
         assert_eq!(named(&w), [[PATH]; 2], "{first:?}");
         for (d, own) in [(0, false), (1, true)] {
             let o = merged::outlived(&w.devices[d], "mail/").remove(0);
