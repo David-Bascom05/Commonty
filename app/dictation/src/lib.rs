@@ -153,6 +153,9 @@ impl Files for Own<'_> {
     }
 
     fn remove(&self, path: &str) -> Result<(), String> {
+        if !path.starts_with(commonty_voice::settings::FOLDER) {
+            return Err(format!("not Dictation's: {path}"));
+        }
         let turn = self.turn();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         // one that cannot be read now is still there: said, never taken for deleted

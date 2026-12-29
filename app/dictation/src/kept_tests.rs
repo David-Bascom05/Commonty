@@ -63,7 +63,7 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
     assert_eq!((&before["counts"]["history"], &before["counts"]["library"]), (&json!(1), &json!(2)));
     api.run(&json!({ "do": "clearHistory" })).unwrap();
     for name in theirs {
-        assert!(own.put(name, b"x").is_err() && own.remove(name).is_ok(), "{name}");
+        assert!(own.put(name, b"x").is_err() && own.remove(name).is_err(), "{name}");
         assert_eq!(d.with_client(|c| c.get(name).map_err(|e| e.to_string())).unwrap(), name.as_bytes(), "{name}");
     }
     d.lock(commonty_app_core::lock::Why::Asked);
