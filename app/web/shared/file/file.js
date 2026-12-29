@@ -6,7 +6,7 @@
 //   const v = fileViewer({ back, before, after });  v.show(file);
 //
 // An app hands over a file as what can be had of it, and leaves out what can't:
-//   name    its path; the last part is shown
+//   name    its path; the last part is shown, or `title` where the name is not one to read
 //   size    in bytes, if known
 //   note    a word beside the name ("2 of 7")
 //   id      which bytes these are: another one for a changed file
@@ -60,6 +60,7 @@ adopt("file", `
 `);
 
 const lastOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+const titleOf = (file) => file.title ?? lastOf(file.name);
 const bytes = (n) => { let u = 0; for (; n >= 1000 && u < 4; u++) n /= 1000; return `${u ? n.toFixed(1) : n} ${["B", "KB", "MB", "GB", "TB"][u]}`; };
 
 /** A button of the bar, for an app's own too */
@@ -76,7 +77,7 @@ export function fileViewer({ back, before = [], after = [] }) {
   let stop = null, saves = null, turn = 0;
   const end = () => { turn++; stop?.(); stop = saves = null; };
 
-  const card = (file) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: lastOf(file.name) }),
+  const card = (file) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: titleOf(file) }),
     el("span", { text: [kindOf(file.name, true), ...[file.size].filter((n) => n !== undefined && n !== null).map(bytes)].join(", ") }));
   const failed = (e, away, again) => {
     import("../../kit/empty.js");
@@ -86,7 +87,7 @@ export function fileViewer({ back, before = [], after = [] }) {
   function show(file) {
     end();
     const mine = turn;
-    name.textContent = name.title = lastOf(file.name);
+    name.textContent = name.title = titleOf(file);
     count.textContent = file.note ?? "";
     saves = file.save;
     save.hidden = !saves;

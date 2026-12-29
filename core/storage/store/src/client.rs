@@ -38,6 +38,7 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
+pub use drive::Since;
 pub(crate) use drive::is_folder_entry;
 #[path = "backup.rs"]
 mod backup;

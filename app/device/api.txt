@@ -477,6 +477,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, t
 crate::files: #[derive(Deserialize)] pub enum Action :: Restore { name: String, version: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Retry { id: u64 }
 crate::files: #[derive(Deserialize)] pub enum Action :: Search { query: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Seen {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Share { names: Vec<String>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Star { names: Vec<String>, on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
@@ -1106,13 +1107,13 @@ crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Pa
 crate::uploads: #[derive(Clone)] pub enum Source
 crate::uploads: #[derive(Clone)] pub enum Source :: Bytes(std::sync::Arc<Vec<u8>>)
 crate::uploads: #[derive(Clone)] pub enum Source :: Kept(String)
+crate::uploads: #[derive(Clone)] pub enum Source :: Lost
 crate::uploads: #[derive(Clone)] pub enum Source :: Own(String)
 crate::uploads: #[derive(Clone)] pub enum Source :: Path(PathBuf)
-crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Cut
-crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How
-crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Both
-crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Skip
-crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Version
+crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How
+crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Both
+crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Skip
+crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Version
 crate::uploads: impl AsRef<[u8]> for ArcBytes
 crate::uploads: impl Device
 crate::uploads: impl Device :: pub fn share(&self, names: &[String], space: &str) -> Result<Value, String>
@@ -1124,12 +1125,15 @@ crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Ve
 crate::uploads: impl Device :: pub fn upload_dropped(&self, paths: Vec<PathBuf>)
 crate::uploads: impl Device :: pub fn upload_pause(&self, on: bool) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_retry(&self, id: u64) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn upload_seen(&self) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_take_dropped(&self, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn uploads(&self) -> Result<Value, String>
-crate::uploads: impl Drop for Queue
 crate::uploads: impl From<String> for Not
+crate::uploads: impl Item
 crate::uploads: impl OfSitting for Queue
 crate::uploads: impl Queue
+crate::uploads: impl Root
 crate::uploads: impl Taken
 crate::uploads: impl<R: Read> Read for Counted<'_, R>
+crate::uploads_folder: impl Known

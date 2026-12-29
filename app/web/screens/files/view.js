@@ -16,7 +16,7 @@ const pdfBase = () => { try { return window.__TAURI__.core.convertFileSrc("", "p
 function had(t) {
   const { name, namespace } = t, other = (path) => list()?.things.find((x) => x.name === path);
   return {
-    name, id: `${name} ${t.time ?? ""} ${t.size ?? ""}`,
+    name, title: base(name), id: `${name} ${t.time ?? ""} ${t.size ?? ""}`,
     text: async () => {
       const v = await invoke("open_thing", { name, namespace: namespace ?? null });
       if (v.text === null) throw new Error("not text");

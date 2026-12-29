@@ -8,10 +8,10 @@ mod background;
 #[cfg(desktop)]
 pub mod clipboard;
 mod commands;
-#[cfg(desktop)]
-mod copying;
 mod files_pictures;
 mod opened;
+#[cfg(desktop)]
+mod copying;
 mod page_export;
 mod doortest;
 // the test device and its boxes are Unix's alone

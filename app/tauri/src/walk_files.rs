@@ -89,7 +89,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
     }
     if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"], "change": ["sam", "ann"] }] })); }
     if act == "share" { return Ok(uploads("uploads")); }
-    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "place") {
+    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "seen" | "place") {
         let mut u = uploads(&act);
         u["waits"] = waits(action);
         return Ok(u);
@@ -202,11 +202,16 @@ fn waits(action: &Value) -> Value {
 fn uploads(act: &str) -> Value {
     static ON: Mutex<(bool, bool)> = Mutex::new((false, false));
     static DOWN: Mutex<bool> = Mutex::new(false);
+    // what stayed out of a folder, once all that ask were answered
+    static OUT: Mutex<bool> = Mutex::new(false);
+    let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
     let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
     match act {
         "download" => *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = true,
         "downloadStop" => *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = false,
         "dropped" => *on = (true, false),
+        "answer" => (*on, *out) = ((false, false), true),
+        "seen" => *out = false,
         "stop" => *on = (false, false),
         "pause" => on.1 = !on.1,
         _ => {}
@@ -215,5 +220,6 @@ fn uploads(act: &str) -> Value {
     let items = if on.0 { vec![up(1, "birthday.mp4", 2_400_000_000, 1_200_000_000, "sending"), up(2, "bread.jpg", 2_900_000, 0, "exists"), up(3, "harbour.jpg", 4_900_000, 0, "waiting")] } else { vec![] };
     let down = *DOWN.lock().unwrap_or_else(|e| e.into_inner());
     let down = json!({ "active": down, "count": 2, "done": 1, "sent": 60, "total": 100, "missing": 0, "failed": [] });
-    json!({ "down": down, "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
+    let out = out.then(|| json!({ "count": 2, "names": [{ "name": "trip/latest", "what": "link" }, { "name": "trip/empty", "what": "empty" }] }));
+    json!({ "down": down, "out": out, "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
 }

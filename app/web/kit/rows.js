@@ -8,7 +8,6 @@ const BLOCK = 50; // rows laid out or left out together
 const TURN = 8; // the most milliseconds the other rows take of the page at once
 const NEAR = 800; // pixels past the view's edges that are made ahead
 const drawn = new WeakMap(); // host -> stops the drawing before
-const seen = new WeakMap(); // host -> stops showing its parts as they come into view
 
 const el = (className) => Object.assign(document.createElement("div"), { className });
 // once the page has drawn a frame: a part filled before it was ever left out
@@ -30,8 +29,7 @@ function scrollerOf(e) {
 // scroll itself, before its frame is painted
 function showInView(host, scroller) {
   let on = [];
-  const look = () => {
-    if (!host.isConnected) { scroller.removeEventListener("scroll", look); return; }
+  return () => {
     const view = scroller.getBoundingClientRect(), parts = host.children;
     let from = 0, to = parts.length - 1;
     while (from < to) {
@@ -45,8 +43,6 @@ function showInView(host, scroller) {
     on = now.filter((b) => b.matches(".rows-block") && (on.includes(b) || !b.style.contentVisibility));
     for (const b of on) b.style.contentVisibility = "visible";
   };
-  scroller.addEventListener("scroll", look, { passive: true });
-  seen.set(host, () => { scroller.removeEventListener("scroll", look); seen.delete(host); });
 }
 
 /** `items` as rows of `host`, each made by `make(item)`. Drawn over an earlier
@@ -54,7 +50,6 @@ function showInView(host, scroller) {
  *  it, known by their data-id. */
 export function rows(host, items, make) {
   drawn.get(host)?.();
-  seen.get(host)?.();
   // a list that is not shown (a phone shows the open message in its place) has
   // no heights and no view: drawn once it is
   if (items.length > 2 * BLOCK && !host.getClientRects().length) {
@@ -148,7 +143,8 @@ export function rows(host, items, make) {
     hold();
     return true;
   };
-  const stop = () => { left = []; scroller.removeEventListener("scroll", near); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
+  const show = showInView(host, scroller);
+  const stop = () => { left = []; scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
   // only parts' room changes here, never the sample: it cannot call itself again
   const restyled = new ResizeObserver(() => { if (host.isConnected) settled(); else stop(); });
   const near = () => {
@@ -219,6 +215,7 @@ export function rows(host, items, make) {
   near();
   back();
   watch();
+  scroller.addEventListener("scroll", show, { passive: true }); // after `near`: a part is filled, then shown
   afterFrame(turn);
 }
 

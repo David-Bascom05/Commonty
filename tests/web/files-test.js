@@ -556,7 +556,7 @@ const tests = {
     device.more.uploads = () => ({ active: false, paused: false, count: 301, done: 301, total: 2500, sent: 2500, left: null, asks: 0, items: [] });
     await until("all in", () => !store.holds() && document.querySelector(".fs-sending").hidden);
     check("nothing is held then", device.left.at(-1).holds === false);
-    // no room: said once, in the line, with Resume; then what a lock cut off
+    // no room: said once, in the line, with Resume; then what stayed out
     const line = document.querySelector(".fs-sending"), text = () => line.querySelector("b")?.textContent;
     const view2 = { active: true, paused: true, full: { of: "disk", name: "Films/film.mkv", need: 100e9, free: 20e9 }, count: 3, done: 1, total: 3, sent: 1, left: null, asks: 0, items: [] };
     device.more.uploads = () => view2;
@@ -566,11 +566,14 @@ const tests = {
     check("Stop is there too", line.querySelector("[aria-label=Stop]"));
     line.querySelector("[aria-label=Resume]").click();
     await until("it goes on", () => text() === "1 of 3" && line.querySelector("[aria-label=Pause]"));
-    let once = { done: 12, count: 300, whole: true };
-    device.more.uploads = () => { const cut = once; once = undefined; return { active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], cut }; };
+    // at its end, what stayed out is named until it was seen
+    let out = { count: 103, names: [{ name: "In/trip/latest", what: "link" }, { name: "In/trip/empty", what: "empty" }, { name: "In/trip/pipe", what: "other" }] };
+    device.more.uploads = () => ({ active: false, paused: false, count: 9, done: 9, total: 9, sent: 9, left: null, asks: 0, items: [], out });
+    device.more.seen = () => { out = null; return device.more.uploads(); };
     await store.look();
-    await store.look();
-    await until("what the lock cut off", () => text() === "12 of 300 came in before Commonty locked");
+    await until("what stayed out", () => text() === "103 not uploaded");
+    const names = line.querySelector(".grow");
+    check("by name, and why", names.textContent === "latest (link), empty (empty folder), pipe (not a file), and 100 more" && names.title.startsWith("In/trip/latest (link)\n"), [names.textContent, names.title]);
     line.querySelector("[aria-label=Close]").click();
     await until("closed", () => line.hidden);
   },
@@ -594,6 +597,19 @@ const tests = {
 };
 
 // made-up photos, by the names the device gives them
+tests["names stand in one order, also where no language is set"] = async () => {
+  const { inOrder } = await import("/shared/file/kinds.js");
+  const all = ["b.txt", "File 10", "a.txt", "File 9", "C.txt", "Éa.txt"], sorted = (c) => [...all].sort(c.compare).join();
+  // as ICU has it for C.UTF-8: by the letters' numbers
+  class Plain { constructor(l, o) { return l ? new Intl.Collator(l, o) : this; } compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; } }
+  check("capitals are among the small letters", sorted(inOrder(Plain)) === "a.txt,b.txt,C.txt,Éa.txt,File 9,File 10", sorted(inOrder(Plain)));
+  // a language that is set stays
+  let asked = "none";
+  class Swedish { constructor(l) { asked = l; } compare(a, b) { return new Intl.Collator("sv").compare(a, b); } }
+  inOrder(Swedish);
+  check("the person's own language stays", asked === undefined, asked);
+};
+
 tests["photos are shown by their names, opened, and changed nowhere here"] = async () => {
   const { go, status } = await import("/app.js");
   const id = (n) => String(n).repeat(64), dir = "Photos/2026/12 December";
@@ -665,7 +681,7 @@ tests["a search that finds nothing offers the apps' folders, and New is on every
     check("New in a search", document.querySelector(".fs c-sidebar c-button")?.textContent === "New");
     document.querySelector(".fs-none c-button button").click();
     await until("the photo", () => names().join() === "1".repeat(64));
-    check("nothing of theirs changed", device.asked.every((a) => a.do === "trash") && device.things.length === 1, device.asked);
+    check("nothing of theirs changed", device.asked.every((a) => ["trash", "search"].includes(a.do)) && device.things.length === 1, device.asked);
     go("files", { view: "search", query: "zzz" }); await until("nothing at all", () => document.querySelector(".fs-none b")?.textContent === "Nothing found");
     check("nothing more to offer", !document.querySelector(".fs-none c-button"));
   } finally { doing.list = list; device.photos = []; status.settings.filesApps = false; go("files"); }
@@ -952,6 +968,32 @@ tests["what is added in a shared space names that space, and its rows are that s
   await until("picked there", () => device.asked.filter((a) => a.do === "pick").length === 2);
   check("that space", device.asked.at(-1).space === "b1", device.asked.at(-1));
   await pickSpace(null);
+};
+
+// 10,000 files: sorting what was found held the window at each letter
+tests["a search in a large library sorts nothing at a letter, and finds in the same order"] = async () => {
+  const { files } = await import("/screens/files/files.js");
+  const get = Object.getOwnPropertyDescriptor(Intl.Collator.prototype, "compare");
+  let compared = 0;
+  Object.defineProperty(Intl.Collator.prototype, "compare", { ...get, get() { compared++; return get.get.call(this); } });
+  const field = () => document.querySelector("c-header .search input");
+  const type = (q) => { field().value = q; compared = 0; field().dispatchEvent(new Event("input", { bubbles: true })); return compared; };
+  try {
+    await fresh(Array.from({ length: 10_000 }, (_, i) => `d${i % 100}/${["note", "Lake", "élan"][i % 3]} ${(i * 7919) % 10_000}.txt`));
+    for (const how of [{ by: "name", down: false }, { by: "size", down: true }]) {
+      files.look(how);
+      await until("ready", () => { const n = type("lake"); return n === 0 || void type(""); });
+      await until("all found", () => names().length === 3333);
+      const by = new Intl.Collator(undefined, { numeric: true }).compare, last = (t) => t.name.split("/").pop();
+      const want = device.things.filter((t) => t.name.includes("Lake")).sort((a, b) => (how.by === "size" ? b.size - a.size : by(last(a), last(b))) || by(a.name, b.name)).map((t) => t.name);
+      check(`in the same order, by ${how.by}`, names().join() === want.join(), [names().slice(0, 5), want.slice(0, 5)]);
+      type("");
+    }
+    // changed meanwhile: what is new is found, and what went is not
+    device.things = device.things.slice(1).concat({ name: "d1/lake new.txt", size: 1, time: now });
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("the change", () => { type(""); type("lake new"); return names().join() === "d1/lake new.txt"; });
+  } finally { Object.defineProperty(Intl.Collator.prototype, "compare", get); type(""); files.look({ by: "name", down: false }); }
 };
 
 // in the grid there are no columns to press

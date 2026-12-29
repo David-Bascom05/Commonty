@@ -10,7 +10,7 @@ import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, moment, status, settingsWrite } from "../../app.js";
 import { lineOf, together } from "../../shared/file/found.js";
-import { kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
+import { inOrder, kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as here from "../../here.js";
@@ -38,7 +38,7 @@ const noRoom = (f) => {
   if (!f.need) return disk ? "Paused: this computer is full" : "Paused: your storage is full";
   return `Paused: ${base(f.name)} is ${size(f.need)}, ${disk ? "this computer" : "your storage"} has ${size(f.free)} left`;
 };
-const order = new Intl.Collator(undefined, { numeric: true });
+const order = inOrder();
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
   const pre = folder ? `${folder}/` : "";
@@ -68,10 +68,30 @@ function inside(things, folders, folder) {
 }
 
 const COLUMNS = { name: "Name", time: "Changed", size: "Size" };
-function sorted(list) {
+function inTurn() {
   const by = { name: (a, b) => order.compare(base(a.name), base(b.name)), time: (a, b) => a.time - b.time, size: (a, b) => a.size - b.size }[look.by];
   // folders first, whichever way it is sorted
-  return list.sort((a, b) => Number(b.folder ?? false) - Number(a.folder ?? false) || (look.down ? -by(a, b) : by(a, b)) || order.compare(a.name, b.name));
+  return (a, b) => Number(b.folder ?? false) - Number(a.folder ?? false) || (look.down ? -by(a, b) : by(a, b)) || order.compare(a.name, b.name);
+}
+const sorted = (list) => list.sort(inTurn());
+// a long list put in its order before it is asked for, a few milliseconds of
+// the page at a time: `done` gets it, unless `on` says no by then
+function sortAhead(all, on, done) {
+  const compare = inTurn();
+  let runs = [], at = 0;
+  const turn = () => {
+    if (!on()) return;
+    for (const until = performance.now() + 5; performance.now() < until;) {
+      if (at < all.length) { runs.push(all.slice(at, at += 500).sort(compare)); continue; }
+      if (runs.length < 2) { done(runs[0] ?? []); return; }
+      // the two shortest into one
+      const [a, b] = runs.splice(0, 2), both = [];
+      for (let i = 0, j = 0; i < a.length || j < b.length;) both.push(j >= b.length || (i < a.length && compare(a[i], b[j]) <= 0) ? a[i++] : b[j++]);
+      runs.push(both);
+    }
+    setTimeout(turn, 0);
+  };
+  turn();
 }
 
 export const files = {
@@ -151,6 +171,17 @@ export const files = {
       status.settings = s;
       if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readNamed(); }
     }, (x) => { fail(x); drawPane(); });
+    // all of the space's files in their order, for a search: at each letter it
+    // has only to pick from them
+    let ahead = null; // { of, how, done }
+    const howSorted = () => `${look.by} ${look.down}`;
+    const getReady = () => {
+      const of = store.list()?.things, how = howSorted();
+      if (!of || of.length < 1000 || (ahead?.of === of && ahead.how === how)) return;
+      const mine = ahead = { of, how, done: null };
+      // a list that changes again and again is sorted once it is still
+      setTimeout(() => sortAhead(of, () => ahead === mine && page.isConnected && howSorted() === how, (done) => { mine.done = done; }), 300);
+    };
     const listing = () => {
       const l = store.list();
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
@@ -167,8 +198,8 @@ export const files = {
       if (view === "search") {
         // by name as they are sorted, then those that say it inside, the newest first
         const q = p.query ?? "", low = q.toLowerCase(), has = (t) => (t.label ?? t.name).toLowerCase().includes(low);
-        const all = [...sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter(has)), ...l.things.filter((t) => !has(t))];
-        return together(all, inFiles, q);
+        const named = ahead?.done && ahead.of === l.things && ahead.how === howSorted() && !(appsOn() && !key) ? ahead.done.filter(has) : sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter(has));
+        return together(inFiles ? [...named, ...l.things.filter((t) => !has(t))] : named, inFiles, q);
       }
       const all = view === "apps" ? inside(store.apps(), [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
@@ -541,10 +572,18 @@ export const files = {
       return el("div", { className: "fs-line" }, icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: why }), copyDetails(keep(failure(why))),
         small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" })));
     };
+    // what an upload does not bring in, by name
+    const leftOut = (o) => {
+      const says = { link: "link", empty: "empty folder", other: "not a file" };
+      const more = o.count > o.names.length ? [`and ${o.count - o.names.length} more`] : [];
+      const all = (name) => o.names.map((n) => `${name(n.name)} (${says[n.what]})`).concat(more);
+      return el("div", { className: "fs-line" }, icon("info", 16), el("b", { text: `${o.count} not uploaded` }), el("span", { className: "t grow", text: all(base).join(", "), title: all((n) => n).join("\n") }),
+        act("Close", "x", () => store.upload({ do: "seen" })));
+    };
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
-      const u = store.uploads(), d = u?.down, cut = key ? null : store.cutOff();
-      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
+      const u = store.uploads(), d = u?.down, out = u?.out;
+      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -567,7 +606,8 @@ export const files = {
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
           : u?.giving ? line(icon("upload", 16), el("b", { text: "Sending" }))
-          : u && cut ? line(said(cut.whole ? `${cut.done} of ${cut.count} came in before Commonty locked` : `${cut.done} came in before Commonty locked, not all`), act("Close", "x", store.cutSeen)) : null,
+          : null,
+        out ? leftOut(out) : null,
         d?.active ? going("out", "download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
           : d?.missing ? notSaved(d) : null,
       ].filter(Boolean);
@@ -664,7 +704,7 @@ export const files = {
       if ((as !== sentAs || behind) && !(filling() && store.uploads()?.active)) { sentAs = as; behind = false; drawBody(); return; }
       for (const u of items) { const m = made.get(u.name); if (m) far(m.e, u); }
     };
-    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); };
+    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); getReady(); };
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {

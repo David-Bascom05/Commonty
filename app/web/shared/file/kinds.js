@@ -41,3 +41,9 @@ export const hasWords = (name) => of(name).words === true || end(name) === "svg"
 export const viewerOf = (name) => of(name).view;
 export const iconOf = (name) => of(name).icon;
 export const languageOf = (name) => LANGUAGE[end(name)] ?? "";
+
+// names in the person's own order. A computer with no language set (C.UTF-8)
+// puts every capital before the small letters: there it is English's
+export function inOrder(Collator = Intl.Collator) {
+  return new Collator(new Collator().compare("a", "B") > 0 ? "en" : undefined, { numeric: true });
+}

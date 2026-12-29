@@ -69,6 +69,8 @@ pub enum Action {
     Pause { on: bool },
     /// one, or none for all not in yet
     Stop { id: Option<u64> },
+    /// what stayed out of an upload was seen
+    Seen {},
     /// saved to this computer, where the person says in the system's dialog
     Download { names: Vec<String> },
     DownloadRetry {},
@@ -250,7 +252,7 @@ fn new_folder(c: &mut Client, name: &str) -> Result<Value, String> {
 }
 
 // each `(from, to)` moved, `to` a whole name; the names they got
-fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<Value, String> {
+pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<Value, String> {
     let all = entries(c);
     let mut taken = taken(&all);
     let starred = stars(c, &taken);
@@ -502,6 +504,7 @@ impl Device {
     pub fn files(&self, action: &Action) -> Result<Value, String> {
         match action {
             Action::Uploads {} => return self.uploads(),
+            Action::Seen {} => return self.upload_seen(),
             Action::Dropped { to, space } => return self.upload_take_dropped(to, space.as_deref()),
             Action::Readers { names, space } => return self.share_readers(names, space),
             Action::Share { names, space } => return self.share(names, space),
@@ -532,6 +535,14 @@ impl Device {
                 _ => Err("Only in your own files".into()),
             };
         }
+        let done = self.own_files(action, settings.files_apps);
+        if done.is_ok() && !matches!(action, Action::List {} | Action::Trash {} | Action::Versions { .. } | Action::Star { .. }) {
+            self.uploads_follow();
+        }
+        done
+    }
+
+    fn own_files(&self, action: &Action, with_apps: bool) -> Result<Value, String> {
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
         // what is kept on this device stays so under its new name
         let carried = |from: &mut dyn Iterator<Item = &String>, done: Result<Value, String>| {
@@ -553,7 +564,7 @@ impl Device {
                     t
                 }).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders, "stars": starred, "token": self.files_token()?, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
+                Ok(json!({ "things": things, "folders": folders, "stars": starred, "token": self.files_token()?, "arranges": self.arranges(), "apps": if with_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;
