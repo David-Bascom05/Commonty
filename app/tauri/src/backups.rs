@@ -17,7 +17,7 @@ use commonty_app_backup::progress::{mono, Progress};
 use commonty_app_backup::schedule::{self, Power, Start};
 use commonty_app_backup::settings::{self, DeviceInfo, Shared};
 use commonty_app_backup::store::{backup_id, ClientStore, Lend};
-use commonty_app_backup::{place, view};
+use commonty_app_backup::{again, place, view};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -273,6 +273,8 @@ impl BackupsExt for Device {
         let c = &h.cache;
         let me = c.me.clone().unwrap_or_default();
         let mut ids: Vec<String> = c.devices.iter().map(|d| d.0.clone()).collect();
+        // an id this or another computer had before it was set up again is that computer's
+        let before = |id: &str| c.shared.devices.values().any(|d| d.was.iter().any(|w| w == id));
         for id in c.shared.devices.keys().chain(c.rows.values().filter_map(|r| r["device"].as_str().map(String::from)).collect::<Vec<_>>().iter()) {
             if !ids.contains(id) {
                 ids.push(id.clone());
@@ -280,11 +282,13 @@ impl BackupsExt for Device {
         }
         let devices: Vec<Value> = ids
             .iter()
+            .filter(|id| !before(id))
             .map(|id| {
                 let info = c.shared.devices.get(id).cloned().unwrap_or_default();
                 let known = c.devices.iter().find(|d| &d.0 == id);
                 let name = if info.name.is_empty() { known.map(|d| d.1.clone()).unwrap_or_else(|| id.clone()) } else { info.name.clone() };
-                let mut backups: Vec<&Value> = c.rows.values().filter(|r| r["device"] == id.as_str()).collect();
+                let all = again::all_of(&c.shared, id);
+                let mut backups: Vec<&Value> = c.rows.values().filter(|r| of(r, &all)).collect();
                 backups.sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
                 json!({
                     "id": id, "name": name, "kind": info.kind, "system": info.system, "meta": info.meta,
@@ -303,6 +307,7 @@ impl BackupsExt for Device {
             "job": j.as_ref().map(job_view),
             "reading": c.reading,
             "settingsError": c.settings_error,
+            "off": again::off(&c.shared, &me),
         })
         })
         .unwrap_or_else(|| json!({ "locked": true, "devices": [], "deleted": [] }))
@@ -353,9 +358,10 @@ impl BackupsExt for Device {
         let progress = Arc::new(Progress::default());
         let halt = Arc::new(AtomicBool::new(false));
         let parent_id = cached(self, |c| {
+            let all = again::all_of(&c.shared, &me);
             c.rows
                 .values()
-                .filter(|r| r["device"] == me.as_str() && r["kind"] == "folders")
+                .filter(|r| of(r, &all) && r["kind"] == "folders")
                 .max_by_key(|r| r["time"].as_u64())
                 .and_then(|r| r["id"].as_str().map(String::from))
         });
@@ -465,7 +471,8 @@ impl BackupsExt for Device {
         let mut done = Restored::default();
         let at: Option<String> = match a["to"].as_str().unwrap_or_default() {
             "origin" => {
-                if s.device != self.backup_me()? {
+                let me = self.backup_me()?;
+                if !cached(self, |c| again::all_of(&c.shared, &me)).contains(&s.device) {
                     return Err("only on the device it came from".into());
                 }
                 for (p, e) in &picked {
@@ -591,9 +598,15 @@ fn parse_id(id: &str) -> Result<commonty_storage::client::BackupId, String> {
     backup_id(d, t).map_err(err)
 }
 
+// whether a backup was made under one of these ids
+fn of(row: &Value, ids: &[String]) -> bool {
+    row["device"].as_str().is_some_and(|d| ids.iter().any(|i| i == d))
+}
+
 fn backups_of(d: &Device, device: &str) -> Vec<String> {
     cached(d, |c| {
-        let mut v: Vec<(u64, String)> = c.rows.values().filter(|r| r["device"] == device).filter_map(|r| Some((r["time"].as_u64()?, r["id"].as_str()?.to_string()))).collect();
+        let all = again::all_of(&c.shared, device);
+        let mut v: Vec<(u64, String)> = c.rows.values().filter(|r| of(r, &all)).filter_map(|r| Some((r["time"].as_u64()?, r["id"].as_str()?.to_string()))).collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.0));
         v.into_iter().map(|x| x.1).collect()
     })
@@ -743,8 +756,17 @@ fn refresh(app: &tauri::AppHandle) {
                 let name = devices.iter().find(|d| &d.0 == me).map(|d| d.1.clone()).unwrap_or_default();
                 let kind = if system() == "android" { "phone" } else { "computer" };
                 let info = shared.devices.entry(me.clone()).or_insert_with(DeviceInfo::default);
+                let mut news = false;
                 if info.name != name || info.kind != kind || info.system != system() || info.meta != meta() {
                     (info.name, info.kind, info.system, info.meta) = (name, kind.into(), system().into(), meta());
+                    news = true;
+                }
+                // what was chosen before a Forgot PIN; a note not read now is tried at the next refresh
+                match again::ids(&device.dir, me) {
+                    Ok(ids) => news |= again::goes_along(&mut shared, &ids, me),
+                    Err(e) => eprintln!("backups: which ids this computer had is not known: {e}"),
+                }
+                if news {
                     // over what was read: a change on another device meanwhile refuses this, and the next refresh tries again
                     if let Err(e) = settings::SettingsFile::write_over(c, &shared.bytes(), base) {
                         eprintln!("backups: this device's line not saved: {e}");

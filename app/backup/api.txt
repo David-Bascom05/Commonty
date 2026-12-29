@@ -1,5 +1,6 @@
 # commonty-app-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn now() -> u64
+crate: pub mod again
 crate: pub mod folders
 crate: pub mod place
 crate: pub mod progress
@@ -8,6 +9,11 @@ crate: pub mod settings
 crate: pub mod store
 crate: pub mod view
 crate: pub use commonty_backup as engine
+crate::again: pub const NOTE: &str
+crate::again: pub fn all_of(s: &Shared, id: &str) -> Vec<String>
+crate::again: pub fn goes_along(s: &mut Shared, ids: &[String], me: &str) -> bool
+crate::again: pub fn ids(dir: &Path, me: &str) -> io::Result<Vec<String>>
+crate::again: pub fn off(s: &Shared, me: &str) -> bool
 crate::folders: #[derive(Clone, Debug)] pub struct Node
 crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub children: Vec<Node>
 crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub entry: Entry
@@ -103,6 +109,7 @@ crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub 
 crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub running: bool
 crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub schedule: Schedule
 crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub system: String
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub was: Vec<String>
 crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared
 crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared :: pub devices: BTreeMap<String, DeviceInfo>
 crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared :: pub other: Map<String, Value>
@@ -112,6 +119,7 @@ crate::settings: impl SettingsFile for commonty_storage::client::Client
 crate::settings: impl Shared
 crate::settings: impl Shared :: pub fn bytes(&self) -> Vec<u8>
 crate::settings: impl Shared :: pub fn parse_strict(bytes: &[u8]) -> std::result::Result<Shared, String>
+crate::settings: impl merged::Mergeable for Shared
 crate::settings: pub const PATH: &str
 crate::settings: pub fn add_folders(shared: &mut Shared, device: &str, picked: &[std::path::PathBuf]) -> Result<(), String>
 crate::settings: pub fn apply(shared: &mut Shared, device: &str, change: &Change) -> Result<(), String>
@@ -120,7 +128,7 @@ crate::settings: pub fn update<F: SettingsFile>(f: &mut F, change: impl FnOnce(&
 crate::settings: pub trait SettingsFile
 crate::settings: pub trait SettingsFile :: fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error>
 crate::settings: pub trait SettingsFile :: fn write_over(&mut self, data: &[u8], base: Option<Self::Ver>) -> std::result::Result<(), commonty_storage::Error>
-crate::settings: pub trait SettingsFile :: type Ver: Copy
+crate::settings: pub trait SettingsFile :: type Ver
 crate::store: impl BackupStore for ClientStore
 crate::store: impl BackupStore for MemSink
 crate::store: impl ClientStore
