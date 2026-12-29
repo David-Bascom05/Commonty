@@ -289,6 +289,69 @@ pub fn oidc_env(
     Ok(())
 }
 
+/// GitHub's API, which the engine gives every job as GITHUB_API_URL
+pub const GITHUB_API: &str = "https://api.github.com";
+/// What a private repository's job gets in its place: a name that is nowhere
+/// (RFC 2606), so a step that asks fails at once, and its error says so
+pub const NO_GITHUB_API: &str = "https://github-api-off.invalid";
+const NO_GITHUB_API_TOLD: &str = "\ncommonty: the job of a private repository is not given the address of GitHub's API. If a step needs it, write `env: GITHUB_API_URL: https://api.github.com` in the workflow, at its top or in the job.\n";
+const API_VARIABLES: [&str; 2] = ["GITHUB_API_URL", "GITHUB_GRAPHQL_URL"];
+
+/// The job of a private repository gets no address of GitHub's API unless its
+/// workflow gives one (`env: GITHUB_API_URL: ...`) or its signed input does
+/// (`github.api_url`, the repository's own setting). True when it got none
+pub fn api_address(executable: &mut yaml_serde::Value, job: &str, input: &Input) -> Result<bool, String> {
+    let github = input.context.as_ref().map(|c| &c.github);
+    if !input.private || github.is_some_and(|g| g["event"]["repository"]["private"] == false || g["api_url"] == GITHUB_API) {
+        return Ok(false);
+    }
+    // a workflow's own `env:` does not replace the engine's names; a job's does
+    let top = executable.get("env").cloned().unwrap_or_default();
+    let job = executable
+        .get_mut("jobs")
+        .and_then(|j| j.get_mut(job))
+        .and_then(yaml_serde::Value::as_mapping_mut)
+        .ok_or("the job is not a mapping")?;
+    let key = yaml_serde::Value::String("env".into());
+    if !job.contains_key(&key) {
+        job.insert(key.clone(), yaml_serde::Value::Mapping(Default::default()));
+    }
+    let env = job.get_mut(&key).and_then(yaml_serde::Value::as_mapping_mut).ok_or("job env")?;
+    let mut given = false;
+    for name in API_VARIABLES {
+        let name = yaml_serde::Value::String(name.into());
+        if let Some(value) = env.get(&name).or_else(|| top.get(&name)).cloned() {
+            env.insert(name, value);
+            given = true;
+        } else if !given {
+            env.insert(name, NO_GITHUB_API.into());
+        }
+    }
+    if given {
+        return Ok(false);
+    }
+    // the engine works these out before the job's own names count
+    unread(env);
+    if let Some(top) = executable.get_mut("env").and_then(yaml_serde::Value::as_mapping_mut) {
+        unread(top);
+    }
+    Ok(true)
+}
+
+/// `github.api_url` in an `env:` block's expressions read as withheld
+fn unread(env: &mut yaml_serde::Mapping) {
+    for (_, value) in env.iter_mut() {
+        let Some(text) = value.as_str().filter(|t| t.contains("${{")) else { continue };
+        let mut text = text.to_string();
+        for name in ["api_url", "graphql_url"] {
+            for written in [format!("github.{name}"), format!("github['{name}']")] {
+                text = text.replace(&written, &format!("'{NO_GITHUB_API}'"));
+            }
+        }
+        *value = text.into();
+    }
+}
+
 /// Git's config for the engine (its HOME is the job's .ci-home): one
 /// `url.<copy>.insteadOf <github>` per pinned action. Every value comes from
 /// the signed input's lock, made of checked names and commits.
@@ -489,6 +552,7 @@ pub fn run(
     report_step(&mut executable, &input.job_name, &helper)?;
     event_env(&mut executable, input)?;
     oidc_env(&mut executable, &input.job_name, secrets)?;
+    let withheld = api_address(&mut executable, &input.job_name, input)?;
     write(&executable)?;
     let file = fs::File::create(log).map_err(|e| e.to_string())?;
     let stderr_file = file.try_clone().map_err(|e| e.to_string())?;
@@ -527,6 +591,7 @@ pub fn run(
     let mut file = file;
     let mut terminal = None;
     let mut failed = false;
+    let mut shown = false;
     loop {
         let mut line = Vec::new();
         // Each machine event has a bounded metadata size. Logs/artifacts are
@@ -547,6 +612,7 @@ pub fn run(
         mask.push(&line, false, &mut file)
             .map_err(|e| e.to_string())?;
         let event: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        shown |= withheld && event["output"].as_str().is_some_and(|o| o.contains(NO_GITHUB_API.trim_start_matches("https://")));
         // `conclusion` is after the step's `continue-on-error`
         if !failed && event["type"] == "step_finished" && event["conclusion"] == "failure" {
             failed = true;
@@ -575,6 +641,10 @@ pub fn run(
         .map_err(|_| "CI stderr reader stopped")?
         .map_err(|e| e.to_string())?;
     mask.push(&[], true, &mut file).map_err(|e| e.to_string())?;
+    if shown && terminal != Some(Verdict::Verified) {
+        use std::io::Write;
+        file.write_all(NO_GITHUB_API_TOLD.as_bytes()).map_err(|e| e.to_string())?;
+    }
     file.sync_all().map_err(|e| e.to_string())?;
     let verdict = terminal.ok_or("engine did not report completed execution")?;
     if verdict == Verdict::Verified && !status.success() {
@@ -698,6 +768,57 @@ mod tests {
         let env = &doc["jobs"]["deploy"]["env"];
         assert_eq!(env["ACTIONS_ID_TOKEN_REQUEST_URL"], yaml_serde::Value::String(OIDC_URL.into()));
         assert_eq!(env[OIDC_TOKEN], yaml_serde::Value::String("${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}".into()));
+    }
+
+    #[test]
+    fn a_private_repositorys_job_gets_githubs_api_only_when_told() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "a",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": true, "deployment": false, "fork": false,
+            "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "x",
+            "secrets": []
+        }))
+        .unwrap();
+        let run = |input: &Input, text: &str| {
+            let mut doc: yaml_serde::Value = yaml_serde::from_str(text).unwrap();
+            let withheld = api_address(&mut doc, "a", input).unwrap();
+            let env = serde_json::to_value(&doc["jobs"]["a"]).unwrap()["env"].clone();
+            (withheld, env["GITHUB_API_URL"].clone(), env["GITHUB_GRAPHQL_URL"].clone())
+        };
+        let plain = "jobs: {a: {steps: []}}";
+        let off = (true, NO_GITHUB_API.into(), NO_GITHUB_API.into());
+        // nothing known of the repository is as good as private
+        assert_eq!(run(&input, plain), off);
+        let mut context = commonty_ci_workflow::context::Context::default();
+        context.github = serde_json::json!({"api_url": "https://git.commonty.org/api/v1", "event": {"repository": {"private": true}}});
+        input.context = Some(context.clone());
+        assert_eq!(run(&input, plain), off);
+        let mut doc: yaml_serde::Value =
+            yaml_serde::from_str("env: {A: '${{ github.api_url }}/x', B: github.api_url}\njobs: {a: {env: {C: \"${{ github['graphql_url'] }}\"}, steps: []}}").unwrap();
+        api_address(&mut doc, "a", &input).unwrap();
+        assert_eq!(doc["env"]["A"], yaml_serde::Value::String(format!("${{{{ '{NO_GITHUB_API}' }}}}/x")));
+        assert_eq!(doc["env"]["B"], yaml_serde::Value::String("github.api_url".into()));
+        assert_eq!(doc["jobs"]["a"]["env"]["C"], yaml_serde::Value::String(format!("${{{{ '{NO_GITHUB_API}' }}}}")));
+        // the workflow says so, at its top or in the job; the job's counts
+        for text in [
+            "env: {GITHUB_API_URL: here}\njobs: {a: {steps: []}}",
+            "jobs: {a: {env: {GITHUB_API_URL: here}, steps: []}}",
+            "env: {GITHUB_API_URL: there}\njobs: {a: {env: {GITHUB_API_URL: here}, steps: []}}",
+        ] {
+            assert_eq!(run(&input, text), (false, "here".into(), Value::Null), "{text}");
+        }
+        // the repository says so, or is public: the engine's own is left
+        context.github["api_url"] = GITHUB_API.into();
+        input.context = Some(context.clone());
+        assert_eq!(run(&input, plain), (false, Value::Null, Value::Null));
+        context.github = serde_json::json!({"api_url": "x", "event": {"repository": {"private": false}}});
+        input.context = Some(context);
+        assert_eq!(run(&input, plain), (false, Value::Null, Value::Null));
     }
 
     #[test]

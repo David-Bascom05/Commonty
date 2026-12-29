@@ -54,6 +54,14 @@ Walls hit so far:
   `env:`, which it evaluates, so only values that cannot hold an expression
   (no `${{` or `}}`) go there; every value is in its process environment.
   Upstream: an event-file option.
+- wrkflw gives every job the address of GitHub's API (`GITHUB_API_URL`,
+  `GITHUB_GRAPHQL_URL`, `github.api_url`). The job of a private repository
+  gets one that is nowhere instead (`https://github-api-off.invalid`), unless
+  its workflow gives an address itself (`env: GITHUB_API_URL:
+  https://api.github.com`, at its top or in the job) or `github.api_url` in
+  its signed input is GitHub's. A failed job whose log shows it says how to
+  give it (`api_address` in `core/ci/executor/src/engine.rs`). An action that
+  has GitHub's address written into its own code still uses it.
 
 ## Runs on the box
 
