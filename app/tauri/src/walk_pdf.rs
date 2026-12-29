@@ -50,6 +50,18 @@ pub fn file(n: usize) -> Vec<u8> {
 }
 
 // one page with one paragraph of three lines, and a line under it
+// a plan: its walls, and two layers, the pipes shown and the wires not
+fn plan() -> Vec<u8> {
+    let text = "0 g 40 100 220 4 re f /OC /P BDC 0 0 1 rg 60 200 60 60 re f BT /F1 12 Tf 60 180 Td (Pipes here) Tj ET EMC /OC /W BDC 1 0 0 rg 180 200 60 60 re f BT /F1 12 Tf 180 180 Td (Wires here) Tj ET EMC";
+    written(&["<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R 7 0 R] /D << /OFF [7 0 R] /Order [[(House) 6 0 R 7 0 R]] >> >> >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> /Properties << /P 6 0 R /W 7 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /OCG /Name (Pipes) >>".into(),
+        "<< /Type /OCG /Name (Wires) >>".into()])
+}
+
 fn paragraph() -> Vec<u8> {
     said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET")
 }
@@ -153,6 +165,7 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
         Some("scans.pdf") => scans(),
         Some("photo.pdf") => photo(),
         Some("text.pdf") => paragraph(),
+        Some("house.pdf") => plan(),
         Some("long.pdf") => file(300),
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),

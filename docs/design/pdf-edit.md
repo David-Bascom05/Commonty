@@ -256,14 +256,16 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   holds something not saved, or the file has a value and no look for it.
 - **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, round buttons, a list, and a total
   of others, and takes any field off. The total is that same line, so other programs add it up too. A name is made one of a kind,
-  as a form asks. Fields are in Helvetica with a thin grey edge. Taking off one with an answer writes the file anew without it.
+  as a form asks. Fields have a thin grey edge. Taking off one with an answer writes the file anew without it.
   A signed PDF is refused.
 - `flat.rs` makes a form part of its pages, in a copy (Save with the form fixed, under More): what each field shows is drawn into the page, in its own
   look or, where the file has none, in ours. Fields, their scripts, signatures and hidden answers go, and the file is written anew without them. A button
   meant for the screen alone is left out. Comments stay as they are. An answer that cannot be drawn is refused, with its page, and never dropped.
 - Round buttons of which one can be on are one field: each is put on with its answer, those with the same question belong together, and one
   alone is not saved. The question, and whether it must be answered, is the same for all of them. An answer can be taken back in Commonty.
-- Other fonts and colours for a field are not built.
+- A new field's answer is written in Helvetica or Times, plain or bold, in a size (or as large as fits) and a colour that are chosen with its name
+  (`Letters`). Every PDF reader has these fonts, so none goes into the file; their widths are in `lines.rs`, and a test holds them against what the
+  viewer draws. Fields of other programs are written in whichever of the four looks most like theirs, by its name. Theirs cannot be changed.
 
 ## A password (`lock.rs`)
 
@@ -406,13 +408,12 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| Fonts and colours of a form field | ? | not built: one font, one look | small |
+| Fonts and colours of a field the PDF has already | ? | not built: a new field has its font, size and colour | small |
 | Links put on a page, changed or taken off | ? | not built: links are followed | middle |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
-| Layers turned on and off | Acrobat ? | not built: shown as the file says | small |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
 | Tags for screen readers made and checked | Acrobat | not built | large |
