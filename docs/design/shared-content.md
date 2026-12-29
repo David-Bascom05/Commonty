@@ -72,7 +72,9 @@ Keys follow storage's key hierarchy (storage.md, Key hierarchy):
   directly) keep opening with that key from the key archive. New entries
   use file keys; nothing old is rewritten for it.
 - A writer reads a fresh challenged head and the newest epoch before
-  sealing; a device refuses a head or an epoch older than one it has seen.
+  sealing; a device refuses a head or an epoch older than one it had seen as
+  it asked. Of two readings at once the late one takes the newer head
+  (`core/accounts/keys/tests/crossing.rs`).
 - Dedup is inside the namespace only: by the keyed fingerprint in the
   sealed manifest. Stored pieces are named by their ciphertext's hash.
 
