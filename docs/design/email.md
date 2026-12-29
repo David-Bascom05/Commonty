@@ -183,6 +183,9 @@ appears. Replies to outside addresses are not built yet; the message says so.
   viewer ([previews.md](previews.md)) can be looked at in its message: only
   when the person asks, read in the viewer's worker as every file there, and
   held by the app no longer than its last piece or the lock.
+- **Save all** writes a message's files into the folder the person picks, each
+  under the next free name, so nothing there is written over. A phone's dialog
+  takes one file: there they are one zip, named as the subject.
 - Files are attached from the system's dialog or dropped on the window while a
   mail is written; the app keeps their paths, the window never names one.
 - A mail whose own words say that a file is attached, and that has none, is

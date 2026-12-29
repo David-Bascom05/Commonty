@@ -667,6 +667,13 @@ pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)>
     Some((attachment_name(part, index), mime_of(part), part.contents().to_vec()))
 }
 
+/// Every attachment, by the name it is saved under
+pub fn attachments(raw: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let Some(m) = parse(raw).filter(|m| m.parts.len() <= MOST_PARTS) else { return Vec::new() };
+    let all = m.attachments.iter().enumerate();
+    all.filter_map(|(i, at)| m.part(*at).map(|p| (attachment_name(p, i), p.contents().to_vec()))).collect()
+}
+
 /// A file attached to member mail
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attached {

@@ -20,6 +20,7 @@ description: Open messages, view and save attachments, follow links and search.
 - Click **View** to open a picture, PDF, Word or Excel file, video or other file the app can show.
 - The arrows at the top step through the message's other files. **Back** returns to the message.
 - Click **Save** to keep a copy.
+- With several files, **Save all** puts them in a folder you pick. Files already there stay. On a phone they are saved together as one zip file.
 
 ## Read without a connection
 

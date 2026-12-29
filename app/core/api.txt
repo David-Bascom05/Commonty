@@ -244,6 +244,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleSave { id: Option<String>, rule: MailRule }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Rules
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Save { id: String, index: usize }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SaveAll { id: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Send { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendLater { id: String, when: Option<u64>, confirm: BTreeMap<String, String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendWaiting { but: Vec<String> }
@@ -582,6 +583,8 @@ crate::emoji: pub fn bytes(l: &List) -> Vec<u8>
 crate::emoji: pub fn merge(base: Option<&List>, a: &List, b: &List) -> List
 crate::emoji: pub fn parse(bytes: &[u8]) -> Option<List>
 crate::emoji: pub fn picture_file(id: &str) -> Option<String>
+crate::files: pub fn add_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String>
+crate::files: pub fn numbered(name: &str, n: usize) -> String
 crate::files: pub fn plain(e: &std::io::Error) -> String
 crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
@@ -811,6 +814,7 @@ crate::message: pub const WRITTEN_HERE: &str
 crate::message: pub fn after(raw: &[u8]) -> Vec<String>
 crate::message: pub fn answer_to(raw: &[u8]) -> Vec<String>
 crate::message: pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)>
+crate::message: pub fn attachments(raw: &[u8]) -> Vec<(String, Vec<u8>)>
 crate::message: pub fn compose(from: &str, people: &People, subject: &str, date: u64, body: &str, files: &[Attached], emoji: &[Picture], called: &Called) -> Result<Vec<u8>, String>
 crate::message: pub fn count_attachments(raw: &[u8]) -> u32
 crate::message: pub fn decode_header(value: &str) -> String

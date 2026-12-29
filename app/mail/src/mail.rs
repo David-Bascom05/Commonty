@@ -418,6 +418,10 @@ pub trait MailExt {
     fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>;
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
+    #[cfg(not(target_os = "android"))]
+    fn save_attachments(&self, id: &str, into: &Path) -> Result<usize, String>;
+    #[cfg(any(test, target_os = "android"))]
+    fn zipped_attachments(&self, id: &str) -> Result<(String, Vec<u8>, usize), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
     fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
@@ -1059,7 +1063,7 @@ impl MailExt for Device {
                 let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
                 self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?
             }
-            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } | Mail::Print { .. } => {
+            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::SaveAll { .. } | Mail::OpenLink { .. } | Mail::Print { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
             Mail::People => {
@@ -1195,6 +1199,38 @@ impl MailExt for Device {
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
         let (_, bytes) = self.attachment(id, index)?;
         commonty_app_core::files::replace_file(to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| format!("{}: {e}", to.display())))
+    }
+
+    /// All of a message's, in the folder the person picked, each beside what is
+    /// there already. Answers how many
+    #[cfg(not(target_os = "android"))]
+    fn save_attachments(&self, id: &str, into: &Path) -> Result<usize, String> {
+        let all = self.with_message(id, |raw| Ok(message::attachments(raw)))?;
+        for (name, bytes) in &all {
+            commonty_app_core::files::add_file(into, name, bytes)?;
+        }
+        Ok(all.len())
+    }
+
+    /// All of a message's as one zip, named as its subject: that name, the zip
+    /// and how many are in it. Kept as they are, not packed smaller: most are
+    /// already
+    #[cfg(any(test, target_os = "android"))]
+    fn zipped_attachments(&self, id: &str) -> Result<(String, Vec<u8>, usize), String> {
+        let account = self.account_key()?;
+        let subject = view(&entry_in(self, &lists::here(self, &last_list(self, &account))?.0.all(), id)?).subject;
+        let all = self.with_message(id, |raw| Ok(message::attachments(raw)))?;
+        let as_is = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let (mut out, mut had) = (zip::ZipWriter::new(std::io::Cursor::new(Vec::new())), std::collections::HashSet::new());
+        for (name, bytes) in &all {
+            // (a disk may take "A.txt" and "a.txt" for one)
+            let name = (1..).map(|n| commonty_app_core::files::numbered(name, n)).find(|n| had.insert(n.to_lowercase())).unwrap_or_default();
+            out.start_file(name, as_is).map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut out, bytes).map_err(|e| e.to_string())?;
+        }
+        let bytes = out.finish().map_err(|e| e.to_string())?.into_inner();
+        let name = if subject.trim().is_empty() { "Attachments".into() } else { subject };
+        Ok((message::safe_file_name(&format!("{}.zip", name.chars().take(80).collect::<String>())), bytes, all.len()))
     }
 
     /// One attachment's name and bytes, for a save dialog that takes them
