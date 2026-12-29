@@ -81,6 +81,10 @@ only opaque, padded objects.
   by the same freeing pass as Photos (marks, a week's grace, references
   counted again just before). A file another device added to a title already
   in Trash goes with the title, its days counted from when it was added.
+  The days must be up by the record and since this device first saw it in
+  Trash, by its own clock and after hearing from the boxes: one put there on a
+  device that was away for weeks, or whose clock is behind, has all its days
+  for everybody else (`a_film_trashed_on_a_device_that_was_away_has_all_its_days_here`).
 
 Kept on the device, sealed under its own key as Photos does: the library's
 index, every title's details, every poster and backdrop at the sizes drawn,
@@ -114,6 +118,11 @@ test (`core/movies/store/tests/devices.rs`):
   the change was made on says once "<title> was deleted on another device."
   That device alone writes; the others only do not show an entry that will go.
   A family's shared library refuses a write behind another, so it has none.
+- A device that was away for days refuses what a person does until it has heard
+  from the boxes: Trash, restore and a new name are taken whenever they are made
+  (`what_a_person_does_is_taken_however_long_the_device_was_away`). Only what the
+  app writes by itself, what refers to a file already stored and what frees one
+  ask for a view less than a day old.
 
 An entry that does not come, or does not read, stops nothing else: it stays
 as last read, the page says one could not be read, and asks again by itself.

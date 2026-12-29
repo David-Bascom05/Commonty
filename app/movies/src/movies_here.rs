@@ -52,6 +52,7 @@ pub fn read_again(device: &Device) {
         if listed(device)?.is_empty() && o.lib.read().unwrap_or_else(|e| e.into_inner()).downloads().is_empty() { return Ok(()); }
         let store = Store(device);
         refresh(&o, &store, &Mine(&store))?;
+        crate::movies::see_trash(device, &o);
         take_over(device)
     })();
     if let Err(e) = done { eprintln!("movies: what is kept here not read again: {e}"); }

@@ -209,13 +209,16 @@ impl Library {
         for v in self.videos.values_mut().filter(|v| v.title == id && v.trashed == when) { v.trashed = None; }
         Ok(())
     }
+    /// Since when a file is in Trash, by itself or with its title
+    pub fn trashed_since(&self, v: &Video) -> Option<i64> {
+        v.trashed.or_else(|| Some(self.titles.get(&v.title)?.trashed?.max(v.added)))
+    }
     /// Files whose time in Trash is up, by its days. One another device added
     /// to a title in Trash, which carries no mark of its own, goes with the
     /// title: its days begin when it was added, if that was later.
     pub fn expired(&self, now: i64, days: u32) -> Vec<&Video> {
         let limit = i64::from(days) * 86_400;
-        let since = |v: &Video| v.trashed.or_else(|| Some(self.titles.get(&v.title)?.trashed?.max(v.added)));
-        self.videos.values().filter(|v| since(v).is_some_and(|t| now.saturating_sub(t) >= limit)).collect()
+        self.videos.values().filter(|v| self.trashed_since(v).is_some_and(|t| now.saturating_sub(t) >= limit)).collect()
     }
     /// Whether any entry still refers to this stored original (or copy).
     pub fn refers(&self, content: &str) -> bool {

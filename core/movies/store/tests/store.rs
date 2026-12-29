@@ -74,6 +74,7 @@ fn add_play_and_progress_stays_personal() {
 
     // Trash, then purge: both entries leave, and the original nothing refers to now
     m.trash(&lib, &t, 300).unwrap();
+    m.see_trash(300).unwrap();
     assert_eq!(m.purge(&lib, 300 + 31 * 86_400).unwrap(), 2);
     assert_eq!(lib.list("movies/o/").unwrap().len(), 1, "marked, not yet freed");
     m.purge(&lib, 300 + 39 * 86_400).unwrap();
@@ -130,6 +131,7 @@ fn subtitles_are_kept_with_their_video() {
     assert!(text.contains("Hi"));
     assert!(m.subtitle(&lib, &v, 2).is_err());
     m.trash(&lib, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     m.purge(&lib, 200 + 31 * 86400).unwrap();
     assert!(!lib.list("movies/s/").unwrap().is_empty(), "kept until the original goes");
     m.purge(&lib, 200 + 39 * 86400).unwrap();
@@ -468,6 +470,7 @@ fn going_over_an_overtaken_read_does_not_bring_back_what_this_device_freed() {
     let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
     m.add_file(&lib, &open, a, &t, 100).unwrap();
     m.trash(&lib, &t, 300).unwrap();
+    m.see_trash(300).unwrap();
     // read while the title and its file are still in storage, then freed here before the read is taken in
     let read = Movies::fetch(Movies::open(tempfile::tempdir().unwrap().path(), [1; 32], [2; 32], "family1").unwrap().snapshot(), &lib, &Mine(&mine)).unwrap();
     assert_eq!(m.purge(&lib, 300 + 31 * 86_400).unwrap(), 1);
@@ -599,6 +602,7 @@ fn a_file_whose_stored_copy_went_meanwhile_goes_up_itself() {
     {
         let mut m = m.write().unwrap();
         m.trash(&lib, &title, 101).unwrap();
+        m.see_trash(101).unwrap();
         m.purge(&lib, 101 + 400 * 86_400).unwrap();
         assert!(!m.library().videos.contains_key(&first));
         assert!(m.enter(&lib, sent, adding("Charade (1963).mp4", film.len() as u64), 102 + 400 * 86_400).unwrap().is_none(), "not entered over a copy that is to be freed");
