@@ -94,6 +94,16 @@ crate: pub trait Trust: Send + Sync + 'static :: fn check<'a>(&'a self, key: &'a
 crate: pub type Conn = Arc<dyn Connection>
 crate: pub type RecvHalf = Box<dyn AsyncRead + Send + Unpin>
 crate: pub type SendHalf = Box<dyn AsyncWrite + Send + Unpin>
+crate::iroh: #[derive(Clone)] pub struct Config
+crate::iroh: #[derive(Clone)] pub struct Config :: pub alpns: Vec<Vec<u8>>
+crate::iroh: #[derive(Clone)] pub struct Config :: pub bind: Vec<SocketAddr>
+crate::iroh: #[derive(Clone)] pub struct Config :: pub pinned: Vec<RelaySpec>
+crate::iroh: #[derive(Clone)] pub struct Config :: pub relay_only: bool
+crate::iroh: #[derive(Clone)] pub struct Config :: pub relay_roots: Vec<Vec<u8>>
+crate::iroh: #[derive(Clone)] pub struct Config :: pub relay_token: Option<String>
+crate::iroh: #[derive(Clone)] pub struct Config :: pub relays: Vec<String>
+crate::iroh: #[derive(Clone)] pub struct Config :: pub secret: [u8; 32]
+crate::iroh: #[derive(Clone)] pub struct Config :: pub trust: Arc<dyn Trust>
 crate::iroh: impl Config
 crate::iroh: impl Config :: pub fn new(secret: [u8; 32], trust: Arc<dyn Trust>) -> Config
 crate::iroh: impl Connection for IrohConn
@@ -114,16 +124,6 @@ crate::iroh: pub fn endpoint_addr(to: &NodeAddr, ours: &[RelayUrl]) -> Result<En
 crate::iroh: pub fn pin_of(cert_der: &[u8]) -> [u8; 32]
 crate::iroh: pub fn relay_tls(pins: Pins, roots: &[Vec<u8>]) -> ::iroh::tls::CaTlsConfig
 crate::iroh: pub fn sound(urls: &[String], pinned: &[RelaySpec]) -> (Vec<String>, Vec<RelaySpec>)
-crate::iroh: pub struct Config
-crate::iroh: pub struct Config :: pub alpns: Vec<Vec<u8>>
-crate::iroh: pub struct Config :: pub bind: Vec<SocketAddr>
-crate::iroh: pub struct Config :: pub pinned: Vec<RelaySpec>
-crate::iroh: pub struct Config :: pub relay_only: bool
-crate::iroh: pub struct Config :: pub relay_roots: Vec<Vec<u8>>
-crate::iroh: pub struct Config :: pub relay_token: Option<String>
-crate::iroh: pub struct Config :: pub relays: Vec<String>
-crate::iroh: pub struct Config :: pub secret: [u8; 32]
-crate::iroh: pub struct Config :: pub trust: Arc<dyn Trust>
 crate::iroh: pub struct IrohTransport
 crate::iroh: pub type Pins = Arc<RwLock<HashMap<IpAddr, [u8; 32]>>>
 crate::mem: #[derive(Default)] pub struct Hub

@@ -28,6 +28,11 @@ pub enum Ask {
     Unforward { local: u16 },
     /// through the system, or in the app only
     System { on: bool },
+    /// internet through home, through this box of the person's, or no longer.
+    /// The interface was made first
+    #[cfg(target_os = "linux")]
+    #[serde(rename_all = "camelCase")]
+    WayOut { through: Option<String> },
     /// this connection, carried to a name and port until its end is closed
     Connect { name: String, port: u16 },
     /// the service ends; with `forget`, its key is deleted before the answer
@@ -49,10 +54,18 @@ pub fn address(app: &Path) -> PathBuf {
     app.join("private.door").join("service.sock")
 }
 
+#[cfg(target_os = "linux")]
+type WhereIs = Box<dyn Fn(&str) -> Option<commonty_transport::NodeAddr> + Send + Sync>;
+
 pub(crate) struct Inside {
     pub joins: Arc<Joins>,
     pub router: Arc<Router>,
     pub rt: tokio::runtime::Handle,
+    #[cfg(target_os = "linux")]
+    pub way_out: Arc<crate::way_out::WayOut>,
+    /// where a box of the person's is, by its key
+    #[cfg(target_os = "linux")]
+    pub where_is: WhereIs,
     /// ends the service; true: its key deleted first
     pub end: Box<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
 }
@@ -90,7 +103,22 @@ fn answer(s: &Stream, inside: &Inside) -> io::Result<()> {
     let Frame::Json(b) = frame::read(&mut from, MOST_ASKED)? else { return Err(io::ErrorKind::InvalidData.into()) };
     let r = match serde_json::from_slice::<Ask>(&b) {
         Err(_) => Err("no such request".to_string()),
-        Ok(Ask::State) => Ok(json!({ "key": inside.router.key().hex(), "release": crate::drive::carrying::release(), "status": inside.joins.status(Some(&inside.router)) })),
+        Ok(Ask::State) => {
+            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+            let mut v = json!({ "key": inside.router.key().hex(), "release": crate::drive::carrying::release(), "status": inside.joins.status(Some(&inside.router)) });
+            #[cfg(target_os = "linux")]
+            if let Some((by, is)) = inside.way_out.is() {
+                v["wayOut"] = json!({ "box": by.hex(), "is": is });
+            }
+            Ok(v)
+        }
+        #[cfg(target_os = "linux")]
+        Ok(Ask::WayOut { through: None }) => inside.way_out.end().map(|()| json!({})),
+        #[cfg(target_os = "linux")]
+        Ok(Ask::WayOut { through: Some(k) }) => match (inside.where_is)(&k) {
+            Some(at) => inside.way_out.through(at).map(|()| json!({})),
+            None => Err("not a box of yours".into()),
+        },
         Ok(Ask::Forward { name, port, local }) => inside.joins.forward_at(&name, port, local).map(|f| json!(f)),
         Ok(Ask::Unforward { local }) => inside.joins.unforward(local).map(|()| json!({})),
         Ok(Ask::System { on }) => inside.joins.set_system(on).map(|()| json!({})),

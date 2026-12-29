@@ -22,6 +22,7 @@ let
   session = pkgs.writeShellScript "session" ''
     part=$1; shift
     [ "$part" != network-service ] || part=service
+    [ "$part" != network-helper ] || part=helper PATH=/run/current-system/sw/bin
     COMMONTY_TRY_SESSION=$(printf '%s\n' "$@") APPDIR=${programs} APPIMAGE=$0 \
       exec ${programs}/tests/session "the_$part" --exact --nocapture
   '';
@@ -33,6 +34,13 @@ in
       virtualisation.tpm.enable = true;
       virtualisation.memorySize = 1536;
       security.tpm2.enable = true;
+      # an administrator who says yes to what ann's app asks for
+      security.polkit.enable = true;
+      security.polkit.extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.policykit.exec" && subject.user == "ann") return polkit.Result.YES;
+        });
+      '';
       users.users.ann = {
         isNormalUser = true;
         password = "ann";
@@ -43,6 +51,9 @@ in
         password = "ben";
       };
       environment.systemPackages = [
+        pkgs.nftables
+        pkgs.iproute2
+        pkgs.curl
         # opening Commonty, as a person does from their session
         (pkgs.writeShellScriptBin "commonty-here" ''
           mkdir -p ~/app
@@ -54,6 +65,11 @@ in
         "d /srv/box 0755 root root"
         "d /srv/box/offered 1777 root root"
       ];
+      # what her box finds wherever it is asked for
+      systemd.services.site = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 -m http.server --bind 127.0.0.1 --directory ${pkgs.writeTextDir "index.html" "a site"} 8080";
+      };
       # her box, on this same computer: nobody's session
       systemd.services.attic = {
         wantedBy = [ "multi-user.target" ];

@@ -74,6 +74,11 @@ fn this_program(running: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> PathBu
     mounted.and_then(|_| var("APPIMAGE")).filter(|i| i.is_absolute()).unwrap_or_else(|| running.to_path_buf())
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn itself() -> std::io::Result<PathBuf> {
+    Ok(this_program(&std::env::current_exe()?, |v| std::env::var_os(v).map(PathBuf::from)))
+}
+
 /// This program again, in the person's own systemd session, which ends it when
 /// they log out of the computer
 #[cfg(target_os = "linux")]
@@ -90,10 +95,11 @@ impl Starts for Session {
         use std::io::Write;
         use std::os::unix::process::CommandExt;
         static NTH: AtomicU64 = AtomicU64::new(0);
-        let exe = this_program(&std::env::current_exe().map_err(|e| e.to_string())?, |v| std::env::var_os(v).map(PathBuf::from));
+        let exe = itself().map_err(|e| e.to_string())?;
         let unit = format!("commonty-network-{}-{}", std::process::id(), NTH.fetch_add(1, SeqCst));
         let mut c = Command::new("systemd-run");
-        c.args(["--user", "--scope", "--quiet", "--collect", "--unit", &unit]).arg(exe).arg("network-service").arg(folder).arg(socket);
+        // the slice goes out directly while everything else goes through home
+        c.args(["--user", "--scope", "--quiet", "--collect", "--slice", commonty_network::out::closed::SLICE, "--unit", &unit]).arg(exe).arg("network-service").arg(folder).arg(socket);
         c.arg(if key.is_some() { "given" } else { "sealed" }).arg(release().unwrap_or_default());
         c.stdin(if key.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         c.env_clear().envs(commonty_agent::desktop::desktop_env(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))).0);
@@ -616,6 +622,11 @@ impl Drive {
     /// and the others are told at the next turn, which needs the device's own
     /// key. So it may be turned off while locked
     pub fn switch(&self, on: bool) -> Result<(), String> {
+        // the service carries it, and without it the internet would stop
+        #[cfg(target_os = "linux")]
+        if !on && crate::way_out::on() {
+            return Err("Internet through home needs it. Turn that off first".into());
+        }
         self.change(|s| s.on = on)?;
         *held(&self.carrying.not_before) = 0;
         if !on {
@@ -623,6 +634,42 @@ impl Drive {
             self.forget_key(&self.own()?)?;
         }
         Ok(())
+    }
+
+    /// Internet through home: all of this computer's, through that box of the
+    /// person's. The system asks for an administrator the first time
+    #[cfg(target_os = "linux")]
+    pub fn way_out(&self, by: &NodeKey) -> Result<(), String> {
+        let first = !crate::way_out::on();
+        let s = self.door().filter(|_| self.up()).ok_or("your private network is not on while this device is locked")?;
+        if first {
+            system::close()?;
+        }
+        let r = door::ask(s, &Ask::WayOut { through: Some(by.hex()) }).map_err(|_| "the private network is starting".to_string()).and_then(|r| r);
+        if r.is_err() && first {
+            crate::way_out::end()?;
+        }
+        r.map(|_| ())
+    }
+
+    /// "Use this connection instead": also when nobody carries it any more
+    #[cfg(target_os = "linux")]
+    pub fn way_out_ends(&self) -> Result<(), String> {
+        match self.carrying.socket.get().map(|s| door::ask(s, &Ask::WayOut { through: None })) {
+            Some(Ok(r)) => r.map(|_| ()),
+            _ => crate::way_out::end(),
+        }
+    }
+
+    /// None while it is off; else through which box, and how it goes, or
+    /// nothing of that while nobody carries it and the internet is stopped
+    #[cfg(target_os = "linux")]
+    pub fn way_out_now(&self) -> Option<Value> {
+        if !crate::way_out::on() {
+            return None;
+        }
+        let now = self.carrying.state().map(|s| s["wayOut"].clone()).filter(|w| !w.is_null());
+        Some(now.unwrap_or_else(|| json!({ "box": self.own().ok().and_then(|o| crate::way_out::chosen(&o)).map(|k| k.hex()), "is": null })))
     }
 
     /// At the app's own start, locked: the networks back up after the

@@ -29,6 +29,7 @@ use tokio::sync::{mpsc, Mutex};
 // peer never holds the accept queue
 const HANDSHAKE: Duration = Duration::from_secs(20);
 
+#[derive(Clone)]
 pub struct Config {
     // the node's Ed25519 secret: a box's storage key, a device's device key
     pub secret: [u8; 32],

@@ -12,6 +12,7 @@ crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: 
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub stop: fn()
 crate: #[cfg(target_os = "android")] pub fn set_phone(p: Phone)
 crate: #[cfg(target_os = "linux")] pub mod limits
+crate: #[cfg(target_os = "linux")] pub mod way_out
 crate: #[cfg(target_os = "linux")] pub use system::helper
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
@@ -53,6 +54,7 @@ crate: pub mod drive
 crate::door: #[cfg(target_os = "android")] pub fn address(app: &Path) -> PathBuf
 crate::door: #[cfg(target_os = "linux")] pub fn address() -> io::Result<PathBuf>
 crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: #[cfg(target_os = "linux")] WayOut { through: Option<String> }
 crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Connect { name: String, port: u16 }
 crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: End { forget: bool }
 crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Forward { name: String, port: u16, local: Option<u16> }
@@ -115,6 +117,9 @@ crate::drive::carrying: impl Carrying :: pub fn in_memory(&self) -> bool
 crate::drive::carrying: impl Carrying :: pub fn one_vpn(&self) -> bool
 crate::drive::carrying: impl Default for Carrying
 crate::drive::carrying: impl Drive
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out(&self, by: &NodeKey) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out_ends(&self) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out_now(&self) -> Option<Value>
 crate::drive::carrying: impl Drive :: pub fn begin(&self) -> Result<(), String>
 crate::drive::carrying: impl Drive :: pub fn connect(&self, joins: &Joins, rt: tokio::runtime::Handle, name: &str, port: u16) -> Result<Opened, String>
 crate::drive::carrying: impl Drive :: pub fn forward(&self, joins: &Joins, keeper: &Keeper, device: &Key, name: &str, port: u16) -> Result<Forward, String>
@@ -185,9 +190,19 @@ crate::system: pub fn anothers() -> bool
 crate::system: pub fn ask_again()
 crate::system: pub fn carries(_: &NetId, _: std::net::Ipv6Addr) -> bool
 crate::system: pub fn carries(id: &NetId, v6: std::net::Ipv6Addr) -> bool
+crate::system: pub fn close() -> Result<(), String>
 crate::system: pub fn helper(args: &[String]) -> Result<(), String>
 crate::system: pub fn iface(id: &NetId) -> String
 crate::system: pub fn made(_: &Router, _: &NetId, _: &str) -> bool
 crate::system: pub fn made(router: &Router, id: &NetId, node: &str) -> bool
 crate::system: pub fn make(_: &NetId, _: std::net::Ipv6Addr, _: Option<std::net::Ipv4Addr>) -> bool
 crate::system: pub fn make(id: &NetId, v6: std::net::Ipv6Addr, v4: Option<std::net::Ipv4Addr>) -> bool
+crate::way_out: impl WayOut
+crate::way_out: impl WayOut :: pub fn again(&self, boxes: &[NodeAddr])
+crate::way_out: impl WayOut :: pub fn end(&self) -> Result<(), String>
+crate::way_out: impl WayOut :: pub fn is(&self) -> Option<(NodeKey, Is)>
+crate::way_out: impl WayOut :: pub fn new(own: Own, transport: Arc<dyn Transport>, rt: tokio::runtime::Handle) -> WayOut
+crate::way_out: impl WayOut :: pub fn through(&self, at: NodeAddr) -> Result<(), String>
+crate::way_out: pub fn chosen(own: &Own) -> Option<NodeKey>
+crate::way_out: pub fn end() -> Result<(), String>
+crate::way_out: pub fn on() -> bool

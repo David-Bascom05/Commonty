@@ -24,6 +24,13 @@ fn the_service() {
     assert!(ended.is_ok(), "network-service: {ended:?}");
 }
 
+// what the app has pkexec start, as the app's own main does
+#[test]
+fn the_helper() {
+    let Some(a) = args() else { return };
+    commonty_app_network::helper(&a).unwrap();
+}
+
 #[test]
 fn the_box() {
     let Some(a) = args() else { return };
@@ -46,6 +53,7 @@ mod there {
     use commonty_network::locked::service::Mine;
     use commonty_network::net_records::{self, Records};
     use commonty_network::rules::Kind as NetKind;
+    use commonty_network::out;
     use commonty_network::userspace::Stack;
     use commonty_network::{follow_records, Either, NetTrust, Router};
     use commonty_transport::iroh::{Config, IrohTransport};
@@ -54,6 +62,7 @@ mod there {
     use std::path::Path;
     use std::sync::Arc;
     use std::time::Duration;
+    use tokio::sync::mpsc;
 
     const TABLET: u8 = 25;
     const BOX_AT: &str = "127.0.0.1:7481";
@@ -105,7 +114,7 @@ mod there {
         keeper.take(&lines(&records), now());
         let trust = NetTrust::new();
         let mut c = Config::new(key(BOX1).to_bytes(), trust.clone());
-        c.alpns = vec![commonty_network::ALPN.to_vec(), net_records::ALPN.to_vec()];
+        c.alpns = vec![commonty_network::ALPN.to_vec(), net_records::ALPN.to_vec(), out::link::ALPN.to_vec()];
         c.bind = vec![BOX_AT.parse().unwrap()];
         let t = IrohTransport::bind(c).await.unwrap();
         let router = Router::new(t.clone());
@@ -116,6 +125,12 @@ mod there {
             while let Some(c) = t2.accept().await {
                 if c.alpn() == net_records::ALPN {
                     tokio::spawn(says.clone().answer(c));
+                } else if c.alpn() == out::link::ALPN {
+                    // every site is this computer's port 8080
+                    let ((from, rx), (tx, to)) = (mpsc::channel(out::link::QUEUE), mpsc::channel(out::link::QUEUE));
+                    tokio::spawn(out::link::carry(c, to, from));
+                    let site = Arc::new(|_| Some("127.0.0.1:8080".parse().unwrap()));
+                    tokio::spawn(out::way::carry(out::DEVICE, rx, tx, Arc::default(), site, out::way::MOST));
                 } else {
                     r.take(c);
                 }
@@ -234,13 +249,16 @@ mod there {
                     let f = tokio::task::block_in_place(|| drive.forward(&joins, &keeper, &mine.device, "db.alice.internal", 5432));
                     said = f.map_or_else(|e| e, |f| f.local.to_string());
                 }
+                "out" | "in" => {
+                    said = format!("{:?}", tokio::task::block_in_place(|| if told == "out" { drive.way_out(&at.key) } else { drive.way_out_ends() }));
+                }
                 "off" | "on" => {
                     said = format!("{:?}", tokio::task::block_in_place(|| drive.switch(told == "on")));
                 }
                 _ => {}
             }
             let up = tokio::task::block_in_place(|| drive.up());
-            let v = serde_json::json!({ "told": told, "said": said, "up": up, "locked": open.is_none(), "shown": drive.shown() });
+            let v = serde_json::json!({ "told": told, "said": said, "up": up, "locked": open.is_none(), "shown": drive.shown(), "wayOut": tokio::task::block_in_place(|| drive.way_out_now()) });
             let half = own.join("said.half");
             std::fs::File::create(&half).unwrap().write_all(v.to_string().as_bytes()).unwrap();
             std::fs::rename(half, own.join("said")).unwrap();

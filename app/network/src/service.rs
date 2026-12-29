@@ -122,6 +122,24 @@ async fn hears_games(own: Own, keeper: Arc<Keeper>, games: Arc<Mutex<BTreeSet<Ne
     }
 }
 
+// a port of its own where it can: its packets then take the right way at once
+// while everything else goes through home (commonty_network::out::closed)
+async fn bound(mut c: Config) -> Result<Arc<IrohTransport>, commonty_transport::Error> {
+    #[cfg(target_os = "linux")]
+    {
+        let all = [std::net::IpAddr::from([0; 4]), std::net::IpAddr::from([0u16; 8])];
+        let on = |n| Config { bind: all[..n].iter().map(|a| (*a, commonty_network::out::closed::PORT).into()).collect(), ..c.clone() };
+        // a system without IPv6 has the first alone
+        for n in [2, 1] {
+            if let Ok(t) = IrohTransport::bind(on(n)).await {
+                return Ok(t);
+            }
+        }
+    }
+    c.bind = vec![];
+    IrohTransport::bind(c).await
+}
+
 fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result<Ended, String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let given = Given::read(own).map_err(|e| format!("what the app gave: {e}"))?;
@@ -139,7 +157,7 @@ fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result
     c.relays = given.relays.clone();
     c.pinned = given.pinned.clone();
     c.relay_token = token(&keeper, &given.mine);
-    let t = rt.block_on(IrohTransport::bind(c)).map_err(|e| e.to_string())?;
+    let t = rt.block_on(bound(c)).map_err(|e| e.to_string())?;
     let key: NodeKey = t.key();
     if let Err(why) = stands(&keeper, &given.mine, &key, now) {
         rt.block_on(t.close());
@@ -154,18 +172,40 @@ fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result
     rt.spawn(joins.keep(router.clone()));
     rt.spawn(hears_games(own.clone(), keeper.clone(), games));
     let (tell, mut told) = tokio::sync::mpsc::channel::<Ended>(1);
-    let own = own.clone();
+    let theirs = own.clone();
     let gone = Mutex::new(());
     let end = move |forget: bool| {
         let _one = gone.lock().unwrap_or_else(|e| e.into_inner());
         if forget && sealed {
-            commonty_app_keystore::alone(own.path()).ok_or("the key's hardware does not answer")?.forget(given::KEY).map_err(|e| e.to_string())?;
+            commonty_app_keystore::alone(theirs.path()).ok_or("the key's hardware does not answer")?.forget(given::KEY).map_err(|e| e.to_string())?;
         }
         // not known to be over: a key that stays is started from again
         let _ = tell.try_send(Ended::Unknown);
         Ok(())
     };
-    door::open(door, Inside { joins: joins.clone(), router: router.clone(), rt: rt.handle().clone(), end: Box::new(end) });
+    #[cfg(target_os = "linux")]
+    let way_out = {
+        let w = Arc::new(crate::way_out::WayOut::new(own.clone(), t.clone(), rt.handle().clone()));
+        w.again(&given.boxes.iter().map(|b| b.at.clone()).collect::<Vec<_>>());
+        w
+    };
+    door::open(
+        door,
+        Inside {
+            joins: joins.clone(),
+            router: router.clone(),
+            rt: rt.handle().clone(),
+            #[cfg(target_os = "linux")]
+            way_out: way_out.clone(),
+            #[cfg(target_os = "linux")]
+            where_is: Box::new({
+                let own = own.clone();
+                // as the app last said: it may have moved since this began
+                move |k| Given::read(&own).ok()?.boxes.into_iter().find(|b| b.at.key.hex() == k).map(|b| b.at)
+            }),
+            end: Box::new(end),
+        },
+    );
     let show = {
         let t = t.clone();
         move |token| {
@@ -186,6 +226,14 @@ fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result
             _ = signed_out() => Ended::Unknown,
         }
     });
+    // signed out: others may use this computer next. Removed: no box carries
+    // it again, and no app is left here to turn it off
+    #[cfg(target_os = "linux")]
+    if limits::signed_out() || matches!(ended, Ended::Removed) {
+        if let Err(e) = way_out.end() {
+            eprintln!("internet through home: {e}");
+        }
+    }
     joins.leave();
     rt.block_on(t.close());
     rt.shutdown_timeout(Duration::from_secs(1));

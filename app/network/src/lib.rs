@@ -20,6 +20,8 @@ pub mod limits;
 pub mod own;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod service;
+#[cfg(target_os = "linux")]
+pub mod way_out;
 
 use commonty_network::addr::NetId;
 use commonty_network::userspace::Stack;
@@ -563,6 +565,19 @@ mod system {
         ok
     }
 
+    /// Everything held shut but the way through the person's box, approved the
+    /// same way
+    pub fn close() -> Result<(), String> {
+        let exe = drive::carrying::itself().map_err(|e| e.to_string())?;
+        let o = std::process::Command::new("pkexec").arg(exe).args(["network-helper", "way-out"]).output().map_err(|e| format!("pkexec: {e}"))?;
+        match o.status.code() {
+            Some(0) => Ok(()),
+            // polkit's own words for a no
+            Some(126 | 127) => Err("not allowed by this computer".into()),
+            _ => Err(String::from_utf8_lossy(&o.stderr).trim().trim_start_matches("network-helper: ").to_string()),
+        }
+    }
+
     /// Whether an interface of that network's carries this address already
     pub fn carries(id: &NetId, v6: std::net::Ipv6Addr) -> bool {
         let name = iface(id);
@@ -619,7 +634,9 @@ mod system {
                 let v4 = if v4 == "-" { None } else { Some(v4.parse().map_err(|_| "an IPv4 address")?) };
                 commonty_network::tun::create_for(name, Some(&user), &id, v6, v4).map_err(|e| e.to_string())
             }
-            _ => Err("network-helper create <name> <network> <v6> <v4|->".into()),
+            // every program's internet through the person's own box alone
+            [cmd] if cmd == "way-out" => commonty_network::out::closed::close(uid).map_err(|e| e.to_string()),
+            _ => Err("network-helper way-out, or create <name> <network> <v6> <v4|->".into()),
         }
     }
 }

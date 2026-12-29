@@ -75,8 +75,25 @@ def quits_and_stays(who, port):
     assert through(port), "closed, it stays"
 
 
+SITE = "sudo -u ben curl -sm 5 http://93.184.215.14/"
+
+
+def goes(s=None):
+    # it is said, and any program of this computer reaches a site by it
+    for _ in range(30):
+        s = s or told("ann", "look")
+        if s["wayOut"] and s["wayOut"]["is"] == "through":
+            break
+        s = None
+        machine.sleep(2)
+    else:
+        raise Exception("internet through home never went")
+    assert machine.succeed(SITE) == "a site"
+
+
 try:
     machine.wait_for_unit("multi-user.target")
+    machine.wait_for_unit("site.service")
     machine.wait_for_file("/srv/box/ready", timeout=300)
     machine.succeed("test -c /dev/tpmrm0")
 
@@ -107,9 +124,45 @@ try:
         assert service() == [pid] and through(port)
         opens("ann")
 
+    with subtest("internet through home: turned on it goes, locked and closed too"):
+        told("ann", "unlock")
+        machine.fail(SITE)
+        s = told("ann", "out")
+        assert s["said"] == "Ok(())", s
+        goes()
+        # the network that carries it is not turned off beside it
+        s = told("ann", "off")
+        assert "Turn that off first" in s["said"] and s["up"], s
+        goes(told("ann", "lock"))
+        told("ann", "quit")
+        assert machine.succeed(SITE) == "a site"
+
+    with subtest("the service killed, the internet stops until the app has started it again"):
+        machine.succeed(f"kill -9 {pid}")
+        machine.fail(SITE)
+        machine.succeed("ip link show cmtyout")
+        s = opens("ann")
+        told("ann", "unlock")
+        goes()
+        [pid] = service()
+
+    with subtest("turned off while locked everything is as it was"):
+        told("ann", "lock")
+        s = told("ann", "in")
+        assert s["said"] == "Ok(())" and s["wayOut"] is None and s["up"], s
+        machine.wait_until_fails("systemctl is-active commonty-internet-through-home")
+        machine.fail("ip link show cmtyout; nft list table inet commonty-out")
+        machine.fail(SITE)
+
+    with subtest("signed out with it on, others have this computer's own internet again"):
+        told("ann", "unlock")
+        told("ann", "out")
+        goes()
+
     with subtest("signed out it is over"):
         signs_out("ann")
         assert not through(port)
+        machine.wait_until_fails("ip link show cmtyout || nft list table inet commonty-out", timeout=60)
 
     with subtest("signed in again it is back before an unlock, by the key the TPM keeps"):
         signs_in("1", "ann")
