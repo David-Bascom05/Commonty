@@ -531,6 +531,8 @@ const WARN_ASK: Duration = Duration::from_secs(5);
 fn warn_through(mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> bool {
     let on = fetch(&json!({"do": "players"}), STATUS_WAIT).is_ok_and(|p| p["players"].as_array().is_some_and(|l| !l.is_empty()) || p["on"].as_u64().is_some_and(|n| n > 0));
     on && fetch(&json!({"do": "say", "text": "This server stops in 30 seconds. Get to a safe place."}), STATUS_WAIT).is_ok()
+}
+
 /// What a person's ask of the runner says of the game staying stopped over a
 /// boot: a stop holds it, a start or a roll back lets it go
 fn holds(verb: Option<&str>) -> Option<bool> {

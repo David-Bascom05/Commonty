@@ -1187,6 +1187,8 @@ mod tests {
         assert_eq!(h.left_on(|id| id == ids[0]), [ids[0]]);
         assert!(h.left_on(|_| false).is_empty());
         fs::remove_dir_all(&d).unwrap();
+    }
+
     // a game's stop outlasts the box's own starts, and ends with the owner's
     #[test]
     fn a_held_game_is_let_go_by_the_owners_orders_alone() {
