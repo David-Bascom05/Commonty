@@ -22,9 +22,9 @@ import * as initiatives from "./initiatives.js";
 import { forgetGuests, guestsButton } from "./guests.js";
 import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
-import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
+import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol, thisMonday } from "./symbols.js";
 import { finder } from "./finder.js";
-import { act, addLine, backLink, choice, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
+import { CYCLE_LENGTHS, act, addLine, backLink, choice, dayChoice, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 // a link in what someone wrote: the system's browser has it, never this window
@@ -308,7 +308,7 @@ function draw() {
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-bar pj-waiting" }, el("h1", { className: "pj-title", text: BACK_WORD[place.kind] ?? (place.kind === "list" ? "Issues" : "Projects") })), el("div", { className: "pj-empty", text: "" }));
-  else if (!home.teams.length) main.append(firstTeam());
+  else if (!home.teams.length && place.kind !== "settings") main.append(firstTeam());
   else if (besideInbox()) main.append(inbox.split(drawIssue()));
   else if (place.kind === "issue") main.append(drawIssue());
   else if (place.kind === "roadmap") main.append(drawRoadmap());
@@ -574,7 +574,7 @@ function openSettings() {
 }
 
 function firstTeam() {
-  return el("div", { className: "pj-first" },
+  return el("div", { className: "pj-first pj-start" },
     el("h2", { text: "Start a team" }),
     el("p", { text: "A team shares statuses, labels and an issue prefix." }),
     el("c-button", { label: "New team", onclick: () => newTeam() }));
@@ -2431,7 +2431,7 @@ function drawProjects() {
       PROJECT_SYMBOLS.State.mark(m, state), el("span", { className: "name", text: STATE_WORD[state] }), el("span", { className: "n", text: String(of.length) })));
     if (!shut.has(state)) for (const p of of) list.append(projectRow({ ...(rows.find((x) => x.id === p.id) ?? { ...p, issues: 0, done: 0 }), ...p, team: place.team }));
   }
-  if (!known.length) list.append(el("div", { className: "pj-none", text: "No projects yet" }));
+  if (!known.length) list.append(el("c-empty", { quiet: true, title: "No projects yet", action: el("c-button", { label: "New project", variant: "secondary", onclick: () => newProject() }) }));
   if (!roadmapAns) ask({ do: "roadmap" }).then((a) => { roadmapAns = a; if (place.kind === "projects") draw(); }, fail);
   box.append(list);
   return box;
@@ -2662,19 +2662,19 @@ function drawCycles() {
   const v = cycleAns.get(place.team);
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${teamHome(place.team)?.name ?? ""} · Cycles` })));
   if (m && !m.cycleWeeks) {
-    const weeks = choice("Length", 2, [[1, "1 week", "cycle"], [2, "2 weeks", "cycle"]]);
-    const start = field("First cycle starts", { type: "date" });
-    box.append(el("div", { className: "pj-first" }, el("h2", { text: "Cycles are off" }), el("div", { className: "pj-form row" }, weeks, start,
+    let first = m.cycleStart ?? thisMonday();
+    const weeks = choice("Cycle length", 2, CYCLE_LENGTHS.slice(1)), start = dayChoice("First cycle starts", first, askDay, (d) => { first = d; }, { word: "Starts " });
+    box.append(el("div", { className: "pj-first" }, el("h2", { text: "Cycles are off" }), el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Cycles" }, weeks, start),
       el("c-button", { label: "Turn on cycles", onclick: async () => {
         const { team } = place;
         m.cycleWeeks = Number(weeks.value);
         draw();
         try {
-          await ask({ do: "setTeam", team, field: "cycleStart", value: start.value });
+          await ask({ do: "setTeam", team, field: "cycleStart", value: first });
           await ask({ do: "setTeam", team, field: "cycleWeeks", value: Number(weeks.value) });
         } catch (e) { fail(e); m.cycleWeeks = 0; draw(); }
         refresh();
-      } }))));
+      } })));
     return box;
   }
   if (!v) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }

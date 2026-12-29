@@ -10,7 +10,7 @@ const APP = `(() => {
   const statuses = [["s0", "Triage", "triage"], ["s1", "Backlog", "backlog"], ["s2", "Todo", "unstarted"], ["s3", "In progress", "started"], ["s4", "Done", "completed"]].map(([id, name, kind]) => ({ id, name, kind, wip: null }));
   const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
-  const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, archiveMonths: full() ? 4 : 3, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
+  const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, archiveMonths: full() ? 4 : 3, cycleStart: full() ? day(-30) : null, guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
     projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15) }, { id: "c2", number: 2, start: day(-14), end: day(0) }]), views: [], templates: [], projectTemplates: some([{ id: "pt", name: "A move", icon: "", issues: 12, milestones: 1, target: 60 }]), issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {}, ...(window.__shared ?? {}) });
   const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
   // the parts of Projects under a team
@@ -97,7 +97,8 @@ const views = [
   at("inbox", { kind: "inbox" }, ["commented"]),
   at("notify", { kind: "notify" }, ["Assigned to me"]),
   at("settings", { kind: "settings", team: "T" }, ["Statuses"]),
-  at("mine", { kind: "settings" }, ["All of Projects", "Assigned to me"]),
+  // one's own settings wait for no team
+  ((v) => [...v.slice(0, 4), { ...v[4], empty: [["All of Projects", true], ["Start a team", false]] }])(at("mine", { kind: "settings" }, ["All of Projects", "Assigned to me"])),
   at("board", { kind: "list", team: "T", scope: "" }, ["In progress"], "Board"),
   at("calendar", { kind: "list", team: "T", scope: "" }, ["Paint the door"], "Calendar"),
   at("gantt", { kind: "gantt", team: "T" }, ["Set a start"]),
@@ -164,7 +165,7 @@ async function board(p, mode) {
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {
   const found = [];
-  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
+  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "Rates"],
     ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
     await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
     const said = await p.run("document.querySelector('.pj-main').innerText");
@@ -179,6 +180,29 @@ async function bare(p) {
     b("Clear filter")?.click(); await wait(200); if (document.querySelector(".pj-chips") || !list().innerText.includes("No issues here")) found.push("the filter is not cleared from the empty list");
     m.go("projects", { place: { kind: "mine" } }); await wait(200); if (b("New issue")) found.push("My issues offers one that would not be in it");
     return found; })`)];
+}
+// Somebody new: the first team, project and cycle, and the first other person
+async function newcomer(p, width) {
+  const said = await p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("newcomer: " + what); };
+    const b = (t, e = $(".pj-main")) => [...e.querySelectorAll("button")].find((x) => x.checkVisibility() && x.textContent.trim() === t), go = async (place) => { m.go("projects", { place: { team: "T", ...place } }); await wait(200); };
+    const forget = async () => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); };
+    window.__bare = false; await forget(); await go({ kind: "mine" });
+    no("the first team is offered " + Math.round(b("New team").getBoundingClientRect().top) + " px down", b("New team").getBoundingClientRect().top < innerHeight / 2);
+    await go({ kind: "settings", team: undefined }); no("one's own settings wait for a team", $(".pj-main").innerText.includes("On this device"));
+    window.__bare = true; await forget(); await go({ kind: "projects" });
+    b("New project", $(".pj-projects"))?.click(); await wait(100); no("no first project offered in the empty list", $(".pj-in-title")?.placeholder === "Project name"); $(".c-popup-x")?.click(); await wait(60);
+    await go({ kind: "cycles" }); no("a browser's own date field", !$(".pj-main input[type=date]"));
+    window.__sent.length = 0; b("Turn on cycles").click(); await wait(200);
+    const sent = window.__sent.filter((a) => a.do === "setTeam"), first = new Date(sent[0]?.value + "T12:00"), ago = (Date.now() - first) / 864e5;
+    no("cycles are turned on by " + JSON.stringify(sent), sent.length === 2 && sent[0].field === "cycleStart" && first.getDay() === 1 && ago > -1 && ago < 7 && sent[1].field === "cycleWeeks" && sent[1].value === 2);
+    await forget(); await go({ kind: "settings" }); window.__sent.length = 0;
+    $("[data-choice='Cycle length']").click(); await wait(100); [...document.querySelectorAll(".c-picker [role=option]")].find((x) => x.textContent.includes("One week")).click(); await wait(200);
+    no("a length alone sends " + JSON.stringify(window.__sent), window.__sent.filter((a) => a.do === "setTeam").map((a) => a.field).join() === "cycleStart,cycleWeeks");
+    b("Add people")?.click(); await wait(200); no("no way to add people to a team of one's own", document.querySelector(".settings, c-settings") && !$(".pj-page"));
+    return found; })()`);
+  await p.run('import("./app.js").then((m) => m.go("projects"))');
+  return said;
 }
 // An issue's properties, by symbol: in a row, on a card, in New issue and on
 // the issue's page each has a name and a tooltip, and opens a list of its own
@@ -1012,7 +1036,7 @@ await look({
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
-    if (mode === "empty") return bare(p);
+    if (mode === "empty") return [...await bare(p), ...await newcomer(p, width)];
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it
     for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "mine", "board", "calendar", "import"].includes(v[0]))) {

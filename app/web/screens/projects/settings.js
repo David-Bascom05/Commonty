@@ -4,13 +4,13 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, fail, go as toApp } from "../../app.js";
+import { invoke, fail, status, go as toApp } from "../../app.js";
 import * as device from "../../here.js";
 import { extraSections } from "./settings-extras.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
-import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
+import { CYCLE_LENGTHS, addLine, choice, dayChoice, drawIdle, field, item, seg } from "./parts.js";
 import { spaceList } from "../../space.js";
-import { dot, face, markOfStatus, projectIcon, shortDate } from "./symbols.js";
+import { dot, face, markOfStatus, projectIcon, thisMonday } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -62,8 +62,10 @@ const SCALES = [["off", "Off", "minus"], ["points", "Points (1, 2, 3, 5, 8)", "e
 
 // a team of one's own can go to a family or an organisation, whole
 function whoSees(m) {
-  const spaces = m.space ? [] : spaceList().filter((s) => s.id && s.sections.includes("files"));
-  if (!spaces.length) return null;
+  if (m.space || !status?.organisations) return null;
+  const spaces = spaceList().filter((s) => s.id && s.sections.includes("files"));
+  // others come through a family or an organisation: the first is made there
+  if (!spaces.length) return section("People", row("Only you", el("c-button", { label: "Add people", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs" }) }), face(m.people[0]?.name ?? "")));
   const who = choice("Who sees it", "", [["", "Only you", () => face(m.people[0]?.name ?? "")], ...spaces.map((s) => [s.id, `Everyone in ${s.title}`, s.kind === "family" ? "team" : "all"])], (to) => {
     const s = spaces.find((x) => x.id === to);
     if (!s) return;
@@ -85,12 +87,14 @@ function body() {
   const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
     onchange: (e) => set(m.id, "name", e.target.value) });
   const scale = choice("Estimates", m.estimates, SCALES, (v) => set(m.id, "estimates", v), { disabled: !manage });
-  const weeks = choice("Cycle length", m.cycleWeeks, [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]], (v) => set(m.id, "cycleWeeks", v), { disabled: !manage });
+  // cycles have a first day before they are on: without one there is none
+  const weeks = choice("Cycle length", m.cycleWeeks, CYCLE_LENGTHS, async (v) => {
+    if (v && !m.cycleStart) await set(m.id, "cycleStart", thisMonday());
+    set(m.id, "cycleWeeks", v);
+  }, { disabled: !manage });
   const months = [1, 3, 6, 9, 12], kept = m.archiveMonths;
   const archive = choice("Archive closed issues after", kept, (months.includes(kept) ? months : [...months, kept].sort((a, b) => a - b)).map((n) => [n, n === 1 ? "1 month" : `${n} months`, "box"]), (v) => set(m.id, "archiveMonths", v), { disabled: !manage });
-  const said = `First cycle starts: ${m.cycleStart ? shortDate(m.cycleStart) : "none"}`;
-  const start = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", ariaLabel: said, title: said, disabled: !manage, dataset: { choice: "First cycle starts" }, // as every symbol of Projects (symbols.js)
-    onclick: () => ask1Day(m.cycleStart, (d) => d && set(m.id, "cycleStart", d), "First cycle starts") }, icon("calendar", 16), el("span", { className: "w", text: m.cycleStart ? shortDate(m.cycleStart) : "Pick a day" }));
+  const start = dayChoice("First cycle starts", m.cycleStart, ask1Day, (d) => set(m.id, "cycleStart", d), { disabled: !manage });
   // a label's name and colour, of a new one or one there is
   const labelled = (l = null) => {
     let color = l?.color ?? COLOURS.find(([, c]) => !m.labels.some((x) => x.color.toLowerCase() === c.toLowerCase()))?.[1] ?? COLOURS[0][1];
