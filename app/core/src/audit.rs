@@ -291,6 +291,7 @@ pub const VENDORED: &[Vendored] = &[
 /// bytes, chosen cells as words for the clipboard, a changed sheet's size
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
+        ("monty/box/box.js", "worker.postMessage(", 2),
         ("shared/preview/fg-worker.js", "postMessage(", 1),
         ("shared/preview/open.js", "worker?.postMessage(", 3),
         ("shared/preview/paper-worker.js", "postMessage(", 5),
