@@ -11,6 +11,10 @@ impl Beside for &'static Shelf {
     fn titles(&self, _: &Device, of: &BTreeSet<Thing>) -> Result<BTreeMap<Thing, String>, String> {
         Ok(self.0.lock().unwrap().iter().filter(|(t, _)| of.contains(*t)).map(|(t, n)| (t.clone(), n.clone())).collect())
     }
+    // the ninth version is of the file whose first is 7:1
+    fn lasting(&self, _: &Device, of: &Thing) -> Result<String, String> {
+        Ok(of.1.replace("7:9", "7:1"))
+    }
     fn repositories(&self, _: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String> {
         Ok(self.1.lock().unwrap().iter().map(|r| Repository { held: r.held.clone().filter(|_| r.id.as_ref().is_some_and(|i| ids.contains(i))), ..r.clone() }).collect())
     }
@@ -44,11 +48,11 @@ fn a_link_shows_the_title_the_page_or_file_has_now() {
     let i = id(ask(&d, json!({ "do": "create", "team": t, "title": "The gate" })).unwrap());
     let link = |to: Value| {
         let a = json!({ "do": "link", "from": { "on": "issue", "id": i }, "to": to });
-        beside::before(&d, WHO, &a)?;
+        let a = beside::before(&d, WHO, &a)?.into_owned();
         ask(&d, a)
     };
     link(json!({ "kind": "page", "page": "p1" })).unwrap();
-    link(json!({ "kind": "file", "file": "7:1", "photo": false })).unwrap();
+    link(json!({ "kind": "file", "file": "7:9", "photo": false })).unwrap();
     assert!(link(json!({ "kind": "page", "page": "p2" })).is_err(), "a page that cannot be opened is linked");
     assert_eq!(beside::offer(&d, "Gate").unwrap()["items"], json!([{ "id": "p1", "title": "Gate spec", "kind": "page" }]));
     let look = json!({ "do": "issueLinks", "id": i });

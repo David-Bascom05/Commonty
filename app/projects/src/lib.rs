@@ -240,6 +240,11 @@ fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
                     eprintln!("projects: your own file: {e}");
                 }
                 ws.settle_moved(now());
+                ws.given(shared.untold().into_iter().map(|u| u.team));
+                if first {
+                    // what comes from here on is news, whatever is in front
+                    ws.to_say(now());
+                }
                 o.read = files;
                 true
             })
@@ -454,6 +459,12 @@ fn carry(device: &Device) {
 }
 
 fn carry_now(s: &Sitting) {
+    // opened first: what comes after the first look is news
+    if s.memory(|o: &mut Open| o.ws.is_none()).unwrap_or(false) && Known::read(s.device()).any() {
+        if let Err(e) = who(s.device()).and_then(|w| read(s, &w)) {
+            eprintln!("projects: not opened before the shared teams: {e}");
+        }
+    }
     match together::carry(s) {
         Ok(false) => {}
         came => {
@@ -469,6 +480,9 @@ fn carry_now(s: &Sitting) {
                 }
             }
         }
+    }
+    if let Err(e) = who(s.device()).and_then(|w| tell::shared(s, &w)) {
+        eprintln!("projects: a team shared with this person is not told of yet: {e}");
     }
 }
 

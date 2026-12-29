@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object Phone {
     private const val TAG = "Commonty"
     private const val WAIT_SECONDS = 300L
+    private const val MOST_FILES = 20_000 // of a folder picked, as Import takes
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
     private const val APP_NOTE = 40
@@ -231,54 +233,73 @@ object Phone {
         }
     }
 
-    // Files to attach, picked in the system's dialog; read one by one by
-    // their place in the last pick
-    @Volatile
-    private var picked: List<Uri> = emptyList()
-
+    // Files the person picks in the system's dialog: where each is, and what
+    // its provider says of it. Only Rust sees the places, not the window
     @JvmStatic
     fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
-        picked = uris
         val files = org.json.JSONArray()
-        uris.forEachIndexed { i, uri ->
-            var name = "file"
-            var size = -1L
-            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
-            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.let { name = it }
-                    if (!c.isNull(1)) size = c.getLong(1)
+        for (uri in uris) {
+            val file = JSONObject().put("uri", uri.toString()).put("name", "file")
+            // one its provider says nothing of is still opened by its place
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use
+                    fun at(column: String) = c.getColumnIndex(column).takeIf { it >= 0 && !c.isNull(it) }
+                    at(android.provider.OpenableColumns.DISPLAY_NAME)?.let { file.put("name", c.getString(it)) }
+                    at(android.provider.OpenableColumns.SIZE)?.let { file.put("size", c.getLong(it)) }
+                    // milliseconds
+                    at(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)?.let { file.put("modified", c.getLong(it)) }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "a picked file's name was not read: ${e.message}")
             }
-            // the size the provider says, or -1: read files are held to it too
-            files.put(JSONObject().put("name", name).put("index", i).put("size", size))
+            files.put(file)
         }
         return JSONObject().put("files", files).toString()
     }
 
-    // The file's bytes, or null past `most`
+    // A folder the person picks: every file in it and in the folders in it, as pickFiles gives them
     @JvmStatic
-    fun read(context: Context, index: Int, most: Long): ByteArray? {
-        val uri = picked.getOrNull(index) ?: return null
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > most) return null
-                    out.write(buf, 0, n)
+    fun pickFolder(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val files = org.json.JSONArray()
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("files", files).toString()
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+        val folders = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
+        val seen = folders.toHashSet()
+        while (folders.isNotEmpty() && files.length() < MOST_FILES) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folders.removeFirst())
+            try {
+                context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                    while (c.moveToNext() && files.length() < MOST_FILES) {
+                        val id = c.getString(0) ?: continue
+                        if (c.getString(2) == Document.MIME_TYPE_DIR) {
+                            if (seen.add(id)) folders.add(id)
+                        } else {
+                            val file = JSONObject().put("name", c.getString(1) ?: "file").put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString())
+                            if (!c.isNull(3)) file.put("size", c.getLong(3))
+                            if (!c.isNull(4)) file.put("modified", c.getLong(4))
+                            files.put(file)
+                        }
+                    }
                 }
-                out.toByteArray()
+            } catch (e: Exception) {
+                Log.w(TAG, "a folder picked: one in it could not be read: ${e.message}")
             }
-        } catch (e: Exception) {
-            null
         }
+        return JSONObject().put("files", files).toString()
     }
+
+    // A picked file, opened to be read: {"fd": n}, Rust's from here on
+    @JvmStatic
+    fun openFile(context: Context, uri: String): String =
+        try {
+            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
+            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
 
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic
@@ -483,6 +504,28 @@ object Phone {
         return JSONObject().put("locked", locked).toString()
     }
 
+    // Music's controls (Media.kt): the queue's songs, a cover of theirs, and
+    // a look at the player when something of it changed
+    @JvmStatic
+    fun mediaQueue(context: Context, songs: String): String =
+        try {
+            JSONObject().put("have", Media.queue(context, songs)).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
+    @JvmStatic
+    fun mediaCover(context: Context, art: String, @Suppress("UNUSED_PARAMETER") mime: String, bytes: ByteArray): String {
+        Media.cover(context, art, bytes)
+        return ok()
+    }
+
+    @JvmStatic
+    fun mediaLook(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        Media.look(context)
+        return JSONObject().put("told", Media.songs.isNotEmpty()).toString()
+    }
+
     // Whether the network now counts what is used: what is kept on the phone
     // waits for another, unless the person allows it (here.rs)
     @JvmStatic
@@ -496,6 +539,7 @@ object Phone {
     @JvmStatic
     fun leave(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         context.stopService(Intent(context, UnlockedService::class.java))
+        context.stopService(Intent(context, MediaService::class.java))
         MainActivity.activity()?.let { a ->
             val gone = java.util.concurrent.CountDownLatch(1)
             a.runOnUiThread {
@@ -532,21 +576,39 @@ object Phone {
         }
     }
 
+    // Whether the microphone may be used; the person is asked, until Android
+    // no longer does after refusals
+    @JvmStatic
+    fun translateAsk(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (!front) return failure("Open Commonty to start translating.")
+        val may = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+            ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+        return if (may) ok() else failure("Allow the microphone to translate.")
+    }
+
+    // This app's page in the phone's settings, where a refused permission is allowed
+    @JvmStatic
+    fun appSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = try {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        ok()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
     // The translator's microphone (TranslateService.kt): opened only with the
-    // app in front, the permission asked the first time; the screen kept on
-    // while it runs
+    // app in front, once allowed (translateAsk); the screen kept on while it runs
     @JvmStatic
     fun translateMic(context: Context, mode: String): String {
-        val service = Intent(context, TranslateService::class.java).putExtra(TranslateService.ECHO, mode == "echo")
+        val service = Intent(context, TranslateService::class.java)
         if (mode == "off") {
             context.stopService(service)
             return ok()
         }
+        val open = JSONObject(mode)
+        service.putExtra(TranslateService.ECHO, open.getBoolean("echo")).putExtra(TranslateService.TALK, open.getLong("talk"))
         if (!front) return failure("Open Commonty to start translating.")
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
-            if (!granted) return failure("Allow the microphone to translate.")
-        }
         askNotifications(context)
         return try {
             ContextCompat.startForegroundService(context, service)

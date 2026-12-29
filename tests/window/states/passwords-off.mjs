@@ -2,7 +2,7 @@
 //   node states/passwords-off.mjs <app/web> <chromium>
 // The app's own page with made-up answers; nothing is asked of any network.
 import assert from "node:assert/strict";
-import { browser, page, serve } from "../corner.mjs";
+import { SETTLES, browser, page, serve } from "../corner.mjs";
 
 const APP = `(() => {
   window.__sent = [];
@@ -23,7 +23,7 @@ const [web, chromium] = process.argv.slice(2);
 const site = await serve(web), b = await browser(chromium);
 let failed = 0;
 for (const [answer, sent] of [["Keep editing", []], ["Save", ["save", "turn"]], ["Discard", ["turn"]]]) {
-  const p = await page(b, { width: 1280, height: 800, script: APP });
+  const p = await page(b, { width: 1280, height: 800, script: SETTLES + APP });
   const button = (label, within) => `[...document.querySelectorAll("${within} c-button")].find((x) => x.checkVisibility() && x.textContent.trim() === "${label}")`;
   const press = async (what, name) => { await p.until(what, name); await p.run(`(() => { const x = ${what}; (x.querySelector("button") ?? x).click(); })()`); };
   try {
@@ -41,7 +41,7 @@ for (const [answer, sent] of [["Keep editing", []], ["Save", ["save", "turn"]], 
     assert.deepEqual(await p.run("window.__sent"), [], "nothing is turned off before the answer");
     await press(button(answer, ".c-popup"), answer);
     if (sent.length) await p.until(`window.__sent.includes("turn")`, "turned off");
-    else await p.run("new Promise((r) => setTimeout(r, 300))");
+    else await p.settled();
     assert.deepEqual(await p.run("window.__sent"), sent);
     if (sent[0] === "save") assert.equal(await p.run("window.__items[0].name"), "Bank 2");
     console.log(`ok   ${answer}`);

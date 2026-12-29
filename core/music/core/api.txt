@@ -135,6 +135,7 @@ crate::history: pub const SITTING: i64
 crate::history: pub fn counts(len: u32, secs: u32) -> bool
 crate::history: pub fn decode(b: &[u8]) -> Option<Vec<Play>>
 crate::history: pub fn encode(lines: &[Play]) -> Vec<u8>
+crate::history: pub fn listening(plays: &[Play], from: i64, until: i64, tags: &dyn Fn(&TrackRef) -> Option<Tags>) -> Recap
 crate::history: pub fn merge(a: &[Play], b: &[Play]) -> Vec<Play>
 crate::history: pub fn month(at: i64) -> String
 crate::history: pub fn more_like(of: &TrackRef, plays: &[Play], tracks: &HashMap<TrackRef, &Track>, n: usize) -> Vec<TrackRef>

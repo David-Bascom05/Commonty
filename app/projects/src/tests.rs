@@ -564,3 +564,42 @@ fn a_picture_in_a_text_is_kept_and_read_by_its_address() {
     d.lock(Why::Asked);
     assert!(show(&url).is_err() && add(&team, &png).is_err());
 }
+
+// what is due is told of once a day, after a new start too
+#[test]
+fn a_due_date_is_told_of_once_that_day() {
+    use commonty_shared_notify::{Board, Shown, System};
+    struct Screen(std::sync::mpsc::Sender<Shown>);
+    impl System for Screen {
+        fn show(&mut self, n: &Shown) {
+            let _ = self.0.send(n.clone());
+        }
+        fn take(&mut self, _: &[String]) {}
+    }
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let start = |d: Device| {
+        d.unlock(Some(PIN)).unwrap();
+        // noon there, whenever this runs
+        let ahead = 720 - now() / 60 % 1440;
+        d.notices(&json!({ "do": "screen", "app": "files", "ahead": ahead })).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(d.notes.set(Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+        (d, rx)
+    };
+    let told = |d: &Device, rx: &std::sync::mpsc::Receiver<Shown>| {
+        with(d, "ann", |_| ()).unwrap();
+        tell::news(&d.this_sitting().unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(2)).is_ok()
+    };
+    let (d, rx) = start(alone(tmp.path()));
+    let ask = |a: Value| with(&d, "ann", |w| w.handle(&a, now())).unwrap().unwrap();
+    let team = ask(json!({ "do": "newTeam", "name": "House", "prefix": "HM" }))["id"].clone();
+    let door = ask(json!({ "do": "create", "team": team, "title": "Paint the door", "assignee": "ann" }))["id"].clone();
+    let today = commonty_projects::date::Date::from_unix(d.local_now().unwrap()).to_string();
+    ask(json!({ "do": "set", "id": door, "field": "due", "value": today }));
+    assert!(told(&d, &rx));
+    drop((d, rx));
+    let (d, rx) = start(commonty_app_device::testing::again(tmp.path()));
+    assert!(!told(&d, &rx), "told of again after a new start");
+}
