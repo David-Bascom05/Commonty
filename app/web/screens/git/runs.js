@@ -227,6 +227,7 @@ export function matches(steps, query, most = 1000) {
 }
 
 const LEVELS = { error: ["Error", "red", "x"], warning: ["Warning", "amber", "warn"], notice: ["Notice", "grey", "info"] };
+const ORDER = Object.keys(LEVELS);
 const MOST_SAID = 50; // as many as GitHub lists of a job
 const decoded = (s) => s.replaceAll("%0D", "").replaceAll("%0A", "\n").replaceAll("%3A", ":").replaceAll("%2C", ",").replaceAll("%25", "%");
 
@@ -244,16 +245,16 @@ export function told(steps) {
         const of = Object.fromEntries(properties.split(",").map((p) => p.trim().split(/=(.*)/s)).filter((p) => p.length > 1).map(([k, v]) => [k, decoded(v)]));
         const message = decoded(said).trimEnd();
         line = `${LEVELS[level][0]}: ${message}`;
-        all.push({ level, message, title: of.title ?? "", file: of.file ?? "", line: /^[1-9]\d*$/.test(of.line ?? "") ? of.line : "", step, at, length: line.split("\n")[0].length });
+        all.push({ level, message, name: s.name, title: of.title ?? "", file: of.file ?? "", line: /^[1-9]\d*$/.test(of.line ?? "") ? of.line : "", step, at, length: line.split("\n")[0].length });
       }
       at += line.length + 1;
       return line;
     }).join("\n");
     return { ...s, text };
   });
-  const order = Object.keys(LEVELS);
-  return { steps: read, all: all.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level)) };
+  return { steps: read, all: sorted(all) };
 }
+const sorted = (all) => all.sort((a, b) => ORDER.indexOf(a.level) - ORDER.indexOf(b.level));
 
 // a file of the repository, as a job names it; none for a path outside it
 export const inside = (file) => {
@@ -261,16 +262,17 @@ export const inside = (file) => {
   return path && !/^[\\/]|^[a-z]:|\\/i.test(path) && !path.split("/").some((part) => ["", ".", ".."].includes(part)) ? path : "";
 };
 
-function toldList(all, steps, fileOf, show) {
+// `all` as a list; `show`: to an entry's place in its log
+function toldList(all, fileOf, show) {
   const row = (a) => {
     const [word, tone, name] = LEVELS[a.level], path = inside(a.file), where = `${path || a.file}${a.line ? `:${a.line}` : ""}`;
     return el("li", {}, el("span", { className: `run-mark ${tone}`, role: "img", ariaLabel: word }, icon(name, 14)),
       el("div", { className: "words" }, a.title ? el("b", { text: a.title }) : null, el("p", { text: a.message || word }),
-        a.file ? path ? link(fileOf(path, a.line), { className: "mono", text: where }) : el("span", { className: "mono", text: where }) : null),
-      el("c-button", { variant: "quiet", size: "tiny", label: "Show in log", title: steps[a.step].name, onclick: () => show(a) }));
+        a.file ? path ? link(fileOf(path, a.line), { className: "mono", text: where }) : el("span", { className: "mono", text: where }) : null, a.job ? el("span", { className: "of-job", text: a.job }) : null),
+      el("c-button", { variant: "quiet", size: "tiny", label: "Show in log", title: a.name, onclick: () => show(a) }));
   };
   return [el("ul", { className: "log-told", ariaLabel: "Errors and warnings" }, ...all.slice(0, MOST_SAID).map(row)),
-    all.length > MOST_SAID ? el("p", { className: "note", text: `${all.length - MOST_SAID} more are in the log.` }) : null].filter(Boolean);
+    all.length > MOST_SAID ? el("p", { className: "note", text: `${all.length - MOST_SAID} more are in the ${all[0].job ? "jobs' logs" : "log"}.` }) : null].filter(Boolean);
 }
 
 // a step's text in pieces, so only what is near the window is laid out; `hits`
@@ -370,9 +372,11 @@ export function logView(steps, kept, linked) {
 // ---- the page
 
 // what was open on the run last looked at, and logs read: a log never changes
-let last = { at: "", page: null, kept: new Map() };
+const opened = (at) => ({ at, page: null, kept: new Map(), told: new Map() });
+let last = opened("");
 const logs = new Map();
 const MOST_LOGS = 6;
+const MOST_READ = 30; // jobs whose logs are read for the run's list of errors
 
 async function readLog(host, p, run) {
   const key = `${p.owner}/${p.repo}/${run}`;
@@ -383,20 +387,20 @@ async function readLog(host, p, run) {
   try { return await logs.get(key); }
   catch (e) { logs.delete(key); throw e; }
 }
-export const forgetLogs = () => { logs.clear(); last = { at: "", page: null, kept: new Map() }; };
+export const forgetLogs = () => { logs.clear(); last = opened(""); };
 
 const WHY = { queued: "Waiting for a box", running: "Its log is here once it ends", skipped: "Skipped: its condition was not met, or a job it needs did not pass", notRun: "It did not run",
   cancelled: "Stopped before it started", stopped: "Stopped before it started: another job failed", success: "It had already passed on this commit" };
 
 export function runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, approvals, copyLink }) {
   const address = `${p.owner}/${p.repo}/${p.id}/${p.workflow}`;
-  if (last.at !== address) last = { at: address, page: null, kept: new Map() };
+  if (last.at !== address) last = opened(address);
   const mine = last;
   let picked = p.job || "", timer = 0, first = true;
   // an address that names an attempt opens at it
   if (p.job && p.attempt && !mine.kept.has(p.job)) mine.kept.set(p.job, { run: p.attempt });
-  const head = el("div", { className: "run-head" }), drawing = el("div"), job = el("section", { className: "card run-job" });
-  main.append(head, approvals(p, host), drawing, job);
+  const head = el("div", { className: "run-head" }), drawing = el("div"), errors = el("section", { className: "card run-errors", hidden: true }), job = el("section", { className: "card run-job" });
+  main.append(head, approvals(p, host), drawing, errors, job);
   if (!mine.page) drawing.append(loading());
 
   const act = (label, variant, what, done) => {
@@ -423,6 +427,50 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
       el("div", { className: "run-by" }, link(to.commit(p.owner, p.repo, p.id), { className: "id mono", text: short(p.id) }),
         link(to.blob(p.owner, p.repo, p.id, p.workflow), { className: "mono", text: p.workflow }),
         Number.isFinite(from) ? el("span", { text: ago(from) }) : null, Number.isFinite(from) && until > from ? el("span", { text: took(until - from) }) : null));
+  };
+
+  // What the jobs told of errors, in one list over the job shown: the failed
+  // ones' logs are read first, one after the other, and what each told is kept;
+  // the logs themselves only while no log looked at gives way to them
+  const pathOf = (path, line) => to.blob(p.owner, p.repo, p.id, path, line);
+  const reported = (page) => page.jobs.flatMap(legsOf).filter((l) => l.record?.outputs?.some((o) => o.name === "log"));
+  let goal = null, viewed = null, listed = "";
+  const toPlace = (a) => {
+    if (viewed?.run === a.run && job.contains(viewed.view.list)) { viewed.view.place(a); return; }
+    goal = a;
+    picked = mine.picked = a.job;
+    if (mine.kept.has(a.job)) delete mine.kept.get(a.job).run; // the list is of the newest attempts
+    draw(mine.page);
+  };
+  const drawErrors = () => {
+    const legs = reported(mine.page);
+    const all = sorted(legs.flatMap((l) => (mine.told.get(l.record.run) ?? []).map((a) => ({ ...a, job: l.name, run: l.record.run }))));
+    const left = legs.length > MOST_READ ? legs.filter((l) => !mine.told.has(l.record.run)).length : 0;
+    const now = JSON.stringify([all, left]);
+    if (now === listed) return;
+    listed = now;
+    errors.hidden = !all.length;
+    errors.replaceChildren(...(all.length ? [el("h2", { text: "Errors and warnings" }), ...toldList(all, pathOf, toPlace),
+      left ? el("p", { className: "note", text: left === 1 ? "One more job is not looked through here." : `${left} more jobs are not looked through here.` }) : null].filter(Boolean) : []));
+  };
+  let reading = false;
+  const readErrors = async () => {
+    drawErrors();
+    if (reading) return;
+    reading = true;
+    const tried = new Set();
+    for (;;) {
+      if (mine !== last || !main.isConnected) break;
+      const legs = reported(mine.page);
+      const next = [...legs.filter((l) => l.state === "failure"), ...legs.filter((l) => l.state !== "failure")].slice(0, MOST_READ)
+        .map((l) => l.record.run).find((run) => !mine.told.has(run) && !tried.has(run));
+      if (!next) break;
+      tried.add(next);
+      // one that could not be read is asked for again with the page's next look
+      try { mine.told.set(next, told(await (logs.size < MOST_LOGS || logs.has(`${p.owner}/${p.repo}/${next}`) ? readLog(host, p, next) : host.data.runSteps(p.repo, next))).all); } catch { continue; }
+      if (main.isConnected) drawErrors();
+    }
+    reading = false;
   };
 
   const drawJob = async (page) => {
@@ -470,12 +518,18 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     job.append(place);
     try {
       const { steps, all } = told(await readLog(host, p, shown.run));
+      mine.told.set(shown.run, all);
+      drawErrors();
       if (job.dataset.key !== key || !place.isConnected) return;
       const view = logView(steps, kept, (step, line) => copyLink(to.run(p.owner, p.repo, p.id, p.workflow, picked, shown.run, `${step}.${line}`), `Copy the link to line ${line}`));
-      place.replaceChildren(...(all.length ? toldList(all, steps, (path, line) => to.blob(p.owner, p.repo, p.id, path, line), view.place) : []), view.tools, view.list);
-      if (first && p.line && shown.run === (p.attempt || shown.run)) view.toLine(...p.line);
+      // the newest attempt's are in the run's list
+      place.replaceChildren(...(all.length && shown !== leg.record ? toldList(all, pathOf, view.place) : []), view.tools, view.list);
+      viewed = { run: shown.run, view };
+      if (goal?.run === shown.run) view.place(goal);
+      else if (first && p.line && shown.run === (p.attempt || shown.run)) view.toLine(...p.line);
       else if (first && p.job) view.toFailed();
       first = false;
+      goal = null;
     } catch (e) { if (place.isConnected) { delete job.dataset.key; place.replaceChildren(says(el("p", { className: "note" }), e)); } }
   };
 
@@ -497,6 +551,7 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     next.scrollLeft = left;
     if (focused) [...next.querySelectorAll(".leg")].find((b) => b.title === focused)?.focus({ preventScroll: true });
     drawJob(page);
+    readErrors();
   };
   const look = async () => {
     clearTimeout(timer);

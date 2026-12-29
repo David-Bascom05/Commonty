@@ -614,18 +614,21 @@ c-repohead .forked a { color: var(--link); }
 .git .run-mark.blue { background: var(--picked); color: var(--navy); }
 .git .run-mark.going .icon { animation: c-spin 1.6s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .git .run-mark.going .icon { animation: none; } }
-.git .run-job { padding: 16px 18px; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--paper); display: flex; flex-direction: column; gap: 12px; }
-.git .run-job[hidden] { display: none; }
+.git .run-job, .git .run-errors { padding: 16px 18px; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--paper); display: flex; flex-direction: column; gap: 12px; }
+.git .run-job[hidden], .git .run-errors[hidden] { display: none; }
 .git .run-job .tools { margin: 0; flex-wrap: wrap; }
-.git .run-job h2 { margin: 0; font-size: var(--t-md); overflow-wrap: anywhere; }
+.git .run-job h2, .git .run-errors h2 { margin: 0; font-size: var(--t-md); overflow-wrap: anywhere; }
 .git .run-job .job-took { color: var(--ink-3); font-size: var(--t-sm); }
-.git .run-job .note { margin: 0; }
+.git .run-job .note, .git .run-errors .note { margin: 0; }
 .git .run-job .outs { display: flex; flex-wrap: wrap; gap: 8px; }
 .git .log-told { display: flex; flex-direction: column; margin: 0 0 12px; padding: 0; list-style: none; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }
 .git .log-told li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; font-size: var(--t-sm); }
 .git .log-told li + li { border-top: 1px solid var(--line-soft); }
 .git .log-told .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .git .log-told p { margin: 0; max-height: 9em; overflow-y: auto; white-space: pre-wrap; }
+.git .run-errors { margin-bottom: 16px; }
+.git .run-errors .log-told { margin: 0; }
+.git .log-told .of-job { color: var(--ink-3); }
 .git .log-told a { color: var(--link); }
 .git .log-find { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 6px 0; background: var(--paper); }
 .git .log-find c-search { flex: 0 1 320px; min-width: 0; }
