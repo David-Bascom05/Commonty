@@ -1075,4 +1075,27 @@ mod tests {
         other.turn(&mut at).unwrap();
         assert!(["word 0", "word 20", "after the loss"].iter().all(|w| other.words(&page).contains(*w)), "{:?}", other.words(&page));
     }
+
+    // A snapshot goes from the list once a later one has all of it. After the app ends that is
+    // not taken for one that was lost, to be written again
+    #[test]
+    fn a_snapshot_let_go_is_not_written_again_after_a_restart() {
+        let mut at = Boxes { most: 3_700, ..Default::default() };
+        let (mut a, page) = busy(&mut at);
+        let first = at.files.keys().find(|p| p.contains("/s/")).unwrap().clone();
+        let mut i = 0;
+        while at.files.contains_key(&first) {
+            a.act(json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": format!("title {i}") }, { "do": "set_text", "block": "b1", "text": format!("again {i}") }] }));
+            a.turn(&mut at).unwrap();
+            i += 1;
+            assert!(i < 2_000, "the first snapshot stays");
+        }
+        a.turn(&mut at).unwrap();
+        a.pages = restored_in(a.dir.path(), &a.key).unwrap();
+        let there: Vec<String> = at.files.keys().cloned().collect();
+        a.turn(&mut at).unwrap();
+        a.turn(&mut at).unwrap();
+        assert_eq!(at.files.keys().cloned().collect::<Vec<_>>(), there);
+        assert!(a.words(&page).contains("word 0"));
+    }
 }
