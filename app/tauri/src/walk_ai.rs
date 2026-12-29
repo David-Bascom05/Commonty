@@ -414,6 +414,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let things = action["things"] == true;
             let search = action["search"] == true;
             let busy = action["text"] == "Is it busy?";
+            let pounds = action["text"] == "And in pounds?";
             w.drafts.remove(&draft);
             let a = next();
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
@@ -476,6 +477,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 let mut r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [{ "type": "text", "text": said }], "provenance": prov, "sources": if search { json!([source]) } else { json!([]) }, "at": 1_797_300_001 });
                 if things {
                     r["things"] = json!([{ "service": "mail", "item": "none", "title": "Your receipt from the kettle shop, with a long subject line that goes on" }, { "service": "pages", "item": "none", "title": "" }]);
+                }
+                if pounds {
+                    r["without"] = json!({ "apps": ["mail", "pages"], "search": false });
                 }
                 if let Some(w) = WORLD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     w.writing.retain(|(_, r)| r["id"] != a2.as_str());

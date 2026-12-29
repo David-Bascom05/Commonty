@@ -73,7 +73,7 @@ mod tests {
 
     fn rec(n: u8, parent: Option<u8>, role: Role, text: &str, files: Vec<File>) -> Record {
         let id = |n: u8| format!("{n:032x}");
-        Record { id: id(n), parent: parent.map(id), role, parts: vec![Part::Text { text: text.into() }], files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, error: None, at: n.into(), unfinished: false }
+        Record { id: id(n), parent: parent.map(id), role, parts: vec![Part::Text { text: text.into() }], files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: n.into(), unfinished: false }
     }
 
     #[test]

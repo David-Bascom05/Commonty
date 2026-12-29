@@ -87,6 +87,7 @@
   .ai-bar.seeks .ai-pace { order: 0; flex: 0 1 auto; }
 }
 .ai-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
+.ai-without { margin: 0 0 var(--s2); }
 .ai-none { margin: var(--s2) 0 0; color: var(--ink-4); font-size: var(--t-sm); }
 .ai-cite { color: var(--green); }
 .ai-attached { display: flex; gap: 6px; flex-wrap: wrap; }

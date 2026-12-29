@@ -580,6 +580,9 @@ asked to have remembered, for every chat.
 - They go after a project's instructions, in the system message, told as what
   the person asked to have remembered. A model on the person's own hardware is
   given the newest 2,000 characters.
+- An answer made with them can say them again, so it goes only where they may,
+  as one made from the person's things does. A web search leaves both in: they
+  are the person's own words, as the chat is.
 - Each line is a record, `ai/memory/<id>`: deleted, it goes from storage with
   every version of it, as a chat does.
 - Monty has a memory of his own (monty.md) and is given none of this.
@@ -704,6 +707,15 @@ new entry and not new page code. The library lists only entries that work.
   into passages; those about as good as the best one go, four of one thing at
   most, 4,000 tokens to a provider and 1,500 to a model on the person's own
   hardware. After a short question ("and when?") the one before it counts too.
+- **An answer remembers whose things it was made from**, also when it was made
+  from an earlier answer. Each next question asks anew whether those may go
+  where it goes: turned off, or not for providers, such an answer is left out,
+  and always beside a web search. A line under the question says so. The
+  settings are read again when the looking is done, so an app turned off
+  meanwhile gives nothing for that question.
+- **Mail nobody looked at for spam is not used.** Mail from outside that the
+  person did not say is none goes through their filter once more before its
+  words are used, and none of it goes while the filter cannot be read.
 - The router drops what may not go where the answer is written, and the
   answer says so ("Files left out: not allowed there").
 - What was used stands under the answer, each thing opened by a press. Kept

@@ -62,10 +62,14 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing :: pub item: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing :: pub service: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing :: pub title: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Without
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Without :: pub apps: Vec<String>
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Without :: pub search: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub error: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub files: Vec<File>
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub from: Vec<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub id: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parent: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parts: Vec<Part>
@@ -76,6 +80,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub stru
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub tool_call_id: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub tool_calls: Vec<ToolCall>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub unfinished: bool
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub without: Option<Without>
 crate::chat: #[derive(Debug, Default, Clone)] pub struct Chat
 crate::chat: #[derive(Debug, Default, Clone)] pub struct Chat :: pub records: BTreeMap<String, Record>
 crate::chat: impl Chat
@@ -84,6 +89,7 @@ crate::chat: impl Chat :: pub fn branch(&self, leaf: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn children(&self, parent: Option<&str>) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn latest_leaf(&self) -> Option<&Record>
 crate::chat: impl Chat :: pub fn messages(&self, leaf: &str, budget: Option<usize>) -> Vec<Message>
+crate::chat: impl Chat :: pub fn only(&self, leaf: &str, allowed: &dyn Fn(&str) -> bool) -> (Chat, Vec<String>, Vec<String>)
 crate::chat: impl Chat :: pub fn path(&self, leaf: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn siblings(&self, id: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn title(&self) -> String
@@ -96,6 +102,7 @@ crate::chat: impl Record :: pub fn message(&self) -> Message
 crate::chat: impl Record :: pub fn parse(bytes: &[u8]) -> Option<Record>
 crate::chat: pub const FOLDER: &str
 crate::chat: pub const GONE: &str
+crate::chat: pub const LEFT_OUT: &str
 crate::chat: pub const MOST_RECORD: usize
 crate::chat: pub fn chat_folder(chat: &str) -> Option<String>
 crate::chat: pub fn id_ok(id: &str) -> bool

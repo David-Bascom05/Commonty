@@ -44,6 +44,12 @@ function sourcesOf(of) {
   return row;
 }
 const short = (title) => (title.length > 32 ? `${title.slice(0, 31).trimEnd()}…` : title);
+// the earlier answers that did not go with a question, by the apps they were made from
+function withoutOf(of) {
+  if (!of.without) return null;
+  const apps = of.without.apps.map((a) => APPS[a]?.name ?? a).join(", ");
+  return el("p", { className: "ai-none ai-without", text: `Earlier answers made from your ${apps} are left out: ${of.without.search ? "never sent with a web search" : "not allowed there"}` });
+}
 // the person's own things an answer was given, each opened by its app
 function thingsOf(of) {
   if (!of.things) return null;
@@ -102,7 +108,7 @@ function waiting(live) {
   const timer = setInterval(() => (secs.isConnected ? tick() : clearInterval(timer)), 1000);
   return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.looking ? "Looking through your things" : live.searching ? "Searching the web" : live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
 }
-const answered = (live) => live.text ? el("div", {}, body(live.text, live), live.searching ? waiting(live) : null) : live.far ? reading(live.far) : waiting(live);
+const answered = (live) => el("div", {}, withoutOf(live), live.text ? el("div", {}, body(live.text, live), live.searching ? waiting(live) : null) : live.far ? reading(live.far) : waiting(live));
 
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
@@ -256,7 +262,7 @@ function composer(chatId, meta, project = null) {
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, memory: sentLines, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed && !seek.hidden), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, memory: sentLines, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -352,6 +358,7 @@ function message(chat, c, r, comp, redraw, edit) {
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
+    withoutOf(r),
     words(r) ? body(words(r), { ...r, chat }) : null,
     sourcesOf({ ...r, chat }),
     thingsOf(r),

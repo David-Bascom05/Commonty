@@ -56,6 +56,20 @@ fn a_line_goes_only_once_it_is_turned_on_and_was_shown() {
     // left out of a chat
     assert!(!ask(Value::Null).to_string().contains("SECRET"));
 
+    // an answer made with it can say it again: turned off, that answer is not sent either
+    let r = ok(json!({ "do": "send", "text": "What shall I cook?", "pin": pin, "memory": [] }));
+    let ended = || within("the answer never ended", || ok(json!({ "do": "open", "chat": r["chat"] }))["writing"].as_array().unwrap().is_empty());
+    let body = || sent.recv_timeout(Duration::from_secs(20)).unwrap()["messages"].to_string();
+    body();
+    ended();
+    for (to, stays) in [("all", true), ("off", false)] {
+        ok(json!({ "do": "memoryTo", "to": to }));
+        ok(json!({ "do": "send", "chat": r["chat"], "parent": r["answer"], "text": "And then?", "pin": pin, "memory": [] }));
+        assert_eq!(!body().contains("left out"), stays, "{to}");
+        ended();
+    }
+    ok(json!({ "do": "memoryTo", "to": "all" }));
+
     // a new line, and one with other words, are shown first again
     ok(json!({ "do": "memoryAdd", "text": "SECRET-TWO" }));
     ok(json!({ "do": "memoryEdit", "id": one, "text": "SECRET-THREE" }));
