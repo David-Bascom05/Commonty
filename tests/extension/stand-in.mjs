@@ -47,12 +47,13 @@ export async function standIn(dir, see) {
     known: (a) => {
       const mine = items.filter((l) => fit(l, a.origin) === "" && (!a.user || l.user === a.user));
       if (mine.some((l) => l.password === a.password)) return { state: "same" };
-      return mine.length ? { state: "changed", logins: mine.map(({ id, name, user }) => ({ id, name, user })) } : { state: "new" };
+      return mine.length ? { state: "changed", logins: mine.map(({ id, name, user }) => ({ id, name, user })) } : { state: "new", folders: [{ id: "f1", name: "Family" }, { id: "f2", name: "House" }] };
     },
     keep: (a) => {
       const old = items.find((l) => l.id === a.id);
       if (old) Object.assign(old, { user: a.user, password: a.password });
       else items.push(login(`new${items.length}`, a.name, a.user, a.origin, { password: a.password }));
+      if (a.folder) see(`in folder ${JSON.stringify(a.folder)}`);
       return {};
     },
   };
