@@ -78,6 +78,9 @@
 .pdfv .pdfv-remark small { color: var(--ink-3); font-size: var(--t-xs); }
 .pdfv .pdfv-remark .pdfv-answer { display: block; margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line); }
 .pdfv .pdfv-side [aria-current] { background: var(--picked); color: var(--navy); font-weight: 600; }
+.pdfv .pdfv-side .pdfv-mini { --deep: 0; padding: 8px; text-align: center; }
+.pdfv .pdfv-mini > span { display: block; max-width: 100%; margin: 0 auto 4px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+.pdfv .pdfv-mini img { display: block; width: 100%; height: 100%; }
 /* a comment's words and the answers to it, in their popup */
 .pdfv-line { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pdfv-answer { display: flex; align-items: flex-start; gap: 8px; }
@@ -127,6 +130,7 @@
 .pdfv .pdfv-field[aria-pressed="true"], .pdfv .pdfv-field:focus-visible { outline: 2px solid var(--amber); }
 .pdfv .pdfv-field .pdfv-end { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: var(--navy); cursor: nwse-resize; }
 .pdfv-ask { display: grid; gap: 12px; }
+.pdfv-letters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pdfv-ask > b { margin-bottom: -4px; font-size: var(--t-sm); }
 .pdfv-lines { display: grid; gap: 6px; }
 .pdfv-heading { display: grid; grid-template-columns: minmax(0, 1fr) 72px auto; gap: 8px; align-items: start; padding-left: calc(var(--deep) * 20px); }
@@ -157,10 +161,10 @@
 /* a form's fields (fill.js), over the page's picture: seen through until something in them is not in it yet */
 .pdfv .pdfv-fill { position: absolute; inset: 0; pointer-events: none; }
 .pdfv .pdfv-place { position: absolute; pointer-events: auto; --behind: color-mix(in srgb, var(--picked) 45%, transparent); --letters: transparent; --mix: multiply; }
-.pdfv .pdfv-place:focus-within, .pdfv .pdfv-new, .pdfv .pdfv-kept, .pdfv .pdfv-tick { --behind: var(--paper); --letters: var(--ink); --mix: normal; }
+.pdfv .pdfv-place:focus-within, .pdfv .pdfv-new, .pdfv .pdfv-kept, .pdfv .pdfv-tick { --behind: var(--paper); --letters: var(--own, var(--ink)); --mix: normal; }
 .pdfv .pdfv-place > *, .pdfv .pdfv-place label, .pdfv .pdfv-place .box { display: block; width: 100%; height: 100%; margin: 0; padding: 0; }
 .pdfv .pdfv-place input, .pdfv .pdfv-place textarea, .pdfv .pdfv-place select { display: block; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0 2px; border: 1px solid var(--edge); border-radius: 2px;
-  background: var(--behind); color: var(--letters); mix-blend-mode: var(--mix); font: calc(var(--size) * var(--pt)) var(--sans); line-height: 1.2; text-align: var(--align); resize: none; }
+  background: var(--behind); color: var(--letters); mix-blend-mode: var(--mix); font: var(--heavy, 400) calc(var(--size) * var(--pt)) var(--face, var(--sans)); line-height: 1.2; text-align: var(--align); resize: none; }
 .pdfv .pdfv-place .icon { right: 2px; }
 .pdfv .pdfv-place input:focus, .pdfv .pdfv-place textarea:focus, .pdfv .pdfv-place select:focus { outline: 2px solid var(--navy); outline-offset: -2px; }
 /* a box too small to type in grows while it is */
@@ -200,6 +204,7 @@
 .pdfv .pdfv-found-all { flex: none; border-right: 0; }
 .pdfv .pdfv-found-all del { color: var(--danger-ink); }
 .pdfv .pdfv-found-all ins { color: var(--green-dark); text-decoration: none; font-weight: 600; }
+.pdfv-layers { max-height: 50vh; overflow: auto; }
 .pdfv-refused:not(:empty) { margin-top: 12px; }
 .pdfv-pdfs { display: block; max-height: 50vh; margin-top: 12px; overflow: auto; }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }

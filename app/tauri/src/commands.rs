@@ -487,6 +487,20 @@ pub fn opened_code() -> Option<String> {
     }
 }
 
+/// What a mail's notice was pressed for, once: the page opens the message,
+/// and archives or answers it. Refused while locked, and kept until then
+#[tauri::command(async)]
+pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+    #[cfg(target_os = "android")]
+    {
+        commonty_app_device::android::opened_note()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
 /// Settings, an organisation (docs/design/accounts.md, Organisations): the
 /// action is checked at the window's edge (core's org.rs), and who may do
 /// what is worked out from the checked record (org.rs)
@@ -944,6 +958,11 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     // a website shown in the page, pressed for on its card
     if action["do"] == "live" { return crate::live::open(&device, action["url"].as_str().unwrap_or_default()); }
+    if action["do"] == "share" {
+        // (a photo in a page that is not read yet could not be copied in)
+        let ready = device.pages(&serde_json::json!({ "do": "share_ready", "page": action["page"] }))?;
+        if !ready["waits"].is_null() { return Ok(ready); }
+    }
     if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())?; }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     if commonty_app_pages::writes(&action) {
@@ -1379,6 +1398,14 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
         }
         _ => commonty_app_projects::handle(&device, &action),
     }
+})}
+
+/// Device backups (docs/design/device-backups.md): the devices and their
+/// backups, the size first, start, pause, browse, restore, delete, settings
+#[tauri::command(async)]
+pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    use crate::backups::BackupsExt;
+    device.backups(&app, &action)
 })}
 
 /// The live translator (app/translate), on a phone so far

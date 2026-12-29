@@ -89,6 +89,7 @@ const bar = {
     kinds: (b, on) => on.of.becomes(b),
     has: (key, on) => on.of.marksHas(key),
     talk: (on) => on.of.talk(on),
+    pages: (on) => on.of.pages(on),
   }), (e) => { shownBar = null; throw e; })),
   link: () => bar.ready().then((b) => b.link()),
   shut: () => shownBar?.then((b) => b.shut(), () => {}), // said when it was asked for
@@ -614,7 +615,7 @@ export function editor(host) {
       ...(host.previews?.(b) ? [{ label: "Show preview", icon: "globe", onpick: () => host.acts.preview(b, mirror) }] : []),
       ...(host.acts?.moveout ? [{ label: "Move to", icon: "folder", onpick: () => host.acts.moveout(b, mirror) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
-      ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];
+      ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds, ...(host.acts?.topage && b.type !== "code" ? [{ label: "Page", ...(kinds.some((k) => k.checked !== undefined) ? { checked: false } : {}), onpick: () => host.acts.topage(b, mirror) }] : [])] : [])];
   }
   // ---- several lines at once (many.js) ----
 
@@ -632,6 +633,7 @@ export function editor(host) {
   });
   const plainOf = (b) => !CARDS.includes(b.type) && b.type !== "page";
   const together = {
+    look: ([b]) => Boolean(host.look?.(b, lineEl(b.id))),
     delete(list) {
       const mirror = now, i = mirror.blocks.indexOf(list[0]);
       many.clear();
@@ -695,6 +697,7 @@ export function editor(host) {
     if (!many?.has(b.id) || many.size() < 2) return lineItems(b, now);
     const list = many.tops(), kinds = many.chosen().filter((x) => becomes(x, now).length);
     return [
+      ...(host.count ? [{ heading: host.count(many.chosen().map((x) => rowOf(x.id)?.textContent ?? "").join("\n")) }] : []),
       { label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => together.copy(list) },
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !beside(now.blocks, now.blocks.indexOf(list[0]), -1, shut), onpick: () => together.up(list) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !beside(now.blocks, now.blocks.indexOf(list.at(-1)), 1, shut), onpick: () => together.down(list) },
@@ -1210,8 +1213,10 @@ export function editor(host) {
   // ---- drawing ----
 
   const grip = handle({ body, rows, menu: openMenu, items: (i) => itemsFor(now.blocks[i]), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)), add: host.does ? addAt : null,
-    drop(i, { gap, column, by }, copies) {
+    takes: (i, on) => Boolean(host.takes?.(now.blocks[on], many?.has(now.blocks[i].id) ? many.tops() : [now.blocks[i]])),
+    drop(i, { gap, column, by, into }, copies) {
       const b = now.blocks[i], d = depths(now.blocks), list = many?.has(b.id) ? many.tops() : [b];
+      if (into !== undefined) { many?.clear(); host.into(list, now.blocks[into], now); return; }
       const deep = by === undefined && !border(now.blocks, gap, d) ? d[gap] ?? 0 : 0;
       if (copies && host.does && by === undefined && b.type !== "page") { copyTo(list, gap, deep, column); return; }
       if (list.length > 1 && by === undefined) { moveAll(list, now, { gap, depth: deep, column }); return; }
@@ -1276,6 +1281,7 @@ export function editor(host) {
     marksHas,
     becomes: (b) => becomes(b, now),
     put: putMark,
+    pages: (on) => (host.named ? { named: host.named, onpage: (page) => host.linked(on, page, now) } : null),
     talk: (on) => host.acts?.comment && (() => host.acts.comment(on.b, now, on)),
     chosen() {
       const text = document.activeElement?.closest(".txt"), b = text && body.contains(text) && lineOf(text);

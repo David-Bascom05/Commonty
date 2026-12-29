@@ -8,6 +8,7 @@
 //! bytes are storage's (`Client::bring_here`), as the boxes hold them, so
 //! every read of any app finds them with no box and no word of this file.
 use crate::device::Device;
+use crate::shared::opened::{Pin, Pinned};
 use crate::sitting::{OfSitting, Sitting};
 use commonty_storage::client::{Client, HereFile, Listed, Piece};
 use commonty_storage::keys::seal_to;
@@ -55,12 +56,18 @@ pub struct Thing {
     pub seen: Vec<Seen>,
 }
 
+// a file or folder of a shared space, whose bytes are kept as what is opened
+// there is (shared/opened.rs)
+fn pin(app: &str, id: &str) -> Option<Pin> {
+    if app == "files" { Pin::of(id) } else { None }
+}
+
 /// One file of a kept thing, as it was last seen
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     name: String,
     size: u64,
-    // its first chunk, hex
+    // its first chunk, hex; of a space's file, its mark
     begins: String,
 }
 
@@ -159,12 +166,17 @@ impl Device {
 
     /// Kept on this device from now on, all of them or, on an error, none
     pub fn here_keep(&self, things: Vec<Named>) -> Result<(), String> {
-        if self.settings().space.is_some() {
+        if self.settings().space.is_some() && things.iter().any(|t| pin(&t.app, &t.id).is_none()) {
             return Err("Only in your own files".into());
         }
         for t in &things {
             if [&t.app, &t.id, &t.title].iter().any(|x| x.is_empty() || x.len() > 4096) {
                 return Err("an app's thing, and its name".into());
+            }
+            if let Some(p) = pin(&t.app, &t.id) {
+                let files = self.space_pinned(&p)?.ok_or_else(|| format!("{}: no longer there", t.title))?;
+                if files.is_empty() { return Err(format!("{}: too large to keep from a shared space", t.title)); }
+                continue;
             }
             // the app knows it, before it is on the list
             crate::hooks::kept_files(self, &t.app, &t.id)?.ok_or_else(|| format!("{}: no longer there", t.title))?;
@@ -202,7 +214,17 @@ impl Device {
     fn here_size(&self, things: &[Named]) -> Result<Value, String> {
         let c = self.read_copy()?;
         let (mut seen, mut bytes, mut need) = (HashSet::new(), 0, 0);
+        let mut shared = HashSet::new();
         for t in things {
+            if let Some(p) = pin(&t.app, &t.id) {
+                for f in self.space_pinned(&p)?.unwrap_or_default() {
+                    if shared.insert((f.record, f.thing, f.name)) {
+                        bytes += f.size;
+                        need += if f.here { 0 } else { f.size };
+                    }
+                }
+                continue;
+            }
             for f in crate::hooks::kept_files(self, &t.app, &t.id)?.unwrap_or_default() {
                 let coming: HashSet<_> = c.not_here(&f).map_err(say)?.into_iter().map(|r| r.id).collect();
                 for p in c.pieces_of(&f).map_err(say)?.into_iter().filter(|p| seen.insert(p.id)) {
@@ -337,8 +359,21 @@ fn turn(s: &Sitting) -> Result<(), String> {
     let mut names: Vec<String> = Vec::new();
     let mut known = true;
     let mut news: Vec<(Thing, Thing)> = Vec::new();
+    let (mut shared, mut pins): (Vec<Pinned>, Vec<_>) = Default::default();
     for t in &list.things {
         let mut now = t.clone();
+        if let Some(p) = pin(&t.app, &t.id) {
+            match of_space(d, &mut now, p) {
+                Ok(files) => {
+                    if now != *t {
+                        news.push((t.clone(), now.clone()));
+                    }
+                    pins.push(((now.app, now.id), files));
+                }
+                Err(e) => eprintln!("kept here: a space's: {e}"),
+            }
+            continue;
+        }
         let mut files = crate::hooks::kept_files(d, &t.app, &t.id);
         // only Files keeps things by their name: of another app's thing that is
         // gone (in Trash, or its app off) the same files may well still be there
@@ -423,6 +458,16 @@ fn turn(s: &Sitting) -> Result<(), String> {
     for g in got.values_mut() {
         g.have -= g.ids.iter().filter_map(|id| missing.get(id)).sum::<u64>();
     }
+    // before any of it comes: what is kept is not let go of for room
+    d.opened_pins(list.things.iter().filter(|t| pin(&t.app, &t.id).is_some()).map(|t| news.iter().find(|(was, _)| was == t).map_or(&t.id, |(_, now)| &now.id).clone()).collect())?;
+    for (key, files) in pins {
+        let sum = |l: &[Pinned], all: bool| l.iter().filter(|f| all || f.here).map(|f| f.size).sum();
+        let g = files.as_ref().map_or(Got { gone: true, ..Got::default() }, |l| Got { files: l.len(), bytes: sum(l, true), have: sum(l, false), ..Got::default() });
+        for f in files.unwrap_or_default().into_iter().filter(|f| !f.here) {
+            if !shared.contains(&f) { shared.push(f); }
+        }
+        got.insert(key, g);
+    }
     // what waited is said until this look is over
     let news = s.memory(|n: &mut Now| {
         let news = n.got != got;
@@ -432,12 +477,73 @@ fn turn(s: &Sitting) -> Result<(), String> {
     if news == Some(true) {
         d.tell_page(APP);
     }
-    let waits = if to_bring.is_empty() { Waits::Nothing } else { bring(s, &c, &to_bring, need, &missing) };
+    let mut waits = if to_bring.is_empty() { Waits::Nothing } else { bring(s, &c, &to_bring, need, &missing) };
+    let spaces = if shared.is_empty() { Waits::Nothing } else { bring_shared(s, &c, &shared) };
+    if waits == Waits::Nothing {
+        waits = spaces;
+    }
     let news = s.memory(|n: &mut Now| std::mem::replace(&mut n.waits, waits.clone()) != waits);
-    if news == Some(true) || !to_bring.is_empty() {
+    if news == Some(true) || !to_bring.is_empty() || !shared.is_empty() {
         d.tell_page(APP);
     }
     Ok(())
+}
+
+// what is kept of a shared space, by its list as it was last read here; under
+// another name when somebody renamed it. None: it is not there now
+fn of_space(d: &Device, t: &mut Thing, mut p: Pin) -> Result<Option<Vec<Pinned>>, String> {
+    let mut files = d.space_pinned(&p)?;
+    if files.is_none() {
+        let was: Vec<_> = t.seen.iter().map(|s| (s.name.as_str(), s.begins.as_str())).collect();
+        if let Some(to) = d.space_pin_went(&p, &was)? {
+            renamed(t, to);
+            p = Pin::of(&t.id).ok_or("not a space's")?;
+            files = d.space_pinned(&p)?;
+        }
+    }
+    if let Some(l) = files.as_ref().filter(|l| !l.is_empty()) {
+        t.seen = l.iter().take(SEEN).map(|f| Seen { name: f.name.clone(), size: f.size, begins: hex_of(&f.mark) }).collect();
+    }
+    Ok(files)
+}
+
+// a space's files, one after another: each is checked and sealed anew
+fn bring_shared(s: &Sitting, c: &Client, all: &[Pinned]) -> Waits {
+    let d = s.device();
+    let mut waits = Waits::Nothing;
+    for (i, f) in all.iter().enumerate() {
+        if s.memory(|n: &mut Now| n.again) != Some(false) {
+            return waits;
+        }
+        if may_not_use_network(d) {
+            return Waits::Mobile;
+        }
+        crate::net::after_people();
+        let free = make_room(c);
+        if free < f.size {
+            return Waits::Room { need: all[i..].iter().map(|f| f.size).sum(), free };
+        }
+        match d.space_bring(f) {
+            Ok(true) => {
+                s.memory(|n: &mut Now| {
+                    for ((app, id), g) in n.got.iter_mut() {
+                        if pin(app, id).is_some_and(|p| p.is(&f.record, &f.thing, &f.name)) {
+                            g.have = (g.have + f.size).min(g.bytes);
+                        }
+                    }
+                });
+                d.tell_page(APP);
+            }
+            // gone meanwhile: the space's next reading says so
+            Ok(false) => {}
+            // the others may well be had
+            Err(e) => {
+                eprintln!("kept here: a shared file is not brought yet: {e}");
+                waits = Waits::Boxes;
+            }
+        }
+    }
+    waits
 }
 
 // a kept folder or file whose name nothing has any more: where the same files

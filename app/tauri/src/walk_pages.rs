@@ -17,6 +17,7 @@ static FULL: AtomicBool = AtomicBool::new(false);
 // the one page shared with people here, and them: (name, rung)
 type With = (String, Vec<(String, String)>);
 static WITH: Mutex<Option<With>> = Mutex::new(None);
+static UNREAD: Mutex<Value> = Mutex::new(Value::Null);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -218,6 +219,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;
             return Ok(json!({ "name": name, "file": file_path(action["page"].as_str().unwrap_or_default(), &format!("{id}.png"))? }));
         }
+        // a page inside this one is not read yet, until it is said again
+        "walk_unread" => { *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) = action["waits"].clone(); return Ok(Value::Null); }
+        "share" | "share_ready" if !UNREAD.lock().unwrap_or_else(|e| e.into_inner()).is_null() => return Ok(json!({ "waits": *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) })),
+        "share_ready" => return Ok(json!({ "waits": null })),
         "people" | "share" | "unshare" => {
             let page = id(&json!({ "id": action["page"] }));
             let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());

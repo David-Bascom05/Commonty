@@ -13,6 +13,9 @@
 /* longer than the window: it scrolls, and nothing is squeezed */
 .tr-screen.typing { overflow-y: auto; }
 .tr-screen.typing > * { flex: none; }
+/* right to left where its language is */
+.tr-screen.typing textarea { unicode-bidi: plaintext; }
+.tr-screen.typing c-select { align-self: center; }
 /* what the typed text means: its lines as typed */
 .tr-means { min-height: 44px; font-size: var(--tr-text); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .tr-means .grey { color: var(--ink-3); }

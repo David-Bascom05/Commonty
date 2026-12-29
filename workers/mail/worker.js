@@ -1235,7 +1235,7 @@ export class Hold {
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
     await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
-    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now())));
+    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now(), id, Boolean(this.env.OUTSIDE_LOGIN))));
     return json({ id });
   }
 

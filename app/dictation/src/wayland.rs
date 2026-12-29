@@ -13,15 +13,20 @@ use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, keyboard, keysym, presses, register, Closer, Edge, Error as PortalError, Keyboard, Sign};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Sign};
 use crate::gnome::{self, Came, Gsettings, Hold};
+use crate::known::{self, Known};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// Whether this desktop says which keys are held down. No portal's keyboard session does (GNOME 46 not by `ConnectToEIS` either), and
-/// a letter typed while the shortcut's Ctrl is still down is a shortcut, in a terminal even a Return. So nothing is typed, the
-/// desktop is not asked to allow it, and what is said is in the history.
-const SAYS_KEYS_HELD: bool = false;
+/// Whether a character typed here is that character whatever the person still holds down. KDE's window manager sets the held keys
+/// aside for each one, since 6.6, and makes a key for a character the layout lacks. Nowhere else: a letter typed while the shortcut's
+/// Ctrl is still down is a shortcut, in a terminal even a Return, and no portal says which keys are held (GNOME 46 not by `ConnectToEIS`
+/// either). There nothing is typed, the desktop is not asked to allow it, and what is said is in the history.
+fn types_past_held_keys() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("kde"))) && kwin(None).is_some_and(|v| v >= (6, 6))
+}
+
 const NOT_TYPED: &str = "Your desktop does not tell Dictation when the shortcut's keys are let go, so what you say is kept in your history and shown on the Record page, not typed.";
 
 /// "Ctrl+Alt+Space" as the portal writes a trigger: "CTRL+ALT+space".
@@ -46,25 +51,37 @@ pub fn start_hotkey(device: &Device) {
 enum Stopped {
     /// locked, or Dictation turned off
     Locked,
-    Desktop(String),
+    Desktop(PortalError),
 }
 
 impl Stopped {
+    /// Why the desktop's keyboard is gone. Not for one that did not answer: it may the next time.
+    fn of_the_desktop(&self) -> Option<&PortalError> {
+        match self {
+            Stopped::Desktop(why) if *why != PortalError::Silent => Some(why),
+            _ => None,
+        }
+    }
+
     fn told(self) -> TypeError {
         TypeError::Refused(match self {
             Stopped::Locked => "Commonty was locked, or Dictation turned off, so no more was typed: what you said is in your history.".to_string(),
+            Stopped::Desktop(PortalError::Silent) => "Your desktop did not answer, so no more was typed: what you said is in your history.".to_string(),
             Stopped::Desktop(e) => format!("Your desktop stopped the typing: {e}. What you said is in your history."),
         })
     }
 }
 
 /// Presses the keys one after the other. `still` is asked before each: a long text takes seconds, and a lock ends it where it is.
-fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) -> Result<(), String>) -> Result<(), Stopped> {
+fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) -> Result<(), PortalError>) -> Result<(), Stopped> {
     for k in keys {
         if !still() {
             return Err(Stopped::Locked);
         }
-        press(*k).map_err(Stopped::Desktop)?;
+        press(*k).map_err(|e| match e {
+            PortalError::Ended => Stopped::Locked,
+            e => Stopped::Desktop(e),
+        })?;
     }
     Ok(())
 }
@@ -85,7 +102,7 @@ impl Platform for Portal<'_> {
         true
     }
 
-    // typing says why not (`SAYS_KEYS_HELD`)
+    // typing says why not (`types_past_held_keys`)
     fn keys_held(&mut self) -> bool {
         false
     }
@@ -96,8 +113,13 @@ impl Platform for Portal<'_> {
             Action::Text(t) => t.chars().map(|c| if c == '\n' { 0xff0d } else { keysym(c) }).collect(),
             Action::Return => vec![0xff0d],
         }).collect();
-        press_all(&keys, &|| working(self.sitting), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(|e| {
-            if let Stopped::Desktop(why) = &e {
+        let still = || working(self.sitting);
+        let first = first_layout(None, &still).map_err(|e| match e {
+            PortalError::Ended => Stopped::Locked.told(),
+            e => TypeError::Refused(format!("Your keyboard's layout could not be read ({e}), so nothing was typed. What you said is in your history.")),
+        })?;
+        press_all(&keys, &still, &mut |k| kb.press(k, Some(&first), &still)).map_err(|e| {
+            if let Some(why) = e.of_the_desktop() {
                 self.keyboard = Err(format!("The desktop ended Dictation's keyboard session: {why}. Restart Commonty to be asked again."));
             }
             e.told()
@@ -116,9 +138,10 @@ pub const APP_ID: &str = "org.commonty.app";
 pub fn shortcut_refused(e: &PortalError, chord: &str) -> String {
     match e {
         PortalError::NoPortal => format!("Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so {chord} is not available. Dictate with the Record button in Dictation."),
+        PortalError::Unknown => format!("Your desktop sets a shortcut only for an app it knows, and does not know Commonty yet, so {chord} is not available. Set the shortcut up in Dictation settings. Until then use the Record button."),
         PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.".to_string(),
         PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.".to_string(),
-        PortalError::Failed(why) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
+        why @ (PortalError::Silent | PortalError::Ended | PortalError::Failed(_)) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
     }
 }
 
@@ -135,10 +158,27 @@ pub(crate) fn token_path(id: &str) -> String {
     format!("{}portal-{id}", commonty_voice::settings::FOLDER)
 }
 
-/// Waits until the person changes the shortcut in Settings (to be asked again) or the sitting ends.
-fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
+/// Asks the desktop. It looks at the folder of desktop files now and then: one just written (`ours`) is given a few seconds.
+fn ask_again<T>(ours: &dyn Fn() -> bool, ask: &mut dyn FnMut() -> Result<T, PortalError>) -> Result<T, PortalError> {
+    for _ in 0..10 {
+        match ask() {
+            Err(PortalError::Unknown) if ours() => std::thread::sleep(Duration::from_millis(300)),
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
+/// Waits until the person changes the shortcut in Settings (to be asked again), or presses its button there after `turn`, or the
+/// sitting ends.
+fn until_changed(sitting: &Sitting, id: &str, chord: &str, turn: u64) -> bool {
     while working(sitting) {
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(200));
+            if sitting.memory(|l: &mut Live| l.asked).is_some_and(|a| a != turn) {
+                return true;
+            }
+        }
         let own = Own::new(sitting.device());
         let now_chord = Api { files: &own, now: now(), sure: None, device: id, mac: false }.current().map(|c| c.1.hotkey);
         if now_chord.is_ok_and(|c| c != chord) {
@@ -154,7 +194,7 @@ fn may_type(sitting: &Sitting, id: &str, asking: &str) -> Result<(Keyboard, Clos
     let own = Own::new(device);
     let restore = own.get(&token_path(id)).ok().flatten().and_then(|b| String::from_utf8(b).ok());
     hotkey_state(device, asking);
-    let (kb, closer, next) = keyboard(None, restore.as_deref()).map_err(|e| typing_refused(&e))?;
+    let (kb, closer, next) = keyboard(None, APP_ID, restore.as_deref()).map_err(|e| typing_refused(&e))?;
     if let Some(t) = next.filter(|t| Some(t) != restore.as_ref()) {
         let _ = own.put(&token_path(id), t.as_bytes());
     }
@@ -207,7 +247,8 @@ impl Platform for Alone<'_> {
                 Action::Return => keys.push(0xff0d),
             }
         }
-        press_all(&keys, &|| working(self.0), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(Stopped::told)
+        let still = || working(self.0);
+        press_all(&keys, &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told)
     }
 
     fn paste_text(&mut self, _text: &str) -> Result<(), String> {
@@ -343,28 +384,33 @@ fn run(sitting: &Sitting) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             continue;
         };
-        // who the app is, then the questions: the shortcut's, then the keyboard's, one after the other and before
+        // the questions: the shortcut's, then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
-        register(None, APP_ID);
+        let turn = sitting.memory(|l: &mut Live| l.asked).unwrap_or_default();
+        let ours = || known::path().is_some_and(|p| known::ours(&p) == Ok(true));
         hotkey_state(device, &format!("Your desktop is asking whether Dictation may use {chord}. Answer its question to go on."));
-        let (mut shortcut, closer) = match bind(None, "dictate", "Dictate: hold to talk", &trigger(&chord)) {
+        let (mut shortcut, closer) = match ask_again(&ours, &mut || bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord))) {
             Ok(b) => b,
             // GNOME before 48: a shortcut of the person's own instead
-            Err(PortalError::NoPortal) if gnome::here(&Gsettings) => return own_key(sitting, &id),
+            Err(PortalError::NoPortal | PortalError::Unknown) if gnome::here(&Gsettings) => return own_key(sitting, &id),
             Err(e) => {
                 hotkey_state(device, &shortcut_refused(&e, &chord));
-                if until_changed(sitting, &id, &chord) {
+                let _ = sitting.memory(|l: &mut Live| l.known = (e == PortalError::Unknown || ours()).then(|| Known { set: ours(), works: e != PortalError::Unknown }));
+                if until_changed(sitting, &id, &chord, turn) {
                     continue;
                 }
                 return;
             }
         };
-        let _ = sitting.memory(|l: &mut Live| l.trigger = shortcut.trigger.clone());
+        let _ = sitting.memory(|l: &mut Live| {
+            l.trigger = shortcut.trigger.clone();
+            l.known = ours().then_some(Known { set: true, works: true });
+        });
         // the lock drops the closer with the sitting's memory, which ends the wait below
         if sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer))).is_none() {
             return;
         }
-        let keyboard = if SAYS_KEYS_HELD { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
+        let keyboard = if types_past_held_keys() { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
             let _ = sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer)));
             kb
         }) } else { Err(NOT_TYPED.to_string()) };
@@ -423,9 +469,11 @@ mod tests {
         let mut n = 0;
         let ended = press_all(&keys, &|| true, &mut |_| {
             n += 1;
-            if n == 3 { Err("the session was closed".into()) } else { Ok(()) }
+            if n == 3 { Err(Error::Failed("the session was closed".into())) } else { Ok(()) }
         });
-        assert_eq!((ended, n), (Err(Stopped::Desktop("the session was closed".into())), 3));
+        assert_eq!((ended, n), (Err(Stopped::Desktop(Error::Failed("the session was closed".into()))), 3));
+        // the wait for a key's answer was ended: the same as before a key
+        assert_eq!(press_all(&keys, &|| true, &mut |_| Err(Error::Ended)), Err(Stopped::Locked));
         assert_eq!(press_all(&keys, &|| true, &mut |_| Ok(())), Ok(()));
     }
 

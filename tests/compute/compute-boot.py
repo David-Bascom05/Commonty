@@ -49,7 +49,13 @@ for m in (lan, internet):
     m.wait_for_open_port(80)
 internet.wait_for_open_port(25)
 internet.wait_for_open_port(3333)
-box.wait_for_unit("commonty-compute.service")
+with subtest("no computers before the egress rules hold, which load by themselves after a failure at boot"):
+    box.wait_until_succeeds("test $(systemctl show -P NRestarts commonty-compute-firewall) -ge 3", timeout=60)
+    box.fail("nft list table inet commonty-compute")
+    box.fail("systemctl is-active commonty-compute.service")
+    box.succeed("touch /run/rules-may-load")
+    box.wait_until_succeeds("systemctl is-active commonty-compute.service", timeout=30)
+    box.succeed("systemctl is-active commonty-compute-firewall.service commonty-compute-lan.service")
 box.wait_for_open_port(8080)
 
 # the private network: a relay on the internet, the box's network service and

@@ -10,6 +10,7 @@
 //! walk's stand-in (walk_games.rs).
 #[allow(unused_imports)]
 use commonty_app_device::device::Device;
+use commonty_app_device::invites::Stand;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
 use commonty_accounts_guests::access::{may, Action, Place};
@@ -104,7 +105,7 @@ pub trait Source: Send + Sync {
     /// a server's invite list as its owner's device signed it, for a chip-in
     fn invites(&self, thing: &str) -> Option<Value>;
     /// the owner's invite list for server `name`, signed on this device
-    fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>;
+    fn change_invites(&self, name: &str, who: [u8; 32], stand: Stand) -> Result<(), String>;
     /// a packet to `address:port` over this device's network, which wakes an
     /// asleep server
     fn poke(&self, address: &str, port: u16) -> Result<(), String>;
@@ -890,7 +891,8 @@ impl Games {
         let mut p = page(&k, &heard, joining, &list, &src.names(), &src.players_of(&k.thing));
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
-        p["backupFailed"] = json!(took);
+        // not taken into storage, or not made on the box at all
+        p["backupFailed"] = json!(took.or_else(|| heard.backups["failed"].as_str().map(str::to_string)));
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         // a runner is as old as its server: one from before knows no mods for
@@ -1239,12 +1241,10 @@ impl Games {
         if list.is_none() && src.players_of(&k.thing).iter().any(|(_, _, guest)| !guest) {
             return Err("this server's invite list has not reached this device yet".into());
         }
-        let keys = |v: &[String]| v.iter().filter_map(|h| key32(h)).collect::<Vec<_>>();
-        let (mut invited, managers) = list.map(|l| (keys(&l.invited), keys(&l.managers))).unwrap_or_default();
-        if !invited.contains(&who) {
-            invited.push(who);
+        // a manager is let in already
+        if !list.is_some_and(|l| l.managers.iter().any(|h| key32(h) == Some(who))) {
+            src.change_invites(&k.name, who, Stand::Invited)?;
         }
-        src.sign_invites(&k.name, &invited, &managers)?;
         self.at(src, |st| st.look_again(id))?;
         Ok(json!({}))
     }
@@ -1259,14 +1259,11 @@ impl Games {
             .invites(&k.thing)
             .and_then(|r| serde_json::from_str(r["body"].as_str()?).ok())
             .ok_or("no invite list for this server yet")?;
-        let keys = |v: &[String]| v.iter().filter_map(|h| key32(h)).filter(|x| *x != who).collect::<Vec<_>>();
-        let (mut invited, mut managers) = (keys(&list.invited), keys(&list.managers));
         let had = list.invited.iter().chain(&list.managers).any(|h| key32(h) == Some(who));
         if !had {
             return Err("invite them first".into());
         }
-        if on { &mut managers } else { &mut invited }.push(who);
-        src.sign_invites(&k.name, &invited, &managers)?;
+        src.change_invites(&k.name, who, if on { Stand::Manager } else { Stand::Invited })?;
         self.at(src, |st| st.look_again(id))?;
         Ok(json!({}))
     }
@@ -1277,12 +1274,8 @@ impl Games {
         let k = self.known(src, id)?;
         k.entry.as_ref().ok_or("only the server's owner may")?;
         let who = key32(who).ok_or("which member?")?;
-        let list: commonty_network::kept::Invites = src
-            .invites(&k.thing)
-            .and_then(|r| serde_json::from_str(r["body"].as_str()?).ok())
-            .ok_or("no invite list for this server yet")?;
-        let keep = |v: &[String]| v.iter().filter_map(|h| key32(h)).filter(|x| *x != who).collect::<Vec<_>>();
-        src.sign_invites(&k.name, &keep(&list.invited), &keep(&list.managers))?;
+        src.invites(&k.thing).ok_or("no invite list for this server yet")?;
+        src.change_invites(&k.name, who, Stand::Off)?;
         self.at(src, |st| st.look_again(id))?;
         Ok(json!({}))
     }
@@ -2025,8 +2018,8 @@ impl Source for Live {
         }).max_by_key(|(v, _)| *v).map(|(_, r)| r)
     }
 
-    fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
-        self.on()?.sign_invites(name, invited, managers)
+    fn change_invites(&self, name: &str, who: [u8; 32], stand: Stand) -> Result<(), String> {
+        self.on()?.change_invites(name, &[(who, stand)])
     }
 
     fn poke(&self, address: &str, port: u16) -> Result<(), String> {
@@ -2329,9 +2322,12 @@ mod tests {
             let managers = self.managing.lock().unwrap().iter().map(hex::encode).collect::<Vec<_>>();
             Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": managers, "invited": signed.iter().map(hex::encode).collect::<Vec<_>>() }).to_string() }))
         }
-        fn sign_invites(&self, _: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
-            *self.signed.lock().unwrap() = invited.to_vec();
-            *self.managing.lock().unwrap() = managers.to_vec();
+        fn change_invites(&self, _: &str, who: [u8; 32], stand: Stand) -> Result<(), String> {
+            for (list, on) in [(&self.signed, Stand::Invited), (&self.managing, Stand::Manager)] {
+                let mut l = list.lock().unwrap();
+                l.retain(|k| *k != who);
+                l.extend((stand == on).then_some(who));
+            }
             Ok(())
         }
         fn poke(&self, address: &str, _: u16) -> Result<(), String> { self.poked.lock().unwrap().push(address.into()); Ok(()) }
@@ -2855,7 +2851,7 @@ mod tests {
         g.at(&*src, |st| {
             st.asked = Some(1_000);
             st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
-            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }] }), ..Heard::default() });
+            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }], "failed": "no world found" }), ..Heard::default() });
         }).unwrap();
         f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
         f.now.store(2_000, std::sync::atomic::Ordering::SeqCst);
@@ -2865,6 +2861,7 @@ mod tests {
         assert_eq!((&p["unheard"], &p["why"]), (&json!(true), &json!("its box did not answer")), "{p}");
         assert_eq!(p["mods"], json!([{ "name": "lithium" }]));
         assert_eq!(p["backups"], json!([{ "save": 3 }]));
+        assert_eq!(p["backupFailed"], "no world found", "its box made none");
         assert_eq!(p["autoStopMins"], 7);
         let asks = || f.waited.lock().unwrap().iter().filter(|(what, _)| what == "status").count();
         let before = asks();

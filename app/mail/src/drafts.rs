@@ -13,7 +13,7 @@ use commonty_storage::kept;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const NAMES: &str = "mail/drafts/";
@@ -168,13 +168,15 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
             continue;
         }
         let to = [&t.text.to, &t.text.cc, &t.text.bcc].into_iter().flat_map(|f| crate::send::names(f)).collect::<Vec<_>>().join(", ");
+        let id = name.strip_prefix(NAMES).unwrap_or_default();
+        let sends = (all.len() == 1).then(|| crate::later::sent_at(d, id, &content_of(&t.text))).flatten().map(|s| s.0);
         let had: Vec<_> = t.text.begun.iter().flat_map(|b| &b.had).map(|h| &h.name).collect();
         rows.push((t.at, json!({
-            "id": name.strip_prefix(NAMES).unwrap_or_default(),
+            "id": id,
             "to": to,
             "had": had, "subject": t.text.subject, "at": t.at, "files": t.text.files.len(), "versions": all.len(),
-            "maybeSent": maybe_sent(d, name.strip_prefix(NAMES).unwrap_or_default()),
-            "waits": waits(d, name.strip_prefix(NAMES).unwrap_or_default(), &t.text),
+            "maybeSent": maybe_sent(d, id),
+            "waits": waits(d, id, &t.text), "sends": sends,
         })));
     }
     rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -211,6 +213,7 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
     out["id"] = id.into();
     out["waits"] = waits(d, id, &now.text).into();
     out["maybeSent"] = maybe_sent(d, id).into();
+    out["sends"] = crate::later::sent_at(d, id, &content_of(&now.text)).filter(|_| read.others.is_empty()).map(|s| s.0).into();
     problems.dedup();
     if !problems.is_empty() {
         out["problem"] = problems.join(" ").into();
@@ -478,8 +481,42 @@ pub(crate) fn wait(d: &Device, id: &str, of: &str) -> Result<(), String> {
     write_waits(d, id, &Waits { of: of.into(), held: false })
 }
 
+/// The draft kept here goes by itself from `when` on, while it says what it
+/// says now, or no more
+pub(crate) fn send_at(d: &Device, id: &str, when: Option<u64>, confirm: &BTreeMap<String, String>) -> Result<(), String> {
+    let all = texts(&saves(d), &name_of(id)?)?;
+    let Some((t, _, _)) = all.first() else { return Err("no such draft".into()) };
+    if when.is_some() && all.len() > 1 {
+        return Err("this draft has two versions: choose one first".into());
+    }
+    crate::later::send_at(d, id, &content_of(&t.text), when, confirm)
+}
+
+/// Its time has come: it waits as one that Send was pressed for. Not one that
+/// says something else by now, was sent or discarded, or is held
+pub(crate) fn time_has_come(d: &Device, id: &str, of: &str) -> Result<(), String> {
+    if waits_of(d, id)?.is_some() {
+        return Ok(());
+    }
+    let all = texts(&saves(d), &name_of(id)?)?;
+    if all.len() == 1 && content_of(&all[0].0.text) == of {
+        wait(d, id, of)?;
+    }
+    Ok(())
+}
+
 /// Discarded, it is held back at once; its Undo lets it wait again
 pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
+    // one that goes by itself has a note only while it is held
+    if let Some((_, when, of)) = crate::later::sends(d).into_iter().find(|s| s.0 == id) {
+        if held {
+            return write_waits(d, id, &Waits { of, held });
+        }
+        if when > crate::records::now() {
+            waits_no_more(d, id);
+            return Ok(());
+        }
+    }
     match waits_of(d, id)? {
         Some(w) => write_waits(d, id, &Waits { held, ..w }),
         None => Ok(()),
