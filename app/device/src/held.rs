@@ -12,7 +12,7 @@ use commonty_storage::keys::Ring;
 use commonty_storage::Error;
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const FOLDER: &str = "held";
 // of the disk, left free when a file is kept here: it is there twice while it
@@ -82,26 +82,49 @@ pub(crate) fn give_soon(d: &Device, app: &'static str) {
     }
 }
 
+// the apps with files kept here; an error is not none
+fn apps(d: &Device) -> std::io::Result<Vec<&'static str>> {
+    let all = match std::fs::read_dir(d.dir.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        all => all?.collect::<std::io::Result<Vec<_>>>()?,
+    };
+    Ok(all.iter().filter_map(|a| crate::hooks::registered(a.file_name().to_str()?)).collect())
+}
+
 /// What an app that ended left goes on, once the device is unlocked, and what
 /// could not go is tried again after each sync
 pub(crate) fn give_all(d: &Device) {
-    let Ok(apps) = std::fs::read_dir(d.dir.join(FOLDER)) else { return };
-    for app in apps.flatten() {
-        if let Some(app) = app.file_name().to_str().and_then(crate::hooks::registered) {
-            of(d, app).tidy();
-            give_soon(d, app);
+    let apps = apps(d).unwrap_or_else(|e| {
+        eprintln!("the files kept here wait, not readable now: {e}");
+        vec![]
+    });
+    for app in apps {
+        let k = of(d, app);
+        k.tidy();
+        if let Err(e) = back(d, &k) {
+            eprintln!("{app}: a file kept for a storage made anew waits: {e}");
         }
+        // (behind the window, with nothing to give either)
+        if k.all_stored().is_ok_and(|f| !f.is_empty()) {
+            d.behind(app, move |s: &Sitting| {
+                if let Err(e) = let_stored_go(s, app) {
+                    eprintln!("{app}: a file storage has stays here too: {e}");
+                }
+            });
+        }
+        give_soon(d, app);
     }
 }
 
-/// Whether any app's still is on its way into storage
+/// Whether any app's still is on its way into storage; yes, when that cannot
+/// be read
 pub(crate) fn waits(d: &Device) -> bool {
-    let apps = std::fs::read_dir(d.dir.join(FOLDER)).into_iter().flatten().flatten();
-    let mut apps = apps.filter_map(|a| crate::hooks::registered(a.file_name().to_str()?));
+    let Ok(apps) = apps(d) else { return true };
     // one that does not open (another account's) never goes, so is not waited for
-    apps.any(|app| {
+    apps.into_iter().any(|app| {
         let k = of(d, app);
-        whole(&k).is_ok_and(|f| f.iter().filter_map(|f| f.file_name()?.to_str()).any(|f| account(d).and_then(|a| k.name_of(f, a)).is_ok()))
+        let Ok(files) = whole(&k) else { return true };
+        files.iter().filter_map(|f| f.file_name()?.to_str()).any(|f| account(d).and_then(|a| k.name_of(f, a)).is_ok())
     })
 }
 
@@ -131,18 +154,27 @@ fn give_once(s: &Sitting, app: &'static str) -> Result<(), String> {
         }
         let one = || -> Result<(), String> {
             let Some(name) = file.file_name().and_then(|f| f.to_str()).map(|f| k.name_of(f, account(d)?)).transpose()? else { return Ok(()) };
-            // in storage already, where the app ended before it left the folder
-            if d.read_copy()?.resolve(&name).is_err() {
-                let Some(mut from) = k.open(&name, account(d)?)? else { return Ok(()) };
-                d.by(app).take_file(&name, &mut from)?;
+            let open = || k.open(&name, account(d)?);
+            // in storage already, where the app ended before it left the folder,
+            // or from another device: only the same content is this file
+            let gone = || commonty_storage::Error::NotFound(name.clone());
+            let there = match d.read_copy()?.has_content(&name, || open().map_err(commonty_storage::Error::Refused)?.ok_or_else(gone)) {
+                Err(commonty_storage::Error::NotFound(_)) => return Ok(()),
+                there => there.map_err(|e| e.to_string())?,
+            };
+            if !there {
+                let Some(mut from) = open()? else { return Ok(()) };
+                // beside another content of that name, never over it
+                d.by(app).take_new_file(&name, &mut from)?;
             }
             // reads that begin now find it there
-            d.read_copy()?.resolve(&name).map_err(|e| e.to_string())?;
+            let c = d.read_copy()?;
+            c.resolve(&name).map_err(|e| e.to_string())?;
             crate::plans::changed(&d.dir, &name);
             s.memory_of(app, |l: &mut Left| l.names.insert(name.clone()));
             // the person let it go while it went in; never taken for that: a lock,
             // or a folder set aside by a sign-in again
-            if !taken_out(&file)? && s.now() {
+            if !k.stored_in(&file, c.this_device())? && s.now() {
                 d.saves(app).delete(&name)?;
             }
             Ok(())
@@ -152,17 +184,45 @@ fn give_once(s: &Sitting, app: &'static str) -> Result<(), String> {
     done
 }
 
-// A kept file storage has now goes from here. No: a person let it go before. An
-// error where that is not known, as its folder is gone or cannot be looked at
-fn taken_out(file: &Path) -> Result<bool, String> {
-    let error = |e: std::io::Error| format!("a file kept here, in storage now, did not go: {e}");
-    match std::fs::remove_file(file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let folder = file.parent().ok_or("a file in no folder")?;
-            std::fs::read_dir(folder).map(|_| false).map_err(error)
-        }
-        done => done.map(|()| true).map_err(error),
+// Those storage has go from here once a box has them, or none is there any
+// more: until then only this device's storage has them, which Forgot PIN sets
+// aside, and what is kept here is sealed to the account (`back`). With the
+// disk nearly full they go at once
+fn let_stored_go(s: &Sitting, app: &'static str) -> Result<(), String> {
+    let (d, k) = (s.device(), of(s.device(), app));
+    let stored = k.all_stored().map_err(|e| e.to_string())?;
+    if stored.is_empty() {
+        return Ok(());
     }
+    let full = !d.room_twice(0);
+    for (file, storage) in stored {
+        let Some(at) = file.file_stem().and_then(|f| f.to_str()) else { continue };
+        let name = k.name_of(&format!("{at}.{}", file.extension().and_then(|e| e.to_str()).unwrap_or_default()), account(d)?)?;
+        // on a copy first: most of the time there is no box, or nothing left to do
+        let there = d.with_client(|c| Ok((c.this_device() == storage).then(|| c.resolve(&name).is_ok())))?;
+        let safe = || d.by(app).with_client_lent(|c| Ok(c.this_device() == storage && c.safe_on_boxes(&name)));
+        if there == Some(false) || there == Some(true) && (full || safe()?) {
+            std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+        }
+        if !s.now() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+// Those another storage had, before this one took its place (Forgot PIN): kept
+// here as if added now, for this one to have them
+fn back(d: &Device, k: &KeptFiles) -> Result<(), String> {
+    let stored = k.all_stored().map_err(|e| e.to_string())?;
+    if stored.is_empty() {
+        return Ok(());
+    }
+    let this = d.read_copy()?.this_device();
+    for (file, _) in stored.into_iter().filter(|(_, storage)| *storage != this) {
+        std::fs::rename(&file, file.with_extension("")).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 impl Device {
@@ -250,7 +310,15 @@ impl Saves {
 
     /// Whether it was kept here; let go then
     pub(crate) fn held_let_go(&self, name: &str) -> Result<bool, String> {
-        of(self.device(), self.app()).let_go(name)
+        let k = of(self.device(), self.app());
+        let was = k.let_go(name)?;
+        // nor does one storage has come back for another storage
+        if let Some(at) = id(name) {
+            for (file, _) in k.all_stored().map_err(|e| e.to_string())?.into_iter().filter(|(f, _)| f.file_stem().is_some_and(|f| f.to_str() == Some(&at))) {
+                std::fs::remove_file(file).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(was)
     }
 
     /// Those kept here under `prefix`, each with a mark, into a list of
@@ -405,24 +473,105 @@ mod tests {
         assert_eq!(names(&d), Vec::<String>::new());
     }
 
-    // the app ended while a sync had the storage
     // Only a file missing from its folder was let go: what cannot be looked at
     // was not, or storage's would be deleted for it
     #[test]
     fn a_kept_file_that_cannot_be_looked_at_was_not_let_go() {
         let tmp = tempfile::tempdir().unwrap();
+        let k = KeptFiles { app: "mail", dir: tmp.path().into(), id };
         let folder = tmp.path().join("files");
         std::fs::create_dir(&folder).unwrap();
         let file = folder.join("a");
-        assert_eq!(taken_out(&file), Ok(false));
+        assert_eq!(k.stored_in(&file, 7), Ok(false));
         std::fs::write(&file, b"x").unwrap();
-        assert_eq!(taken_out(&file), Ok(true));
-        std::fs::create_dir(&file).unwrap();
-        assert!(taken_out(&file).is_err(), "something is there");
+        assert_eq!(k.stored_in(&file, 7), Ok(true));
+        assert!(whole(&k).unwrap().is_empty());
+        assert_eq!(k.all_stored().unwrap().iter().map(|s| s.1).collect::<Vec<_>>(), [7]);
         std::fs::remove_dir_all(&folder).unwrap();
-        assert!(taken_out(&file).is_err(), "the folder was set aside");
+        assert!(k.stored_in(&file, 7).is_err(), "the folder was set aside");
     }
 
+    // The same file added twice at once: the second stops in its middle, and
+    // the first one's, which was told to be added, reads whole
+    #[test]
+    fn a_file_added_twice_at_once_is_there_when_the_second_fails() {
+        struct Then<F: FnMut() -> std::io::Result<()>>(Option<F>);
+        impl<F: FnMut() -> std::io::Result<()>> Read for Then<F> {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                self.0.take().map_or(Ok(0), |mut f| f().map(|()| 0))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let d = device(tmp.path());
+        let sync = hold_client(&d);
+        let all = bytes((2 << 20) + 5);
+        // the second has written a part of its own as the first ends, and fails after
+        let first = || keep(&d, "mail", N, &mut &all[..]).map(drop).map_err(std::io::Error::other);
+        let mut second = (&all[..1 << 20]).chain(Then(Some(|| { first()?; Err(std::io::Error::other("the card was taken out")) })));
+        assert!(keep(&d, "mail", N, &mut second).is_err());
+        assert!(d.saves("mail").range(N, 0, u64::MAX).unwrap() == all);
+        // and the other way round: the first ends while the second still writes
+        let mut second = (&all[..1 << 20]).chain(Then(Some(first))).chain(&all[1 << 20..]);
+        keep(&d, "mail", N, &mut second).unwrap();
+        assert!(d.saves("mail").range(N, 0, u64::MAX).unwrap() == all);
+        assert_eq!(std::fs::read_dir(d.dir.join(FOLDER).join("mail/files")).unwrap().count(), 1, "a part was left");
+        drop(sync);
+        give_soon(&d, "mail");
+        until_stored(&d);
+        assert!(d.get_file(N).unwrap() == all);
+    }
+
+    // Another content has the name by the time storage is free, as another
+    // device's: both stand, and only then the kept one is let go
+    #[test]
+    fn another_content_of_that_name_is_not_taken_for_the_file() {
+        for (theirs, both) in [(&b"theirs"[..], 2), (b"mine", 1), (b"four", 2)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = device(tmp.path());
+            keep(&d, "mail", N, &mut &b"mine"[..]).unwrap();
+            d.with_client_mut(|c| c.put(N, theirs).map(drop).map_err(|e| e.to_string())).unwrap();
+            give_soon(&d, "mail");
+            until_stored(&d);
+            let stand = d.with_client(|c| Ok(c.heads_of(N).iter().map(|v| c.read_version(v).unwrap()).collect::<Vec<_>>())).unwrap();
+            assert_eq!(stand.len(), both, "{stand:?}");
+            assert!(stand.iter().any(|b| b == b"mine") && stand.iter().any(|b| b == theirs));
+        }
+    }
+
+    // One storage has stays here until a box has it, unless a person deletes it
+    #[test]
+    fn a_file_stays_here_until_a_box_has_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::example_app::register_mail();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        slow.off(true);
+        let stored = || of(&d, "mail").all_stored().unwrap().len();
+        for n in [N, "mail/files/2"] {
+            keep(&d, "mail", n, &mut &bytes(100_000)[..]).unwrap();
+        }
+        give_soon(&d, "mail");
+        until_stored(&d);
+        give_all(&d);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((stored(), names(&d).len()), (2, 2));
+        d.saves("mail").delete("mail/files/2").unwrap();
+        assert_eq!((stored(), names(&d)), (1, vec![N.to_string()]));
+        slow.off(false);
+        let began = Instant::now();
+        // one that did not answer is asked again a little later
+        while d.sync_whole() != Ok(true) {
+            assert!(began.elapsed() < Duration::from_secs(60), "the box did not come back");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        while stored() > 0 {
+            assert!(began.elapsed() < Duration::from_secs(60), "it stays though a box has it");
+            give_all(&d);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(d.get_file(N).unwrap(), bytes(100_000));
+    }
+
+    // the app ended while a sync had the storage
     #[test]
     fn what_an_app_that_ended_left_goes_into_storage_after() {
         let tmp = tempfile::tempdir().unwrap();

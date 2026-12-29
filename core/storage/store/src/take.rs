@@ -65,6 +65,51 @@ pub fn take_reader_so_far(path: &str, reader: impl Read, held: &mut Held<'_>, so
     steps(clean_path(path)?, reader, Base::Head, held, &mut pinned, so_far)
 }
 
+impl Client {
+    /// Whether a version of `path` that stands has the very content `open`
+    /// reads (each call from its beginning): by what its chunks are named,
+    /// with nothing read from a box. One named under two generations of keys
+    /// at once counts as another's
+    pub fn has_content<R: Read>(&self, path: &str, open: impl Fn() -> Result<R, Error>) -> Result<bool, Error> {
+        let stand = self.heads_of(path);
+        for keys in self.ring.gens.values().rev() {
+            if stand.is_empty() {
+                break;
+            }
+            let (mut from, mut ids, mut size, mut data) = (open()?, Vec::new(), 0u64, Vec::new());
+            loop {
+                data.clear();
+                (&mut from).take(pipeline::SEGMENT as u64).read_to_end(&mut data)?;
+                ids.extend(pipeline::name_chunks(&keys.naming, &data, &pipeline::cut(&data)));
+                size += data.len() as u64;
+                if data.len() < pipeline::SEGMENT {
+                    break;
+                }
+            }
+            if stand.iter().all(|v| v.size != size) {
+                break;
+            }
+            for v in &stand {
+                if v.size == size && self.manifest(v)?.iter().map(|r| &r.id).eq(&ids) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the boxes have what `path` is now, and told of it: a device set
+    /// up anew has it from them
+    pub fn safe_on_boxes(&mut self, path: &str) -> bool {
+        let Ok(v) = self.resolve(path) else { return false };
+        let id = v.id;
+        let stored = self.manifest(v).is_ok_and(|refs| {
+            refs.iter().all(|r| self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some()))
+        });
+        stored && self.heard_of(id)
+    }
+}
+
 pub(super) fn take_at(path: String, reader: impl Read, base: Base, held: &mut Held<'_>) -> Result<VersionId, Error> {
     let mut pinned = Vec::new();
     let done = steps(path, reader, base, held, &mut pinned, &mut SoFar::default());

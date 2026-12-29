@@ -225,12 +225,16 @@ fn tiles_from_a_slow_box_come_while_a_sync_runs() {
     assert!(beside < alone * 3 + Duration::from_secs(2), "{beside:?} while a sync runs, {alone:?} without");
 }
 
-// what storage has once nothing waits any more: every file in it, none kept beside
+// once storage has every file kept here; its copy may stay, named after that
+// storage, until a box has the file
 fn all_in_storage(d: &commonty_app_device::device::Device) {
     let began = Instant::now();
-    let left = || std::fs::read_dir(d.dir.join("held/photos/files")).map_or(0, |f| f.count());
-    while left() > 0 {
-        assert!(began.elapsed() < Duration::from_secs(30), "not in storage: {:?}", std::fs::read_dir(d.dir.join("held/photos/files")).unwrap().map(|f| f.unwrap().file_name()).collect::<Vec<_>>());
+    let left = || -> Vec<String> {
+        let all = std::fs::read_dir(d.dir.join("held/photos/files")).into_iter().flatten();
+        all.map(|f| f.unwrap().file_name().into_string().unwrap()).filter(|n| !n.contains(".in-")).collect()
+    };
+    while !left().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(30), "not in storage: {:?}", left());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
