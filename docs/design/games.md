@@ -537,8 +537,14 @@ its config like any other setting.
     own world, so it needs a backup first. 7 Days to Die: only a world on the
     map the server plays. In Palworld the player who hosted a world from
     their own computer begins anew.
-  - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
-    whose server takes a save in the game itself.
+  - Don't Starve Together: the surface's and the caves' saves from a Cluster
+    folder.
+  - Core Keeper, Vintage Story and Sons of the Forest: put in place of the
+    world the server plays, by its newest backup, so it needs a backup first.
+    A Sons of the Forest world that was played alone has to be saved as a
+    multiplayer game first.
+  - Not yet: Project Zomboid and V Rising (need a box release), TShock, and
+    Satisfactory, whose server takes a save in the game itself.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.
