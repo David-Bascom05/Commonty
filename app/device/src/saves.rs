@@ -1529,6 +1529,14 @@ impl Folder {
                 false => names.remove(&name),
             };
         }
+        // a caller's copy can be from before storage took one: it names it all
+        // the same, and cannot read it
+        for (file, v) in here.iter().filter(|(_, k)| k.kind == Kind::Sent).filter_map(|(f, k)| Some((f, k.given?.1))) {
+            let Some(name) = self.name_in(c.ring(), file).filter(|n| n.starts_with(prefix)) else { continue };
+            if !c.versions_of(&name).iter().any(|x| x.id == v) {
+                names.insert(name);
+            }
+        }
         Ok(names)
     }
 

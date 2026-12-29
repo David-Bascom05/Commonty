@@ -426,6 +426,53 @@ mod tests {
         }
     }
 
+    // The kept copy does not read, and core gives storage this device's last object just after
+    // Pages took its copy of the storage's list: neither list names it then. Nothing may be
+    // written before that object is read
+    #[test]
+    fn an_object_given_while_pages_opens_is_waited_for() {
+        let mut apart = vec![];
+        for name in ["state", "journal"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
+            let dir = app_a.join("pages");
+            let mut o = Some(open_with(dir.clone(), &mut a));
+            let page = id(&o.as_mut().unwrap().pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+            let block = o.as_mut().unwrap().pages.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].clone();
+            let typed = |o: &mut Option<Open>, c: &Client, text: &str| {
+                let o = o.as_mut().unwrap();
+                o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": block, "text": text }] })).unwrap();
+                kept(o, c).unwrap();
+            };
+            typed(&mut o, &a, "first");
+            sync_open(&mut o, &app_a, &mut a);
+            a.sync().unwrap();
+            folder(a.dir()).give(&mut a, true);
+            typed(&mut o, &a, "first, typed last");
+            std::mem::forget(o.take());
+            std::fs::write(dir.join(name), vec![7u8; 500]).unwrap();
+            let before = a.read_copy();
+            let saves = folder(a.dir());
+            saves.give(&mut a, true);
+            let mut o = Some(super::open_with(dir.clone(), &before, &saves).unwrap());
+            let shown = |o: &mut Option<Open>| o.as_mut().unwrap().pages.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"].clone();
+            if !o.as_ref().unwrap().pages.behind() {
+                typed(&mut o, &a, "a wholly new text");
+            }
+            for _ in 0..3 {
+                sync_open(&mut o, &app_a, &mut a);
+                a.sync().unwrap();
+                b.sync().unwrap();
+            }
+            let mut ob = Some(open_with(app_b.join("pages"), &mut b));
+            sync_open(&mut ob, &app_b, &mut b);
+            let (here, there) = (shown(&mut o), shown(&mut ob));
+            if here != there { apart.push((name, here, there)); }
+        }
+        assert!(apart.is_empty(), "the two devices show different texts: {apart:?}");
+    }
+
     fn id(v: &Value) -> String {
         v["id"].as_str().unwrap().to_string()
     }
