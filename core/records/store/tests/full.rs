@@ -8,6 +8,8 @@
 //! one call may fail once, anywhere, as this makes it, for each N in turn:
 //! `strace -f -e trace=write -e inject=write:error=ENOSPC:when=N PROGRAM`
 //! (`FULL_STEPS` keeps the histories short)
+mod once;
+
 use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -18,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const TEXT: Text = Text::new("text");
@@ -70,7 +73,7 @@ fn open_twice(dir: &Path, who: u8) -> Result<Db, String> {
 
 fn history(seed: u64, small: &Path) -> Result<(), String> {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut rng = Rng(seed);
     let home = small.join("a");

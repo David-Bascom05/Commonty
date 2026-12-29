@@ -2,6 +2,8 @@
 //! starts a process, which holds every lock this one holds until it runs, and
 //! another test that opens a folder again just then would find it in use
 #![cfg(target_os = "linux")]
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -11,6 +13,7 @@ use ed25519_dalek::SigningKey;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
@@ -60,7 +63,7 @@ fn pages_written_after_half_a_page_are_kept() {
         assert!(done.unwrap().success(), "no limit set");
     };
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let home = d.path().join("a");
     let mut a = open(&home, 11);

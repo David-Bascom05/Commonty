@@ -1,5 +1,7 @@
 //! A sync lets the store go around every call to a box: the app writes in the
 //! middle of any of them, and none of what it wrote is lost.
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -11,6 +13,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
@@ -36,7 +39,7 @@ fn all(db: &Db) -> BTreeSet<String> {
 
 /// The app writing while a box is being called: before every `every`th call
 struct Meanwhile<'a> {
-    inner: &'a DirStore,
+    inner: &'a Once,
     app: Arc<Mutex<App>>,
 }
 
@@ -133,7 +136,7 @@ fn what_is_written_during_any_box_call_is_kept() {
     let mut checked = 0;
     for every in 1..=7 {
         let dir = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
         let device = |who: u8, name: &'static str| Meanwhile { inner: &place, app: Arc::new(Mutex::new(App { db: open(&dir.path().join(name), who), every, calls: 0, wrote: BTreeSet::new(), name })) };
         let (one, two) = (device(11, "a"), device(12, "b"));
         let mut wrote = BTreeSet::new();
@@ -161,7 +164,7 @@ fn what_is_written_during_any_box_call_is_kept() {
                     let at = dir.path().join(format!("check-{round}-{i}"));
                     copy(&dir.path().join("box"), &at.join("box"));
                     let mut new = open(&at.join("new"), 14);
-                    new.sync(&[&DirStore::create_local(&at.join("box")).unwrap()]).unwrap();
+                    new.sync(&[&Once(DirStore::create_local(&at.join("box")).unwrap())]).unwrap();
                     let missing: Vec<_> = app.wrote.difference(&all(&new)).cloned().collect();
                     assert!(missing.is_empty(), "every {every}, round {round}, {}: said to be on a box: {missing:?}", app.name);
                     checked += 1;
@@ -209,7 +212,7 @@ fn a_device_joining_again_never_stops_the_app() {
         for copied in [false, true] {
             let case = format!("every {every}, copied {copied}");
             let dir = tempfile::TempDir::new().unwrap();
-            let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+            let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
             let quiet = |name: &str, who: u8| open(&dir.path().join(name), who);
             let (mut a, mut b) = (quiet("a", 11), quiet("b", 12));
             a.sync(&[&place]).unwrap();

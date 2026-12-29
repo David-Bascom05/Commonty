@@ -1,5 +1,7 @@
 //! Changes made between two syncs go up as few batches, and never under a
 //! number that may already be on a box.
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -11,6 +13,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
@@ -36,7 +39,7 @@ fn all(db: &Db) -> BTreeSet<String> {
 
 /// A box that counts what is put, and may lose its answers
 struct Counting {
-    inner: DirStore,
+    inner: Once,
     puts: AtomicUsize,
     /// what is put arrives, and the answer does not
     unanswered: AtomicBool,
@@ -44,7 +47,7 @@ struct Counting {
 
 impl Counting {
     fn at(dir: &Path) -> Counting {
-        Counting { inner: DirStore::create_local(dir).unwrap(), puts: AtomicUsize::new(0), unanswered: AtomicBool::new(false) }
+        Counting { inner: Once(DirStore::create_local(dir).unwrap()), puts: AtomicUsize::new(0), unanswered: AtomicBool::new(false) }
     }
     fn puts(&self) -> usize {
         self.puts.swap(0, Relaxed)

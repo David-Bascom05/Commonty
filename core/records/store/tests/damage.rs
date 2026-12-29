@@ -4,6 +4,8 @@
 //! not open; then it is recovered, or that is refused too. It never panics,
 //! and with the box there, what had been sent is there again after a sync.
 //! `DAMAGE_SEEDS` and `DAMAGE_FROM` choose more; `DAMAGE_FILE=pages` one file.
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::chain::Link;
 use commonty_records_store::seal::Keys;
@@ -16,6 +18,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const TEXT: Text = Text::new("text");
@@ -93,7 +96,7 @@ type Files = BTreeMap<String, Vec<u8>>;
 
 struct There {
     files: Files,
-    place: DirStore,
+    place: Once,
     sent: BTreeSet<String>,
     all: BTreeSet<String>,
 }
@@ -101,7 +104,7 @@ struct There {
 /// A device with all its files in use: pages, a settled checkpoint, batches
 /// past it, some of them not sent
 fn there(dir: &Path) -> There {
-    let place = DirStore::create_local(&dir.join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b) = (open(&dir.join("a"), 11).unwrap(), open(&dir.join("b"), 12).unwrap());
     let sync = |db: &Db| db.syncer().unwrap().sync(&boxes).unwrap();
@@ -226,7 +229,7 @@ fn one_file_damaged() {
                 let own = home.join("box");
                 let _ = fs::remove_dir_all(&own);
                 copy_dir(box_dir, &own);
-                let there = There { files: there.files.clone(), place: DirStore::create_local(&own).unwrap(), sent: there.sent.clone(), all: there.all.clone() };
+                let there = There { files: there.files.clone(), place: Once(DirStore::create_local(&own).unwrap()), sent: there.sent.clone(), all: there.all.clone() };
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(&there, seed, &home.join("a")))) {
                     Ok(Ok(how)) => *came.lock().unwrap().entry(how).or_default() += 1,
                     Ok(Err(why)) => wrong.lock().unwrap().entry(why).or_insert((seed, 0)).1 += 1,

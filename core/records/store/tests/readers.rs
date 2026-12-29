@@ -1,5 +1,7 @@
 //! A member who may read and not write (an organisation's guest): their device
 //! reads everything, changes nothing on a box, and gets in nobody's way.
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -9,6 +11,7 @@ use ed25519_dalek::SigningKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
@@ -68,7 +71,7 @@ fn held(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 #[test]
 fn a_reader_reads_all_and_changes_nothing() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let roles: Roles = Arc::default();
     roles.lock().unwrap().0.insert(public(12));
@@ -106,7 +109,7 @@ fn a_reader_reads_all_and_changes_nothing() {
 #[test]
 fn a_member_made_a_reader_keeps_what_counted_and_is_told_of_the_rest() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let roles: Roles = Arc::default();
     let (mut a, mut b) = (open(&dir.path().join("a"), 11, &roles), open(&dir.path().join("b"), 12, &roles));

@@ -1,6 +1,8 @@
 //! The promises dependents rely on: what one device writes another reads
 //! through a shared place, the journal survives a reopen, and only a signed
 //! object for its own name is read.
+mod once;
+
 use commonty_records::replica::set;
 use commonty_records::Kind;
 use commonty_records_store::seal::Keys;
@@ -10,6 +12,7 @@ use commonty_storage::keys::{GenKeys, KeySigner, Ring};
 use ed25519_dalek::SigningKey;
 use std::path::Path;
 use std::sync::Arc;
+use once::Once;
 
 fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
@@ -25,7 +28,7 @@ fn open(dir: &Path, n: u8) -> Store {
 #[test]
 fn what_one_device_writes_another_reads() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at_a, at_b) = (dir.path().join("a"), dir.path().join("b"));
     let mut a = open(&at_a, 11);

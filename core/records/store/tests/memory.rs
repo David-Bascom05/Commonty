@@ -1,6 +1,8 @@
 //! What a store of 100,000 entries holds on the heap, on two devices: live
 //! after each step and the most at any time, counted by the allocator.
 //! `-- --nocapture` prints them.
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Set, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -10,6 +12,7 @@ use ed25519_dalek::SigningKey;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
+use once::Once;
 
 struct Count;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -59,7 +62,7 @@ fn two_devices_of_100_000_entries() {
     }
     let dir = tempfile::TempDir::new().unwrap();
     // on disk: what a box holds is not the devices' memory
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let open = |who: u8| {
         let mut ring = Ring::default();

@@ -1,5 +1,7 @@
 //! The budgets a person feels, on a large store: 100,000 records open and show
 //! a first list in under 50 ms (release builds only).
+mod once;
+
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -8,6 +10,7 @@ use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
 use std::sync::Arc;
 use std::time::Instant;
+use once::Once;
 
 const MAIL: Table = Table::new("mail", 1);
 const SUBJECT: Text = Text::new("subject");
@@ -20,7 +23,7 @@ fn a_large_store_shows_its_first_list_at_once() {
     let mut ring = Ring::default();
     ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
     let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[11; 32])), "personal");
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let open = || {
         let indexes = Indexes::default().by_value(&MAIL, FROM).words(&MAIL, SUBJECT);

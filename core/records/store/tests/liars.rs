@@ -4,6 +4,8 @@
 //! every change and shows its own; and once it lies no more and an honest box
 //! is there too, all devices show every confirmed change.
 //! `LIAR_SEEDS` and `LIAR_FROM` choose more.
+mod once;
+
 use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -15,6 +17,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use once::Once;
 
 const T: Table = Table::new("notes", 1);
 const TEXT: Text = Text::new("text");
@@ -211,7 +214,7 @@ fn history(seed: u64, left_out: &BTreeSet<u64>) {
     let mut rng = Rng(seed);
     let often = [5, 20, 50][rng.below(3) as usize];
     let liar = Lying { rng: Mutex::new(Rng(seed ^ 0x11a5)), had: Mutex::default(), often: AtomicU64::new(often), kinds: kinds(), told: Mutex::default() };
-    let good = DirStore::create_local(&d.path().join("good")).unwrap();
+    let good = Once(DirStore::create_local(&d.path().join("good")).unwrap());
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
     let mut devices: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i as u8)).collect();
     // half of them have an honest box from the start

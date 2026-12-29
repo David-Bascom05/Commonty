@@ -1,5 +1,7 @@
 //! The app interface between two devices: each kind of field merges as its
 //! type says, a newer app takes a table over, and what was found stays found.
+mod once;
+
 use commonty_records_store::app::{position, Bytes, Counter, Db, Indexes, Kept, Set, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::{Error, Standing};
@@ -10,6 +12,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use once::Once;
 
 const SONGS: Table = Table::new("songs", 1);
 const TITLE: Text = Text::new("title");
@@ -28,7 +31,7 @@ fn db(dir: &Path, n: u8) -> Db {
 #[test]
 fn each_field_merges_as_its_type_says() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut a = db(&dir.path().join("a"), 11);
     let mut b = db(&dir.path().join("b"), 12);
@@ -85,7 +88,7 @@ fn each_field_merges_as_its_type_says() {
 #[test]
 fn a_newer_app_takes_a_table_over() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut old = db(&dir.path().join("old"), 11);
     let mut new = db(&dir.path().join("new"), 12);
@@ -137,7 +140,7 @@ fn the_read_copy_is_kept_and_never_stale() {
 #[test]
 fn a_device_writes_before_it_has_met_a_box() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut new = db(&dir.path().join("new"), 12);
     let early = new.edit(&SONGS, |e| { let s = e.new_record(); e.put(s, TITLE, "early"); e.count(s, PLAYS, 2); s }).unwrap();
@@ -183,7 +186,7 @@ fn a_position_always_fits_between_two() {
 }
 
 /// A box that counts the bytes of checkpoints read from it
-struct Counted(DirStore, AtomicUsize);
+struct Counted(Once, AtomicUsize);
 
 impl PieceStore for Counted {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -232,7 +235,7 @@ impl PieceStore for Counted {
 #[test]
 fn a_checkpoint_being_agreed_is_read_once() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = Counted(DirStore::create_local(&dir.path().join("box")).unwrap(), AtomicUsize::new(0));
+    let place = Counted(Once(DirStore::create_local(&dir.path().join("box")).unwrap()), AtomicUsize::new(0));
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut a = db(&dir.path().join("a"), 11);
     let mut b = db(&dir.path().join("b"), 12);
@@ -274,7 +277,7 @@ fn settle(a: &mut Db, b: &mut Db, boxes: &[&dyn PieceStore]) -> std::collections
 #[test]
 fn a_new_checkpoint_sends_only_the_pages_that_changed() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut a = db(&dir.path().join("a"), 11);
     let mut b = db(&dir.path().join("b"), 12);
@@ -322,7 +325,7 @@ fn a_new_checkpoint_sends_only_the_pages_that_changed() {
 #[test]
 fn a_restored_folder_keeps_what_both_copies_counted() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at, old) = (dir.path().join("a"), dir.path().join("old"));
     let count = |db: &mut Db, song, n| db.edit(&SONGS, |e| e.count(song, PLAYS, n)).unwrap();
@@ -381,7 +384,7 @@ fn song(db: &mut Db, title: &str) {
 #[test]
 fn a_damaged_journal_is_recovered_from() {
     let dir = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     // synced, then more that no box has
     for synced in [0, 5] {
@@ -428,7 +431,7 @@ fn a_damaged_journal_is_recovered_from() {
 fn a_lost_or_damaged_page_file_is_recovered_from() {
     let dir = tempfile::TempDir::new().unwrap();
     for how in ["lost", "a bad byte", "cut short"] {
-        let place = DirStore::create_local(&dir.path().join(format!("box {how}"))).unwrap();
+        let place = Once(DirStore::create_local(&dir.path().join(format!("box {how}"))).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let at = dir.path().join(format!("a {how}"));
         let mut a = db(&at, 11);
