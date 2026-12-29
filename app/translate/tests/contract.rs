@@ -1188,9 +1188,44 @@ fn every_language_of_typed_text_has_the_phrases_and_is_known_to_the_phones_voice
         assert!(known.contains(&format!("\"{}\"", t.code)), "{}", t.code);
         let line = phrases.lines().find_map(|l| l.trim().strip_prefix(&format!("{}: ", t.code))).expect(t.code);
         let all: Vec<String> = serde_json::from_str(line.trim_end_matches(',')).unwrap();
-        assert_eq!(all.len(), 25, "{}", t.code);
-        assert!(all.iter().all(|p| !p.trim().is_empty() && p.chars().count() <= 60), "{}", t.code);
+        assert_eq!(all.len(), 40, "{}", t.code);
+        assert!(all.iter().all(|p| !p.trim().is_empty() && p.chars().count() <= 80), "{}", t.code);
     }
+}
+
+// `code: [..]` of each language in a script of the window
+fn listed(script: &str, code: &str) -> Vec<String> {
+    let line = script.lines().find_map(|l| l.trim().strip_prefix(&format!("{code}: "))).expect(code);
+    serde_json::from_str(line.trim_end_matches(',')).unwrap()
+}
+
+/// One table a language, for a native speaker to go through. After a change:
+/// WRITE_PHRASES=1 cargo test -p commonty-app-translate one_table
+#[test]
+fn one_table_has_every_fixed_phrase_for_a_native_speaker_to_read() {
+    let parts = [include_str!("../../web/screens/translate/phrases.js"), include_str!("../../web/screens/translate/words.js")];
+    let all = |code: &str| parts.iter().flat_map(|p| listed(p, code)).collect::<Vec<_>>();
+    let mut table = String::from("# Every fixed phrase, for native speakers
+
+No native speaker has read these yet. They were written for the app, and are
+shown and said to people as they stand here. For your language: read each line,
+and say what is wrong or what one would say instead. Polite, to a stranger; the
+last lines are words on buttons.
+
+Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
+");
+    let english = all("en");
+    for t in commonty_translate::tongues::TONGUES.iter().filter(|t| t.code != "en") {
+        table += &format!("\n## {}\n\n| | English | {} | Wrong? |\n| --- | --- | --- | --- |\n", t.english, t.name);
+        for (i, (en, it)) in english.iter().zip(all(t.code)).enumerate() {
+            table += &format!("| {} | {en} | {it} | |\n", i + 1);
+        }
+    }
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/translator-phrases.md");
+    if std::env::var_os("WRITE_PHRASES").is_some() {
+        std::fs::write(&file, &table).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap().replace("\r\n", "\n"), table);
 }
 
 #[test]
