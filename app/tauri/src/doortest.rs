@@ -324,6 +324,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "people" }),
         json!({ "do": "attach" }),
         json!({ "do": "attachDropped" }),
+        json!({ "do": "attachPasted", "pasted": [{ "name": "a.png", "base64": "YQ==" }] }),
         json!({ "do": "drafts" }),
         json!({ "do": "draftOpen", "id": id }),
         json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),

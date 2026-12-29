@@ -72,6 +72,9 @@ crate::audit: pub struct Vendored
 crate::audit: pub struct Vendored :: pub name: &'static str
 crate::audit: pub struct Vendored :: pub sha256: &'static str
 crate::audit: pub struct Vendored :: pub words: &'static[(&'static str, usize)]
+crate::commands: #[derive(Clone, Deserialize, PartialEq)] pub struct Pasted
+crate::commands: #[derive(Clone, Deserialize, PartialEq)] pub struct Pasted :: pub base64: String
+crate::commands: #[derive(Clone, Deserialize, PartialEq)] pub struct Pasted :: pub name: String
 crate::commands: #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Role
 crate::commands: #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Role :: Bcc
 crate::commands: #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Role :: Cc
@@ -202,6 +205,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Aliases
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachDropped { files: Vec<DraftFile> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachPasted { files: Vec<DraftFile>, pasted: Vec<Pasted> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringFrom { address: String, password: Zeroizing<String>, server: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringOld
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: CheckSend { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
@@ -505,6 +509,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayVie
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub this_device: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub vouched: bool
+crate::commands: impl std::fmt::Debug for Pasted
 crate::commands: pub const ADD_LINK: &str
 crate::commands: pub const COMMANDS: &[&str]
 crate::commands: pub const VIEW_LIMIT: usize
