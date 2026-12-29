@@ -58,7 +58,7 @@ export function play({ code, seed = 1, season, hour, first = false, poses = () =
       ready(made);
       if (!worn && reduced()) { end(); return; }
       ask(0);
-    } else if (d?.is === "frame" && made && d.pictures?.length === 2 && d.pictures.every((p) => p instanceof ImageBitmap && p.width === behind.width && p.height === behind.height)) {
+    } else if (d?.is === "drawn" && made && d.pictures?.length === 2 && d.pictures.every((p) => p instanceof ImageBitmap && p.width === behind.width && p.height === behind.height)) {
       clearTimeout(late);
       shows.forEach((s, i) => s.transferFromImageBitmap(d.pictures[i]));
       if (made.kind === "worn") { end("", true); return; }

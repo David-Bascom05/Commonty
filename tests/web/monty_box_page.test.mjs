@@ -40,7 +40,7 @@ async function gone(g, why) {
   assert.equal(left(), 0);
   assert.equal(g.poses.at(-1), null, "he is as he was");
   const n = shown.length;
-  g.w.says({ is: "frame", pose: {}, pictures: two() });
+  g.w.says({ is: "drawn", pose: {}, pictures: two() });
   assert.equal(shown.length, n, "nothing more is shown of it");
 }
 
@@ -49,7 +49,7 @@ test("a scene plays, frame by frame, to its end", async () => {
   assert.deepEqual(Object.keys(g.w.told[0]), ["code", "seed", "season", "hour", "scale", "first"]);
   g.w.says({ is: "ready", about });
   assert.deepEqual(g.w.told[1], { at: 0 });
-  g.w.says({ is: "frame", pose: { look: "happy", tilt: 1e9, x: "9", y: NaN, other: 1 }, pictures: two() });
+  g.w.says({ is: "drawn", pose: { look: "happy", tilt: 1e9, x: "9", y: NaN, other: 1 }, pictures: two() });
   assert.equal(shown.length, 2);
   assert.deepEqual([g.poses[0].look, g.poses[0].tilt, g.poses[0].x, g.poses[0].y, g.poses[0].other], ["happy", 30, 0, 0, undefined]);
   assert.equal(g.w.told.length, 2, "one picture is asked for at a time");
@@ -60,10 +60,10 @@ test("a scene plays, frame by frame, to its end", async () => {
 });
 
 test("what it should not say ends it", async () => {
-  const wrong = [null, undefined, "frame", 5, {}, { is: "other" }, { is: "frame" }, { is: "frame", pictures: [new Picture()] }, { is: "frame", pictures: [new Picture(), { width: 312, height: 352 }] }, { is: "frame", pictures: [new Picture(9999, 9999), new Picture(9999, 9999)] }, { is: "ready", about }];
+  const wrong = [null, undefined, "drawn", 5, {}, { is: "other" }, { is: "drawn" }, { is: "drawn", pictures: [new Picture()] }, { is: "drawn", pictures: [new Picture(), { width: 312, height: 352 }] }, { is: "drawn", pictures: [new Picture(9999, 9999), new Picture(9999, 9999)] }, { is: "ready", about }];
   for (const d of wrong) { const g = begun(); g.w.says({ is: "ready", about }); g.w.says(d); await gone(g, /something else/); }
   const early = begun();
-  early.w.says({ is: "frame", pose: {}, pictures: two() });
+  early.w.says({ is: "drawn", pose: {}, pictures: two() });
   await gone(early, /something else/);
   const long = begun();
   long.w.says({ is: "bad", why: "a".repeat(9999) });
@@ -104,7 +104,7 @@ test("a press, a key and a lock end it at once", async () => {
 test("what he wears stays through a press, with no worker, and goes at a lock", async () => {
   const g = begun();
   g.w.says({ is: "ready", about: { ...about, kind: "worn" } });
-  g.w.says({ is: "frame", pose: {}, pictures: two() });
+  g.w.says({ is: "drawn", pose: {}, pictures: two() });
   await soon();
   assert.deepEqual([g.w.ended, g.why, left(), shown.length], [true, "", 2, 2]);
   window.dispatchEvent(new Event("pointerdown"));

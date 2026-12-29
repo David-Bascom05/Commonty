@@ -292,6 +292,7 @@ pub const VENDORED: &[Vendored] = &[
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
         ("monty/box/box.js", "worker.postMessage(", 2),
+        ("monty/box/worker.js", "postMessage.bind(", 1),
         ("shared/preview/fg-worker.js", "postMessage(", 1),
         ("shared/preview/open.js", "worker?.postMessage(", 3),
         ("shared/preview/paper-worker.js", "postMessage(", 5),

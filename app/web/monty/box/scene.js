@@ -72,7 +72,7 @@ export class Scene {
     const worn = this.box.value("kind") === "worn", seconds = num(this.box.value("seconds"));
     // a scene has an end, whatever it says
     this.about = { kind: worn ? "worn" : "scene", name: said("name", 40), reason: said("reason", 200), seconds: worn ? 0 : Number.isFinite(seconds) ? Math.max(SHORTEST, Math.min(LONGEST, seconds)) : 6 };
-    if (this.box.value("frame") === undefined) throw new Bad("there is no function frame(t)");
+    if (this.box.value("draw") === undefined) throw new Bad("there is no function draw(t)");
   }
 
   // his head's place now, as a transform: what is worn goes along
@@ -92,7 +92,7 @@ export class Scene {
     if (this.about.kind === "scene" && t >= this.about.seconds) return null;
     this.pose = posed(null);
     for (const c of this.layers) c.getContext("2d").clearRect(0, 0, c.width, c.height);
-    this.draws(() => this.box.go("frame", [t]));
+    this.draws(() => this.box.go("draw", [t]));
     return this.pose;
   }
 }

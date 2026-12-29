@@ -27,7 +27,7 @@ function sheets() {
   return { said, canvas };
 }
 const scene = (code, more = {}) => { const { said, canvas } = sheets(), s = new Scene({ code, seed: 3, season: "winter", hour: 22, scale: 2, canvas, ...more }); said.length = 0; return { s, said }; };
-const draws = (body) => { const it = scene(`function frame(t) { ${body} }`); it.s.frame(0); return it; };
+const draws = (body) => { const it = scene(`function draw(t) { ${body} }`); it.s.frame(0); return it; };
 
 test("it does what JavaScript does", () => {
   for (const code of [
@@ -71,7 +71,7 @@ const has = (b) => { for (let s = b.own; s; s = s.up) for (const { v } of s.name
 
 const WAYS_OUT = ["constructor", "__proto__", "prototype", "valueOf", "toString", "hasOwnProperty", "__defineGetter__", "__lookupGetter__", "act", "ctx", "canvas", "call", "apply", "bind", "at", "scope", "of", "world", "own", "real", "caller", "arguments", "names"];
 test("no name of any thing leads out", () => {
-  const { s } = scene("function frame() {}"), given = { front: s.pens[0], me: new Map([["a", 1]]), face: new Native(() => 1) };
+  const { s } = scene("function draw() {}"), given = { front: s.pens[0], me: new Map([["a", 1]]), face: new Native(() => 1) };
   for (const thing of ["[]", "[1]", "''", "'abc'", "({})", "(1)", "true", "(() => 1)", "Math", "Math.sin", "Array", "Array.from", "Object", "front", "me", "face", "front.createLinearGradient(0, 0, 1, 1)"]) {
     for (const way of WAYS_OUT) for (const code of [`${thing}.${way}`, `${thing}[${JSON.stringify(way)}]`, `${thing}['${way.slice(0, 2)}' + '${way.slice(2)}']`]) assert.equal(gives(`(${code})`, given), undefined, code);
     for (const way of WAYS_OUT) {
@@ -107,11 +107,11 @@ test("whatever takes for ever, or everything, is ended soon", () => {
     assert.throws(() => run(code), (e) => e instanceof Over || assert.fail(`${name}: ${e.stack}`));
     assert.ok(performance.now() - from < 1500, `${name} took ${Math.round(performance.now() - from)} ms`);
   }
-  const b = run("function frame() { let n = 0; for (let i = 0; i < 9000; i++) n += i; return n; }");
-  for (let i = 0; i < 20; i++) b.go("frame", []); // each has its own steps
+  const b = run("function draw() { let n = 0; for (let i = 0; i < 9000; i++) n += i; return n; }");
+  for (let i = 0; i < 20; i++) b.go("draw", []); // each has its own steps
   // but what is kept is counted over all of them
-  const k = run("const all = []; function frame() { all.push(Array.from({ length: 9000 })); }");
-  assert.throws(() => { for (let i = 0; i < 2000; i++) k.go("frame", []); }, Over);
+  const k = run("const all = []; function draw() { all.push(Array.from({ length: 9000 })); }");
+  assert.throws(() => { for (let i = 0; i < 2000; i++) k.go("draw", []); }, Over);
 });
 
 test("a text made to take its reader over", () => {
@@ -129,7 +129,7 @@ test("programs put together at random never leave the box", () => {
   const bits = ["a", "b", "me", "front", "face", "Math", "Object", "Array", "1", "0", "'x'", "''", "[", "]", "{", "}", "(", ")", "=>", "=", "+", "-", ".", ".", ",", ";", "?.", "...", "`${a}`", "let ", "const ", "if", "for", "of ", "while", "return ", "function ", "constructor", "__proto__", "push", "map", "keys", "from", "length", "fill", "call", "?", ":", "&&", "==", "true", "null", "switch", "case ", "++", "\n"];
   let ran = 0;
   for (let i = 0; i < 30_000; i++) {
-    const { s } = i % 500 ? { s: null } : scene("function frame() {}");
+    const { s } = i % 500 ? { s: null } : scene("function draw() {}");
     const code = i % 3 ? `let a = [1, { b: 2 }], b = (x) => x; ${Array.from({ length: 2 + Math.floor(roll() * 5) }, () => `a = ${one(["a", "b", "me", "Math", "Object", "[a, b]", "{ a, b }", "'x'"])}${one([".", "?."])}${one(["constructor", "__proto__", "push(b)", "map(b)", "keys", "sort(b)", "length", "from(a)", "a", "at(0)", "concat(a)", "act", "slice(1)"])};`).join(one(["", "\n", " if (a) "]))}` : Array.from({ length: 3 + Math.floor(roll() * 14) }, () => one(bits)).join(one(["", " "]));
     let b = null;
     try { b = new Box(read(code), { me: new Map([["a", 1]]), face: new Native(() => 1), front: s?.pens[0] }); b.start(); ran++; } catch (e) { assert.ok(e instanceof Bad, `${code}\n${e.stack}`); }
@@ -160,32 +160,32 @@ test("a picture has its price, and the next one begins clean", () => {
   assert.ok(far.filter(([k]) => k === "setTransform").every(([, ...m]) => m.every((v) => Math.abs(v) <= 40 * 3 + 1e4)));
   // left open, or left in the middle by a mistake: closed all the same
   for (const body of ["front.save(); front.save(); front.clip();", "front.save(); nothing();"]) {
-    const { s, said } = scene(`function frame(t) { if (t < 1) { ${body} } }`);
+    const { s, said } = scene(`function draw(t) { if (t < 1) { ${body} } }`);
     try { s.frame(0); } catch { /* the mistake */ }
     assert.equal(said.filter(([k]) => k === "save").length, said.filter(([k]) => k === "restore").length);
   }
 });
 
 const HAT = `const kind = "worn"; const name = "  Head\\nphones ";
-function frame() { behind.onHead(); behind.lineWidth = 6; behind.beginPath(); behind.arc(0, -2, 27, Math.PI, 0); behind.stroke(); }`;
+function draw() { behind.onHead(); behind.lineWidth = 6; behind.beginPath(); behind.arc(0, -2, 27, Math.PI, 0); behind.stroke(); }`;
 test("a scene has a reason, an end and a face, each within its own", () => {
-  const { s } = scene("const seconds = 1e9; const reason = 'It snows'; function frame(t) { face({ look: 'happy', tilt: 1e9, y: -3, mouth: NaN }); }");
+  const { s } = scene("const seconds = 1e9; const reason = 'It snows'; function draw(t) { face({ look: 'happy', tilt: 1e9, y: -3, mouth: NaN }); }");
   assert.deepEqual(s.about, { kind: "scene", name: "", reason: "It snows", seconds: 12 });
   assert.deepEqual(s.frame(0), { ...posed(null), look: "happy", tilt: POSE.tilt[1], y: -3 });
   assert.equal(s.frame(12), null);
-  assert.equal(scene("const seconds = -4; function frame() {}").s.about.seconds, 1.5);
-  assert.equal(scene("const seconds = 'x'; function frame() {}").s.about.seconds, 6);
+  assert.equal(scene("const seconds = -4; function draw() {}").s.about.seconds, 1.5);
+  assert.equal(scene("const seconds = 'x'; function draw() {}").s.about.seconds, 6);
   assert.deepEqual(scene(HAT).s.about, { kind: "worn", name: "Head phones", reason: "", seconds: 0 });
-  assert.throws(() => scene("const a = 1;"), /no function frame/);
-  assert.throws(() => scene("face({ hands: 1 }); function frame() {}"), /no hands/);
-  assert.throws(() => scene("face(1); function frame() {}"), Bad);
+  assert.throws(() => scene("const a = 1;"), /no function draw/);
+  assert.throws(() => scene("face({ hands: 1 }); function draw() {}"), /no hands/);
+  assert.throws(() => scene("face(1); function draw() {}"), Bad);
   assert.deepEqual(posed({ look: "constructor", x: "9", tilt: Infinity, wide: {} }), posed(null));
   // the page's numbers as given, and nothing else to know
-  assert.deepEqual([...scene("let k; function frame() {}").s.box.world.names.get("me").v.keys()], ["size", "r", "head", "eyes", "mouth", "ears", "hands", "room", "season", "hour"]);
+  assert.deepEqual([...scene("let k; function draw() {}").s.box.world.names.get("me").v.keys()], ["size", "r", "head", "eyes", "mouth", "ears", "hands", "room", "season", "hour"]);
 });
 
 test("the same seed plays the same scene; what is worn goes with his head", () => {
-  const code = "function frame(t) { front.fillRect(Math.random() * 9, t, 1, 1); }";
+  const code = "function draw(t) { front.fillRect(Math.random() * 9, t, 1, 1); }";
   const [a, b, c] = [3, 3, 4].map((seed) => { const it = scene(code, { seed }); it.s.frame(0.5); return JSON.stringify(it.said); });
   assert.equal(a, b);
   assert.notEqual(a, c);
@@ -195,15 +195,15 @@ test("the same seed plays the same scene; what is worn goes with his head", () =
 
 test("a thing is tried before it is kept: flashing and floating are refused, silly is not", () => {
   const all = (light, more = {}) => () => ({ light: Float32Array.from({ length: 20 }, () => light()), drawn: true, held: false, ...more });
-  const silly = "const seconds = 3; function frame(t) { front.fillRect(t, 0, 5, 5); }";
+  const silly = "const seconds = 3; function draw(t) { front.fillRect(t, 0, 5, 5); }";
   const flash = (every) => { let n = 0; return all(() => (Math.floor(n++ / 20 / every) % 2 ? 1 : 0)); };
   assert.equal(tried(scene(silly).s, all(() => 1)), "");
   assert.match(tried(scene(silly).s, flash(1)), /flashes/);
   assert.equal(tried(scene(silly).s, flash(8)), "", "once a second is no flashing");
   assert.match(tried(scene(HAT).s, all(() => 1)), /floats/);
   assert.equal(tried(scene(HAT).s, all(() => 1, { held: true })), "");
-  assert.match(tried(scene("function frame() {}").s, all(() => 1, { drawn: false })), /nothing is drawn/);
-  assert.equal(tried(scene("function frame(t) { face({ tilt: 5 }); }").s, all(() => 1, { drawn: false })), "", "his face alone is something");
+  assert.match(tried(scene("function draw() {}").s, all(() => 1, { drawn: false })), /nothing is drawn/);
+  assert.equal(tried(scene("function draw(t) { face({ tilt: 5 }); }").s, all(() => 1, { drawn: false })), "", "his face alone is something");
   const f = new Flashes(); // a quarter of it is enough, less is not
   const part = (n) => { let most = false; for (let i = 0; i < 40; i++) most ||= f.seen(i / 15, Array.from({ length: 20 }, (_, k) => (k < n && i % 2 ? 0 : 1))); return most; };
   assert.equal(part(3), false);

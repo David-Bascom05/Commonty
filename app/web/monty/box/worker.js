@@ -67,6 +67,6 @@ globalThis.addEventListener("message", ({ data }) => {
     flashes ??= new Flashes();
     if (flashes.seen(data.at, look(scene))) { say({ is: "bad", why: "it flashes" }); return; }
     const pictures = scene.layers.map((c) => c.transferToImageBitmap());
-    say({ is: "frame", pose, pictures }, pictures);
+    say({ is: "drawn", pose, pictures }, pictures);
   } catch (e) { say({ is: "bad", why: why(e) }); }
 });
