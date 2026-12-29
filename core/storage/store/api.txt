@@ -880,6 +880,7 @@ crate::client::drive: impl Client :: pub fn delete_all(&mut self, names: &[Strin
 crate::client::drive: impl Client :: pub fn delete_folder(&mut self, path: &str) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn deleted(&self) -> Vec<Listed>
 crate::client::drive: impl Client :: pub fn folders(&self) -> Vec<String>
+crate::client::drive: impl Client :: pub fn followed(&self, path: &str, id: VersionId) -> (String, Option<VersionId>)
 crate::client::drive: impl Client :: pub fn make_folder(&mut self, path: &str) -> Result<VersionId, Error>
 crate::client::drive: impl Client :: pub fn moved_by(&self, by: u64, from: &str, to: &str) -> Vec<VersionId>
 crate::client::drive: impl Client :: pub fn rename(&mut self, from: &str, to: &str) -> Result<VersionId, Error>
