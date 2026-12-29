@@ -91,6 +91,23 @@ fn written(objects: &[String]) -> Vec<u8> {
     out
 }
 
+// a page another program marked: a filled cloud with a comment, a stamp, and an outline it locked
+fn foreign() -> Vec<u8> {
+    let look = |paint: &str| format!("<< /Type /XObject /Subtype /Form /BBox [0 0 100 50] /Length {} >>\nstream\n{paint}\nendstream", paint.len());
+    let mark = |kind: &str, rect: &str, look: usize, more: &str| format!("<< /Type /Annot /Subtype /{kind} /Rect [{rect}] /T (Bo) /AP << /N {look} 0 R >> {more} >>");
+    let text = "BT /F1 12 Tf 40 350 Td (The plan of the garden) Tj ET";
+    written(&["<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [6 0 R 7 0 R 8 0 R] >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        mark("Polygon", "40 260 140 310", 9, "/IC [1 0.8 0] /BE << /S /C /I 1 >> /Vertices [40 260 140 260 140 310 40 310] /Contents (Is this the pond?)"),
+        mark("Stamp", "160 260 260 310", 10, "/Name /Approved"),
+        mark("Polygon", "40 120 140 170", 9, "/F 128 /Vertices [40 120 140 120 140 170 40 170]"),
+        look("1 0.8 0 rg 0 0.4 0 RG 3 w 2 2 96 46 re B"),
+        look("0.8 0 0 RG 0.8 0 0 rg 3 w 2 2 96 46 re S BT /F1 14 Tf 12 20 Td (LOOKS OK) Tj ET")])
+}
+
 // a page with one photo, 900 by 600 dots over 3 by 2 inches, as a program that packs nothing writes it
 pub(crate) fn photo() -> Vec<u8> {
     let dots: Vec<u8> = (0..900 * 600u32).flat_map(|i| [(i % 900 / 4) as u8, (i / 900 / 3) as u8, 140]).collect();
@@ -175,6 +192,7 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
         Some("house.pdf") => plan(),
         Some("long.pdf") => file(300),
         Some("torn.pdf") => torn(),
+        Some("marked.pdf") => foreign(),
         Some("torn (mended).pdf") => Viewer::open(torn(), &commonty_pdf::Cancel::new()).and_then(|v| v.made_mended(&commonty_pdf::Cancel::new())).map_err(|e| e.to_string())?.0,
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
