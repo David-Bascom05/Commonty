@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod ficsit;
+pub mod hangar;
 pub mod named;
 pub mod vintage;
 
@@ -89,7 +90,7 @@ fn s(v: &Value, k: &str) -> String {
 pub fn allowed_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    matches!(host, "cdn.modrinth.com" | "thunderstore.io" | "gcdn.thunderstore.io" | "api.ficsit.app" | "storage.ficsit.app")
+    matches!(host, "cdn.modrinth.com" | "thunderstore.io" | "gcdn.thunderstore.io" | "api.ficsit.app" | "storage.ficsit.app" | "hangar.papermc.io" | "hangarcdn.papermc.io")
         // its site hands a file on to a host of its own whose name its code leaves out
         || (host.ends_with(".vintagestory.at") && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
 }

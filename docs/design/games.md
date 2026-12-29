@@ -787,6 +787,13 @@ Decided 2026-12-08 (David).
   person adds it, and nothing is mirrored. Only versions with a LinuxServer
   file for the build of the game the server runs are offered, and SML, the
   loader, comes along as the dependency it is.
+- Hangar, PaperMC's own site for Paper's plugins, has a public API that asks
+  for no key and gives each file's sha256. Reading it is written
+  (`core/games/mods/src/hangar.rs`, on answers in the shape its public code
+  gives) and nothing calls it: it is joined to the Mods tab once somebody has
+  tried it on the site itself. uMod (Rust) has no documented API: its staff
+  call the addresses people use unofficial and about to go, and none gives a
+  sum, so its plugins stay ones a person adds as a file.
 - Vintage Story's mods come from the game's own site, mods.vintagestory.at,
   by the API the game itself asks: no account and no key. A search leaves out
   what runs on players' computers only; Add takes the newest release for the
