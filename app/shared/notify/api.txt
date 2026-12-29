@@ -1,0 +1,38 @@
+# commonty-shared-notify: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "macos", windows))] pub fn computer(pressed: Pressed) -> Option<Box<dyn System>>
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note :: pub app: &'static str
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note :: pub id: String
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note :: pub kind: &'static str
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note :: pub place: Value
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note :: pub text: String
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Note :: pub title: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub app: &'static str
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub key: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub text: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub title: String
+crate: impl Board
+crate: impl Board :: pub fn clear(&self)
+crate: impl Board :: pub fn new(open: impl FnOnce() -> Option<Box<dyn System>> + Send + 'static) -> Board
+crate: impl Board :: pub fn press(&self, key: &str) -> bool
+crate: impl Board :: pub fn say(&self, notes: Vec<Note>, words: bool)
+crate: impl Board :: pub fn seen(&self, app: &str)
+crate: impl Board :: pub fn take_pressed(&self) -> Option<Value>
+crate: impl Board :: pub fn unsay(&self, app: &str, ids: &[String])
+crate: impl Shown
+crate: impl Shown :: pub fn quiet(&self) -> Shown
+crate: pub const MOST_AT_ONCE: usize
+crate: pub struct Board
+crate: pub trait System: Send
+crate: pub trait System: Send :: fn show(&mut self, note: &Shown)
+crate: pub trait System: Send :: fn take(&mut self, keys: &[String])
+crate: pub type Pressed = Arc<dyn Fn(&str) + Send + Sync>
+crate::system: impl Desktop
+crate::system: impl System for Center
+crate::system: impl System for Desktop
+crate::system: impl System for Toasts
+crate::system: impl Toasts
+crate::system: pub fn open(pressed: Pressed) -> Option<Box<dyn System>>
+crate::system: unsafe impl Send for Center

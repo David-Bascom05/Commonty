@@ -199,7 +199,7 @@ impl<'a> Anew<'a> {
             objects.push((num, moved(&o, &mut to, &mut order)));
         }
         let pages = pages.iter().filter_map(|p| to.get(&p.as_ref()?.num).copied()).collect();
-        Plan { objects, trailer, pages }
+        Plan { objects, trailer, pages, tight: false }
     }
 
     pub fn get(&self, d: &Dict, long: &str, short: &str) -> Option<Object> {

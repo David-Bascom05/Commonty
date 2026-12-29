@@ -4,6 +4,8 @@ crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] p
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub at: i64
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub content: String
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub done: bool
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub kept_as: String
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub moved: bool
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub size: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub ahead: u8
@@ -108,6 +110,21 @@ crate: pub struct Opening :: pub at: u64
 crate: pub struct Opening :: pub len: u64
 crate: pub struct Opening :: pub object: String
 crate: pub use commonty_storage_media::Blobs
+crate: pub use here::Kept
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Film(String)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Next(String)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Season(String, u32)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Video(String)
+crate::here: impl Kept
+crate::here: impl Kept :: pub fn id(&self) -> String
+crate::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
+crate::here: impl Movies
+crate::here: impl Movies :: pub fn download_moved(&mut self, moved: &[(String, Kept)]) -> Result<(), String>
+crate::here: impl Movies :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
+crate::here: impl Movies :: pub fn kept_videos(&self, what: &Kept) -> Option<Vec<&Video>>
+crate::here: impl Movies :: pub fn stored_video(&self, video: &str) -> Option<String>
+crate::here: impl Movies :: pub fn taken_over(&self) -> Vec<(String, Kept, String)>
 crate::record: impl Fresh for commonty_movies_core::library::Title
 crate::record: impl Fresh for commonty_movies_core::library::Video
 crate::record: impl Fresh for std::collections::BTreeMap<String, i64>

@@ -684,7 +684,7 @@ fn last_words(t: &T) {
                    f.focus(); let n = 0, all = 'r{round}-';\
                    const stop = () => {{ clearInterval(typing); history.replaceState(null, '', '#' + all); }};\
                    const typing = setInterval(() => {{ if (document.body.inert || !f.isConnected) return; all += n++ % 10; if ('value' in f) f.value = all; else f.textContent = all; f.dispatchEvent(new InputEvent('input', {{ bubbles: true }})); if (n === 5) history.replaceState(null, '', '#typing'); }}, 3);\
-                   window.addEventListener('commonty-ending', () => {{ if (!document.getElementById('cover').matches(':popover-open')) all += '-in-sight'; }}, {{ once: true }});\
+                   window.addEventListener('commonty-ending', () => {{ if (!document.body.classList.contains('covered')) all += '-in-sight'; }}, {{ once: true }});\
                    window.addEventListener('commonty-locked', stop, {{ once: true }}); }})();"
             ));
             let at = || t.app.get_webview_window("main").and_then(|w| w.url().ok()).and_then(|u| u.fragment().map(str::to_string)).unwrap_or_default();
