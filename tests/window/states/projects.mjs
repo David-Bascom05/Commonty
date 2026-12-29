@@ -228,6 +228,8 @@ async function symbols(p, width) {
     key("Enter", document.querySelector(".pj-in-title")); await wait(60);
     const made = window.__sent.find((a) => a.do === "create"), want = { title: "Hang the door", team: "T", status: "s0", priority: 1, assignee: "ann", labels: ["l1"], project: "P", estimate: 1, cycle: "c1" };
     for (const [k, v] of Object.entries(want)) if (JSON.stringify(made?.[k]) !== JSON.stringify(v)) found.push("New issue sends " + k + " " + JSON.stringify(made?.[k]));
+    { const made = [...document.querySelectorAll(".c-toast")].at(-1), open = [...(made?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Open"); if (!made?.querySelector(".words").textContent.endsWith(" made")) found.push("a new issue's notice says " + made?.textContent);
+      if (!open) found.push("a new issue's notice does not open it"); else { open.click(); await wait(200); if (!document.querySelector(".pj-issue") || made.isConnected) found.push("Open on a new issue's notice does not open it, or the notice stays"); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200); } }
     key("c"); await wait(60);
     if (document.querySelector(".pj-in-title").value) found.push("an issue that was made is offered again");
     document.querySelector('.pj-create [data-prop="Template"]').click(); await wait(60); document.querySelector(".c-picker [role=option]").click(); await wait(30);

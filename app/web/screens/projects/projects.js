@@ -1907,7 +1907,10 @@ function createIssue(given = {}, tpl = null) {
     unmade.delete(under);
     if (again) { titleIn.value = ""; desc.value = ""; titleIn.focus(); } else p.close();
     paintNew({ ...set, id: `new-${++made}`, key: "", title, priority: a.priority, labels: a.labels });
-    try { toast(`${(await ask(a)).key} made`); } catch (e) {
+    try {
+      const { id, key } = await ask(a);
+      const said = toast(`${key} made`, "", [["Open", () => { said.then((close) => close?.()); p.close(); openIssue(id); }]]);
+    } catch (e) {
       fail(e);
       p.close();
       createIssue(a);

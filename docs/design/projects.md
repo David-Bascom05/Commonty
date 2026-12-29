@@ -184,7 +184,8 @@ Projects            page as a document, symbols, "/",     -
                     listed by how far they are
 Project updates     health and text, notified, changed,   -
                     deleted, answered, reactions
-Keyboard            every action, Find                    -
+Keyboard            every action, Find                    an issue looked at from
+                                                          the list with Space
 ```
 
 Linear is the specification: where Projects differs it is Projects that is
@@ -408,6 +409,8 @@ links         Git links, page links, attachments (Integrations)
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
+- An issue made is opened from its notice, where the list may not show it. An
+  empty list offers its first issue; one a filter emptied, to clear the filter.
 - A team's issues are shown all, those planned or under way (Active) or those
   in the backlog, a press apart in the list's bar; a part never shown before is
   shown as the one it was pressed on. The layouts are symbols beside it.
