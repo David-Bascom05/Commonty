@@ -83,6 +83,7 @@ To send a filled-in form so that nobody changes the answers by accident, choose 
 
 1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **One of several**, **List** or **Total**.
 2. Drag where it is to be, and say what it asks. For a **Total**, tick what it adds up.
+   Under **Letters**, **Size** and **Colour** you choose how the answer is written. The next field begins with the same.
    For **One of several**, add a button for each answer and give them all the same question. Only one of them can then be picked.
 3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
 4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.

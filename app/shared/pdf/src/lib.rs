@@ -17,11 +17,11 @@ mod compare;
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf::layers::{Layers, Listed};
-use commonty_pdf_edit::lines::{lines, width, PAD};
+use commonty_pdf_edit::lines::{lines, width, Face, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
 pub use commonty_pdf_edit::Sheets;
-use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, Letters, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -884,9 +884,8 @@ impl Viewer {
         let read = std::panic::AssertUnwindSafe(|| marks(&self.doc, page));
         let there = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
         Ok(there.iter().map(|f| {
-            let [r, g, b] = f.mark.color;
             let answers: Vec<Value> = f.answers.iter().map(|a| json!({ "at": a.at, "by": a.by, "text": a.text })).collect();
-            let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
+            let mut out = json!({ "at": f.at, "color": hex(f.mark.color), "text": f.mark.text, "by": f.by, "answers": answers });
             match &f.mark.shape {
                 Shape::Text { at, size, wide } => {
                     let rows = lines(&f.mark.text, *size, wide - 2.0 * PAD);
@@ -1328,8 +1327,15 @@ fn runs(to: &Value) -> Option<Runs> {
     }
 }
 
+// what the window calls each `Face`
+const FACES: [&str; 4] = ["sans", "sans-bold", "serif", "serif-bold"];
+
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 fn shown(f: &Field) -> Value {
-    let mut out = json!({ "of": f.of, "name": f.name, "box": f.bounds, "value": f.value, "locked": f.locked, "required": f.required, "size": f.size, "align": f.align, "drawn": f.drawn, "total": f.total.is_some() });
+    let mut out = json!({ "of": f.of, "name": f.name, "box": f.bounds, "value": f.value, "locked": f.locked, "required": f.required, "size": f.size, "color": hex(f.color), "face": FACES[f.face as usize], "align": f.align, "drawn": f.drawn, "total": f.total.is_some() });
     match &f.kind {
         Kind::Text { lines, most, .. } => (out["kind"], out["lines"], out["most"]) = (json!("text"), json!(lines), json!(most)),
         Kind::Tick { state, one } => (out["kind"], out["state"], out["one"]) = (json!("tick"), json!(state), json!(one)),
@@ -1340,6 +1346,7 @@ fn shown(f: &Field) -> Value {
 
 /// A field to put on a page: `{ "page", "box", "name", "required", "kind" }`, a choice with its `"options"`,
 /// a round button with its `"answer"` (those of one name are one field),
+/// how its answer is written in `"letters"`: `{ "face", "size" (0: as fits), "color" }`, or null for the usual,
 /// a total with what it adds up in `"sum"`: `{ "there": of }` or `{ "new": its place among these }`
 fn making(m: &Value) -> Option<Made> {
     let of = |o: &Value| match (o["there"].as_u64(), o["new"].as_u64()) {
@@ -1357,7 +1364,11 @@ fn making(m: &Value) -> Option<Made> {
         _ => return None,
     };
     let bounds = serde_json::from_value(m["box"].clone()).ok()?;
-    Some(Made { page: usize::try_from(m["page"].as_u64()?).ok()?, bounds, name: m["name"].as_str()?.into(), required: m["required"] == true, kind })
+    let letters = match &m["letters"] {
+        Value::Null => None,
+        l => Some(Letters { face: [Face::Sans, Face::SansBold, Face::Serif, Face::SerifBold][FACES.iter().position(|f| l["face"] == *f)?], size: l["size"].as_f64()?, color: color(&l["color"])? }),
+    };
+    Some(Made { page: usize::try_from(m["page"].as_u64()?).ok()?, bounds, name: m["name"].as_str()?.into(), required: m["required"] == true, kind, letters })
 }
 
 // whether there are pages among them that are not the PDF's own, each once
