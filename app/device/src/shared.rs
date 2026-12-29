@@ -12,10 +12,12 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 mod across;
+mod items;
 mod names;
 pub(crate) mod opened;
 mod placed;
 mod waiting;
+pub use items::Item;
 pub use names::Rename;
 pub use placed::To;
 /// Music's kind in an access record: the first four have names there, a later one its number
@@ -65,7 +67,7 @@ impl Device {
     pub fn create_shared_namespace(&self,record:&str,service:&str)->Result<Namespace,String>{
         let creation=commonty_accounts_keys::content::Creation::new(record,service)?;
         let namespace=creation.namespace();
-        let sealed=self.with_client(|client|creation.seal_local(client.device_key().as_ref()))?;
+        let sealed=creation.seal_local(self.read_copy()?.device_key().as_ref())?;
         let path=format!("creations/{}/{}/{}",namespace.record,namespace.service,namespace.thing);
         atomic_write(&self.dir.join("shared"),&path,&sealed,None).map_err(|e|e.to_string())?;
         Ok(namespace)
@@ -455,7 +457,10 @@ impl Device {
     }
     fn is_refused(&self, path: &std::path::Path) -> bool {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
-        self.this_sitting().and_then(|s| s.memory(|g: &mut Going| g.refused.contains(name))).unwrap_or(false)
+        self.this_sitting().and_then(|s| s.memory(|g: &mut Going| g.refused.contains_key(name))).unwrap_or(false)
+    }
+    fn refused_why(&self, kept: &str) -> Option<String> {
+        self.this_sitting().and_then(|s| s.memory(|g: &mut Going| g.refused.get(kept).cloned())).flatten()
     }
     // where the files kept for `folder` of a space go, if one has its place.
     // Those kept are read once a sitting, then `save_stream_intent` tells
@@ -639,6 +644,8 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
+                // kept for when nobody can be asked (items.rs)
+                if let Err(e) = users.state().and_then(|st| self.people_keep(&hex::encode(entry.record), &chain.access, &st)) { eprintln!("shared: who can read a space is not kept: {e}"); }
                 for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS, MUSIC] {
                     // a later kind has items only where its key set was made (`Op::Open`)
                     let made = chain.access.keys.iter().any(|set| matches!(set.at, Where::Service(s) | Where::Thing(s, _) if access::same_service(s, service)));
@@ -798,8 +805,8 @@ struct StreamIntent {
 struct Going {
     to: std::collections::BTreeMap<(String, String), (String, String)>,
     read: bool,
-    /// the kept files the space refused: not tried until the person says so
-    refused: std::collections::BTreeSet<String>,
+    /// the kept files the space refused, and why: not tried until the person says so
+    refused: std::collections::BTreeMap<String, String>,
 }
 // the users service's own word that the space is not this person's: a clock
 // that is wrong or an account that is held is no such word
@@ -852,6 +859,11 @@ impl Device {
     }
     // under an id that is known before it is kept, if one is given
     fn queue_shared_as(&self,id:Option<Key>,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
+        self.queue_shared_own(None,id,record,name,input,edit,after)
+    }
+    // an app's own file, if `own`: how it goes is kept before it can go
+    #[allow(clippy::too_many_arguments)]
+    fn queue_shared_own(&self,own:Option<items::Own>,id:Option<Key>,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
         commonty_accounts::users::hex32(record)?;
         let checked=commonty_accounts_keys::content::FileEdit::new(Namespace{record:record.into(),service:"files".into(),thing:hex::encode([1;32])},name,&[],now())?;
         let (account,public):(Key,Key)=serde_json::from_slice(&read_limited(&self.dir.join("shared/inbox-public.json"),4096).map_err(|_|"unlock this device once before saving shared files while locked")?).map_err(|e|e.to_string())?;
@@ -860,7 +872,7 @@ impl Device {
         let staged=commonty_storage::outbox::stage(&self.dir.join("shared/outbox-data"),id,&public,input).map_err(|e|e.to_string())?;
         let filename=format!("{}.stream",hex::encode(id));
         let intent=StreamIntent{account,record:record.into(),name:name.into(),time,id,source:staged.source().clone(),edit,progress:None,chain:[0;32]};
-        self.keep_after(&filename,after)?;
+        self.keep_after(&filename,after,own)?;
         self.save_stream_intent(&filename,&intent)?;staged.keep();Ok(filename)
     }
     fn stream_outbox_item(&self,path:&std::path::Path)->Result<(),String>{
@@ -873,18 +885,22 @@ impl Device {
             let mut edit=commonty_accounts_keys::content::FileEdit::new(namespace,&intent.name,&[],intent.time)?;edit.id=intent.id;intent.edit=Some(edit);
             self.save_stream_intent(filename,&intent)?;
         }
+        self.space_item_named(filename,&mut intent)?;
+        let own=self.beside(filename).own;
         let namespace=intent.edit.as_ref().unwrap().namespace.clone();
         // its file is there no more: held, before anything is written
         let second=self.second_said(intent.time);
         let (mut lost,mut went)=(None,None);
         let complete=self.with_shared_client(namespace.clone(),true,|content,_,device|{
             content.set_second(&second);
-            lost=placed::gone(content,intent.edit.as_ref().unwrap())?;
+            // an app's own is written beside what somebody did meanwhile, and asks nothing
+            if own.is_none(){lost=placed::gone(content,intent.edit.as_ref().unwrap())?;}
             if lost.is_some(){return Ok(false);}
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
                 let edit=intent.edit.as_ref().unwrap();
-                let header=commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base:edit.base,time:edit.time,bytes:vec![]};
+                let base=match &own{Some(own)=>items::base_of(content,own,edit)?,None=>edit.base};
+                let header=commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base,time:edit.time,bytes:vec![]};
                 intent.progress=Some(content.begin_streaming_edit(header,intent.source.bytes)?);intent.chain=[0;32];
             }
             let mut progress=intent.progress.take().unwrap();
@@ -909,6 +925,7 @@ impl Device {
             if let Some((mark,name))=went{self.space_listed_with(&namespace.record,&namespace.thing,&name,(intent.source.bytes,intent.time),mark)?;self.names_follow(filename,&namespace.thing,&intent.name,&name)?;self.space_followed(filename,&namespace,&name,mark)?;self.across_sent(filename,&namespace.thing,&name)?;}
             commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
             self.beside_done(filename);
+            self.space_item_told(own);
         }
         Ok(())
     }
@@ -982,8 +999,9 @@ impl Device {
             // one that is refused holds up no other: Files shows it, with why
             match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
                 (Some((intent, why)), Some(kept), Some(s)) => {
-                    s.memory(|g: &mut Going| g.refused.insert(kept.to_string()));
+                    s.memory(|g: &mut Going| g.refused.insert(kept.to_string(), why.clone()));
                     self.upload_refused(kept, &intent.record, &intent.name, intent.source.bytes, why);
+                    self.space_item_told(self.beside(kept).own);
                 }
                 _ => failures.push(error),
             }

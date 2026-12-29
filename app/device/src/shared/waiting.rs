@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-const LISTS: &str = "shared/lists";
+pub(super) const LISTS: &str = "shared/lists";
 const SPACES: &str = "spaces.sealed";
-const LIST_MOST: usize = 64 * 1024 * 1024;
+pub(super) const LIST_MOST: usize = 64 * 1024 * 1024;
 const INTENT_MOST: usize = 16 * 1024 * 1024 + 4096;
 
 /// One file that is saved here and not sent yet
@@ -25,7 +25,7 @@ pub(super) struct Waiting {
     pub(super) name: String,
     /// the mark of what it was saved over
     pub(super) base: Option<Key>,
-    time: u64,
+    pub(super) time: u64,
     size: u64,
     // none: queued by an older version, its bytes beside its name
     pub(super) source: Option<commonty_storage::outbox::Source>,
@@ -34,11 +34,11 @@ pub(super) struct Waiting {
 /// What this sitting read of the queue, by the file and when it was written:
 /// unsealing asks the device's key, which is slow on some
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     waiting: BTreeMap<PathBuf, (SystemTime, Waiting)>,
     // what the screen was last given, to tell it of another
     given: BTreeSet<PathBuf>,
-    reading: BTreeSet<String>,
+    pub(super) reading: BTreeSet<String>,
     // how often a space's kept list was changed by what this device sent
     turns: BTreeMap<String, u64>,
 }
@@ -55,11 +55,11 @@ fn listing() -> std::sync::MutexGuard<'static, ()> {
 const READS: usize = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Last {
+pub(super) struct Last {
     account: Key,
     record: String,
     // the namespace, the name, its size and time
-    files: Vec<(String, String, u64, u64)>,
+    pub(super) files: Vec<(String, String, u64, u64)>,
     // each one's mark, which tells a save made here what it was made from
     #[serde(default)]
     marks: Vec<Option<Key>>,
@@ -416,7 +416,7 @@ impl Device {
         }
     }
 
-    fn space_last(&self, record: &str) -> Result<Option<Last>, String> {
+    pub(super) fn space_last(&self, record: &str) -> Result<Option<Last>, String> {
         let sealed = match read_limited(&self.dir.join(LISTS).join(space_file(record)?), LIST_MOST) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -478,7 +478,7 @@ impl Device {
 }
 
 // a record is hex: never a path of its own
-fn space_file(record: &str) -> Result<String, String> {
+pub(super) fn space_file(record: &str) -> Result<String, String> {
     Ok(format!("{}.sealed", hex::encode(commonty_accounts::users::hex32(record)?)))
 }
 

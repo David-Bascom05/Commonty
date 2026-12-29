@@ -517,6 +517,12 @@ pub fn a_copy_stays_beside_a_write(app: &'static str, name: &str, other: &str, p
     }
 }
 
+/// What `space_item_again` knows the bytes put there last by
+pub fn sum(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).into()
+}
+
 /// A sync that holds the storage until this is dropped
 pub struct Held(Option<std::sync::mpsc::Sender<()>>, Option<std::thread::JoinHandle<()>>);
 

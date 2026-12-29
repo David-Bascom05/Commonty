@@ -91,6 +91,7 @@ MAY = {
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
     "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
+    "app/device/src/shared/items.rs": {"who can read a space, kept here: the users service says the account is not in it": "people_read"},
     "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
     "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
     "app/device/src/shared/waiting.rs": {
