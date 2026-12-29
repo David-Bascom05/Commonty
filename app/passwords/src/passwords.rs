@@ -154,7 +154,7 @@ pub struct DeviceStore(Arc<dyn Shell>, Mutex<Fetched>);
 
 impl DeviceStore {
     #[cfg(all(test, unix))]
-    pub(crate) fn new(shell: Arc<dyn Shell>) -> DeviceStore { DeviceStore(shell) }
+    pub(crate) fn new(shell: Arc<dyn Shell>) -> DeviceStore { DeviceStore(shell, Mutex::default()) }
     fn with<R>(&self, f: impl FnOnce(&Device) -> Result<R, String>) -> Result<R, String> {
         let mut f = Some(f);
         let mut out = Err("the device is not there".to_string());
