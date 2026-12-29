@@ -187,6 +187,7 @@ crate::inbox: impl Workspace :: pub fn due_on(&self, day: crate::date::Date, now
 crate::inbox: impl Workspace :: pub fn given(&mut self, teams: impl IntoIterator<Item = String>)
 crate::inbox: impl Workspace :: pub fn load_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn merge_personal(&mut self) -> Result<(), String>
+crate::inbox: impl Workspace :: pub fn next_reminder(&self, now: i64) -> Option<i64>
 crate::inbox: impl Workspace :: pub fn notice(&mut self)
 crate::inbox: impl Workspace :: pub fn sync_git(&mut self, now: i64)
 crate::inbox: impl Workspace :: pub fn to_say(&mut self, now: i64) -> Vec<Say>
@@ -698,8 +699,10 @@ crate::notify: impl Personal :: pub fn drafts(&self) -> impl Iterator<Item = (&s
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
 crate::notify: impl Personal :: pub fn merge(&mut self, other: &Personal)
 crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note) -> bool
+crate::notify: impl Personal :: pub fn reminders(&self) -> impl Iterator<Item = (&str, i64)>
 crate::notify: impl Personal :: pub fn set_draft(&mut self, of: &str, words: serde_json::Value, now: i64) -> Result<i64, String>
 crate::notify: impl Personal :: pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64)
+crate::notify: impl Personal :: pub fn set_reminder(&mut self, issue: &str, at: Option<i64>, now: i64)
 crate::notify: impl Personal :: pub fn set_shape(&mut self, place: &str, mut shape: View, now: i64) -> i64
 crate::notify: impl Personal :: pub fn set_sub(&mut self, issue: &str, on: bool, at: i64)
 crate::notify: impl Personal :: pub fn shapes(&self) -> impl Iterator<Item = (&str, i64, &View)>
@@ -720,7 +723,9 @@ crate::notify: pub const MAX_DRAFTS: usize
 crate::notify: pub const MAX_DRAFT_BYTES: usize
 crate::notify: pub const MAX_FILE: usize
 crate::notify: pub const MAX_NOTES: usize
+crate::notify: pub const MAX_REMINDERS: usize
 crate::notify: pub const MAX_SHAPES: usize
+crate::notify: pub const REMINDERS: &str
 crate::notify: pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview>
 crate::notify: pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Note>
 crate::notify: pub trait PersonalFile: Send

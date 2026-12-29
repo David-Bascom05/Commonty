@@ -159,11 +159,11 @@ built in; a line goes when it is.
 List and board      grouped, lanes, order, shown symbols, -
                     parts (All, Active, Backlog), drag,
                     groups that fold
-An issue            title, text, symbols, comments with   a reminder, a thread marked
-                    answers and reactions, activity,      as resolved
+An issue            title, text, symbols, comments with   a thread marked as
+                    answers and reactions, activity,      resolved
                     its key copied, a copy made; what
                     is begun and not sent stays; moved
-                    to another team
+                    to another team; a reminder
 Sub-issues          under their parent, progress, typed   -
                     one after another, pasted one a line,
                     an issue made one
@@ -1395,6 +1395,12 @@ sections above:
   is sent or discarded. The later of two stands, also where one text was
   written on two devices at once. At most 200 entries and 200,000 bytes; the
   oldest go first.
+- Remind me (Shift H) tells the person of an issue again at a time they choose,
+  in the inbox and as a pop-up, whatever they chose for due dates. It is told
+  while the app is unlocked, and else once it is opened. In the person's own
+  file, field `reminders`: the issue -> `[when it was chosen, the time]`, no
+  time once it is taken back; at most 200. Its note is of the kind `due`, which
+  every app can read, and the same one on each of their devices.
 - An issue has one row in the inbox, by the newest said of it, with how many
   there are and the symbol of its status; reading, snoozing and archiving the row
   is for all of them, and the counts are of rows.

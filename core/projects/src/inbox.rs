@@ -33,6 +33,7 @@ fn say_of(n: &Value) -> Option<Say> {
         "status" if !detail.is_empty() => (format!("{by} set {key} to {detail}"), title),
         "subIssue" if !detail.is_empty() => (format!("{by} added a sub-issue to {key}"), detail),
         "blocker" if !detail.is_empty() => (format!("{by} closed what blocked {key}"), detail),
+        "reminder" => (format!("Reminder: {key}"), title),
         "triage" => (format!("{by} filed {key} for triage"), title),
         "update" => (format!("{by} posted an update on {project}"), detail),
         "answered" => (format!("{by} answered an update on {project}"), detail),
@@ -54,6 +55,9 @@ impl Workspace {
         match what {
             "inbox" => {
                 self.tick(now);
+                if self.said.is_some() {
+                    self.remind(now);
+                }
                 Ok(self.inbox(now, a.get("archived").and_then(|x| x.as_bool()).unwrap_or(false)))
             }
             "note" => self.note(a, now),
@@ -112,6 +116,17 @@ impl Workspace {
                     return Err("not a draft".into());
                 }
                 let at = self.personal.set_draft(&of, words, now)?;
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
+            // told of an issue again at a time, or not any more
+            "remind" => {
+                let (id, at) = (s(a, "id"), a.get("at").and_then(|t| t.as_i64()));
+                self.find(&id)?;
+                if at.is_some_and(|t| t <= now || t > now + 5 * 366 * 86_400) {
+                    return Err("Choose a time that is still to come".into());
+                }
+                self.personal.set_reminder(&id, at, now);
                 self.save_personal()?;
                 Ok(json!({ "at": at }))
             }
@@ -273,6 +288,7 @@ impl Workspace {
             self.said = Some(ids(self));
         }
         self.notice();
+        self.remind(now);
         let held = ids(self);
         let before = self.said.replace(held).unwrap_or_default();
         if self.personal.inbox.iter().all(|n| before.contains(&n.id)) {
@@ -282,6 +298,29 @@ impl Workspace {
         let new = |n: &&Value| n["popup"] == true && n["read"] == false && !before.contains(&s(n, "id"));
         // the oldest first: of one issue's the last said stands
         inbox["notes"].as_array().into_iter().flatten().rev().filter(new).filter_map(say_of).collect()
+    }
+
+    // a reminder whose time has come goes into the inbox, on each device as the
+    // same note. Not before the first look for what is to be told: it is new
+    fn remind(&mut self, now: i64) {
+        let me = self.me.clone();
+        let mut some = false;
+        for (id, at) in self.personal.due_reminders(now) {
+            let Some((t, i)) = self.issue_ref(&id).filter(|(_, i)| !i.deleted) else { continue };
+            self.personal.add(Note {
+                id: crate::notify::reminder_id(&id, at), kind: NoteKind::Due, what: "reminder".into(), team: self.teams[t].team.id.clone(), project: i.project,
+                issue: Some(id), by: me.clone(), at, detail: String::new(), popup: true, more: Default::default(),
+            });
+            some = true;
+        }
+        if some {
+            let _ = self.save_personal();
+        }
+    }
+
+    /// The next time a reminder is to be told
+    pub fn next_reminder(&self, now: i64) -> Option<i64> {
+        self.personal.reminders().map(|r| r.1).filter(|t| *t > now).min()
     }
 
     /// The person's open issues due on `day`, to be told that day

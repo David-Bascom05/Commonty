@@ -870,7 +870,7 @@ impl Workspace {
             "issue": self.row(t, &i, &cycles, day, &subs), "description": i.description, "creator": i.creator, "creatorName": self.name_of(&i.creator),
             "subs": kids.iter().map(|k| self.row(t, k, &cycles, day, &subs)).collect::<Vec<_>>(),
             "relations": rels, "comments": comments, "activity": activity, "branch": branch, "parentIssue": parent,
-            "came": self.came(t, id), "went": i.moved.is_some(),
+            "came": self.came(t, id), "went": i.moved.is_some(), "reminder": self.personal.reminders().find(|r| r.0 == id && r.1 > now).map(|r| r.1),
             "declineReason": i.decline_reason, "team": self.team_meta(t), "extras": self.issue_extras(t, id, now),
         }))
     }

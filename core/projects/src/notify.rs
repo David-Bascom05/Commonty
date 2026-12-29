@@ -101,7 +101,7 @@ pub struct Note {
     pub id: String,
     pub kind: NoteKind,
     /// "assigned", "unassigned", "mentioned", "comment", "status", "subIssue",
-    /// "blocker", "update", "triage"
+    /// "blocker", "update", "triage", "reminder"
     pub what: String,
     pub team: String,
     pub project: Option<String>,
@@ -196,6 +196,14 @@ pub const MAX_SHAPES: usize = 500;
 /// name of its own among what an app may not know, as `[at, words]`: one that
 /// does not know of it keeps it, and takes the later of two
 pub const DRAFTS: &str = "drafts";
+/// When the person asked to be told of an issue again: the issue -> `[when it
+/// was chosen, the time]`, none once it is taken back. Kept as drafts are
+pub const REMINDERS: &str = "reminders";
+pub const MAX_REMINDERS: usize = 200;
+/// How long after its time one is still told: longer, and its note may be gone
+/// from a full inbox, and would come again
+const REMIND_FOR: i64 = 30 * 86_400;
+
 /// The most of them, words or not, and the most bytes: past either the oldest go
 pub const MAX_DRAFTS: usize = 200;
 pub const MAX_DRAFT_BYTES: usize = 200_000;
@@ -350,6 +358,41 @@ impl Personal {
         }
     }
 
+    /// Each reminder that stands: the issue and its time
+    pub fn reminders(&self) -> impl Iterator<Item = (&str, i64)> {
+        let all = self.more.get(REMINDERS).and_then(|d| d.as_object());
+        all.into_iter().flatten().filter_map(|(k, d)| Some((k.as_str(), d.get(1)?.as_i64()?)))
+    }
+
+    /// To be told of `issue` at `at`, or not any more
+    pub fn set_reminder(&mut self, issue: &str, at: Option<i64>, now: i64) {
+        let all = self.more.entry(REMINDERS).or_insert_with(|| serde_json::json!({}));
+        if !all.is_object() {
+            *all = serde_json::json!({});
+        }
+        if let Some(all) = all.as_object_mut() {
+            let chosen = all.get(issue).and_then(|d| d.get(0)?.as_i64()).map_or(now, |was| after(was, now));
+            all.insert(issue.into(), serde_json::json!([chosen, at]));
+        }
+        self.few_reminders();
+    }
+
+    // those of the longest ago go, one that is still to come last
+    fn few_reminders(&mut self) {
+        let Some(all) = self.more.get_mut(REMINDERS).and_then(|d| d.as_object_mut()) else { return };
+        let mut each: Vec<(i64, String)> = all.iter().map(|(k, d)| (d.get(1).and_then(|t| t.as_i64()).unwrap_or(0), k.clone())).collect();
+        each.sort();
+        for (_, k) in each.iter().take(each.len().saturating_sub(MAX_REMINDERS)) {
+            all.remove(k);
+        }
+    }
+
+    /// Those whose time has come and that are not in the inbox yet
+    pub(crate) fn due_reminders(&self, now: i64) -> Vec<(String, i64)> {
+        let has: HashSet<&str> = self.inbox.iter().map(|n| n.id.as_str()).collect();
+        self.reminders().filter(|(i, at)| *at <= now && *at > now - REMIND_FOR && !has.contains(reminder_id(i, *at).as_str())).map(|(i, at)| (i.to_string(), at)).collect()
+    }
+
     fn few_shapes(&mut self) {
         let mut all: Vec<(i64, String)> = self.shapes().map(|(k, at, _)| (at, format!("{SHAPE}{k}"))).collect();
         if all.len() > MAX_SHAPES {
@@ -367,6 +410,11 @@ impl Personal {
             return false;
         }
         n.popup = reach == Reach::Popup;
+        self.add(n);
+        true
+    }
+
+    pub(crate) fn add(&mut self, n: Note) {
         self.inbox.push(n);
         if self.inbox.len() > MAX_NOTES {
             let gone: Vec<String> = self.inbox.drain(..self.inbox.len() - MAX_NOTES).map(|n| n.id).collect();
@@ -374,7 +422,6 @@ impl Personal {
                 self.state.remove(&g);
             }
         }
-        true
     }
 
     /// The inbox, newest first: what is not archived and not snoozed past
@@ -491,6 +538,7 @@ impl Personal {
         self.few_shapes();
         both(&mut self.more, &other.more);
         self.few_drafts(MAX_DRAFT_BYTES, None);
+        self.few_reminders();
     }
 
     /// A preview note a writer's device sealed, as this person's phone
@@ -561,6 +609,11 @@ pub struct Seen {
 
 fn note_id(kind: &str, team: &str, about: &str, at: &str) -> String {
     made_id("commonty projects note v1", &[kind, team, about, at])
+}
+
+/// The note of a reminder, one on all of the person's devices
+pub(crate) fn reminder_id(issue: &str, at: i64) -> String {
+    note_id("reminder", "", issue, &at.to_string())
 }
 
 fn stamp_of(team: &Team, entity: Entity, id: &str, field: &str) -> (String, i64) {

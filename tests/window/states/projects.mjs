@@ -50,9 +50,10 @@ const APP = `(() => {
       shape: () => ({ at: 7 }),
       draft: () => { const at = ((window.__drafts ??= {})[a.of]?.[0] ?? 100) + 1; window.__drafts[a.of] = [at, a.words]; return { at }; },
       setTeam: () => team(),
+      remind: () => { window.__remind = a.at; return { at: a.at }; },
       // (__went: what an issue is called in the team it moved to)
       moveIssue: () => { (window.__went ??= {})[a.id] = "g9"; return { id: "g9", key: "GD-9", team: a.team }; }, undo: () => { window.__went = {}; return { keys: [] }; },
-      issue: () => ({ issue: { ...issues[1], id: window.__went?.[a.id] ?? a.id }, ...(window.__went?.[a.id] || a.id === "g9" ? { came: { key: "HM-2", name: "Bo", at: now - 9e6 } } : {}), description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], comments: a.id === "g9" || window.__went?.[a.id] ? [...said, { id: "c3", text: "The blue one", by: "ann", name: "Ann", at: now - 30, mine: true, to: null, copied: "Bo", reactions: [] }] : said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issue: () => ({ issue: { ...issues[1], id: window.__went?.[a.id] ?? a.id }, ...(window.__went?.[a.id] || a.id === "g9" ? { came: { key: "HM-2", name: "Bo", at: now - 9e6 } } : {}), description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], reminder: window.__remind ?? null, comments: a.id === "g9" || window.__went?.[a.id] ? [...said, { id: "c3", text: "The blue one", by: "ann", name: "Ann", at: now - 30, mine: true, to: null, copied: "Bo", reactions: [] }] : said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: some([{ repo: "ann/a-repository-of-the-house", number: 14, title: "Paint the door in the colour of the wall beside it, twice", state: "open" }]), rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
@@ -1109,6 +1110,26 @@ async function begun(p) {
     window.__drafts = {}; await lock();
     return found; })()`);
 }
+// A reminder of the person's own: set by its key or menu, shown among the
+// properties, changed and taken back there, and its row in the inbox
+async function reminded(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push("reminded: " + what); };
+    const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); };
+    const options = () => all(".c-picker [role=option]"), pick = async (word) => { options().find((o) => o.textContent.includes(word))?.click(); await wait(); };
+    window.__remind = null; await go({ kind: "issue", id: "i2" }); no("shown before there is one", !$(".pj-remind"));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "H", shiftKey: true, bubbles: true, cancelable: true })); await wait();
+    no("its times are not offered: " + options().map((o) => o.textContent), options().length === 4); await pick("Tomorrow morning");
+    const at = new Date(window.__remind * 1000), then = new Date(); then.setDate(then.getDate() + 1); no("not nine tomorrow: " + at, at.getHours() === 9 && at.getDate() === then.getDate());
+    no("not among the properties: " + $(".pj-remind")?.textContent, $(".pj-remind")?.textContent.includes("Tomorrow"));
+    $(".pj-remind button").click(); await wait(); await pick("Another day"); no("no day is asked for", $(".c-popup input[type=date]")); $(".c-popup input[type=date]").value = "2099-05-04"; $(".c-popup-foot button").click(); await wait();
+    no("another day is not set: " + window.__remind, new Date(window.__remind * 1000).getFullYear() === 2099);
+    $(".pj-remind button").click(); await wait(); await pick("No reminder"); no("it is not taken back", window.__remind === null && !$(".pj-remind"));
+    window.__more = [{ id: "r1", issue: "i1", key: "HM-1", title: "Paint the door", kind: "due", what: "reminder", teamName: "House", detail: "", byName: "Ann", at: Math.floor(Date.now() / 1000), read: false }]; await go({ kind: "inbox" });
+    const row = $('.pj-note-row[data-note="r1"]'); no("the inbox says it as another's: " + row?.querySelector(".what").textContent, row?.querySelector(".what").textContent === "Reminder" && !row.title.includes("Ann"));
+    window.__more = undefined; window.__remind = undefined; await go({ kind: "mine" });
+    return found; })()`);
+}
 // An issue goes to another team from its menu, by its key and from its page,
 // which is then the new one's; another's words on it are named as theirs
 async function moved(p) {
@@ -1139,7 +1160,7 @@ async function moved(p) {
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

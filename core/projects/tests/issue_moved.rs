@@ -247,6 +247,7 @@ fn what_is_still_said_where_it_was_follows() {
     let new = at(&mut a, json!({ "do": "moveIssue", "id": old, "team": B }), NOW + 10)["id"].as_str().unwrap().to_string();
     a.notice();
     r.notice();
+    at(&mut r, json!({ "do": "remind", "id": old, "at": NOW + 9000 }), NOW + 15);
     at(&mut r, json!({ "do": "comment", "id": old, "text": "Done by me" }), NOW + 15);
     at(&mut r, json!({ "do": "draft", "of": format!("say {old}"), "words": "And" }), NOW + 16);
     met(&mut a, &mut r);
@@ -256,6 +257,7 @@ fn what_is_still_said_where_it_was_follows() {
         assert_eq!(said(w, &new).len(), 3);
     }
     assert!(r.personal.subscribed(&new));
+    assert_eq!(r.personal.reminders().collect::<Vec<_>>(), [(new.as_str(), NOW + 9000)]);
     assert_eq!(r.personal.drafts().find(|d| !d.2.is_null()).map(|d| d.0.to_string()), Some(format!("say {new}")));
     let notes = at(&mut a, json!({ "do": "inbox" }), NOW)["notes"].to_string();
     assert_eq!(notes.matches("Done by me").count(), 1, "{notes}");

@@ -295,3 +295,45 @@ fn drafts_have_a_limit_and_the_oldest_go() {
     let kept = Personal::from_bytes(&full.to_bytes()).unwrap();
     assert!(kept.drafts().count() < MAX_DRAFTS && kept.more["later"] == full.more["later"]);
 }
+
+#[test]
+fn a_reminder_is_told_once_at_its_time_on_each_device() {
+    let disk = Arc::new(Mutex::new(Disk::default()));
+    let mut w = ws(&disk);
+    let ask = |w: &mut Workspace, a: Value, now: i64| w.handle(&a, now);
+    let team = ask(&mut w, json!({ "do": "newTeam", "name": "House", "prefix": "HM" }), NOW).unwrap()["id"].clone();
+    let door = ask(&mut w, json!({ "do": "create", "team": team, "title": "Paint the door" }), NOW).unwrap()["id"].clone();
+    // nothing to be told, whatever a kind's setting says of due dates
+    ask(&mut w, json!({ "do": "setReach", "kind": "due", "reach": "off" }), NOW).unwrap();
+    assert!(w.to_say(NOW).is_empty());
+    assert!(ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW }), NOW).is_err(), "a time that is past");
+    ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW + 3600 }), NOW).unwrap();
+    assert_eq!(ask(&mut w, json!({ "do": "issue", "id": door }), NOW).unwrap()["reminder"], NOW + 3600);
+    assert_eq!(w.next_reminder(NOW), Some(NOW + 3600));
+    assert!(w.to_say(NOW + 3599).is_empty());
+    let mut other = w.personal.clone();
+    let said = w.to_say(NOW + 3600);
+    assert_eq!(said.iter().map(|n| (n.title.as_str(), n.text.as_str())).collect::<Vec<_>>(), [("Reminder: HM-1", "Paint the door")]);
+    assert!(w.to_say(NOW + 3700).is_empty(), "told once");
+    assert_eq!(w.next_reminder(NOW + 3600), None);
+    assert_eq!(ask(&mut w, json!({ "do": "issue", "id": door }), NOW + 3700).unwrap()["reminder"], Value::Null);
+    // in the inbox as one note, read and archived as any other
+    let inbox = ask(&mut w, json!({ "do": "inbox" }), NOW + 3700).unwrap();
+    let id = inbox["notes"][0]["id"].clone();
+    assert_eq!((inbox["notes"].as_array().unwrap().len(), &inbox["notes"][0]["what"]), (1, &json!("reminder")));
+    ask(&mut w, json!({ "do": "note", "id": id, "action": "archive" }), NOW + 3700).unwrap();
+    assert!(w.to_say(NOW + 7200).is_empty());
+
+    // what another device made of the same one is the same note
+    other.merge(&w.personal);
+    assert_eq!(other.inbox.iter().filter(|n| n.what == "reminder").count(), 1);
+
+    // taken back there later: the later choice stands on both
+    ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW + 9000 }), NOW + 7300).unwrap();
+    let mut back = w.personal.clone();
+    ask(&mut w, json!({ "do": "remind", "id": door, "at": null }), NOW + 7300).unwrap();
+    back.merge(&w.personal);
+    assert_eq!(back.reminders().count(), 0);
+    assert!(w.to_say(NOW + 9001).is_empty());
+    assert_eq!(Personal::from_bytes(&back.to_bytes()).unwrap(), back);
+}

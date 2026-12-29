@@ -23,7 +23,7 @@ import { forgetGuests, guestsButton } from "./guests.js";
 import { draft, draftOf, forgetDrafts, sendDraft, takeDrafts } from "./drafts.js";
 import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
-import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol, thisMonday } from "./symbols.js";
+import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, nearDay, priorityMark, projectIcon, shortDate, sign, statusMark, symbol, thisMonday } from "./symbols.js";
 import { finder } from "./finder.js";
 import { CYCLE_LENGTHS, act, addLine, backLink, choice, dayChoice, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
@@ -518,7 +518,7 @@ function issueMenu(e) {
   return [...(one ? [{ label: "Open", icon: "issue", hint: "Enter", onpick: () => openIssue(id) }] : []),
     ...issueActions(ids).map(([label, onpick, hint]) => ({ label, icon: PROPERTY_ICON[label], onpick, hint })), "-",
     ...(one ? copies(id) : [{ label: "Copy as a list", icon: "list", hint: "Ctrl .", onpick: () => copyKeys(ids) }]),
-    ...(one ? goes(id) : []),
+    ...(one ? [{ label: "Remind me", icon: "clock", hint: "Shift H", onpick: () => remind(id) }, ...goes(id)] : []),
     { label: selected.has(id) ? "Do not pick" : "Pick", icon: "check", hint: "X", onpick: () => toggle(id, false) },
     { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues(ids) }];
 }
@@ -526,6 +526,27 @@ function issueMenu(e) {
 // what can be taken of one issue: another like it, its key, its branch's name
 const copies = (id) => [{ label: "Make a copy", icon: "copy", onpick: () => copyIssue(id) }, { label: "Copy key", icon: "text", hint: "Ctrl .", onpick: () => copyKeys([id]) },
   { label: "Copy branch name", icon: "branch", hint: "Ctrl B", onpick: () => copyBranch(id) }];
+
+// told of an issue again at a time of the person's own choosing
+const atNine = (d) => { const [y, m, day] = d.split("-").map(Number); return Math.floor(new Date(y, m - 1, day, 9) / 1000); };
+const timeWord = (at) => { const d = new Date(at * 1000); return `${nearDay(dayFrom(0, d))} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; };
+async function remind(id) {
+  const r = shownRow(id);
+  if (!r) return;
+  let has = issues.get(id)?.reminder;
+  if (has === undefined) try { has = (await ask({ do: "issue", id })).reminder; } catch (e) { fail(e); return; }
+  const now = Math.floor(Date.now() / 1000), days = new Date().getDay();
+  const set = async (at) => {
+    try { await ask({ do: "remind", id, at }); } catch (e) { fail(e); return; }
+    const v = issues.get(id);
+    if (v) { v.reminder = at; draw(); }
+    toast(at ? `Reminder: ${timeWord(at)}` : "Reminder removed", "", at ? () => set(has ?? null) : undefined);
+  };
+  openList(() => root.querySelector(".pj-remind") ?? root.querySelector(".pj-issue-more") ?? root.querySelector(`.pj-row[data-id="${id}"], .pj-card[data-id="${id}"]`) ?? root, { label: "Remind me", value: has ?? undefined, items: [
+    { value: now + 3600, label: "In an hour", icon: "clock" }, { value: atNine(dayFrom(1)), label: "Tomorrow morning", icon: "calendar" }, { value: atNine(dayFrom((8 - days) % 7 || 7)), label: "Next week", icon: "calendar" },
+    { value: OTHER_DAY, label: "Another day", icon: "calendar" }, ...(has ? [{ value: null, label: "No reminder", icon: "minus" }] : [])],
+    onpick: (at) => (at === OTHER_DAY ? askDay(null, (d) => d && set(atNine(d)), "Remind me") : set(at)) });
+}
 
 // the other teams an issue can go to: those the person may write in
 const elsewhere = (id) => { const r = shownRow(id); return r && !r.deleted ? home.teams.filter((t) => t.id !== r.team && ["write", "manage", "owner"].includes(meta(t.id)?.rung)) : []; };
@@ -554,7 +575,7 @@ function toTeam(id) {
 // what an open issue's page has no symbol of its own for
 function pageMenu(button, r) {
   import("../../kit/menu.js").then(({ menu }) => menu(button, [...copies(r.id), "-",
-    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, ...goes(r.id), "-",
+    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, { label: "Remind me", icon: "clock", hint: "Shift H", onpick: () => remind(r.id) }, ...goes(r.id), "-",
     { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues([r.id]) }], { label: r.key, align: "end" }), fail);
 }
 
@@ -1465,7 +1486,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => setByKey("Assignee"), i: () => toMe(targets()), s: () => setByKey("Status"),
     p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
-    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])),
+    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])), H: () => { const ids = targets(); if (ids.length === 1) remind(ids[0]); },
     f: () => filterButton() && filterMenu(shape(listAt())), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
@@ -1604,7 +1625,7 @@ function peek() {
 
 const KEYS = [
   ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["1 2 3 4", "In triage: accept, decline, duplicate, snooze"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Space", "Look at it from the list"], ["Esc", "Back"],
-  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
+  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"], ["Shift H", "Remind me"],
   ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Shift M", "Move to team"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
@@ -2203,6 +2224,7 @@ function drawIssue() {
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
     line("Cycle", r.carried ? sign("redo", "Carried over") : null),
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
+    v.reminder ? el("div", { className: "pj-prop sym", dataset: { name: "Reminder" } }, act(timeWord(v.reminder), () => remind(r.id), { cls: "pj-remind", ic: "clock", title: "Reminder", variant: "quiet" })) : null,
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: v.came ? `${v.came.name}, ${when(v.came.at)}` : `${v.creatorName}, ${when(r.created)}` })),
     // (where the person cannot follow it)
@@ -2775,7 +2797,7 @@ function find(text, first) {
   const to = (label, p, hint, ic) => c(`Go to ${label}`, () => moveTo(p), hint, ic);
   const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => toMe(ids), "I", "person"),
     ...(ids.length === 1 ? [c("Make a copy", () => copyIssue(ids[0]), undefined, "copy")] : []), c(ids.length > 1 ? "Copy as a list" : "Copy key", () => copyKeys(ids), "Ctrl .", "text"), c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
-    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), ...(ids.length === 1 && elsewhere(ids[0]).length ? [c("Move to team", () => toTeam(ids[0]), "Ctrl Shift M", "team")] : []), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
+    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), ...(ids.length === 1 ? [c("Remind me", () => remind(ids[0]), "Shift H", "clock")] : []), ...(ids.length === 1 && elsewhere(ids[0]).length ? [c("Move to team", () => toTeam(ids[0]), "Ctrl Shift M", "team")] : []), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0])), undefined, "bell"), c("Delete", () => deleteIssues(ids), undefined, "trash")] : [];
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),

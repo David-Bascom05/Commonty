@@ -183,6 +183,11 @@ impl Workspace {
                     let _ = self.personal.set_draft(&format!("say {was}"), Value::Null, at);
                 }
             }
+            let at = |p: &crate::notify::Personal, id: &str| p.reminders().find(|r| r.0 == id).map(|r| r.1);
+            if let (Some(when), None) = (at(&self.personal, was), at(&self.personal, new)) {
+                self.personal.set_reminder(new, Some(when), 0);
+                self.personal.set_reminder(was, None, 0);
+            }
             self.late_comments(*t, was, to, new);
         }
         if self.personal != before {
