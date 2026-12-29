@@ -11,7 +11,7 @@ mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod named_on_a_device;
 #[cfg(all(test, unix))]
-mod trash;
+mod e2e_trash;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;
