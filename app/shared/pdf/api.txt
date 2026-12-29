@@ -17,6 +17,7 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub warnings: usize
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub cut: bool
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub height: f64
+crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub unit: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub width: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine
 crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine :: pub bounds: [f64; 4]
