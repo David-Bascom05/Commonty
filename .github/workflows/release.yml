@@ -300,9 +300,16 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.rev }}
           persist-credentials: false
+      # as .github/actions/rust, which a release may not use: no action of the
+      # commit built (.github/release/test_release.py)
+      - id: rust
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+          [[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "rust-toolchain.toml names no version: $channel" >&2; exit 1; }
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust.outputs.channel }}
       # no Rust cache: a build for David's laptop reads nothing other runs wrote
       - name: Linux libraries
         run: |

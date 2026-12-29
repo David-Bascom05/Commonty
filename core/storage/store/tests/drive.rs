@@ -73,6 +73,28 @@ fn bundle_bytes(c: &Client) -> u64 {
 }
 
 #[test]
+fn a_file_is_found_by_any_version_of_it_wherever_it_went() {
+    let mut w = world();
+    let first = w.c.put("docs/plan.txt", b"one").unwrap();
+    let other = w.c.put("docs/other.txt", b"one").unwrap();
+    let second = w.c.put("docs/plan.txt", b"two").unwrap();
+    let ids = [first, second, other].into_iter().collect();
+    let at = |c: &Client| -> Vec<Option<String>> {
+        let now = c.now_of(&ids);
+        [first, second, other].iter().map(|v| now.get(v).map(|n| c.list().into_iter().find(|l| l.version == *n).unwrap().name)).collect()
+    };
+    let named = |s: &str| Some(s.to_string());
+    assert_eq!(at(&w.c), [named("docs/plan.txt"), named("docs/plan.txt"), named("docs/other.txt")]);
+    w.c.rename("docs/plan.txt", "old/plan 2.txt").unwrap();
+    // another file under the name it had is another file
+    w.c.put("docs/plan.txt", b"three").unwrap();
+    w.c.delete("docs/other.txt").unwrap();
+    assert_eq!(at(&w.c), [named("old/plan 2.txt"), named("old/plan 2.txt"), None]);
+    w.c.restore("docs/other.txt", other).unwrap();
+    assert_eq!(at(&w.c)[2], named("docs/other.txt"), "put back from Trash");
+}
+
+#[test]
 fn a_rename_keeps_its_chunks_and_its_history() {
     let mut w = world();
     let one = data(600_000, 1);
@@ -407,6 +429,36 @@ fn exactly_the_files_named_move_and_go() {
     // moved where it is: nothing to do
     assert_eq!(w.c.rename_all(&[pair("new/two", "new/two")]).unwrap(), 0);
     assert_eq!(records(&w.c), before + 2);
+}
+
+// a copy points at the same chunks, is a file of its own from then on, and is
+// never made over another
+#[test]
+fn a_copy_shares_its_chunks_and_goes_its_own_way() {
+    let mut w = world();
+    let body = data(3 << 20, 7);
+    w.c.put("a", &body).unwrap();
+    w.c.put("b", b"b").unwrap();
+    w.c.sync().unwrap();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let (before, stored) = (records(&w.c), bundle_bytes(&w.c));
+    for bad in [pair("a", "b"), pair("none", "d"), pair("a", "../d"), pair("b", "c")] {
+        assert!(w.c.copy_all(&[pair("a", "c"), bad.clone()]).is_err(), "{bad:?}");
+    }
+    assert_eq!((records(&w.c), names(&w.c)), (before, vec!["a".to_string(), "b".into()]), "nothing was done by half");
+    assert_eq!(w.c.copy_all(&[pair("a", "c"), pair("a", "d/c")]).unwrap(), 2);
+    assert_eq!(records(&w.c), before + 1);
+    w.c.put("a", b"changed").unwrap();
+    w.c.delete("d/c").unwrap();
+    w.c.sync().unwrap();
+    assert!(bundle_bytes(&w.c) < stored + (1 << 20), "the bytes went up once");
+    let (_dir, mut other) = other_device(&w, "phone");
+    other.sync().unwrap();
+    for c in [&w.c, &other] {
+        assert_eq!(names(c), ["a", "b", "c"]);
+        assert_eq!((c.get("a").unwrap(), c.get("c").unwrap()), (b"changed".to_vec(), body.clone()));
+        assert_eq!(c.history("c").unwrap().len(), 1);
+    }
 }
 
 // one device renames and moves while another, not having heard, edits the same
