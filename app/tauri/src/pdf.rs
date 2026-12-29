@@ -59,6 +59,9 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "album" {
         return album(device, action);
     }
+    if action["do"] == "numberable" || action["do"] == "numbered" {
+        return numbered(device, action);
+    }
     if action["do"] == "asPicture" {
         return as_picture(device, action);
     }
@@ -241,7 +244,7 @@ fn attachment(device: &Device, action: &Value) -> Result<Value, String> {
 }
 
 /// The actions that write a file: what they wrote is synced soon
-pub const WRITES: [&str; 15] = ["mended", "sheets", "save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
+pub const WRITES: [&str; 16] = ["numbered", "mended", "sheets", "save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
 
 fn is_picture(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, end)| PICTURES.iter().any(|p| end.eq_ignore_ascii_case(p)))
@@ -267,6 +270,29 @@ fn album(device: &Device, action: &Value) -> Result<Value, String> {
         Ok(name)
     })?;
     Ok(json!({ "name": name }))
+}
+
+/// One of several PDFs of the person's own that are numbered on, one after the other: how many pages it has
+/// (`numberable`), or a copy with its numbers beside it (`numbered`) and the number the next one begins with.
+/// The PDF itself stays as it is
+fn numbered(device: &Device, action: &Value) -> Result<Value, String> {
+    let name = action["name"].as_str().ok_or("no such file")?;
+    let pdf = name.rsplit_once('.').is_some_and(|(_, end)| end.eq_ignore_ascii_case("pdf"));
+    if !pdf || name.starts_with(".commonty/") || !device.things()?.iter().any(|t| t.namespace.is_none() && t.name == name) {
+        return Err("no such file".into());
+    }
+    let cancel = commonty_pdf::Cancel::new();
+    let viewer = Viewer::open(device.get_file(name)?, &cancel).map_err(|e| e.to_string())?;
+    if action["do"] == "numberable" {
+        return Ok(json!({ "pages": viewer.numberable(&cancel).map_err(|e| e.to_string())? }));
+    }
+    let (bytes, next) = viewer.numbered(action, &cancel).map_err(|e| e.to_string())?;
+    let made = device.by("pdf").with_client_mut(|c| {
+        let made = beside(c, name, "numbered");
+        c.put_on(&made, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok(made)
+    })?;
+    Ok(json!({ "name": last(&made), "next": next }))
 }
 
 /// A page as a picture beside the PDF
@@ -806,6 +832,45 @@ mod tests {
         let id = json!(open_file(&d, "mean.pdf".into()).unwrap());
         assert_eq!(ask(&id, json!({ "do": "attachment", "n": 0 })).unwrap(), json!({ "name": "xy.txt" }));
         assert_eq!(d.get_file("xy.txt").unwrap(), b"z");
+    }
+
+    #[test]
+    fn numbers_run_on_over_several_pdfs_and_the_originals_stay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, was) = device(tmp.path());
+        let second = crate::walk_pdf::file(2);
+        d.save_file("Taxes/receipt.PDF", &second).unwrap();
+        let ask = |what: &str, name: &str, first: u64| handle(&d, &json!({ "do": what, "name": name, "text": "Smith {n:6}", "top": false, "side": 2, "size": 10, "first": first }));
+        assert_eq!(ask("numberable", N, 0).unwrap(), json!({ "pages": 3 }));
+        assert_eq!(ask("numbered", N, 9).unwrap(), json!({ "name": "lease (numbered).pdf", "next": 12 }));
+        assert_eq!(ask("numbered", "Taxes/receipt.PDF", 12).unwrap(), json!({ "name": "receipt (numbered).PDF", "next": 14 }));
+        let mut all = vec![];
+        for n in ["Taxes/lease (numbered).pdf", "Taxes/receipt (numbered).PDF"] {
+            let id = open_file(&d, n.into()).unwrap();
+            let pages = handle(&d, &json!({ "do": "info", "session": id })).unwrap()["pages"].as_array().unwrap().len();
+            for page in 0..pages {
+                all.push(handle(&d, &json!({ "do": "text", "session": id, "page": page })).unwrap().to_string());
+            }
+        }
+        assert_eq!(all.len(), 5);
+        for (i, says) in all.iter().enumerate() {
+            assert!(says.contains(&format!("{:06}", 9 + i)), "{i}: {says}");
+        }
+        assert_eq!((d.get_file(N).unwrap(), d.get_file("Taxes/receipt.PDF").unwrap()), (was, second));
+        // numbered once more, a copy is another file
+        assert_eq!(ask("numbered", N, 1).unwrap()["name"], "lease (numbered, 2).pdf");
+        // what cannot be is told before anything is written
+        let heads = d.things().unwrap().len();
+        let id = open_file(&d, N.into()).unwrap();
+        handle(&d, &json!({ "do": "lock", "session": id, "password": "walnut" })).unwrap();
+        d.save_file("torn.pdf", &crate::walk_pdf::file(2)[..700]).unwrap();
+        for bad in ["Taxes/lease (locked).pdf", "torn.pdf", "gone.pdf", "../Taxes/lease.pdf", ".commonty/x.pdf"] {
+            assert!(ask("numberable", bad, 1).is_err() && ask("numbered", bad, 1).is_err(), "{bad}");
+        }
+        assert!(handle(&d, &json!({ "do": "numbered", "name": N, "text": "no number", "top": false, "side": 2, "size": 10, "first": 1 })).is_err());
+        assert_eq!(d.things().unwrap().len(), heads + 2);
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(ask("numbered", N, 1).is_err());
     }
 
     #[test]

@@ -148,7 +148,7 @@ fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: 
     let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate).with_shared(shared));
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let at = listener.local_addr().unwrap();
-    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
     let public = key.verifying_key().to_bytes();
     (place_id(&public), spec(&public, &[Route::Direct(format!("http://{at}"))]), format!("r{n}"), format!("h{n}"), format!("box{n}"))
 }

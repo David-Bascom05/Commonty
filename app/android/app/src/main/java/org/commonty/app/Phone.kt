@@ -653,6 +653,13 @@ object Phone {
     }
 
     @JvmStatic
+    fun voicePace(@Suppress("UNUSED_PARAMETER") context: Context, pace: String): String {
+        val p = JSONObject(pace)
+        TranslateVoice.pace(p.getLong("id"), p.getInt("speed"))
+        return ok()
+    }
+
+    @JvmStatic
     fun voiceHush(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         TranslateVoice.hush()
         return ok()

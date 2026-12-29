@@ -1275,9 +1275,12 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
-record of what passed. A derivation's name is a hash of all it is made from, so
+record of what passed. Three machines do it side by side (`PARTS`): Friends whole;
+the Workers with buckets, Projects and the app's states; and all others, every new
+check among them. Cold, one machine took an hour, most of it our own crates, which
+each of these checks builds with features of its own. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
-built itself as an artifact. After a merge `passed.yml` adds them to the
+built itself as an artifact a part. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
 was dispatched and green, whose commits are all on main (its merges may add
 nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
@@ -1286,7 +1289,7 @@ builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
 their branch too.
 
-In the same job, beside the building, run the scripts' own tests; the one that
+In the last of the three, beside the building, run the scripts' own tests; the one that
 evaluates every check runs for a change to what an evaluation reads or to
 `.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
@@ -1447,9 +1450,14 @@ only, dependencies carry no debug information and are built at opt-level 1,
 except the ciphers, hashes, codecs and the like listed there. The profiles
 that ship are not touched by it.
 
-A crate's `tests/*.rs` are compiled without optimisation on Linux and the Mac
-(`.github/test-rustc.sh`): it was over half of their build, and they run as
+A crate's `tests/*.rs` are compiled without optimisation on every system
+(`.github/test-rustc.rs`): it was over half of their build, and they run as
 long as before, their time being that of the code under test.
+
+In tests the crates under `app/` are not optimised either, those under `core/` are:
+the app and its tests build in 6 minutes instead of 11 on four processors, and
+the 2,256 tests take as long as before (338 s, 326 s before). With `core/` not
+optimised too, tests that hold the app to a time go red.
 
 ## Merge queue of this repository
 
@@ -1597,10 +1605,13 @@ the complete run catches it, and the fix is a contract test.
 
 ### The walk in sections
 
-The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up,
-Home, the offline banner, locking) and one section a service. Each starts from
-Home, so it holds alone; `NEEDS` names the one that relies on another
-(`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
+The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up to
+Home, and after the sections, with what they left open, every app with no
+network, a lock, an unlock and what is drawn then), `home` (what no section
+changes: the help, the offline banner, Friends, "Forgot PIN?") and one section a
+service. Each starts from Home, so it holds alone; `NEEDS` names the one that
+relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
+walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share. One of them, counted as such, also runs the
@@ -1610,7 +1621,9 @@ the locked app, Developer settings and hostile mail.
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no
 timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
-rests (a film) is looked at from 1.4 s on. The check must have been false
+rests is looked at from 1.4 s on. A clock that ticked before the act already is
+no unrest (the player of a playing film looks after its buffer twice a second), nor
+is getting the Map screen ready, once it was. The check must have been false
 before the act, or once it began; a check that holds all along proves nothing
 of its act, and the step fails. A step for what an act must leave as it is says
 why (`still`), and is looked at after 1.4 s, so what must not happen has time
