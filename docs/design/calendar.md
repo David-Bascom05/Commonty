@@ -1,6 +1,7 @@
 # Calendar
 
-Status: decided 2026-12-29, nothing built yet. It goes live with Contacts, once
+Status: decided 2026-12-29. Built: `core/calendar` (times, repeat rules,
+calendar files in and out, reminder moments). It goes live with Contacts, once
 the boxes can hold its store: contacts.md, What it waits for.
 
 ## What it is
@@ -57,6 +58,10 @@ title.
 - **"This and the following"** ends the old event the day before and begins a new one.
 - **Size** (estimate): about 400 bytes an event; 20,000 events are about 8 MB.
 - **An older app**: as for Contacts (contacts.md, Stored).
+- **A number of times** ("ten times") is kept as the day of the last one.
+- **A rule we would get wrong** (oftener than daily, by the week's number, single
+  dates added) is not guessed: the first time comes in, the rule stays in `more`
+  and the person is told.
 - **On this device only, not synced**: which calendars are ticked, and the
   moments of the next reminders.
 
@@ -66,9 +71,13 @@ The window knows the zones through its engine. Reminders cannot rely on it: they
 are worked out without a window. That takes the zones' rules, which no one should
 write by hand. `jiff` (MIT or Unlicense) is already built into the app, through
 Git's `gix`. It reads the zones the system keeps, and carries a copy of its own
-for Windows, which keeps none in that form. `core/calendar` names it directly
+for a system that keeps none (Windows). `core/calendar` names it directly
 (decided 2026-12-29), at the version the app has. The repeat rules are our own
 code on it.
+
+A file's zone is taken by its usual name, by Windows' name for it, or by the
+name the file itself gives beside its own. An event in a zone nobody knows is
+left out and named, since its hour would be a guess.
 
 ## Reminders
 
@@ -91,8 +100,8 @@ never call each other (layers.md): the window hands it over.
 
 ## Order of work
 
-1. `core/calendar`: iCalendar read and written, repeat rules, reminders worked
-   out. No storage and no window.
+1. **Built.** `core/calendar`: iCalendar read and written, repeat rules, reminders
+   worked out. No storage and no window.
 2. The app on the way in that Contacts brings (contacts.md, What it waits for).
 3. Reminders on computers, then on Android.
 4. Mail's card.
@@ -101,11 +110,11 @@ never call each other (layers.md): the window hands it over.
 
 | Threat | Met by | Test to write |
 | --- | --- | --- |
-| A file or invitation made to crash or fill the app | our own reader with bounds; a bad event is skipped and counted | `core/calendar/tests/hostile.rs` |
+| A file or invitation made to crash or fill the app | our own reader with bounds; a bad event is left out and named | `core/calendar/tests/hostile.rs` |
 | A repeat rule without end, or a million times a day | worked out only for the days looked at, at most 1,000 a view; repeating more often than daily is not taken | the same |
 | An invitation puts itself in, or moves an event of the person's | only a press adds; an update needs the same `uid`, a higher `seq` and the same checked sender | Mail's page states |
-| It names something to open or fetch (an attachment, a sound, a program) | not read; a link is shown as text and opened only by a press | hostile test |
+| It names something to open or fetch (an attachment, a sound, a program) | not read; a link is shown as text and opened only by a press | no address is ever fetched: `core/calendar` has no network; a test of the page when it is built |
 | A reminder shows a title on a locked device | the alarm holds no title | a device test |
-| A wrong hour where clocks change | wall clock and zone kept; an hour that does not exist goes to the next that does, one that comes twice is the first | tests over both changes, in several zones |
+| A wrong hour where clocks change | wall clock and zone kept; an hour that does not exist goes to the next that does, one that comes twice is the first | `core/calendar/tests/contract.rs` |
 | Two devices change an event apart | `when` is whole; notes kept twice | a test with two devices |
 | Events leave through Monty | in no index until ai.md's switch for Calendar is built | Monty's contract test |

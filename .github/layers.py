@@ -87,6 +87,7 @@ LAYERS = {
     "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
+    "core/calendar": "calendar",
     "core/contacts": "contacts",
     "core/games": "games",
     "core/git": "git",

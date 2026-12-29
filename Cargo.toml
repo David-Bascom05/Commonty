@@ -32,6 +32,7 @@ members = [
     "core/feed",
     "core/people",
     "core/contacts",
+    "core/calendar",
     "core/ai/runtime",
     "core/ai/engine",
     "core/ai/device",
