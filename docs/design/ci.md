@@ -1613,10 +1613,15 @@ service. Each starts from Home, so it holds alone; `NEEDS` names the one that
 relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
 walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to five machines of about equal time (`shards`); each
-walks the shell and its share. One of them, counted as such, also runs the
-tests beside the walk: the window that comes back after its page died or hung,
-the locked app, Developer settings and hostile mail.
+splits them over as few machines as each stay under seven minutes, five at most
+(`shards`); each walks the shell and its share. One app is one machine, which
+builds for itself: more would first wait for another to build. The first,
+counted as such, also runs the tests beside the walk: the window that comes
+back after its page died or hung, the locked app and a TV always; Developer
+settings from end to end (`--agent-test`) when Settings, Files, Git, Photos,
+Pages or the agent change, hostile mail (`--frame-test`) when Mail does, both
+with whatever every section walks for (`BESIDE`; `test_units.py` holds that a
+test asks for every app it opens).
 
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no

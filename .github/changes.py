@@ -440,7 +440,8 @@ def app(base, head, mode, event, only=""):
     window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: vouches(run, "sections", s))]
-    out["walk"] = json.dumps(units.shards(sections))
+    beside = [t for t in plan["beside"] if not past.passed("walk", window, lambda run: vouches(run, "beside", t))]
+    out["walk"] = json.dumps(units.shards(sections, beside))
     some = plan["desktop"]
     if files is not None:
         # a Mac only for a Mac's code: main's own run tests the rest. The two

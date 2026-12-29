@@ -447,7 +447,7 @@ jobs:
         timeout-minutes: 30
         env:
           WALK_SECTIONS: ${{ matrix.sections }}
-          UI_AGENT: ${{ matrix.agent && '1' || '0' }}
+          UI_BESIDE: ${{ matrix.beside }}
         run: ./check-native-ui.sh
       - name: Native window test logs
         if: always()
