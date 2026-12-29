@@ -1,4 +1,5 @@
 # commonty-app-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod aloud
 crate: impl AiDevice for Device
 crate: impl Begun
 crate: impl Http for Brief
@@ -34,6 +35,10 @@ crate: pub struct AppRunner<'a> :: pub remember: bool
 crate: pub struct Https
 crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
 crate: pub use local::
+crate::aloud: impl Talk
+crate::aloud: pub fn hush(run: u64)
+crate::aloud: pub fn say(d: &Device, run: u64, module: &str, voice: &str, text: &str) -> Result<Value, String>
+crate::aloud: pub fn voices() -> Vec<Value>
 crate::boxes: impl Mine
 crate::boxes: impl OfSitting for Known
 crate::boxes: pub fn ask_own(s: &Sitting, id: &str, what: &Value, line: &mut dyn FnMut(&Value) -> Flow) -> Result<Value, String>

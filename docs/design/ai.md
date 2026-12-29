@@ -824,7 +824,14 @@ window's own `speechSynthesis`.
 - Only a voice that the window calls local; without one there is no button. The
   words go to the system's speech program, and what that does with them is its own.
 - Windows' and the Mac's windows have voices. On Linux it is the distribution's
-  WebKitGTK that must have been built with one: Ubuntu's 24.04 is not.
+  WebKitGTK that must have been built with one, and Ubuntu 24.04's is not. There
+  the desktop's own speech service speaks, speech-dispatcher
+  (`app/ai/src/aloud.rs`), where it is installed. Nothing of it comes with the app.
+- The service gets the words over its socket in the person's own folder, never on
+  a command line, and keeps none in its logs as it is set up. It goes on with
+  another module when one fails, so it is used only if every module it has is
+  known to speak on this computer alone (`HERE`): `mary-generic`, say, asks a
+  server.
 - By the answer's own language; where there is no voice for it, that is said.
   Programs are left out, and of an address only its site is said.
 - It stops at a second press, on leaving the chat, when the microphone opens and
