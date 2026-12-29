@@ -597,7 +597,7 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies] {
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
                     if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){

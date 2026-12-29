@@ -680,6 +680,7 @@ crate::org: impl Org :: pub fn pin(&self) -> Option<&Zeroizing<String>>
 crate::org: impl Who
 crate::org: pub const HIDEABLE: [&str; 7]
 crate::org: pub const MOST_PEOPLE: usize
+crate::org: pub const PASSWORDS: &str
 crate::org: pub const TEAM_NAME: usize
 crate::org: pub fn key_ok(s: &str) -> bool
 crate::org: pub fn name_ok(s: &str) -> bool

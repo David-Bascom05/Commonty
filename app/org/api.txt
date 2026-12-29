@@ -23,6 +23,9 @@ crate::org: pub trait OrgExt :: fn org_pins(&self) -> Result<Pins, String>
 crate::org: pub trait OrgExt :: fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String>
 crate::org: pub trait OrgExt :: fn save_access_seen(&self, users: &Users) -> Result<(), String>
 crate::org: pub trait OrgExt :: fn save_org_pins(&self, pins: &Pins) -> Result<(), String>
+crate::org: pub trait OrgExt :: fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>
+crate::org: pub trait OrgExt :: fn thing_people(&self, ns: &Namespace) -> Result<Value, String>
+crate::org: pub trait OrgExt :: fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String>
 crate::org: pub trait Records
 crate::org: pub trait Records :: fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>
 crate::org: pub trait Records :: fn read(&self, id: &Key) -> Result<Read, String>
