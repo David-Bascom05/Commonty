@@ -963,6 +963,10 @@ the document model in JavaScript).
 - Columns stand in the order they were made in: the id begins with the time.
 - A row, a column or a page is deleted without a question, for each has a way
   back: Undo in the words that say so, and Deleted.
+- Deleted is one list of all sections, the last first, that opens on the section
+  it was asked in; a word of a title finds one, and a menu says where it was.
+- A section's pages stand as they were put, by name or by their last change. The
+  choice is this device's own, in the window's storage; nothing of it is synced.
 
 ## Panels, not popups
 
@@ -1081,6 +1085,12 @@ the document model in JavaScript).
   keep the mark. Nobody is told of it yet: that comes with shared pages.
 
 ## Web links
+
+- A picture by its address, "/picture from a web address" or an address pasted
+  that ends in .jpg or .png: got once, as a preview is (this device's own
+  connection, https, public addresses alone, 15 seconds, 15 MB), drawn anew here
+  as a JPEG of at most 1600 points a side (`preview.rs`), and the page's own file
+  from then on. The page never asks that site again, nor do its readers.
 
 - "Show preview" in a line's menu, or in the "/" menu, shows what a web link
   leads to: its title, a line about it, its picture. Nothing is asked of a
@@ -1342,6 +1352,17 @@ thread, as in Notion, or only its writer and the page's writers?
     screen, or as wide as the words, or a sheet high. The HTML file may load
     nothing: its pictures are in its text. Markdown has their names. One that
     did not open stands there by its name, and "Saved" says how many.
+  - With its comments, when asked, in an HTML file: each under its line, with
+    who wrote it and the day; those of the whole page stand first. The window
+    gives the names, the file has no account and no device in it.
+  - All pages at once, in Pages' settings (`app/pages/src/whole.rs`): one zip, a
+    folder for each section, a file for each page, and beside it a folder with
+    the pages inside it and, in `files`, its pictures and files as they are. A
+    table is a CSV, and in HTML a page too. The files lead to each other by
+    where they stand in the zip. It is written as it is read, so files need not
+    fit in memory (on a phone they must: its dialog takes the file whole). A
+    file that cannot be read is named and the rest is there; so is how many
+    photos of Photos it is without, and whether pages have yet to come.
   - The window learns the file's name and never its place, and asks for it
     with the number the place was given (`app/tauri/src/page_export.rs`). A
     lock drops that. Before 2026-12-25 the window made a download of it,
@@ -1565,7 +1586,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 193 are the same, 52 differ, 52 are missing. A pull request that closes
+297 lines: 198 are the same, 51 differ, 48 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1669,7 +1690,7 @@ then the rest from the top.
 | Button that adds lines | same |  |
 | Button that adds or edits rows, opens a page, asks or notifies | missing |  |
 | Picture from the device | same |  |
-| Picture by its address | missing |  |
+| Picture by its address | same | JPEG and PNG |
 | Video, sound and PDF from the device | differs | a PDF is a card, not shown in the page |
 | File from the device | same |  |
 | Files dropped into the page from the desktop | same |  |
@@ -1773,8 +1794,8 @@ then the rest from the top.
 | PDF, HTML, Markdown, with the pages inside | same |  |
 | CSV of a database | same |  |
 | Paper size and scale of a PDF | missing |  |
-| Comments in the HTML | missing |  |
-| All pages at once | missing |  |
+| Comments in the HTML | same |  |
+| All pages at once | same | Markdown and HTML |
 | Import of Markdown, a folder, Evernote | same |  |
 | Import of CSV, Word, HTML, PDF, Google Docs | differs | CSV and HTML |
 | Import of a Notion export | differs | its pages, pictures and tables; relations and rollups come in as text |
@@ -1792,10 +1813,10 @@ then the rest from the top.
 | Shared | same |  |
 | A section for each team space | missing |  |
 | Sections folded, moved and hidden | differs | folded, not moved or hidden |
-| Sorted by last change | missing |  |
+| Sorted by last change | same |  |
 | Views under a database | missing |  |
 | Width drawn by its edge, hidden and shown | same |  |
-| Trash with a search and a filter | differs | ours is a list for each section |
+| Trash with a search and a filter | same |  |
 | Delete for good; gone by itself after 30 days | missing |  |
 | Drag into the trash | same |  |
 | Inbox | missing |  |

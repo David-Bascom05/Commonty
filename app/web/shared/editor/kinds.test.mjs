@@ -19,6 +19,7 @@ test("a command is found by any word a person would try", () => {
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert reference".split(" ")],
     show: ["linked view of database", "linked view", "existing table"],
     preview: ["show preview", "preview"],
+    webpicture: ["picture from a web address", "picture url", "image address"],
     live: "embed,youtube,google maps,spotify".split(","),
     web: ["web", "web link", "url", "website", "bookmark", "address"],
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],

@@ -230,6 +230,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             if !url.contains("example.com") { return Err("nowhere.example gave no preview".into()); }
             return Ok(json!({ "title": "Tiles & grout", "about": "How to lay tiles that stay where they are", "name": file_path(action["page"].as_str().unwrap_or_default(), "preview.jpg")? }));
         }
+        "web_picture" => {
+            if !action["url"].as_str().unwrap_or_default().contains("example.com") { return Err("There is no JPEG or PNG picture at that address".into()); }
+            return Ok(json!({ "files": [{ "name": file_path(action["page"].as_str().unwrap_or_default(), "house.jpg")?, "size": 68 }] }));
+        }
         "emoji_use" => {
             let id = action["id"].as_str().unwrap_or_default();
             let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;

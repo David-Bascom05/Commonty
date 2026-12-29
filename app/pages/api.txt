@@ -219,6 +219,7 @@ crate::preview: #[derive(Debug, PartialEq)] pub struct Preview :: pub picture: O
 crate::preview: #[derive(Debug, PartialEq)] pub struct Preview :: pub title: String
 crate::preview: pub const WAIT: Duration
 crate::preview: pub fn at(url: &str) -> Option<String>
+crate::preview: pub fn picture(f: &dyn Fetch, url: &str) -> Result<(String, Vec<u8>), String>
 crate::preview: pub fn read(f: &dyn Fetch, url: &str) -> Result<Preview, String>
 crate::shared: impl Drop for Place
 crate::shared: impl Objects for Space<'_>

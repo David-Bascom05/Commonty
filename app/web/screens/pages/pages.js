@@ -2111,6 +2111,17 @@ async function askPreview(b, mirror) {
   const { askLink } = await import("../../shared/editor/bar.js");
   askLink(mirror.v.ed.rowOf(b.id), { label: "Show preview", done: (to) => to && showPreview(b, mirror, to) });
 }
+// a picture by its address: fetched once, now, and the page's own from here on
+async function webPicture(b, mirror, url) {
+  const said = el("div", { className: "pwait", role: "status", text: `Getting the picture from ${siteOf(url)}…` });
+  mirror.v.ed.rowOf(b.id)?.closest(".blk")?.after(said);
+  try { await mirror.v.own.add(mirror, mirrors.get(mirror.id)?.blocks.find((x) => x.id === b.id) ?? b, { do: "web_picture", url }); } finally { said.remove(); }
+}
+async function askWebPicture(b, mirror) {
+  const { askLink } = await import("../../shared/editor/bar.js");
+  askLink(mirror.v.ed.rowOf(b.id), { label: "Add the picture", done: (to) => to && webPicture(b, mirror, to) });
+}
+const isPicture = (url) => /\.(jpe?g|png)$/i.test(new URL(url).pathname);
 // a web address pasted into an empty line is a link, and the line asks what else it could
 // be. Nobody is asked for anything until one is picked
 function addressAlone(e, into, at, mirror) {
@@ -2120,6 +2131,7 @@ function addressAlone(e, into, at, mirror) {
   const line = () => mirror.blocks.find((b) => b.id === into.id && linkIn(b) === words);
   openMenu(v.ed.rowOf(into.id), [{ heading: "Show it as" },
     { label: "Link", icon: "link", onpick: () => {} },
+    ...(isPicture(words) ? [{ label: "Picture", icon: "photos", onpick: () => { const b = line(); if (b) webPicture(b, mirror, words).catch(fail); } }] : []),
     { label: "Card with a preview", icon: "globe", onpick: () => { const b = line(); if (b) showPreview(b, mirror, words); } },
     ...(showing(words) ? [{ label: "Embed", icon: "full", onpick: () => { const b = line(); if (b) askLive(b, mirror).catch(fail); } }] : [])], { label: "The pasted address" });
   return true;
@@ -2430,6 +2442,7 @@ const hostOf = (v, aside) => ({
     get person() { return spacesOf().length ? (b) => { v.asks = { of: "people", from: v.ed.putHere(b, "@") }; v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     preview: (b, mirror) => askPreview(b, mirror).catch(fail),
+    webpicture: (b, mirror) => askWebPicture(b, mirror).catch(fail),
     live: (b, mirror) => askLive(b, mirror).catch(fail),
     show: (b, mirror) => showTable(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
