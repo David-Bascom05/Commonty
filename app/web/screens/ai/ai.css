@@ -19,6 +19,8 @@
 .ai-set c-sections { margin-bottom: 0; padding: var(--s5) var(--s6) 0; }
 .ai-column { box-sizing: border-box; width: 100%; max-width: calc(760px + 2 * var(--s6)); padding: var(--s5) var(--s6) 0; margin: 0 auto; display: flex; flex-direction: column; gap: var(--s6); font-size: var(--t); line-height: 1.65; }
 .ai-head { display: flex; align-items: center; gap: var(--s3); }
+/* beside the project's name and the buttons a phone has no room for the title */
+@media (max-width: 640px) { .ai-head:has(.ai-pick) { flex-wrap: wrap; row-gap: 0; } .ai-head:has(.ai-pick) .ai-title { flex: 1 0 100%; } .ai-head .ai-pick { margin-right: auto; } }
 .ai-title { flex: 1; min-width: 0; margin: 0; font-size: var(--t-lg); line-height: 1.3; color: var(--navy); overflow-wrap: anywhere; }
 .ai-inside { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
 .ai-inside:empty, .ai-inside .ai-files:empty { display: none; }
@@ -28,6 +30,9 @@
 
 .ai-you { position: relative; align-self: flex-end; max-width: 80%; background: var(--picked); border-radius: var(--r-xl); padding: 10px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-edit { position: absolute; left: -38px; top: 6px; }
+.ai-copy { left: -72px; }
+.ai-keep { left: -106px; }
+.ai-next .icon { transform: rotate(180deg); }
 .ai-editing { width: 80%; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s2); }
 .ai-editing textarea { width: 100%; box-sizing: border-box; padding: 0; border: 0; outline: 0; resize: none; background: none; font: inherit; color: var(--ink); }
 .ai-editing:focus-within { box-shadow: 0 0 0 1px var(--green); }
@@ -38,9 +43,23 @@
 .ai-text.md { font-size: var(--t); line-height: 1.65; }
 .ai-text.md h1, .ai-text.md h2 { padding: 0; border: 0; font-size: var(--t-lg); font-weight: 700; }
 .ai-text.md h3, .ai-text.md h4, .ai-text.md h5, .ai-text.md h6 { font-size: var(--t-md); }
-.ai-code { position: relative; }
-.ai-code pre { margin: 0; padding-right: 48px; }
-.ai-code c-iconbutton { position: absolute; top: 6px; right: 6px; }
+.ai-code { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
+.ai-code pre { margin: 0; border: 0; border-radius: 0; padding-top: 0; }
+.ai-code-head { display: flex; align-items: center; min-height: 36px; padding: 0 6px 0 16px; color: var(--ink-4); font: 500 var(--t-xs) var(--sans); }
+.ai-code-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-page pre code::highlight(code-comment) { color: var(--ink-4); }
+.ai-page pre code::highlight(code-string), .ai-page pre code::highlight(code-added) { color: var(--accent); }
+.ai-page pre code::highlight(code-number), .ai-page pre code::highlight(code-gone) { color: var(--danger-ink); }
+.ai-page pre code::highlight(code-word) { color: var(--head); }
+/* an answer beside the chat */
+.ai-beside { flex: 1 1 0; min-width: 0; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; background: var(--paper); border-left: 1px solid var(--line-soft); }
+.ai-beside-head { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line-soft); }
+.ai-beside-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--t) var(--sans); }
+.ai-beside-text { flex: 1; min-height: 0; overflow: auto; padding: var(--s5); }
+.ai-beside-text > pre { margin: 0; }
+.ai-beside-foot { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--line-soft); }
+/* no room for two: over the chat, which stays as it is under it */
+@media (max-width: 1100px) { .ai-page.two { position: relative; } .ai-page.two .ai-beside { position: absolute; inset: 0; z-index: 2; border-left: 0; } .ai-page.two > :not(.ai-beside) { visibility: hidden; } }
 .ai-answer { margin-left: -6px; padding-left: 6px; } /* its buttons' signs stand under its text */
 .ai-answer c-notice { margin-top: var(--s2); }
 .ai-wait { width: 10px; height: 10px; margin: 8px 0; border-radius: 5px; background: var(--green); animation: ai-wait 1.2s ease-in-out infinite; }
@@ -67,36 +86,47 @@
 .ai-refused:empty, .ai-attached:empty { display: none; }
 .ai-composer { background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-xl); box-shadow: var(--shadow-card); padding: 14px 12px 10px 4px; display: flex; flex-direction: column; gap: 10px; }
 .ai-composer > :not(.ai-bar) { margin-left: 12px; }
+.ai-composer.over { border-color: var(--green); background: var(--picked); }
 .ai-composer:focus-within { border-color: var(--green); }
 .ai-composer textarea { border: 0; outline: 0; resize: none; font: var(--t-md)/1.5 var(--sans); background: none; color: var(--ink); max-height: 260px; }
 .ai-bar { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .ai-pick { min-width: 0; max-width: 300px; }
 .ai-pace[hidden] { display: none; }
 .ai-plan { display: flex; align-items: center; gap: var(--s2); color: var(--ink-4); font-size: var(--t-sm); }
-.ai-plan[hidden] { display: none; }
-.ai-pick select { border-color: transparent; }
+.ai-remembered { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); color: var(--ink-3); font-size: var(--t-sm); }
+.ai-remembered ul { flex: 1 0 100%; max-height: 160px; overflow-y: auto; margin: var(--s1) 0; padding-left: 20px; color: var(--ink); overflow-wrap: anywhere; }
+.ai-line { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) 20px; }
+.ai-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--t-sm); }
+.ai-remembered[hidden], .ai-plan[hidden] { display: none; }
+.ai-pick select { border-color: transparent; text-overflow: ellipsis; }
 .ai-reading { display: flex; align-items: center; gap: var(--s3); }
 .ai-reading[hidden] { display: none; }
 .ai-reading c-meter { flex: 1; }
 .ai-attach[hidden], .ai-seek[hidden] { display: none; }
-/* narrow, and one more button: the model has a row of its own, so that its name can be read.
+.ai-break { display: none; }
+/* narrow, and one more button: the model has a row with the thinking, so that its name can be read.
    A class, not :has([hidden]): with that, WebKit looks again at every `hidden` set on any page */
 @media (max-width: 600px) {
   .ai-bar.seeks { flex-wrap: wrap; }
-  .ai-bar.seeks .ai-pick { order: -1; flex: 1 1 100%; max-width: none; }
-  .ai-bar.seeks .ai-pace { order: 0; flex: 0 1 auto; }
+  .ai-bar.seeks .ai-pick { order: -1; flex: 1 1 0; max-width: none; }
+  .ai-bar.seeks .ai-pace { flex: 0 0 auto; }
+  .ai-bar.seeks .ai-break { display: block; order: -1; flex: 0 0 100%; height: 0; margin-top: calc(-1 * var(--s2)); }
 }
 .ai-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
+.ai-given { align-items: center; color: var(--ink-4); font-size: var(--t-sm); }
 .ai-without { margin: 0 0 var(--s2); }
 .ai-none { margin: var(--s2) 0 0; color: var(--ink-4); font-size: var(--t-sm); }
 .ai-cite { color: var(--green); }
-.ai-attached { display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-attached { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ai-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .ai-file { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font-size: var(--t-sm); }
 .ai-file.busy { opacity: .55; }
 .ai-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
 .ai-cut { color: var(--ink-4); font-size: var(--t-sm); }
-.ai-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-sm); }
+.ai-thumb { position: relative; display: inline-flex; }
+.ai-thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--r-sm); }
+.ai-thumb c-iconbutton { position: absolute; top: 2px; right: 2px; border-radius: var(--r-sm); background: var(--paper); }
+.ai-goes { margin: 0; }
 
 /* its settings */
 .ai-form { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
@@ -106,18 +136,25 @@
 .ai-progress::-webkit-progress-bar { background: var(--grey-bg); }
 .ai-progress::-webkit-progress-value { background: var(--green); }
 
-/* a narrow window: the chats in a line of their own above */
+.ai-share { display: flex; flex-direction: column; gap: var(--s2); }
+.ai-share p { margin: 0; overflow-wrap: anywhere; }
+
+.ai-top { display: none; }
+c-search.ai-find { flex: none; width: 100%; }
+.ai-recents > .ai-none { padding: 0 12px; }
+
+/* a narrow window: the list is put away behind a button, and has the whole page when it is open */
 @media (max-width: 720px) {
   .ai-page { flex-direction: column; }
-  .ai-side { flex: 0 0 auto; flex-flow: row wrap; align-items: center; padding: var(--s2) var(--s3); border-right: 0; border-bottom: 1px solid var(--line-soft); }
-  .ai-side > c-sidenav { flex: 1 0 auto; }
-  .ai-side c-sidenav .i-back { display: none; }
-  .ai-projects, .ai-recents { order: 1; flex: 1 0 100%; min-width: 0; }
-  .ai-recents:empty { display: none; }
-  .ai-projects, .ai-recents { display: flex; overflow: auto hidden; scrollbar-width: none; }
-  .ai-projects h2, .ai-recents h2 { display: none; }
-  .ai-projects c-sidenav, .ai-recents c-sidenav { flex: none; flex-direction: row; }
-  .ai-projects c-sidenav button, .ai-recents c-sidenav button { flex: 0 0 auto; max-width: 180px; }
+  .ai-side { flex: 0 0 auto; padding: var(--s1) var(--s2); border-right: 0; border-bottom: 1px solid var(--line-soft); }
+  .ai-top { display: flex; align-items: center; }
+  .ai-side:not(.open) > :not(.ai-top) { display: none; }
+  .ai-side.open { flex: 1; overflow-y: auto; border-bottom: 0; }
+  .ai-side.open > :not(.ai-top) { flex: none; margin: 0 var(--s2); }
+  .ai-side.open ~ * { display: none; }
+  .ai-side.open .ai-recents { flex: none; overflow: visible; }
+  .ai-side c-search.ai-find { width: auto; }
+  .ai-projects c-sidenav button, .ai-recents c-sidenav button { height: auto; }
   .ai-main { padding: var(--s4) var(--s3) var(--s3); }
   .ai-main:not(.middle) { padding: 0 var(--s3) var(--s3); }
   .ai-scroll { width: calc(100% + 2 * var(--s3)); margin: 0 calc(-1 * var(--s3)); }
@@ -125,4 +162,7 @@
   .ai-you { max-width: 90%; padding-right: 44px; }
   .ai-you.ai-editing { width: 90%; padding-right: 16px; }
   .ai-edit { left: auto; right: 6px; }
+  .ai-copy { display: none; }
+  .ai-keep { right: 40px; }
+  .ai-you:has(.ai-keep) { padding-right: 78px; }
 }

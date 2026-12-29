@@ -8,6 +8,7 @@
 import { el } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { fail, size, toast, when } from "../../app.js";
+import { memoryRows } from "./memory.js";
 import { APPS, ai, answerers, ask, loadChats, loadState, boxes, localModels, montyPin, montyValue, mayGo, readyBox, readyModel, setMonty, setThings } from "./state.js";
 
 const reload = () => loadState().then(() => ai.draw?.()).catch(fail);
@@ -282,6 +283,7 @@ function sections() {
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) }), ai.state.settings.on ? montyRow() : null),
     s.settings.on ? section("Your own things in a chat", ...Object.entries(APPS).map(thingsRow)) : null,
+    s.settings.on ? section("Memory", ...memoryRows()) : null,
     boxes().length ? section("Models on your boxes", ...boxes().flatMap(boxRows).filter(Boolean)) : null,
     s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map((m) => modelRow(m))) : null,
     section("ChatGPT plan", chatgptRow(), ...chatgptLeft()),

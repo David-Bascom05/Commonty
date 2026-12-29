@@ -54,8 +54,8 @@ const APP = `(() => {
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, started: 1, carried: 0, people: [["ann", 1, 3], ["bo", 1, 2], [null, 0, 1]] }]), today: day(0) }),
-      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
-      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
+      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, kind: "comments", what: "comment", teamName: "House", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), later: window.__later ?? [], unread: 1 }),
+      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false, status: { name: "Todo", kind: "unstarted" } }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
       guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
@@ -195,7 +195,7 @@ async function newcomer(p, width) {
     b("New project", $(".pj-projects"))?.click(); await wait(); no("no first project offered in the empty list", $(".pj-in-title")?.placeholder === "Project name"); $(".c-popup-x")?.click(); await wait();
     // somebody who just joined: nothing is theirs yet, and the team's issues are a press away
     await go({ kind: "mine", team: undefined }); no("nothing assigned says " + $(".pj-main c-empty")?.innerText, $(".pj-main c-empty")?.innerText.includes("Nothing assigned to you"));
-    b("House issues")?.click(); await wait(200); no("no way from there to the team's issues", $(".pj-title")?.textContent === "House · Issues");
+    b("House issues")?.click(); await wait(); no("no way from there to the team's issues", $(".pj-title")?.textContent === "House · Issues");
     await go({ kind: "cycles" }); no("a browser's own date field", !$(".pj-main input[type=date]"));
     window.__sent.length = 0; b("Turn on cycles").click(); await wait();
     const sent = window.__sent.filter((a) => a.do === "setTeam"), first = new Date(sent[0]?.value + "T12:00"), ago = (Date.now() - first) / 864e5;
@@ -442,7 +442,14 @@ async function document_(p) {
       { const own = () => u("u").querySelector(":scope > .pj-reacts button"); no("a reaction to an update is not shown", own()?.title === "Bo" && own().ariaPressed === "false"); own().click(); await wait();
         no("a reaction to an update is not given", sent({ do: "react", update: "u", id: "u", emoji: "🎉", on: true }) && own().ariaPressed === "true"); await wait();
         const chip = () => u("u").querySelector('.pj-comment[data-id="a"] > .pj-reacts button'); chip().click(); await wait(); no("a reaction to an answer is not taken back", sent({ do: "react", update: "u", id: "a", emoji: "👍", on: false }) && !chip()); await wait();
-        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(); no("no emoji can be chosen for an update", $(".icopick")); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
+        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(); no("no emoji can be chosen for an update", $(".icopick"));
+        // the page drawn anew under it, as another device's change does: Esc closes it, and nothing else
+        const was = u("v"), anew = async () => { (await import("./screens/projects/projects.js")).screens.projects.changed(["projects"]); await wait(); }, find = () => u("v").querySelector(":scope > .who .pj-react");
+        key("ArrowDown", document.activeElement); await anew(); no("the page is not drawn anew", !was.isConnected && $(".icopick") && document.activeElement.matches(".ico"));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); no("Esc does not close the emoji alone", !$(".icopick") && $(".pj-doc"));
+        // drawn anew while the emoji are on their way: they open at the button that is there now
+        const gone = was.querySelector(":scope > .who .pj-react"); await (await import("./shared/emoji/picker.js")).pickEmoji({ anchor: gone, find, used: () => [], choose: () => {} }); await wait(); no("no emoji open once the page was drawn anew", $(".icopick"));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
       u("u").querySelector(".who > .pj-edit button").click(); await wait(); no("a change does not begin with what it says", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "On the way");
       put('.pj-update[data-id="u"] .pj-update-new', "Half way"); u("u").querySelector("[data-prop=Health]").click(); await wait(); key("2", $(".c-picker input")); await wait();
       no("half a change is lost with its health", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "Half way");
@@ -606,13 +613,38 @@ async function beside(p, width) {
     const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(); };
     const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
-    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false });
+    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", kind: what, teamName: "House", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false, status: { name: "In progress", kind: "started" } });
     window.__more = [note("a", "i9", "assigned"), note("b", "i9", "mentioned")];
     m.go("projects", { place: { kind: "inbox" } }); await wait();
+    no("an issue has a row for each thing said of it", document.querySelectorAll('.pj-note-row[title*="HM-9"]').length === 1 && $('.pj-note-row[data-note="a"] .more')?.textContent === "2");
+    no("a row does not show how the issue stands", $('.pj-note-row[data-note="a"] .pj-dot.k-started') && $(".pj-due-row .pj-dot"));
     no("the inbox is not one page with the open issue's place", seen(".pj-inbox") && seen(".pj-split-open") === wide && !$(".pj-issue"));
+    { const mid = [...$(".pj-inbox > .pj-bar").children].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height).map((r) => r.top + r.height / 2); no("the inbox's head takes two lines", Math.max(...mid) - Math.min(...mid) < 12); }
+    // filtered as a list is: by what was said, and what is done is done to that
+    const pick = async (t) => { const o = [...document.querySelectorAll(".c-picker [role=option]")].find((x) => x.textContent.trim() === t); o?.click(); await wait(); return Boolean(o); };
+    await key("f"); no("the inbox has no filter", await pick("Type") && await pick("Mentions")); await key("Escape"); await wait();
+    const ids = () => [...document.querySelectorAll(".pj-note-row[data-note]")].map((r) => r.dataset.note).join();
+    no("the filter does not keep to mentions", ids() === "b" && !$(".pj-due-row") && $(".pj-by .v")?.textContent === "Mentions");
+    no("the inbox's filter is not kept", window.__sent.some((a) => a.do === "shape" && a.place === "inbox" && a.shape.filter === "type:mentioned"));
+    $(".pj-inbox .all-read button")?.click(); await wait(); no("all read reads what the filter hides", sent("read", "b"));
+    $(".pj-chips-clear button")?.click(); await wait(); no("Clear does not bring all back", ids() === "a,n" && $(".pj-due-row"));
+    // the unread first, where one read stays until the inbox is left; the snoozed under their own head
+    window.__more.unshift({ ...note("r", "i8", "assigned"), key: "HM-8", read: true }); window.__later = [{ ...note("z", "i7", "assigned"), key: "HM-7", snoozed: Date.now() / 1000 + 9e4 }];
+    m.go("projects", { place: { kind: "mine" } }); await wait(); m.go("projects", { place: { kind: "inbox" } }); await wait();
+    const rows = () => [...document.querySelectorAll(".pj-note-row[data-note]")].map((r) => r.dataset.note).join(), open = async () => { $(".pj-inbox .pj-display button").click(); await wait(); }, shut = async () => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(); };
+    no("the newest are not first", rows() === "r,a,n");
+    await open(); $(".pj-display-panel [data-choice=Order]")?.click(); await wait(); no("no unread first", await pick("Unread first")); await shut();
+    no("the unread are not first", rows() === "a,n,r");
+    const read = (on) => window.__more.forEach((n) => { if (n.issue === "i9") n.read = on; });
+    read(true); $('.pj-note-row[data-note="a"] .read button')?.click(); await wait(); no("one read goes from under the reader", rows() === "a,n,r" && !$('.pj-note-row[data-note="a"].unread'));
+    if (!$(".pj-display-panel")) await open(); $(".pj-display-panel c-toggle button")?.click(); await wait(); await shut();
+    no("the snoozed are not shown", rows() === "a,n,r,z"); $('.pj-note-row[data-note="z"] .back button')?.click(); await wait(); no("a snoozed one does not come back", sent("unsnooze", "z"));
+    read(false); window.__later = []; window.__more = window.__more.filter((n) => n.id !== "r"); m.go("projects", { place: { kind: "mine" } }); await wait(); m.go("projects", { place: { kind: "inbox" } }); await wait();
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
     no("what is opened is not read", sent("read", "a,b"));
+    if (wide) no("the page scrolls beside what scrolls in it", $(".pj-main").scrollHeight <= $(".pj-main").clientHeight);
+    { const c = $(".pj-issue-head > .pj-crumb"), k = $(".pj-issue-head .pj-crumb .key"); no("the key of the open issue is cut", c.scrollWidth <= c.clientWidth && (k ?? c).getBoundingClientRect().right <= c.getBoundingClientRect().right + 1); }
     const at = () => $(".pj-note-row.on")?.dataset.note;
     if (at() === "n") await key("k"); no("K does not go back", at() === "a" || $(".pj-due-row.on"));
     while (at() !== "a" && !found.length) { await key("j"); if (!at()) break; }
