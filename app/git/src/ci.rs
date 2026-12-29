@@ -110,7 +110,7 @@ impl Ci<'_> {
     pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String> {
         use commonty_ci_client::{Architecture, Input, Os, Target};
         let control = Control::from_fleet()?;
-        let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
+        let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box of this account")?;
         let offer = self.job_offer(&control, &a)?;
 
         // the repository at the branch's tip, from this device's mirror

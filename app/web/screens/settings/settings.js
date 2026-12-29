@@ -258,7 +258,7 @@ function admin() {
 
 const shortKey = (k) => `${k.slice(0, 4)} ${k.slice(4, 8)}`;
 const lifeTone = { active: "green", paused: "amber", retired: "grey", removed: "red" };
-const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed" })[l] ?? "Unknown";
+const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed", gone: "Not in the fleet" })[l] ?? "Unknown";
 
 // for admins: the fleet's joined boxes, whose each is read from the record
 // sealed to this admin's key (published first), and taking one out
@@ -280,11 +280,13 @@ function fleetBoxes() {
     shown = true;
     const row = el("c-row", {
       icon: "key", title: "Your key to see whose each box is",
-      badge: v.published ? "Published" : undefined, badgeTone: "green",
-      action: v.published ? undefined : "Publish",
+      badge: v.published ? "Published" : v.publishing ? "Publishing" : undefined, badgeTone: v.published ? "green" : "grey",
+      action: v.published || v.publishing ? undefined : "Publish",
+      // its device has a key of its own that no other device can read with
+      meta: v.olderApp ? "A device with an older Commonty published another key. Update Commonty there, then publish this one." : undefined,
     });
     row.onaction = async () => {
-      try { await invoke("control", { action: { do: "publishKey" } }); toast("Key published"); await draw(); }
+      try { if (await invoke("control", { action: { do: "publishKey" } })) toast("Key published"); await draw(); }
       catch (e) { fail(e); }
     };
     key.replaceChildren(row);
@@ -308,6 +310,12 @@ function fleetBoxes() {
       return r;
     }));
   };
+  // the key was published behind the page
+  const again = (e) => {
+    if (!list.isConnected) window.removeEventListener("commonty-changed", again);
+    else if (e.detail?.services?.includes("settings")) draw();
+  };
+  window.addEventListener("commonty-changed", again);
   invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
   return section("Boxes in the fleet", el("div", { className: "fleet" }, list, key));
 }
@@ -373,6 +381,9 @@ function hardware() {
         row.update({ action2: "Resume", action: "Retire", danger: true, confirm: "Retire this box for good? Its work moves to other boxes." });
         row.onaction2 = change("resume", "Box resumed");
         row.onaction = change("retire", "Box retired");
+      } else if (b.lifecycle === "gone") {
+        row.update({ action: "Take off", danger: true, confirm: "Take this box off the list on all your devices? Adding it again lists it." });
+        row.onaction = change("takeOff", "Box taken off the list");
       }
       return row;
     }));
