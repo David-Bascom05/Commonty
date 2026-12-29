@@ -1,11 +1,11 @@
 // A film on a TV, by a remote: OK pauses, left and right go back and on, down
 // opens the subtitles, Back ends it. The bytes come in ranges as Photos'
-// videos do (photos/video.js); nothing is saved.
+// videos do (shared/video/video.js); nothing is saved.
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
 import { langName, parseVtt } from "../movies/subtitles.js";
-import { play as playVideo } from "../photos/video.js";
+import { play as playVideo } from "../../shared/video/video.js";
 import { focus, focused, move } from "./remote.js";
 
 // how long the bar stays once nothing is pressed, and how long after the last

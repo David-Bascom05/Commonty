@@ -169,4 +169,4 @@ on GitHub's runners, and its `vm-required` job is a required check
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md)
+[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md) · [The scheduled restore test](restore-test.md)

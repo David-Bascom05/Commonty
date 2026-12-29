@@ -34,6 +34,7 @@ pub mod protection;
 pub mod public;
 pub mod reader;
 pub mod repair;
+pub mod restore;
 pub mod round;
 pub mod recovery;
 pub mod recovery_list;
