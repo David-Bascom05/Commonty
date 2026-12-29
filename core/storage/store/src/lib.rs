@@ -49,6 +49,7 @@ pub mod retention;
 pub mod retention_rpc;
 pub mod sending;
 pub mod shared;
+pub mod shelf;
 pub mod spot;
 pub mod stripe;
 pub mod time_evidence;

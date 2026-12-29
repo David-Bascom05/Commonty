@@ -171,7 +171,7 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
 }
 
 /// The person did something in the window (app.js: a key, a press, the wheel).
-/// This and a film playing (`movies`) are what counts as use
+/// This, a film playing (`movies`) and a recording being spoken (`dictation`) are what counts as use
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
@@ -1001,7 +1001,7 @@ pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         });
     }
     let out = crate::pdf::handle(&device, &action)?;
-    if ["save", "redacted", "extract"].iter().any(|a| action["do"] == *a) {
+    if crate::pdf::WRITES.iter().any(|a| action["do"] == *a) {
         sync_soon(&app);
     }
     Ok(out)
@@ -1185,6 +1185,23 @@ fn sync_soon(app: &tauri::AppHandle) {
     });
 }
 
+/// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
+/// library of meetings and notes, recording. Movies' decoder is handed over
+/// here: one app never uses another, the window puts them together
+#[tauri::command(async)]
+pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    let answer = commonty_app_dictation::DictationExt::dictation(&*device, &action, commonty_app_movies::movies::decode_audio);
+    if action["do"] == "level" && answer.as_ref().is_ok_and(speaking) {
+        device.activity();
+    }
+    answer
+})}
+
+// a meeting is spoken with no key pressed, for as long as one is recorded at most; the bar asks every second whether one is
+fn speaking(level: &serde_json::Value) -> bool {
+    level["recording"].as_f64().is_some_and(|s| s < commonty_app_dictation::MEETING_SECONDS as f64)
+}
+
 // a film is watched with no key pressed: its place kept as it plays here, or
 // what the TV says while it plays there
 fn watching(what: &str, answer: &serde_json::Value) -> bool {
@@ -1363,6 +1380,28 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     }
 })}
 
+/// The live translator (app/translate), on a phone so far
+#[tauri::command(async)]
+pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // unlocked only
+    device.unlocked_here()?;
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("translate");
+        let translator = commonty_app_translate::phone(dir, &device)?;
+        if action["do"] == "save" {
+            return translator.save(action["when"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
+        }
+        translator.handle(&action)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, action);
+        Err("Translation is on phones for now.".into())
+    }
+})}
+
 #[cfg(test)]
 mod registered {
     // a command in COMMANDS the handler list in lib.rs lacks fails in the window only
@@ -1393,29 +1432,34 @@ mod registered {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             // a name put together at run time is one this scan cannot hold to
-            // the list. app.js alone passes any name on; two more pass on the
-            // names they give themselves, read here where they stand
-            let shown = f.display();
-            let (passes_on, own): (&[&str], Vec<&str>) = if f.ends_with("web/app.js") {
-                (&["name, args) {", "name, args).catch("], vec![])
+            // the list: only these pass a name on, and the names the two
+            // screens' helpers are given are held to it here
+            let (passes_on, given): (&[&str], Vec<&str>) = if f.ends_with("web/app.js") {
+                (&["invoke(name, args) {", "invoke(name, args).catch("], vec![])
             } else if f.ends_with("web/monty/does.js") {
-                let asked: Vec<&str> = text.split(" ask(").skip(1).collect();
-                assert!(asked.len() > 5 && asked.iter().all(|a| a.starts_with('"')), "{shown} asks for what it does not name");
-                (&["command, { action })"], asked.iter().map(|a| &a[1..]).collect())
-            } else if f.ends_with("web/screens/files/store.js") {
-                let list = text.split("const NAMED = [").nth(1).unwrap().split(']').next().unwrap();
-                (&["app, { action: { do: d } })"], list.split('"').skip(1).step_by(2).collect())
+                (&["invoke(command, { action }); };"], text.split("ask(").skip(1).collect())
+            } else if f.ends_with("files/store.js") {
+                let named = text.split("const NAMED = [").nth(1).and_then(|l| l.split("];").next()).expect("the apps whose names Files reads");
+                (&["invoke(app, { action: { do: d } })"], named.split(", ").collect())
             } else {
                 (&[], vec![])
             };
             for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
-                let line = part.lines().next().unwrap_or_default();
-                assert!(passes_on.iter().any(|w| part.starts_with(w)), "{shown} invokes a command it does not name: invoke({line}");
+                assert!(
+                    passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
+                    "{} invokes a command it does not name: invoke({}",
+                    f.display(),
+                    part.lines().next().unwrap_or_default()
+                );
             }
-            for part in text.split("invoke(\"").skip(1).chain(own) {
+            for part in given {
+                let name = part.strip_prefix('"').and_then(|p| p.split('"').next());
+                assert!(name.is_some_and(|n| commands.contains(&n)), "{} asks for no command: {}", f.display(), part.lines().next().unwrap_or_default());
+            }
+            for part in text.split("invoke(\"").skip(1) {
                 let name = part.split('"').next().unwrap();
                 seen += 1;
-                assert!(commands.contains(&name), "{shown} invokes {name:?}, which is not a command");
+                assert!(commands.contains(&name), "{} invokes {name:?}, which is not a command", f.display());
             }
         }
         assert!(seen > 20, "only {seen} invokes found: the scan reads nothing");
@@ -1496,7 +1540,9 @@ mod sitting_tests {
         for name in COMMANDS.iter().filter(|c| !WHILE_LOCKED.contains(c) && !NOTHING_TO_HOLD_BACK.contains(c)) {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("no command {name} in commands.rs"));
             let body = &source[at + 1..];
-            let body = &body[..body.find("\n#[tauri::command").unwrap_or(body.len())];
+            // (the last command ends where the tests begin, whose text names the guard)
+            let end = ["\n#[tauri::command", "\n#[cfg(test)]"].iter().filter_map(|m| body.find(m)).min();
+            let body = &body[..end.unwrap_or(body.len())];
             assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
         }
     }
@@ -1527,6 +1573,12 @@ mod phone_limits {
     }
 }
 
+/// What a TV's page asks. A TV answers it before it comes here (tv.rs): any
+/// other device has nothing for it
+#[tauri::command(async)]
+pub fn tv(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    Err(format!("this is not a TV: {}", action["do"].as_str().unwrap_or_default()))
+})}
 /// "Keep on this device", for every app (docs/design/storage.md, Kept on this
 /// device): what is kept, one thing more, and one let go of
 #[tauri::command(async)]
@@ -1559,6 +1611,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         }
     }
     if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
+    if let commonty_app_device::files::Action::Sheet { ask } = &action { return commonty_app_files::sheet(&device, ask); }
     if let commonty_app_device::files::Action::Download { names } = &action {
         device.unlocked_here()?;
         let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));
@@ -1653,14 +1706,24 @@ mod use_tests {
         }
     }
 
+    // the recorder bar asks every second on every screen: with nothing recorded, or past the longest recording, the app
+    // locks as it would without Dictation
+    #[test]
+    fn only_a_running_recording_counts_as_use() {
+        assert!(super::speaking(&serde_json::json!({ "recording": 3.5 })));
+        for idle in [serde_json::json!({ "recording": null, "level": 0.2 }), serde_json::json!({}), serde_json::json!({ "recording": 7200.0 })] {
+            assert!(!super::speaking(&idle), "{idle}");
+        }
+    }
+
     // a new command counts as use only where it is named here
     #[test]
-    fn only_the_person_and_a_film_playing_count_as_use() {
+    fn only_the_person_a_film_playing_and_a_recording_count_as_use() {
         let source = include_str!("commands.rs");
         let code = &source[..source.find("\n#[cfg(test)]").unwrap()];
         let of: Vec<&str> = code.match_indices(".activity()")
             .map(|(at, _)| code[..at].rsplit("\npub fn ").next().unwrap().split('(').next().unwrap())
             .collect();
-        assert_eq!(of, ["activity", "movies"]);
+        assert_eq!(of, ["activity", "dictation", "movies"]);
     }
 }

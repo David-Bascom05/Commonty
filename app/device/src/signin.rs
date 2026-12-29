@@ -109,16 +109,6 @@ pub struct Config {
     pub transport_relays: Vec<String>,
 }
 
-// the boxes of the emulator test's fleet: no storage Worker names them there
-#[cfg(any(target_os = "android", test))]
-fn test_boxes(v: &serde_json::Value) -> Vec<commonty_storage::catalog::BoxRec> {
-    let one = |b: &serde_json::Value| {
-        let unknown = commonty_storage::locate::UNKNOWN.to_string();
-        Some(commonty_storage::catalog::BoxRec { place: b["place"].as_str()?.parse().ok()?, path: b["path"].as_str()?.into(), name: b["name"].as_str()?.into(), region: unknown.clone(), home: unknown })
-    };
-    v.as_array().map(|a| a.iter().filter_map(one).collect()).unwrap_or_default()
-}
-
 impl Config {
     /// what every storage client this app makes is told of the fleet
     pub fn fleet(&self) -> commonty_storage::FleetConfig {
@@ -129,9 +119,11 @@ impl Config {
         // the emulator test's made-up fleet, a debuggable build alone
         #[cfg(target_os = "android")]
         if let Some(test) = crate::android::test_fleet() {
-            let fleet: serde_json::Value = serde_json::from_str(&test).unwrap_or_default();
-            let boxes = test_boxes(&fleet["testBoxes"]);
-            return Config { boxes, ..Config::from_json(fleet) };
+            let test: serde_json::Value = serde_json::from_str(&test).unwrap_or_default();
+            // its boxes too: no storage service of the test's names them
+            let boxes = serde_json::from_value::<Vec<(u64, String, String, String, String)>>(test["testBoxes"].clone()).unwrap_or_default();
+            let boxes = boxes.into_iter().map(|(place, path, region, home, name)| commonty_storage::catalog::BoxRec { place, path, region, home, name }).collect();
+            return Config { boxes, ..Config::from_json(test) };
         }
         Config::from_json(fleet())
     }
@@ -449,16 +441,6 @@ mod tests {
     }
 
     use super::*;
-
-    // as tests/android/after.sh writes commonty-box-local's line into the file
-    #[test]
-    fn a_test_fleet_names_its_boxes() {
-        let fleet = serde_json::json!({ "testBoxes": [{ "place": "18446744073709551615", "path": "net:aa?direct=http://127.0.0.1:7481", "name": "test box" }, { "place": 5 }] });
-        let boxes = test_boxes(&fleet["testBoxes"]);
-        assert_eq!(boxes.len(), 1, "one that does not read is left out");
-        assert_eq!((boxes[0].place, boxes[0].name.as_str()), (u64::MAX, "test box"));
-        assert!(test_boxes(&fleet["none"]).is_empty());
-    }
 
     #[test]
     fn the_qr_code_is_square() {

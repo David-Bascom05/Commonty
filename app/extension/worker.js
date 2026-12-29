@@ -96,6 +96,9 @@ async function locate(at, document, menu = {}) {
   if (await chrome.tabs.sendMessage(at.tab, { do: "point", n }, { documentId: document }).catch(() => false) !== true) return false;
   return await window0(at.tab, { do: "place", n, ...menu }) === true;
 }
+/** A frame's menu drawn by the script in the window's page, which may have no
+ *  field of its own, and no script of ours yet */
+const over = (menu, m) => chrome.scripting.executeScript({ target: { tabId: menu.tab, frameIds: [0] }, files: FILES }).then(() => locate(menu, menu.document, { token: m.token, at: m.at }), () => false);
 const gathering = new Map();
 /** The frames of that very site on that page that show parts of a card, in sight */
 async function around(at) {
@@ -145,24 +148,25 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     menus.set(m.token, menu);
     menu.first.then(async (v) => {
       let up = v.ok ? v.ok.details.length > 0 : v.why === "locked" || v.why === "closed";
-      // the window's page may have no field of its own, and no script of ours yet
-      up &&= await chrome.scripting.executeScript({ target: { tabId: menu.tab, frameIds: [0] }, files: FILES }).then(() => locate(menu, menu.document, { token: m.token, at: m.at }), () => false);
+      up &&= await over(menu, m);
       if (!up) menus.delete(m.token);
       answer(up);
     });
     return true;
   } else if (m.do === "shut") {
     const at = menus.get(m.token);
-    if (at?.top && at.document === from.documentId) window0(at.tab, { do: "close", token: m.token });
+    if ((at?.top || at?.held) && at.document === from.documentId) window0(at.tab, { do: "close", token: m.token });
   } else if (m.do === "here") {
     gathering.get(m.n)?.(from, m.parts);
   } else if (m.do === "menu") {
     const site = from.origin, top = origin(from.tab.url);
     // a card in a frame of another name is asked about by both (framed)
-    if (!origin(site) || !ownFrame(site, top, ...m.up ?? []) || (m.details && site !== top) || (ASKS && from.frameId !== 0)) { answer(false); return; }
+    if (!origin(site) || !ownFrame(site, top, ...m.up ?? []) || (m.details && site !== top)) { answer(false); return; }
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
     const code = m.code === true;
+    // in Firefox the window's page draws it (seenBy)
+    const held = ASKS && from.frameId !== 0;
     // a frame of another address than the page's: said before it is filled
     const frame = site !== top ? new URL(site).host : null;
     const make = m.fresh === true;
@@ -186,9 +190,10 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
       return its.length ? { ...v, ok: { logins: its } } : v;
     }).then((v) => !frame || !v.ok ? v : { ...v, frame, ok: v.ok.logins ? { ...v.ok, logins: v.ok.logins.map((l) => ({ ...l, frame })) } : v.ok });
     const first = look(false);
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, frame, code, make, details, wants, look, first, asked: m.asked === true });
-    first.then((v) => {
-      const up = m.asked === true || (v.ok ? make || (v.ok.details ?? v.ok.logins).length > 0 || v.ok.passkeys?.length > 0 : v.why === "locked" || v.why === "closed");
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, frame, held, code, make, details, wants, look, first, asked: m.asked === true });
+    first.then(async (v) => {
+      let up = m.asked === true || (v.ok ? make || (v.ok.details ?? v.ok.logins).length > 0 || v.ok.passkeys?.length > 0 : v.why === "locked" || v.why === "closed");
+      if (up && held) up = await over(menus.get(m.token), m);
       if (!up) menus.delete(m.token);
       answer(up);
     });
@@ -237,7 +242,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 // Firefox alone has a page here, not a worker, and no word of its own on what
 // lies over what: before a press in a menu or a question counts, the page it is
-// in is asked (box.js). Not in a frame, which cannot tell what lies over itself
+// in is asked (box.js): the window's page, as a frame cannot tell what lies over itself
 const ASKS = typeof document !== "undefined";
 const seenBy = (p, tab, token, target) => !ASKS ? p : {
   onDisconnect: p.onDisconnect, postMessage: (m) => p.postMessage(m), disconnect: () => p.disconnect(),
@@ -258,9 +263,11 @@ chrome.runtime.onConnect.addListener((p) => {
 function menu(p, token) {
   const at = menus.get(token);
   if (!at || at.port) return p.disconnect(); // one page for one menu
-  p = at.port = seenBy(p, at.tab, token, at.top ? { frameId: 0 } : { documentId: at.document });
-  const page = (m) => {
-    if (at.top) window0(at.tab, { token, ...m });
+  p = at.port = seenBy(p, at.tab, token, at.top || at.held ? { frameId: 0 } : { documentId: at.document });
+  const page = async (m) => {
+    // still in sight there, before the form in it is asked or filled
+    if (at.held && ["wants", "parts", "fill", "details"].includes(m.do) && await locate(at, at.document) !== true) return null;
+    if ((at.top || at.held) && ["size", "close"].includes(m.do)) window0(at.tab, { token, ...m });
     return chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
   };
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });

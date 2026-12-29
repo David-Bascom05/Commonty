@@ -49,11 +49,14 @@ const allowed = new Set([
   "git_keys",
   "git_save",
   "projects",
+  "dictation",
   "passwords",
   "people",
   "explain",
   "emoji",
   "files",
+  "tv",
+  "translate",
   "here",
 ]);
 // Tauri's own, no screen's: on Android an answer of 8 KB or more waits in the

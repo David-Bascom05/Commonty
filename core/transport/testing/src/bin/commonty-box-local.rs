@@ -31,6 +31,6 @@ async fn main() -> Result<(), String> {
         .uploads_on_a_disk_of(500 << 20, 1000 << 20);
     let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen}: {e}"))?;
     let path = spec(&me, &[Route::Direct(format!("http://{reached}"))]);
-    println!("{}", serde_json::json!({ "place": place_id(&me).to_string(), "path": path, "name": "test box" }));
+    println!("{}", serde_json::json!([place_id(&me), path, "unknown", "unknown", "test box"]));
     direct(listener, Arc::new(server), key).await.map_err(|e| e.to_string())
 }

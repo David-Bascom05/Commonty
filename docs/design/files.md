@@ -28,7 +28,7 @@ that shows, reads or writes the person's files goes through it.
 | a person's file is hidden as an app's | only a declared name is an app's | `a_file_an_earlier_version_put_in_an_apps_folder_is_the_persons` |
 | a person's file in a folder called `photos` is freed as Photos' own | the app lists its own names only | `an_app_lists_its_own_files_alone` |
 | an app's file is read, changed or deleted as a person's | a name finds only the person's | `an_apps_own_names_are_not_the_persons` |
-| an app writes a name it did not declare: it shows in Files | the app's own tests look at all it kept | `photos_answer_only_unlocked_and_hidden_ones_ask_again`, `movies_add_a_silent_video_list_and_play_it` |
+| an app writes a name it did not declare: it shows in Files | the app's own tests look at all it kept | `photos_answer_only_unlocked_and_hidden_ones_ask_again`, `movies_add_a_silent_video_list_and_play_it`, `nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_the_persons` |
 | two files show under one name | a name has one place | `every_name_comes_back_as_it_was_given` |
 
 ## Changes
@@ -36,15 +36,16 @@ that shows, reads or writes the person's files goes through it.
 `app/device/src/files.rs` makes them, in the names the person sees; a folder
 is named with a slash after it.
 
-- `ARRANGES` is off: earlier versions store no folder's own entry, no version
-  that goes on under another name and no reserved name (Names), so none is
-  written until a file that was changed and then moved is still there on other
-  devices while its new contents are on their way. Until then New folder, rename and move are
-  not offered, a folder is there as long as a file is in it, a new file whose
-  name would be reserved is refused, and a file put back beside one that took
-  its name is a new file. What another device wrote of them is read, and never
-  changed: such a folder or reserved file is not deleted, replaced or put back here.
-  The rest of this part is how it is with `ARRANGES` on.
+- `ARRANGES` is on: a folder's own entry, a version that goes on under another
+  name and a reserved name (Names) are written. App 0.14 reads a renamed or
+  moved file under its new name alone, and can save and delete it there. It
+  shows an empty folder as an empty file it cannot open, and a reserved name
+  with its `~`. A file changed on another device under its old name before
+  it knew of the move stays there beside the moved one: neither is lost.
+- Off, none of these is written: New folder, rename and move are not offered, a
+  folder is there as long as a file is in it, a new file whose name would be
+  reserved is refused, and what another device wrote of them is read, and never
+  changed.
 - New folder, rename, move, delete and put back are each one change in
   storage: all of it or none.
 - A change goes before the rest of a sync and is never refused for one.
@@ -136,7 +137,7 @@ behind the window, each step by step (storage.md, Taking in a large file).
   writes, or by what a power cut took off its end. So a file taken up again is
   first compared with the one in storage of its name: the same bytes are in.
 - A folder goes in whole. A link inside it is never followed; an empty folder
-  is made with `ARRANGES`, and stays out without. What stays out is named at
+  goes in too, but stays out with `ARRANGES` off. What stays out is named at
   the end, until the person closes the line.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
@@ -284,7 +285,8 @@ name. A second one of the same person and minute ends in `, 2`.
 
 `SPACE_WRITES` (`app/device/src/shared.rs`) is off until large spaces keep
 their lists in parts: nothing is put into a space, renamed, moved or
-deleted there, or taken back out of it, from the window, the drive or the terminal, and the window does not offer it.
+deleted there, from the window, the drive or the terminal, and the window does
+not offer it.
 Reading a space, and Who has it, are as they are. Off, each way in is refused
 and keeps nothing for later (`with_space_writes_off_nothing_goes_into_a_space`).
 The rest of this part is how it is once it is on.
@@ -305,24 +307,13 @@ goes with the space's next round, also after a restart.
 - Pages and Projects keep a space's pages and issues in the same service, under
   `.commonty/pages/` and `.commonty/projects/`. Files does not list them (nor
   `.commonty/computers/`, a computer's backups, were they in a space), say
-  who has them, take them back or put anything there (given.rs, `an_apps`;
-  `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
+  who has them, delete them or put anything there (given.rs, `an_apps`;
+  `what_was_given_to_a_shared_space_says_who_has_it`).
 - Delete is there once the device says `bins` in the space's list. It goes to
   that space's Trash, where whoever may write there puts it back
   (shared-content.md, Trash).
-- Take back is not offered: Delete does it. The page shows it once the device
-  says `takesBack`; no device does. What was asked for before still goes.
-- Take back puts in the space's Trash what this person put there, by the signed
-  author of each file, and only the very file that was shown. What others added
-  stays. What someone opened or saved before, they may keep. Cut off, it is
-  kept sealed on this device (`shared/taken`), shown as gone, and goes with a
-  later round.
-  **Open, before `SPACE_WRITES` goes on:** that author is whoever saved the file
-  last, so one who only changed another's file counts as having put it there.
-  Nothing in the entry says who added it first.
-- Nothing new is stored in a space: a file given or taken back is the same
-  edit of its list as in app 0.14. That version shows a given file and opens
-  it, and no longer shows one that was taken back. It offers neither itself.
+- Nothing new is stored in a space: a file given is the same edit of its
+  list as in app 0.14. That version shows it and opens it, and gives none itself.
 - A change saved offline whose file somebody else deleted or renamed by then
   waits, and a line in Files says so in every list, whichever space is open,
   until the person chooses. The device's queue holds it and tells the page:
