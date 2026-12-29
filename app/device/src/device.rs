@@ -1040,6 +1040,7 @@ impl Device {
         let began = std::time::Instant::now();
         // whether or not a box answers
         self.here_soon();
+        self.opened_look();
         self.net.probe();
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
@@ -1538,6 +1539,7 @@ impl Device {
                 crate::hooks::boxes_known(self, boxes);
                 self.behind("tvs", |s| s.device().give_tvs());
                 self.here_soon();
+                self.opened_look();
             }
             Err(_) => self.left(),
         }
@@ -1622,6 +1624,7 @@ impl Device {
         crate::notify::forget();
         crate::hooks::revoked(self);
         self.space_lists_forget();
+        self.opened_forget();
         self.here_forget();
     }
 
@@ -1752,15 +1755,6 @@ impl Device {
             keeper.take(&recs, now());
         }
         self.offer_records();
-    }
-
-    /// The invite list of this account's game server `name`, signed by this
-    /// device and handed to its box at once: the network goes by the box's
-    pub fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
-        let (account, view) = (self.account_key()?, self.read_copy()?);
-        self.privnet.sign_invites(&account, name, invited, managers, view.device_key().as_ref())?;
-        self.offer_records();
-        Ok(())
     }
 
     /// While unlocked, a sync every few minutes and at once on a new
@@ -2866,9 +2860,8 @@ pub(crate) mod tests {
         d.locking.fetch_add(1, Ordering::SeqCst);
         {
             let _held = d.inner();
-            let began = std::time::Instant::now();
+            // on the thread that holds the state: were it to wait, it would never end
             assert_eq!(d.with_client(|_| Ok("ran")), Err("locked".into()));
-            assert!(began.elapsed() < std::time::Duration::from_millis(50));
         }
         d.locking.fetch_sub(1, Ordering::SeqCst);
         // what does queue on the state: a change, and a call that needs the
@@ -3530,10 +3523,11 @@ pub(crate) mod tests {
             Ok("synced")
         }));
         out.wait();
-        let began = std::time::Instant::now();
+        // the client comes back only below
+        let waits = d.client_waits.load(std::sync::atomic::Ordering::SeqCst);
         assert_eq!(d.unlocked_now(), Ok(()));
         assert!(d.inner().client.is_none(), "the client is out");
-        assert!(began.elapsed() < std::time::Duration::from_millis(100), "answered at once");
+        assert_eq!(d.client_waits.load(std::sync::atomic::Ordering::SeqCst), waits, "it waited for the client");
         back.wait();
         assert_eq!(slow.join().unwrap(), Ok("synced"));
         assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
@@ -4457,11 +4451,12 @@ pub(crate) mod tests {
             })
         });
         held.wait();
+        // the upload gives the client back only below
+        let waits = d.client_waits.load(std::sync::atomic::Ordering::SeqCst);
         for _ in 0..20 {
-            let began = std::time::Instant::now();
             assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
-            assert!(began.elapsed() < std::time::Duration::from_millis(50));
         }
+        assert_eq!(d.client_waits.load(std::sync::atomic::Ordering::SeqCst), waits, "a read waited for the client");
         release.wait();
         writer.join().unwrap().unwrap();
         assert_eq!(d.get_file("big.bin").unwrap().len(), 8 << 20, "seen once finished");

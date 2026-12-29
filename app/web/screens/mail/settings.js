@@ -5,7 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, size, toast } from "../../app.js";
+import { invoke, fail, size, toast, when } from "../../app.js";
 import { appSettings, section } from "../appsettings.js";
 import { filterRows } from "./filters.js";
 
@@ -91,6 +91,34 @@ async function oldMail() {
   return [box, files].filter(Boolean);
 }
 
+const inLine = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean).join(", ");
+function signaturePopup(text, done) {
+  const words = el("c-field", { label: "Signature", lines: 5, maxlength: 2000, value: text });
+  const save = el("c-button", { label: "Save", onclick: async () => {
+    save.busy = true;
+    try { await ask({ do: "signatureSave", text: words.value }); p.close(); done(); } catch (e) { fail(e); } finally { save.busy = false; }
+  } });
+  const p = popup({ title: "Signature", className: "small", body: words, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), save] });
+  words.focus();
+}
+// and what was written on two devices at once: the later one stands, the
+// others are here until they are taken or deleted
+async function signature() {
+  const part = section("Signature");
+  const does = (action, label, variant) => el("c-button", { label, size: "small", variant, onclick: () => ask(action).then(draw).catch(fail) });
+  const draw = async () => {
+    try {
+      const s = await ask({ do: "signature" });
+      part.lastChild.replaceChildren(
+        el("c-row", { icon: "pen", title: s.text ? "Under new emails" : "No signature", meta: inLine(s.text), action: s.text ? "Edit" : "Write", onaction: () => signaturePopup(s.text, draw) }),
+        ...s.copies.map((c) => el("c-row", { icon: "copy", title: `From another device, ${when(c.at)}`, meta: inLine(c.text),
+          end: el("span", { className: "two-acts" }, does({ do: "signatureSave", text: c.text }, "Use", "secondary"), does({ do: "signatureDrop", text: c.text }, "Delete", "quiet")) })));
+    } catch (e) { fail(e); }
+  };
+  await draw();
+  return part;
+}
+
 // drawn again by themselves once one is changed
 async function filters() {
   const part = section("Filters");
@@ -99,6 +127,6 @@ async function filters() {
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [await filters(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [await filters(), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
 
 export const screens = { mailSettings };

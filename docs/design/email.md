@@ -132,6 +132,23 @@ appears. Replies to outside addresses are not built yet; the message says so.
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- Snooze puts received mail out of the inbox and its count until a time; under
+  Snoozed it is listed with that, the soonest first. A label, its address and a
+  search have it as before. The time is kept in `mail/later.json`, sealed and
+  synced, by message; of two devices' choices for one message the later stands.
+  The clock of whatever device looks ends it, and nothing is written then: the
+  message stands in the inbox where it came back. Archived or thrown away
+  meanwhile, it is there. The message itself does not change, so an older app,
+  which leaves the file alone, shows it in the inbox.
+- Send later: the draft stays a draft, and the same file has, by draft, the time
+  and a hash of what it says. The first of the person's devices that is open
+  and unlocked at that time sends it, as one that waited; no text and no time
+  goes to a server for it. It does not go if it says anything else by then, was
+  discarded, or has two versions. A device that has not synced since shortly
+  before the time waits for that first, 3 minutes at most, so that it knows what
+  the others did. Two that send it all the same send the same ids, and it
+  arrives once. An older app shows an ordinary draft; saved there unchanged it
+  still goes, once.
 - Delete puts a message into the Trash, with Undo; Put back brings it to where
   it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
   age. It is the label `" trash"`, kept as `" archived"` is, and all else known
@@ -159,6 +176,21 @@ those renamed or deleted: mail another device filed there meanwhile follows the
 new name, or goes back to the inbox. Deleting a folder deletes no mail. Sent
 mail stays in Sent; a message in Spam or the Trash is in its folder again when
 it comes back.
+
+**Labels.** Each label has a colour out of seven, or none, and a place: the
+person drags them, and new ones come last by name. Both are in
+`mail/labels.json`, sealed and synced beside the list; a message has a label's
+name alone, so an older app shows the labels grey and by name and leaves the
+file alone. Two devices that change it apart are joined label by label, a
+colour apart from a place; of two colours for one label the later stands. A
+label in no message keeps both for when it is used again.
+
+**Signature.** One plain text, at most 2,000 characters, in
+`mail/signature.json`, sealed and synced. The window puts it under a new mail,
+a reply and a forwarded one as ordinary text, which can be changed and cut; a
+mail with nothing but that is not kept as a draft. Of two written on two
+devices at once the later stands, and the other is a copy in Mail's settings
+until the person uses or deletes it. An older app leaves the file alone.
 
 **Filters.** What a person has done with mail as it comes in: for mail from
 somebody, to one of their addresses, with words in it or with a file, into a

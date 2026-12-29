@@ -1030,6 +1030,7 @@ crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<cr
 crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_time_scale(mut self, scale: u64) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_tvs(mut self, tvs: Arc<crate::tv::TvGate>) -> PieceServer
 crate::server: impl ReplayCache
 crate::server: pub const SKEW: u64

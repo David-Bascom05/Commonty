@@ -88,30 +88,52 @@ pub fn pieces(s: &str) -> Vec<(&str, &str)> {
 
 /// How much of a line, which begins with a word, is its first piece
 fn piece(line: &str) -> usize {
-    let (mut at, mut sentence, mut clause) = (0, 0, 0);
-    for (i, unit) in units(line).iter().take(UNITS).enumerate() {
-        if at + unit.len() > BYTES {
-            break;
+    let (mut sentence, mut clause, mut word) = (0, 0, 0);
+    let (mut size, mut in_word, mut over) = (0, false, false);
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        // counted as a talk's: a word, or a character where words have no spaces
+        if unspaced(c) {
+            size += 1;
+            in_word = false;
+        } else if c.is_whitespace() {
+            in_word = false;
+        } else if !in_word {
+            size += 1;
+            in_word = true;
         }
-        at += unit.len();
-        if ends_sentence(unit) {
-            sentence = at;
-            if i + 1 >= FEW {
-                return at;
+        let end = at + c.len_utf8();
+        if size > UNITS || end > BYTES {
+            let cut = [sentence, clause, word, at].into_iter().find(|&n| n > 0);
+            return cut.unwrap_or(end);
+        }
+        let stop = matches!(c, '\u{0964}' | '\u{104B}' | '\u{17D4}' | '\u{06D4}' | '\u{061F}'); // other scripts' full stops
+        over = stop || ends_sentence(&line[at..end]) || (over && closes(c));
+        // a mark in a number, a name or an address ends nothing
+        if stop || is_wide_punct(c) || chars.peek().is_none_or(|(_, next)| next.is_whitespace()) {
+            word = end;
+            if over {
+                sentence = end;
+                if size >= FEW && !chars.peek().is_some_and(|(_, next)| closes(*next)) {
+                    return end;
+                }
+            }
+            if ends_clause(&line[at..end]) {
+                clause = end;
             }
         }
-        if ends_clause(unit) {
-            clause = at;
-        }
     }
-    if at == line.len() {
-        return at;
-    }
-    match [sentence, clause, at].into_iter().find(|&n| n > 0) {
-        Some(n) => n,
-        // one word longer than any
-        None => (0..=BYTES).rev().find(|&n| line.is_char_boundary(n)).unwrap_or(line.len()),
-    }
+    line.len()
+}
+
+/// Scripts written without spaces between words
+fn unspaced(c: char) -> bool {
+    is_han(c) || matches!(c as u32, 0x3040..=0x30FF | 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF)
+}
+
+/// Belongs to the sentence before it
+fn closes(c: char) -> bool {
+    matches!(c, '”' | '’' | '」' | '』' | '）' | '"' | ')' | '»' | '！' | '？' | '。' | '!' | '?' | '.')
 }
 
 /// The language of a piece of text, between the two of step one
@@ -149,7 +171,10 @@ mod tests {
         let long = "The train leaves at nine, and we have to be there before it does. ".repeat(9);
         let cut = pieces(&long);
         assert!(cut.len() > 2 && cut.iter().all(|(_, p)| p.ends_with("does.")), "{cut:?}");
-        for s in [long.as_str(), &"word ".repeat(500), &"字".repeat(3000), &"x".repeat(5000), &"é, 🙂".repeat(700), "\r\na\r\n\r\nb\r", ""] {
+        assert_eq!(pieces("今日はとても暑いです。これから海に行きますか？はい。").iter().map(|p| p.1).collect::<Vec<_>>(), ["今日はとても暑いです。これから海に行きますか？", "はい。"]);
+        assert_eq!(pieces("He said to me: “I will be there on Friday at 3.30 in the afternoon.” Then he left.")[1].1, "Then he left.");
+        assert_eq!(pieces("मैं कल सुबह दस बजे तक अपने घर पर ही रहूँगा और इंतज़ार करूँगा। आप आइए।").len(), 2);
+        for s in [&"ขอบคุณมากครับ".repeat(90), long.as_str(), &"word ".repeat(500), &"字".repeat(3000), &"x".repeat(5000), &"é, 🙂".repeat(700), "\r\na\r\n\r\nb\r", ""] {
             let cut = pieces(s);
             assert!(cut.iter().all(|(_, p)| !p.is_empty() && p.len() <= BYTES && units(p).len() <= UNITS));
             assert_eq!(cut.iter().map(|(gap, p)| format!("{gap}{p}")).collect::<String>(), s.trim_end());

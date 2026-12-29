@@ -1,12 +1,13 @@
 //! The file written anew, with what its remaining pages use and no more: what
 //! an update cannot do, as the bytes before it stay. Objects are copied as
 //! they are and numbered from 1; streams keep their bytes.
-use crate::append::{may_append, Clean, MOST_NUMBER, OF_ITS_SECTION};
+use crate::append::{alike, may_append, Clean, MOST_NUMBER, OF_ITS_SECTION};
 use crate::arrange::{turned, whole_tree, Placed};
 use crate::{write, Refused};
 use commonty_pdf::crypt::{md5, Sealer};
 use commonty_pdf::lexer::{is_delim, is_space};
 use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page, PdfString, RevisionKind, Stream, StreamData};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::sync::Arc;
@@ -68,13 +69,13 @@ pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused> {
 /// `doc` with `to` alone of its pages and without the objects in `dead`, read back and compared
 pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
     let plan = plan(doc, root, pages, to, dead, cancel)?;
-    let new = Document::open(file(doc, &plan, None, cancel)?, doc.limits().clone(), cancel)?;
+    let new = doc.changed(file(doc, &plan, Lock::Same, cancel)?, cancel)?;
     let wrong = Refused::ReadBack("an object is not as it should be");
     may_append(&new).map_err(|_| Refused::ReadBack("its cross-reference data"))?;
     for (i, (was, o)) in plan.objects.iter().enumerate() {
         let got = new.get(ObjId::new(i as u32 + 1, 0)).map_err(|_| wrong.clone())?;
         let same = match (&*got, o) {
-            (Object::Stream(a), Object::Stream(b)) => a.dict == b.dict && new.stream_raw(&got) == doc.stream_raw(&*doc.get(id(*was))?),
+            (Object::Stream(a), Object::Stream(b)) => alike(&new, &a.dict, &b.dict) && new.stream_opened(&got) == doc.stream_opened(&*doc.get(id(*was))?),
             (a, b) => a == b,
         };
         if !same {
@@ -609,7 +610,7 @@ impl<'a> Rewrite<'a> {
             let o = self.get(num);
             let mut new = self.moved(&o, &mut to);
             if let Object::Stream(s) = &mut new {
-                let raw = self.doc.stream_raw(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
+                let raw = self.doc.stream_opened(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
                 s.dict.insert(key("Length"), Object::Int(raw.len() as i64));
             }
             objects.push((num, new));
@@ -678,11 +679,29 @@ pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused> {
     z.write_all(b).and_then(|()| z.finish()).map_err(|_| Refused::ReadBack("a part could not be made smaller"))
 }
 
-/// The plan as a file, in the kind of cross-reference the old one has, locked by `seal`
-pub fn file(doc: &Document, plan: &Plan, seal: Option<&Sealer>, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
+/// How a file written anew is locked
+#[derive(Clone, Copy)]
+pub enum Lock<'a> {
+    /// as the one it is made of, if that is
+    Same,
+    /// with a password of its own
+    New(&'a Sealer),
+    /// not at all
+    None,
+}
+
+/// The plan as a file, in the kind of cross-reference the old one has
+pub fn file(doc: &Document, plan: &Plan, lock: Lock, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
+    let seal = match lock { Lock::New(s) => Some(s), _ => None };
+    let same = matches!(lock, Lock::Same) && doc.has_lock();
     let packed = plan.tight || doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
     let sealed = |b: &[u8]| -> Result<Option<Vec<u8>>, Refused> { seal.map(|s| s.data(b).ok_or(Refused::ReadBack("its lock"))).transpose() };
-    let strings = |o: &Object| -> Result<Option<Object>, Refused> { seal.map(|s| s.strings(o).ok_or(Refused::ReadBack("its lock"))).transpose() };
+    let strings = |num: usize, o: &Object| -> Result<Option<Object>, Refused> {
+        if same {
+            return doc.sealed(id(num as u32), o).map(|o| Some(o.into_owned())).ok_or(Refused::ReadBack("its lock"));
+        }
+        seal.map(|s| s.strings(o).ok_or(Refused::ReadBack("its lock"))).transpose()
+    };
     let (major, minor) = (doc.header().major, doc.header().minor);
     let minor = if major >= 2 { minor } else if seal.is_some() { 7 } else if packed { minor.max(5) } else { minor };
     let mut out = format!("%PDF-{major}.{minor}\n").into_bytes();
@@ -704,22 +723,28 @@ pub fn file(doc: &Document, plan: &Plan, seal: Option<&Sealer>, cancel: &Cancel)
             Object::Stream(s) => {
                 rows[num] = (1, out.len(), 0);
                 let data = match &s.data {
-                    StreamData::Owned(b) => b,
-                    StreamData::InFile(_) => doc.stream_raw(o).ok_or(Refused::Damaged("a stream was not read whole"))?,
+                    StreamData::Owned(b) => Cow::Borrowed(&b[..]),
+                    StreamData::InFile(_) => doc.stream_opened(o).ok_or(Refused::Damaged("a stream was not read whole"))?,
                 };
-                match (sealed(data)?, strings(&Object::Dict(s.dict.clone()))?) {
+                if same {
+                    let open = Object::Stream(Stream { dict: s.dict.clone(), data: StreamData::Owned(data.into_owned()) });
+                    let Some(Object::Stream(Stream { dict, data: StreamData::Owned(data) })) = strings(num, &open)? else { return Err(Refused::ReadBack("its lock")) };
+                    stream(&mut out, num, &dict, &data);
+                    continue;
+                }
+                match (sealed(&data)?, strings(num, &Object::Dict(s.dict.clone()))?) {
                     (Some(data), Some(Object::Dict(mut d))) => {
                         d.insert(key("Length"), Object::Int(data.len() as i64));
                         stream(&mut out, num, &d, &data);
                     }
-                    _ => stream(&mut out, num, &s.dict, data),
+                    _ => stream(&mut out, num, &s.dict, &data),
                 }
             }
             _ if packed => small.push((num, o)),
             o => {
                 rows[num] = (1, out.len(), 0);
                 out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
-                write::object(&mut out, strings(o)?.as_ref().unwrap_or(o));
+                write::object(&mut out, strings(num, o)?.as_ref().unwrap_or(o));
                 out.extend_from_slice(b"\nendobj\n");
             }
         }
@@ -739,23 +764,39 @@ pub fn file(doc: &Document, plan: &Plan, seal: Option<&Sealer>, cancel: &Cancel)
         // what is in it is locked with it
         let data = deflated(&[head.into_bytes(), body].concat())?;
         let data = sealed(&data)?.unwrap_or(data);
-        let d = Dict::from([kind("ObjStm"), (key("N"), int(some.len())), (key("First"), int(first)), (key("Filter"), Object::Name(key("FlateDecode"))), (key("Length"), int(data.len()))]);
+        let mut d = Dict::from([kind("ObjStm"), (key("N"), int(some.len())), (key("First"), int(first)), (key("Filter"), Object::Name(key("FlateDecode"))), (key("Length"), int(data.len()))]);
+        let mut data = data;
+        if same {
+            let open = Object::Stream(Stream { dict: d, data: StreamData::Owned(data) });
+            let Some(Object::Stream(Stream { dict, data: StreamData::Owned(shut) })) = strings(rows.len(), &open)? else { return Err(Refused::ReadBack("its lock")) };
+            (d, data) = (dict, shut);
+        }
         rows.push((1, out.len(), 0));
         stream(&mut out, rows.len() - 1, &d, &data);
     }
 
     let mut trailer = plan.trailer.clone();
-    if let Some(seal) = seal {
+    let own = if same { Some(doc.lock_dict().ok_or(Refused::ReadBack("its lock"))?) } else { None };
+    if own.is_some() {
+        // the key of the older kinds is made of the file's identifier
+        match doc.trailer().get(&key("ID")).map(|o| doc.resolve(o)).as_deref() {
+            Some(o) => trailer.insert(key("ID"), o.clone()),
+            None => trailer.remove(&key("ID")),
+        };
+    }
+    if let Some(lock) = own.as_ref().or(seal.map(Sealer::dict)) {
         rows.push((1, out.len(), 0));
         out.extend_from_slice(format!("{} 0 obj\n", rows.len() - 1).as_bytes());
-        write::dict(&mut out, seal.dict());
+        write::dict(&mut out, lock);
         out.extend_from_slice(b"\nendobj\n");
         trailer.insert(key("Encrypt"), Object::Ref(id(rows.len() as u32 - 1)));
         // a locked file has to be told from others
-        trailer.entry(key("ID")).or_insert_with(|| {
-            let of = Object::String(PdfString { bytes: md5(&out).to_vec(), hex: true });
-            Object::Array(vec![of.clone(), of])
-        });
+        if own.is_none() {
+            trailer.entry(key("ID")).or_insert_with(|| {
+                let of = Object::String(PdfString { bytes: md5(&out).to_vec(), hex: true });
+                Object::Array(vec![of.clone(), of])
+            });
+        }
     }
     if let Some(Object::Array(ids)) = trailer.get_mut(&key("ID")) {
         if let [Object::String(_), Object::String(second)] = &mut ids[..] {

@@ -455,8 +455,8 @@ pub(crate) struct Page<'a> {
 
 // where an entry stands in the list, newest first: what a page goes on from,
 // so that mail coming in meanwhile neither repeats nor skips one
-fn place(e: &Entry) -> String {
-    format!("{}.{}", e.received, e.id)
+fn place(e: &Entry, at: u64) -> String {
+    format!("{at}.{}", e.id)
 }
 
 fn placed(at: &str) -> Option<(u64, &str)> {
@@ -468,9 +468,10 @@ fn placed(at: &str) -> Option<(u64, &str)> {
 /// `after` on, and a search gives up reading texts at `BODIES`: what a screen
 /// asks for costs the same however large the mailbox is. Without one, all.
 /// With `threads`, a conversation is its newest message here and no other.
+/// `at`: what `list` is in the order of, the greatest first
 /// `search` knows the texts this device keeps; other messages are read
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>, filter: &Filter, asked: Option<&Asked>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
+pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], at: &dyn Fn(&Entry) -> u64, threads: Option<&Threads>, filter: &Filter, asked: Option<&Asked>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
     let limit = limit.map(|l| l.max(1));
     let mut out = Page { entries: Vec::new(), next: None, bodies: 0, deleted: Vec::new(), texts: Default::default() };
     let mut last: Option<&Entry> = None;
@@ -487,13 +488,13 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
             }
             !gone && said.insert(*t)
         }))
-        .filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
+        .filter(|e| after.is_none_or(|a| (at(e), e.id.as_str()) < a));
     // taken from `rest` and not looked at yet, and the messages read
     let mut ahead: VecDeque<&Entry> = VecDeque::new();
     let mut read = HashSet::new();
     while let Some(e) = ahead.pop_front().or_else(|| rest.next()) {
         if limit.is_some_and(|l| out.entries.len() >= l) {
-            out.next = last.map(place);
+            out.next = last.map(|e| place(e, at(e)));
             break;
         }
         if gone(c, e) {
@@ -510,7 +511,7 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
                         if !read.contains(&e.id) {
                             let left = if limit.is_some() { BODIES - out.bodies } else { TOGETHER };
                             if left == 0 {
-                                out.next = last.map(place);
+                                out.next = last.map(|e| place(e, at(e)));
                                 break;
                             }
                             // with the next ones that have to be read too: each

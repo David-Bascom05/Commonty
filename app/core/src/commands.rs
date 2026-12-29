@@ -38,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     "git",
     "scan_code",
     "opened_code",
+    "opened_note",
     "org",
     "agent",
     "photos",
@@ -52,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "computers",
     "ai",
     "crash",
+    "backups",
     "buckets",
     "git_keys",
     "git_save",
@@ -99,6 +101,22 @@ pub fn scanned_code(text: &str) -> Option<String> {
     let t = t.strip_prefix(ADD_LINK).or_else(|| t.strip_prefix("commonty://add#")).unwrap_or(t);
     (!t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         .then(|| t.to_ascii_uppercase())
+}
+
+/// What a mail's notice on a phone was pressed for
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Noted {
+    pub id: String,
+    /// "open", "archive" or "reply"
+    pub act: String,
+}
+
+/// As the phone hands it over: a message's id and one of the three, nothing
+/// else reaches the window
+pub fn noted(said: &serde_json::Value) -> Option<Noted> {
+    let (id, act) = (said["id"].as_str()?, said["act"].as_str()?);
+    let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (hex && ["open", "archive", "reply"].contains(&act)).then(|| Noted { id: id.into(), act: act.into() })
 }
 
 /// The permission that lets the window call a command
@@ -633,6 +651,18 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
+    /// a label's colour, one of the window's names for them; none: grey
+    LabelColour { label: String, colour: Option<String> },
+    /// a label put before another in the column, or last
+    LabelPut { label: String, before: Option<String> },
+    /// received messages out of the inbox until a time, or back in it. Answers
+    /// how each was (`was`), which given here again takes it back
+    Snooze { emails: Vec<MailSnooze> },
+    /// what stands under a new mail (`MailSignature`)
+    Signature,
+    SignatureSave { text: String },
+    /// one of its copies let go
+    SignatureDrop { text: String },
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
     People,
@@ -656,6 +686,9 @@ pub enum Mail {
     /// the same with the files last dropped on the window, whose paths the
     /// app keeps to itself
     AttachDropped { #[serde(default)] files: Vec<DraftFile> },
+    /// the same with files pasted into the text, a picture of the screen say:
+    /// the window has their bytes and no more
+    AttachPasted { #[serde(default)] files: Vec<DraftFile>, pasted: Vec<Pasted> },
     /// every draft, the newest first
     Drafts,
     DraftOpen { id: String },
@@ -683,6 +716,10 @@ pub enum Mail {
     /// the mails that wait because the mail service gave no answer, but for
     /// those the window has in hand
     SendWaiting { but: Vec<String> },
+    /// a draft sent by itself from `when` on (unix seconds), by the first of
+    /// the person's devices that is open then, while it says what it says now;
+    /// none: not by itself. `confirm` as in `Send`
+    SendLater { id: String, when: Option<u64>, #[serde(default)] confirm: BTreeMap<String, String> },
     /// mail to people outside Commonty: whether it can be sent, and how each
     /// that was sent in the last 30 days stands (`Outside`)
     Outside,
@@ -786,6 +823,20 @@ pub struct DraftFile {
     pub hash: String,
 }
 
+/// A file pasted into a draft
+#[derive(Clone, Deserialize, PartialEq)]
+pub struct Pasted {
+    pub name: String,
+    pub base64: String,
+}
+
+// (what was pasted stands in no log)
+impl std::fmt::Debug for Pasted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pasted({} bytes)", self.base64.len())
+    }
+}
+
 /// A draft and what of it the window has seen
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct DraftRef {
@@ -811,6 +862,8 @@ pub struct MailFilter {
     pub folder: Option<String>,
     /// the Trash instead
     pub trash: bool,
+    /// what is put off until a time instead, the soonest first
+    pub snoozed: bool,
     /// searched on the device, in the summaries and the messages themselves:
     /// everywhere but spam and the Trash, unless one of the folders above is named
     pub text: Option<String>,
@@ -854,6 +907,12 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// put off until then
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<u64>,
+    /// it was, and came back into the inbox then: where it stands
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back: Option<u64>,
 }
 
 /// Mail to people outside Commonty
@@ -886,6 +945,26 @@ pub struct OutsideMail {
     pub when: Option<u64>,
 }
 
+/// Messages, and the time they are put off to (unix seconds); none: not
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MailSnooze {
+    pub ids: Vec<String>,
+    pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailSignature {
+    pub text: String,
+    /// others written on two devices at once, the latest first
+    pub copies: Vec<SignatureCopy>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SignatureCopy {
+    pub at: u64,
+    pub text: String,
+}
+
 /// Another message of the conversation an open one is in
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -904,10 +983,14 @@ pub struct MailList {
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases
     pub addresses: Vec<String>,
-    /// every label in use
+    /// every label in use, in the person's order
     pub labels: Vec<String>,
+    /// the colours they have
+    pub colours: BTreeMap<String, String>,
     /// the person's own folders, by name
     pub folders: Vec<MailFolder>,
+    /// when the next one put off comes back: to be read again then
+    pub wakes: Option<u64>,
     /// mail on the boxes that does not open here, a line each for who helps
     pub not_opened: Vec<String>,
     /// set when there is more to look at: ask again with it as `after`
@@ -1090,6 +1173,17 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_names_a_message_and_what_to_do() {
+        let id = "0f".repeat(16);
+        let say = |id: &str, act: &str| noted(&serde_json::json!({ "id": id, "act": act }));
+        assert_eq!(say(&id, "reply"), Some(Noted { id: id.clone(), act: "reply".into() }));
+        for (id, act) in [(id.as_str(), "send"), ("x", "open"), (&"0F".repeat(16), "open"), ("", "archive")] {
+            assert_eq!(say(id, act), None, "{id} {act}");
+        }
+        assert_eq!(noted(&serde_json::json!({ "ok": true })), None);
+    }
+
+    #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
         // each once; their number is no promise, every new app adds one
@@ -1101,6 +1195,7 @@ mod tests {
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"passwords"));
+        assert!(COMMANDS.contains(&"backups"));
         assert!(COMMANDS.contains(&"projects"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));

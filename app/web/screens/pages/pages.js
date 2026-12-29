@@ -36,6 +36,7 @@ import { atOf, whenOf, whenSeen } from "./when.js";
 import * as choices from "./options.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
+import { waiting } from "./waiting.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
@@ -98,7 +99,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); toShare.forget(); forgetSigns();
   tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; parts = []; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -1548,16 +1549,21 @@ async function sharePage(page, at) {
     const top = has.manage ? topOf(page) : page, over = tree.find((n) => n.id === top);
     // what stands inside a page that is shared goes with it
     if (over.id !== page && over.section === "shared") { sharePage(top, at); return; }
-    const p = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", keep: has.manage, className: "pages-pop", find: () => document.querySelector(".pages-screen .psharebtn"),
+    pshare = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", keep: has.manage, className: "pages-pop", find: () => document.querySelector(".pages-screen .psharebtn"),
       body: sharePanel(page, has, { ask, fail, known: () => people.load(spacesOf()), needsPin: () => Boolean(status?.needsPin),
-        copy: () => copyAddress(page),
-        done: (now, words) => {
-          toast(words);
-          const moved = (node.section === PRIVATE_SECTION) === now.people.length > 1;
-          if (moved) { p?.close(); go("pages", { page: shown, focus: false }); }
-        } }) });
+        copy: () => copyAddress(page), later: toShare, done: (now, words) => sharedNow(page, now, words) }) });
   } catch (e) { fail(e); }
 }
+let pshare = null;
+// somebody has the page now, or no more
+function sharedNow(page, now, words) {
+  toast(words);
+  const moved = (tree.find((n) => n.id === page)?.section === PRIVATE_SECTION) === now.people.length > 1;
+  if (!moved) return;
+  pshare?.close();
+  if (here() === "pages") go("pages", { page: shown, focus: false });
+}
+const toShare = waiting({ ask, done: sharedNow, fail: (e, who) => fail(`The page is not shared with ${who}: ${e?.message ?? e}`) });
 const topOf = (page) => { let n = tree.find((x) => x.id === page); while (n?.parent) n = tree.find((x) => x.id === n.parent); return n?.id ?? page; };
 
 // what can be done with a page, and who has it

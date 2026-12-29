@@ -13,7 +13,12 @@
 .label-picks { display: contents; }
 .label-picks c-button { max-width: 200px; }
 .tags .label-field input { height: 32px; }
-.cmdbar .why { display: inline-flex; }
+.cmdbar .why, .cmdbar .cmd-acts { display: inline-flex; flex-shrink: 0; }
+.cmdbar .cmd-acts { gap: 4px; }
+/* the acts are icons, with their words as a tip, where all of it has no room */
+@media (max-width: 1290px) { .cmdbar .cmd-acts .cmd > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 1000px) { .cmdbar .brief > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 760px) { .cmdbar { gap: 0; padding: 0 6px; } .cmdbar .cmd-acts { gap: 0; } }
 .list-head c-select { flex: none; }
 .list .nothing { flex: 1; border: 0; }
 .items .looking { padding: 24px 16px; text-align: center; color: var(--ink-2); font-size: var(--t-sm); }
@@ -21,6 +26,7 @@
 
 .mail-body { flex: 1; min-height: 0; display: flex; }
 .folders { flex-shrink: 0; width: 224px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.folders > * { flex: none; }
 .folders.closed { display: none; }
 .folder { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font: 500 15px var(--sans); color: var(--ink); cursor: pointer; text-align: left; width: 100%; }
 .folder:hover { background: #E9EDF2; }
@@ -58,11 +64,19 @@
 .msg { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); cursor: pointer; font-family: var(--sans); color: var(--ink); }
 .msg:hover { background: var(--panel); }
 .msg.on { background: var(--picked); }
-.msg .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.msg .top { position: relative; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .msg .who { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .many { flex: none; margin-right: auto; margin-left: -4px; font-size: var(--t-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .msg .time { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .msg .time .icon { width: 14px; height: 14px; }
+.msg .quick { display: none; position: absolute; right: -6px; top: 50%; transform: translateY(-50%); gap: 2px; background: var(--panel); }
+.msg.on .quick { background: var(--picked); }
+.msg .quick > span { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 6px; color: var(--ink-2); }
+.msg .quick > span:hover { background: var(--line-soft); color: var(--ink); }
+@media (hover: hover) and (min-width: 721px) {
+  .mail:not(.picking) .msg:hover .quick { display: flex; }
+  .mail:not(.picking) .msg:hover .time { visibility: hidden; }
+}
 .msg .subj { font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .start { font-size: var(--t-sm); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -118,6 +132,8 @@
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
 .text-body c-iconbutton { margin: 10px 0; }
 .text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
+.pick-time { display: flex; gap: 12px; }
+.pick-time c-field { flex: 1; min-width: 0; }
 .new-label { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .new-label c-field { width: 100%; }
 /* files held over what is written */
@@ -166,6 +182,10 @@
 .pictured[hidden] { display: none; }
 .chip { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 6px 0 12px; border-radius: 15px; background: var(--picked); color: var(--navy); font-size: 14px; font-weight: 600; max-width: 100%; }
 .attached .chip { overflow-wrap: anywhere; }
+.label-dot { flex: none; width: 10px; height: 10px; border-radius: 5px; }
+.label-dots { flex: none; display: flex; gap: 4px; align-self: center; margin-left: auto; }
+.label-lines { display: flex; flex-direction: column; gap: 2px; flex: none; }
+.label-lines .dragging { position: relative; z-index: 1; background: var(--panel); box-shadow: var(--shadow-pop); border-radius: var(--r-sm); }
 .chip .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip button { flex-shrink: 0;  width: 22px; height: 22px; border: 0; border-radius: 11px; background: transparent; color: var(--navy); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .chip button .icon { width: 10px; height: 10px; }
@@ -226,6 +246,11 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 @media (max-width: 720px) {
   .cmdbar { display: none; }
   /* only while a finger is on it: text that cannot be selected is not found */
+  .items { overflow-x: clip; }
+  .msg { touch-action: pan-y; }
+  .msg.pushed { position: relative; background: var(--paper); }
+  .pushed-to { position: absolute; inset: 0 100% 0 -100%; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 24px; background: var(--green); color: var(--paper); font-size: var(--t); font-weight: 600; }
+  .pushed-to.left { inset: 0 -100% 0 100%; justify-content: flex-start; }
   .msg.held { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   .mail.picking .list .phone-tabs { display: none; }
   .folders { display: none; }

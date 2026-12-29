@@ -48,14 +48,14 @@ with subtest("what a device pushes into the box's store is cloned from it"):
 with subtest("without the settings, the storage user's things are in reach"):
     was = reach("git-open")
     print(was)
-    for thing in ["storage-user", "key", "key-by-proc", "environ", "state", "signal", "feed", "secret", "store"]:
+    for thing in ["storage-user", "key", "key-by-proc", "environ", "state", "signal", "feed", "secret", "store", "store-read", "store-write", "store-delete"]:
         assert was[thing] == "reached", (thing, was)
 
-with subtest("the git service reaches the store it serves from, and nothing else"):
+with subtest("the git service reads the store it serves from, and reaches nothing else"):
     now = reach("git-reach")
     print(now)
-    assert now["store"] == "reached", now
-    for thing in ["storage-user", "state", "signal", "key", "key-by-proc", "environ", "feed", "attach", "secret"]:
+    assert now["store"] == "reached" and now["store-read"] == "reached", now
+    for thing in ["storage-user", "state", "signal", "key", "key-by-proc", "environ", "feed", "attach", "secret", "store-write", "store-delete"]:
         assert now[thing] == "refused", (thing, now)
 
 with subtest("it still reads the store and answers"):

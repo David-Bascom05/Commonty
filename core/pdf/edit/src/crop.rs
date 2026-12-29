@@ -35,7 +35,7 @@ pub fn crop(doc: &Document, pages: &[(usize, Option<Bounds>)], cancel: &Cancel) 
     if changed.is_empty() {
         return Err(Refused::Unchanged);
     }
-    let new = Document::open(append(doc, &changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &changed)?, cancel)?;
     check(doc, &new, &changed)?;
     let got = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?.1;
     let right = |(i, (g, was)): (usize, (&Page, &Page))| g.id == was.id && g.rotate == was.rotate && g.media_box == was.media_box && near(&g.crop_box, want.get(&i).unwrap_or(&was.crop_box));

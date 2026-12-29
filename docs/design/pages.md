@@ -524,6 +524,12 @@ keeps Owner.
   have people all the same, the page is listed once, a page's words go into both,
   its people are those of both, and who is taken out is taken out of both. Nobody
   is asked in anywhere by a device alone.
+- A page is shared when this device has read all that stands in it (`to_come`,
+  `fetch`): a page inside it that is not here yet would be blank for whoever is asked
+  in. What is missing is read in the background, the panel says "Sharing when “…” has
+  loaded", and the page is shared by itself then. While no box answers, the panel says
+  that too. It can be called off there, and it ends when the app locks: the PIN it goes
+  with is kept nowhere.
 - A photo of the person's Photos or a file of their Files gets a copy in the page
   before it is shared. One that could not be copied, and a file still to be sent,
   is said at the top of the page to those who may write there. It is not copied
