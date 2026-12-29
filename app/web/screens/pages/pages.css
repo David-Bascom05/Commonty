@@ -382,7 +382,7 @@
 /* as wide as the two buttons on it, however small the picture is */
 .pages-screen .filecard.pic.seen { min-width: min(128px, 100%); }
 .pages-screen .filecard.seen > .fcard,
-.pages-screen .filecard.seen > c-iconbutton:not(.dbx) { display: none; }
+.pages-screen .filecard.seen > c-iconbutton:not(.dbx, .pstand) { display: none; }
 .pages-screen .filecard > .fshow { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
 .pages-screen .fshow img,
 .pages-screen .filecard > video.fplay { display: block; max-width: 100%; max-height: 520px; border-radius: var(--r); background: var(--panel); }
