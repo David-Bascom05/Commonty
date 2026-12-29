@@ -137,6 +137,17 @@ Photos picked with "Add photos" on a computer are listed until they are in,
 sealed beside the library: what a lock or a stop left goes in after the next
 unlock, and the page then names what is missing (photos_adding.rs).
 
+A photo a person adds is in whether a box answers or not. It goes straight to
+the boxes; where they do not take it, it is sealed on this device as any other
+save is, shows at once, and goes with the next sync. For a minute after a send
+that no box took, and while the services do not answer, the next ones are saved
+here without a try. Such a photo is compared with none already there, as that
+may read the boxes. A test adds pictures and a film with the box away, starts
+the app again, and reads them on another device
+(`a_photo_added_with_no_box_is_in_at_once_and_sent_later`).
+An import and a watched folder wait for the boxes as before: a copy of all they
+bring would fill the disk.
+
 Version one imports:
 
 - The old system's Ente library: its rescued originals and its database dump,

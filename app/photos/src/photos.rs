@@ -238,9 +238,11 @@ pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(
 /// An import's writes: its files (originals, screen pictures) sealed from
 /// their source straight to the boxes together, a bundle at a time, never
 /// into this device's cache (storage's direct.rs); the rest as `Store`.
-/// With no boxes in the account yet, files are saved as any other is.
+/// With no boxes in the account yet, or `here`, files are saved as any other
+/// is: sealed on this device, and sent by the next sync.
 pub struct Sending<'a> {
     d: &'a Device,
+    here: bool,
     session: Mutex<Option<commonty_storage::client::Direct>>,
     // sessions given up: what was sent in one is not stored, so nothing
     // stored before it is committed (`sources_done`)
@@ -250,7 +252,7 @@ pub struct Sending<'a> {
 }
 
 impl<'a> Sending<'a> {
-    pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
+    pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, here: false, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
 
@@ -287,7 +289,7 @@ impl Blobs for Sending<'_> {
 
     fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
-        if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
+        if self.here || !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
@@ -537,6 +539,7 @@ pub trait PhotosExt {
     fn photos_weekly(&self);
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String>;
+    fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
     fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
@@ -565,6 +568,33 @@ fn added_json(name: &str, a: &Added) -> Value {
         Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
         Added::Failed(e) => not_added(name, e),
     }
+}
+
+// how long after a send that no box took the next files a person adds are
+// saved here without one being tried
+const NO_ANSWER: std::time::Duration = std::time::Duration::from_secs(60);
+#[derive(Default)]
+struct NoAnswer(Option<std::time::Instant>);
+impl OfSitting for NoAnswer { const APP: &'static str = "photos"; }
+
+// A file the person added is in whether a box answers or not: straight to the
+// boxes, or where they did not take it, on this device until they do
+fn added_whatever_answers(d: &Device, file: impl Fn() -> Result<Bring, String>) -> Result<Added, String> {
+    let s = d.this_sitting().ok_or("locked")?;
+    let lately = s.memory(|n: &mut NoAnswer| n.0).flatten().is_some_and(|t| t.elapsed() < NO_ANSWER);
+    let one = |here: bool| -> Result<(Added, bool), String> {
+        let (mut all, away) = d.photos_bring_to(vec![file()?], false, here)?;
+        Ok((all.pop().ok_or("nothing added")?.0, away))
+    };
+    if !lately && !d.online.offline() {
+        match one(false) {
+            Ok((added, away)) if !away || matches!(added, Added::Entry { .. }) => return Ok(added),
+            Ok(_) => { s.memory(|n: &mut NoAnswer| n.0 = Some(std::time::Instant::now())); }
+            // it may be like one that only the boxes have
+            Err(_) => d.photos_unlocked()?,
+        }
+    }
+    one(true).map(|(a, _)| a)
 }
 
 fn not_added(name: &str, why: &str) -> Value {
@@ -628,12 +658,17 @@ impl PhotosExt for Device {
     /// The same; `once`: a file whose bytes the library holds already, in
     /// Trash too, gets no second entry (a phone's gallery, sent anew after
     /// the app was installed again). One too large to hold is not compared.
-    fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String> {
+    fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String> { self.photos_bring_to(files, once, false) }
+
+    /// The same; `here`: saved on this device with no box asked, and sent by
+    /// the next sync, as any other file is
+    fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
         let fp_key = p.read().fp_key();
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
-        let b = Sending::new(self);
+        let mut b = Sending::new(self);
+        b.here = here;
         let now = commonty_app_device::device::now() as i64;
         let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
@@ -650,6 +685,7 @@ impl PhotosExt for Device {
             if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
             let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
+                if here { made.compared_with_none(); }
                 // brought in before: that entry it is, in Trash too
                 if let Some(id) = made.id().filter(|id| p.read().library().get(id).is_some()) { finish(ready, out)?; out.push((Added::Entry { id, shared: true }, Some(hash), false)); return Ok(()); }
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
@@ -790,9 +826,9 @@ impl PhotosExt for Device {
         for file in files {
             let name = file.name.clone();
             // one that fails says so by its name, and the next is tried
-            match to_bring(file, "added").map_err(|e| e.to_string()).and_then(|file| self.photos_bring(vec![file])) {
+            match added_whatever_answers(self, || to_bring(file.clone(), "added").map_err(|e| e.to_string())) {
                 Err(error) => results.push(not_added(&name, &error)),
-                Ok((added, _)) => results.extend(added.iter().map(|(a, ..)| added_json(&name, a))),
+                Ok(added) => results.push(added_json(&name, &added)),
             }
         }
         Ok(json!(results))
@@ -802,10 +838,13 @@ impl PhotosExt for Device {
     /// end-to-end tests)
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
-        let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
-        let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
-        let (added, _) = self.photos_bring(ups)?;
-        Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
+        let up = |(name, bytes, modified): &(String, Vec<u8>, i64)| Bring::Whole(Upload { name: name.clone(), bytes: bytes.clone(), from: Some("added".into()), modified: *modified, given: Default::default() });
+        let (added, away) = self.photos_bring(files.iter().map(up).collect())?;
+        let one = |(f, (a, ..)): (&(String, Vec<u8>, i64), (Added, _, _))| match a {
+            Added::Failed(_) if away => added_whatever_answers(self, || Ok(up(f))).map(|a| added_json(&f.0, &a)),
+            a => Ok(added_json(&f.0, &a)),
+        };
+        files.iter().zip(added).map(one).collect::<Result<Vec<_>, _>>().map(|a| json!(a))
     }
 
     /// The tiles of the month the window opened or asked for, fetched

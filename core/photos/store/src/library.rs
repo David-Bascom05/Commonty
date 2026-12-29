@@ -384,6 +384,9 @@ impl Made<'_> {
     pub fn name(&self) -> &str { &self.up.name }
     /// The entry's id, where its source gives one
     pub fn id(&self) -> Option<[u8; 32]> { self.up.given.id }
+    /// Stored as a new copy, compared with none already there: a comparison
+    /// reads those, which may be on the boxes only
+    pub fn compared_with_none(&mut self) { self.original = None; }
     /// The original's hash, as its kept form records it: what an import
     /// checks its source against when it goes on later.
     pub fn hash(&self) -> [u8; 32] {

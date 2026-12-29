@@ -323,6 +323,7 @@ pub struct Slow {
     asked: std::sync::atomic::AtomicUsize,
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
+    off: std::sync::atomic::AtomicBool,
     // sends stop half way: whether they do, and how many have
     halved: std::sync::Mutex<(bool, usize)>,
     whole: std::sync::Condvar,
@@ -519,6 +520,13 @@ impl Slow {
     pub fn refuse(&self, prefix: Option<&str>) {
         *self.refuses.lock().unwrap() = prefix.map(str::to_string);
     }
+    /// Unplugged, or back: every call fails while it is
+    pub fn off(&self, off: bool) {
+        self.off.store(off, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn plugged(&self) -> std::io::Result<()> {
+        if self.off.load(std::sync::atomic::Ordering::SeqCst) { Err(std::io::ErrorKind::ConnectionRefused.into()) } else { Ok(()) }
+    }
     /// `f` as the next file whose name begins so is read
     pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static) {
         *self.then.lock().unwrap() = Some((prefix.into(), Box::new(f)));
@@ -537,6 +545,7 @@ impl Slow {
 
 impl commonty_storage::boxes::PieceStore for Slow {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.plugged()?;
         let mut h = self.halved.lock().unwrap();
         h.1 += (h.0 && with_the_client()) as usize;
         drop(self.whole.wait_while(h, |h| h.0).unwrap());
@@ -544,6 +553,7 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(())
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.plugged()?;
         // run without the lock: it may wait while other files are read
         let then = self.then.lock().unwrap().take_if(|(p, _)| name.starts_with(p.as_str()));
         if let Some((_, f)) = then {
@@ -557,13 +567,16 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(all[from..all.len().min(from.saturating_add(len as usize))].to_vec())
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.plugged()?;
         Ok(self.files().contains_key(name))
     }
     fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.plugged()?;
         self.files().remove(name);
         Ok(())
     }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.plugged()?;
         if self.refuses.lock().unwrap().as_ref().is_some_and(|r| prefix.starts_with(r.as_str())) {
             return Err(std::io::Error::other("not now"));
         }
@@ -573,6 +586,7 @@ impl commonty_storage::boxes::PieceStore for Slow {
         commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
     }
     fn free(&self) -> std::io::Result<u64> {
+        self.plugged()?;
         drop(self.files());
         Ok(1 << 40)
     }

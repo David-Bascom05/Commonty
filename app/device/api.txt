@@ -889,6 +889,7 @@ crate::testing: impl Slow :: pub fn each(&self, ms: u64)
 crate::testing: impl Slow :: pub fn halve(&self, on: bool)
 crate::testing: impl Slow :: pub fn hold(&self)
 crate::testing: impl Slow :: pub fn names(&self, prefix: &str) -> Vec<String>
+crate::testing: impl Slow :: pub fn off(&self, off: bool)
 crate::testing: impl Slow :: pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static)
 crate::testing: impl Slow :: pub fn refuse(&self, prefix: Option<&str>)
 crate::testing: impl Slow :: pub fn release(&self)

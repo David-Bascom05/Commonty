@@ -10,6 +10,7 @@ impl<T: Read + Seek + Send> ReadSeek for T {}
 
 type Open = Arc<dyn Fn() -> io::Result<File> + Send + Sync>;
 
+#[derive(Clone)]
 pub struct Picked {
     pub name: String,
     /// In bytes, where it is known before it is read

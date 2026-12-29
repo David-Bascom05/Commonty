@@ -45,6 +45,7 @@ crate::photos: impl Drop for Open
 crate::photos: impl Drop for Sending<'_>
 crate::photos: impl OfSitting for HiddenUntil
 crate::photos: impl OfSitting for Keys
+crate::photos: impl OfSitting for NoAnswer
 crate::photos: impl OfSitting for Open
 crate::photos: impl PhotosExt for Device
 crate::photos: impl Store<'_>
@@ -83,6 +84,7 @@ crate::photos: pub trait PhotosExt :: fn photos_add(&self, files: Vec<(String, V
 crate::photos: pub trait PhotosExt :: fn photos_add_picked(&self, files: Vec<Picked>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>
 crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>
+crate::photos: pub trait PhotosExt :: fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_close_hidden(&self) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>
