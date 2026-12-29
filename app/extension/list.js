@@ -21,9 +21,12 @@ export const STATES = {
 // the way to be left alone on this site; taken back in the popup's settings
 export const never = (onclick) => el("div", { className: "more" }, el("button", { textContent: "Not on this site", onclick }));
 
+/** The key that copies each part of the login chosen in the popup: the app's own letters */
+export const KEYS = { user: "U", password: "C", code: "T" };
+
 // beside a login in the popup: its parts to copy, for where filling is no help
 const copying = (l, row, pressed) => {
-  const part = (words, what) => el("button", { className: "quiet", textContent: words, onclick: (e) => pressed(e, { do: "copy", what, id: l.id, user: l.user }) });
+  const part = (words, what) => el("button", { className: "quiet", textContent: words, title: `Key: ${KEYS[what]}`, ariaKeyShortcuts: KEYS[what], value: what, onclick: (e) => pressed(e, { do: "copy", what, id: l.id, user: l.user }) });
   // a login that asks for the PIN: Commonty's window takes it, and this one closes then
   const parts = el("div", { className: "parts", hidden: true }, l.user && part("User name", "user"),
     ...(l.asks ? [el("button", { className: "quiet", textContent: "Password in Commonty", onclick: (e) => pressed(e, { do: "open" }) })]
@@ -33,6 +36,7 @@ const copying = (l, row, pressed) => {
   more.onclick = () => { parts.hidden = !parts.hidden; more.ariaExpanded = String(!parts.hidden); };
   const login = el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
   login.dataset.id = l.id;
+  login.dataset.asks = l.asks === true;
   return login;
 };
 
