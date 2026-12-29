@@ -433,7 +433,11 @@ mod tests {
         let settled = || {
             let from = Instant::now();
             loop {
-                let all = ask(json!({ "do": "apps" }));
+                // one look missed is looked again, as the page does
+                let Ok(all) = told(login(), &json!({ "do": "apps" })) else {
+                    assert!(from.elapsed() < Duration::from_secs(1200));
+                    continue;
+                };
                 let v = all["apps"].as_array().unwrap().iter().find(|a| a["id"] == "valkey").unwrap().clone();
                 if !["installing", "updating", "removing", "starting"].contains(&v["state"].as_str().unwrap()) {
                     return v;
@@ -474,8 +478,13 @@ mod tests {
         assert_eq!(settled()["state"], "none");
         ask(json!({ "do": "appInstall", "app": "valkey" }));
         assert_eq!((&settled()["state"], says("get a").as_str(), password()), (&json!("running"), "42", first));
+        // another app with the same image keeps it
+        let shared = "export CONTAINERS_STORAGE_CONF=$HOME/.config/commonty-apps/storage.conf; I=$(podman images --format '{{.Repository}}:{{.Tag}}' | grep /valkey-main)";
+        login().said(&format!("{shared}; podman tag \"$I\" localhost/commonty/another-valkey:1")).unwrap();
         ask(json!({ "do": "appRemove", "app": "valkey", "wipe": true }));
         assert_eq!(settled()["state"], "none");
         assert_eq!(login().said("ls -A ~/apps ~/.config/commonty-apps | grep -c valkey; true").unwrap().trim(), "0");
+        let left = login().said("export CONTAINERS_STORAGE_CONF=$HOME/.config/commonty-apps/storage.conf; podman images --format '{{.Repository}}' | grep valkey; podman rmi localhost/commonty/another-valkey:1 >/dev/null").unwrap();
+        assert!(left.contains("another-valkey") && !left.contains("/valkey-main"), "{left}");
     }
 }

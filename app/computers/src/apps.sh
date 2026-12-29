@@ -82,6 +82,13 @@ try() {
     fail "${why:-$(tail -n 1 "$said" | cut -c1-200)}"
   fi
 }
+# lets go of the images of this app but those named in $1. By name, never by what
+# they are: another app may have the same one under a name of its own
+ours() {
+  podman images --format "{{.Repository}}:{{.Tag}}" --filter "reference=localhost/commonty/$app-*" | while read -r i; do
+    case "$i" in "localhost/commonty/$app-"*) case "$1" in *"$i "*) ;; *) podman rmi "$i" >/dev/null 2>&1 || true ;; esac ;; esac
+  done
+}
 units() { ls "$quadlets/commonty-$app"-*.container 2>/dev/null || true; }
 names() { sed "s/	.*//" "$me/ups" 2>/dev/null || true; }
 # in one word: each brings the others back up otherwise
@@ -110,7 +117,7 @@ if [ "$what" = remove ] || [ "$what" = wipe ]; then
   rm -f $(units) "$me/is" "$me/off"
   user daemon-reload
   if command -v podman >/dev/null; then
-    for i in $(podman images -q --filter "reference=localhost/commonty/$app-*" 2>/dev/null | sort -u); do podman rmi -f "$i" >/dev/null 2>&1 || true; done
+    ours ""
   fi
   if [ "$what" = wipe ]; then
     try podman unshare rm -rf "$data"
@@ -219,9 +226,7 @@ if up || { [ -e "$me/first" ] && anew && up; }; then
   rm -f "$me/off"
   if [ "$what" = update ]; then podman unshare rm -rf "$HOME/apps/.$app.before"; fi
   # images of the ones before
-  podman images --format "{{.Repository}}:{{.Tag}}" --filter "reference=localhost/commonty/$app-*" | sed "s/^docker.io.//" | while read -r i; do
-    case "$images" in *"$i "*) ;; *) podman rmi -f "$(podman images -q --no-trunc "$i")" >/dev/null 2>&1 || true ;; esac
-  done
+  ours "$images"
   rm -rf "$fresh" "$said"
   exit 0
 fi
