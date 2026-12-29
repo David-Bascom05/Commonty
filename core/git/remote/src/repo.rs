@@ -1151,6 +1151,8 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    let doing = if public { "Making this repository public" } else { "Making this repository private" };
+    let held = crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
     // what its owner wrote in issues and pull requests while public, read
     // before anything is ordered: where some of it is missing nothing changed
     let talk = if public { Vec::new() } else { crate::talk::for_move(area(c, repo, true).as_mut(), m.rid, lose_missing, Vec::new())? };
@@ -1164,12 +1166,9 @@ pub fn move_to_with(
     let proof = fresh.ordered_newest(&next);
     let key = c.device_key();
     // what the old place holds, checked
-    let mut from = area(c, repo, was_public);
-    let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
-    let mut packs = Vec::new();
-    for p in from.packs() {
-        packs.push((p.clone(), from.get_pack(&p)?));
-    }
+    let mut from = held.over(area(c, repo, was_public));
+    let l = Loaded::load(&mut from, &owner, repo, &signers);
+    let packs = from.all_packs()?;
     let mut tips = Vec::new();
     for v in l.refs.values() {
         for (id, t) in v {
@@ -1180,10 +1179,10 @@ pub fn move_to_with(
     // like the rest; going public they stay private where they are (their
     // artifacts were made for the repository's readers then)
     let (mut runs, mut run_objects) = if was_public && !public {
-        let (mut files, objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+        let (mut files, objects) = crate::ci::for_move(&mut from, &owner, repo, &signers);
         // and the issues and pull requests, with what was written since,
         // beside those from before it was public
-        files.extend(crate::talk::for_move(from.as_mut(), m.rid, lose_missing, talk)?);
+        files.extend(crate::talk::for_move(&mut from, m.rid, lose_missing, talk)?);
         (files, objects)
     } else {
         (Vec::new(), BTreeMap::new())
@@ -1191,11 +1190,11 @@ pub fn move_to_with(
     // releases and caches go with it both ways: a release is the repository's
     // to publish, a cache its builds'
     {
-        let (r, ro) = crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
-        let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
-        let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (r, ro) = crate::signed::for_move::<crate::releases::Release>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
+        let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
+        let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
         // packages too: they are read by the repository's readers
-        let (p, po) = crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (p, po) = crate::signed::for_move::<crate::packages::Package>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
         runs.extend(r);
         runs.extend(k);
         runs.extend(a);
@@ -1212,6 +1211,9 @@ pub fn move_to_with(
         run_objects.extend(ko);
     }
     tips.extend(runs);
+    if !lose_missing {
+        from.whole()?;
+    }
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
     let mut named = named_lfs(c, &packs, &targets(&l))?;
@@ -1550,6 +1552,14 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
+    in_packs(dir, packs, tips, |git| {
+        let blobs = git.blobs(tips, &[])?;
+        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+    })
+}
+
+// `look` at a repository made of the packs, which hold every one of `tips`
+fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: impl FnOnce(&Git) -> Result<T, String>) -> Result<T, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let r = (|| {
@@ -1570,27 +1580,37 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
         if let Some(t) = tips.iter().find(|t| !git.has(t)) {
             return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
         }
-        let tips: Vec<String> = tips.to_vec();
-        let blobs = git.blobs(&tips, &[])?;
-        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+        look(&git)
     })();
     let _ = std::fs::remove_dir_all(dir);
     r
 }
 
-// The Git LFS objects a repository's commits name, wherever it is kept
-pub fn named_objects(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String> {
-    let owner = c.owner();
-    let signers = c.signers();
-    let (_, public) = locate(c, repo);
+// Every Git LFS object a pointer in the repository's commits names, for the
+// deletes of what is kept beside them
+pub(crate) fn objects_in(c: &dyn Storage, l: &Loaded, packs: &[(String, Vec<u8>)]) -> Result<BTreeSet<String>, String> {
+    Ok(named_lfs(c, packs, &targets(l))?.into_keys().collect())
+}
+
+// Which of `commits` the records that count here do not lead to
+pub(crate) fn not_reached(c: &mut dyn Storage, repo: &str, public: bool, commits: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+    let (owner, signers) = (c.owner(), c.signers());
     let mut a = area(c, repo, public);
-    let l = Loaded::load(a.as_mut(), &owner, repo, &signers);
+    let tips = targets(&Loaded::load(a.as_mut(), &owner, repo, &signers));
+    let mut apart: BTreeSet<String> = commits.into_iter().filter(|o| !tips.contains(o)).collect();
+    if apart.is_empty() {
+        return Ok(apart);
+    }
     let mut packs = Vec::new();
     for p in a.packs() {
         packs.push((p.clone(), a.get_pack(&p)?));
     }
     drop(a);
-    Ok(named_lfs(c, &packs, &targets(&l))?.into_keys().collect())
+    let dir = c.dir().join("git-lfs-tmp").join(format!("reach-{}", std::process::id()));
+    in_packs(&dir, &packs, &tips, |git| {
+        apart.retain(|o| !tips.iter().any(|t| git.is_ancestor(o, t).unwrap_or(false)));
+        Ok(apart)
+    })
 }
 
 // every commit any of the records points at
@@ -2009,7 +2029,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     rename_with(c, repo, to, fresh, false)
 }
 
-// `lose_missing`: without the comments no box gives back (talk::for_move)
+// `lose_missing`: without what no box gives back, or a box that is away may
+// hold alone
 pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
         return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
@@ -2038,6 +2059,12 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
+    // what stayed private when it went public is cleared under the old name too
+    let doing = "Renaming this repository";
+    let was_public = locate(c, repo).1;
+    let without = Some(lose_missing);
+    let held = crate::left_out::none(c, repo, was_public, doing, without)?;
+    let held_private = if was_public { crate::left_out::none(c, repo, false, doing, without)? } else { Default::default() };
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);
@@ -2046,33 +2073,37 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     if public {
         fresh.may_publish(c, Some(&m))?;
     }
-    let mut from = area(c, repo, public);
-    let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
-    let mut packs = Vec::new();
-    for p in from.packs() {
-        packs.push((p.clone(), from.get_pack(&p)?));
-    }
+    let mut from = held.over(area(c, repo, public));
+    let l = Loaded::load(&mut from, &owner, repo, &signers);
+    let packs = from.all_packs()?;
     // CI runs where the repository is, signed again for the new name
-    let (runs, mut run_objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+    let (runs, mut run_objects) = crate::ci::for_move(&mut from, &owner, repo, &signers);
     // releases and caches, signed again for the new name as they are read
     let mut renamed_records = Vec::new();
     for (files, objects) in [
-        crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
-        crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
-        crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
-        crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::releases::Release>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::caches::Cache>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::actions::ActionLock>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::packages::Package>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
     ] {
         renamed_records.extend(files);
         run_objects.extend(objects);
     }
     // issues, pull requests and comments
-    renamed_records.extend(crate::talk::for_move(from.as_mut(), m.rid, lose_missing, Vec::new())?);
+    renamed_records.extend(crate::talk::for_move(&mut from, m.rid, lose_missing, Vec::new())?);
+    if !lose_missing {
+        from.whole()?;
+    }
     // and what was left private when it went public, which stays private
     let (old_private, private_objects, private_talk) = if public {
         drop(from);
-        let mut p = area(c, repo, false);
-        let (files, objects) = crate::ci::for_move(p.as_mut(), &owner, repo, &signers);
-        (files, objects, crate::talk::for_move(p.as_mut(), m.rid, lose_missing, Vec::new())?)
+        let mut p = held_private.over(area(c, repo, false));
+        let (files, objects) = crate::ci::for_move(&mut p, &owner, repo, &signers);
+        let talk = crate::talk::for_move(&mut p, m.rid, lose_missing, Vec::new())?;
+        if !lose_missing {
+            p.whole()?;
+        }
+        (files, objects, talk)
     } else {
         drop(from);
         (Vec::new(), BTreeMap::new(), Vec::new())
