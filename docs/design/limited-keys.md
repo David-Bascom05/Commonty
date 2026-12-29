@@ -51,7 +51,8 @@ keys is an account action, and those are never asked for from outside the app
 
 ## The record
 
-A key is `limited::rules::Grant`, and never edited:
+A key is `limited::rules::Grant`. The one edit is taking a thing that is gone
+out of it (below):
 
 - its name, when made, when it ends (30 days unless chosen; 366 at most;
   never "never");
@@ -60,7 +61,13 @@ A key is `limited::rules::Grant`, and never edited:
 - its actions, by id (`bucket.read`, `repo.push`);
 - its level (cli.md, Levels): Ask every time; Allow reads only; Allow, ask
   before risky steps (the start); Allow everything; and whether "ask" means
-  refuse instead;
+  refuse instead. A thing it reaches may have a level of its own
+  (`Reach::level`), as one key may reach a bucket, which asks before it
+  deletes, and a repository, where nobody could be asked. It is left out when
+  the key's own holds, so a key without one is stored as before. It is never
+  less careful than the key's, which is the most careful of all its things: a
+  record that says otherwise is refused. Of several entries that match, the
+  most careful counts;
 - optionally the client addresses it works from, and how much its writes may
   hold at once (0 stores nothing).
 
@@ -70,6 +77,13 @@ The member's list (`limited::list::KeyList`) is the only place keys are made,
 cancelled and replaced, each change one higher in number. Replace is one
 press: the old key stops, a new id and secret have the same powers for as
 long again.
+
+A thing that is gone (a bucket removed) is taken out of every key
+(`Change::Unreach`): a key for nothing else goes, any other keeps the rest as
+it was. Things are named by random ids, so one made later under the same name
+is never in an old key. A build that does not know a field of the list refuses
+the whole list, and every key in it, until it is updated: it never reads a key
+as wider than it is.
 
 ## Using a key
 
@@ -188,9 +202,9 @@ Surveyed 2026-12-22 across the branches.
 ## What changes for someone who uses Developer settings
 
 Nothing now: remembered programs, their levels, Stop and the questions are as
-before, and the agent's tests pass unchanged. When the list is built it is
-named "Programs" and shows keys beside local programs, with where each is,
-what it may do, when it was last used, and Stop.
+before, and the agent's tests pass unchanged. Keys have their
+own page, Settings, API keys: what each reaches, what it may do, when it was
+last used and when it ends, New key, Replace and Stop.
 
 ## Built and not yet
 
@@ -202,11 +216,18 @@ The users Worker orders each list's head and signs its answers to a fresh
 nonce (`/v1/ordered`, `accounts/worker/src/ordered.rs`); the client reads and
 verifies them. Public buckets are ordered the same way.
 
-Not yet, each needed before any service is served: queued asks; sealing secrets to checkers; making and cancelling
-in Settings and the CLI; the Programs list; last use; moving the agent's
-Allow and Deny state itself into the shared crate. Only `Bucket` has
-`served` true, for the S3 handler in `core/buckets`, which nothing runs
-outside its tests: no key opens anything yet.
+On this computer (`app/git/src/keys.rs`, `app/web/shared/keys/keys.js`): one
+command and one form for every service's keys. A key is for buckets,
+repositories or both, each with its own actions; the form opens from Settings,
+API keys, and from a bucket or a repository with that thing chosen. Rights are
+chosen once for all of a key's buckets and once for all its repositories. The
+byte limit is the key's, the largest any of its parts asks for: a bucket's
+10 GiB; Git holds each push, release and package to its own 2 GiB besides.
+
+Not yet, each needed before any service is served elsewhere: queued asks; sealing secrets to checkers; making and cancelling
+in the CLI; moving the agent's
+Allow and Deny state itself into the shared crate. `Bucket` and
+`Repository` are served, on this computer alone (buckets.md, git.md).
 
 Open for David: compute.md allows a secret "on other hardware" for attested
 boxes. A granted Files folder there would put its key set on a box the member
