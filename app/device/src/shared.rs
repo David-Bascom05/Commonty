@@ -898,8 +898,12 @@ impl Device {
             if lost.is_some(){return Ok(false);}
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
+                let mut base=intent.edit.as_ref().unwrap().base;
+                if let Some(own)=&own{
+                    let edit=intent.edit.as_mut().unwrap();
+                    (edit.name,base)=items::base_of(content,own,edit)?;intent.name=edit.name.clone();
+                }
                 let edit=intent.edit.as_ref().unwrap();
-                let base=match &own{Some(own)=>items::base_of(content,own,edit)?,None=>edit.base};
                 let header=commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base,time:edit.time,bytes:vec![]};
                 intent.progress=Some(content.begin_streaming_edit(header,intent.source.bytes)?);intent.chain=[0;32];
             }

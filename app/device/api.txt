@@ -1326,6 +1326,7 @@ crate::testing: pub fn let_go(at: &Path) -> usize
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
+crate::testing: pub fn send_kept(d: &crate::device::Device)
 crate::testing: pub fn space_writing(device: &Device, on: bool)
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn sum(bytes: &[u8]) -> [u8; 32]

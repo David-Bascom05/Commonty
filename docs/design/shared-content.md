@@ -297,7 +297,10 @@ queue (`shared/items.rs`), as an item of its own:
   there already stays another's; the new file gets a number.
 - `space_item_again` goes over what the app put there last, known by the sum of
   its bytes, so another device of the person's can do it too. What somebody
-  made of it meanwhile stays, and the new words go beside it, unasked.
+  made of it meanwhile stays, and the new words go beside it, unasked: also
+  what the person made of it in Files that waits here or was refused, for only
+  what the app itself put into the queue is followed or replaced. A file that
+  was renamed is known by the same sum, and keeps its new name.
 - `space_people` says who can read what is put there as last known here, and
   asks again behind. It is dropped when the users service says the person is
   not in the space any more.

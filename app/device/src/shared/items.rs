@@ -41,14 +41,23 @@ pub(super) struct People {
     items: BTreeMap<String, Vec<(String, bool)>>,
 }
 
-/// Where an app's save goes, as it is about to be sent: its base, over what it
-/// was made from, or none, beside whatever has its name by now
-pub(super) fn base_of(content: &Content<'_>, own: &Own, edit: &FileEdit) -> Result<Option<Key>, String> {
+// a file larger than this is not looked into for an app's own words
+const LOOK_MOST: u64 = 16 * 1024 * 1024;
+
+/// Where an app's save goes, as it is about to be sent: the name, and its base:
+/// over what it was made from, under the name that has by now, or none, beside
+/// whatever has its name
+pub(super) fn base_of(content: &Content<'_>, own: &Own, edit: &FileEdit) -> Result<(String, Option<Key>), String> {
     let there = content.mark(&edit.name)?;
-    if there.is_none() || (edit.base.is_some() && edit.base == there) { return Ok(there); }
-    if edit.base.is_some() || own.over.is_empty() { return Ok(None); }
-    let sum: Key = Sha256::digest(content.get(&edit.name)?).into();
-    Ok(own.over.contains(&sum).then_some(there).flatten())
+    if edit.base.is_some() && edit.base == there { return Ok((edit.name.clone(), there)); }
+    // its own is known by its bytes, whoever renamed it
+    let mut files: Vec<_> = content.entries().into_iter().filter(|e| e.size <= LOOK_MOST).map(|e| e.name).collect();
+    files.sort_by_key(|n| *n != edit.name);
+    for name in files.into_iter().filter(|_| !own.over.is_empty()) {
+        let sum: Key = Sha256::digest(content.get(&name)?).into();
+        if own.over.contains(&sum) { return Ok((name.clone(), content.mark(&name)?)); }
+    }
+    Ok((edit.name.clone(), None))
 }
 
 impl Device {
@@ -64,25 +73,45 @@ impl Device {
     }
 
     /// Its file `name` anew. `over`: the SHA-256 of what was put there last;
-    /// what somebody else made of it since stays, and this goes beside it. What
-    /// waits here of the item goes first. When it was saved, later than any
-    /// other of the item's
+    /// what somebody else made of it since stays, and this goes beside it: also
+    /// what the person made of it in Files and waits here. The app's own that
+    /// waits goes first. When it was saved, later than any other of the item's
     pub fn space_item_again(&self, app: &'static str, record: &str, thing: &str, name: &str, over: Key, bytes: &[u8]) -> Result<u64, String> {
         self.may_write_space()?;
         let mut edit = FileEdit::new(Namespace { record: record.into(), service: "files".into(), thing: thing.into() }, name, &[], now())?;
-        let waiting: Vec<_> = self.space_all()?.into_iter().filter(|w| w.record == record && w.namespace.as_deref() == Some(thing)).collect();
+        let waiting = self.space_item_waits(record, thing)?;
         // later than all that is known of it: its time tells it from them
-        let known = self.space_item(record, thing)?.files.into_iter().map(|f| f.2).chain(waiting.iter().map(|w| w.time)).max();
+        let known = self.space_item(record, thing)?.files.into_iter().map(|f| f.2).chain(waiting.iter().map(|w| w.0.time)).max();
         edit.time = edit.time.max(known.map_or(0, |t| t + 1));
+        // only what this app put into the queue is its own to follow or replace
+        let (own, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(_, o)| o.as_ref().is_some_and(|o| o.app == app));
         // one the space refused never goes: this one takes its place
-        let (refused, waiting): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|w| self.refused_why(&w.kept).is_some());
+        let (refused, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|(w, _)| self.refused_why(&w.kept).is_some());
         let mut over = vec![over];
-        for w in &refused { over.extend(self.beside(&w.kept).own.into_iter().flat_map(|o| o.over)); }
-        let after = waiting.last().map(|w| (w.kept.clone(), w.name.clone()));
-        if let Some((_, name)) = &after { edit.name = name.clone(); }
-        let (_, at) = self.space_item_queue(app, edit, over, bytes, after.map(|a| a.0))?;
-        for w in refused { self.shared_drop(&w.kept)?; }
+        over.extend(refused.iter().filter_map(|(_, o)| o.as_ref()).flat_map(|o| o.over.iter().copied()));
+        let mut after = own.last().map(|(w, _)| w.kept.clone());
+        if let Some((w, _)) = own.last().or(refused.last()) { edit.name = w.name.clone(); }
+        if others.iter().any(|(w, _)| w.name == edit.name) {
+            edit.name = crate::files::free(&edit.name, &self.space_item_names(record, None)?);
+            (over, after) = (vec![], None);
+        }
+        let (_, at) = self.space_item_queue(app, edit, over, bytes, after)?;
+        for (w, _) in refused { self.shared_drop(&w.kept)?; }
         Ok(at)
+    }
+
+    // what waits of an item, the oldest first, with what an app said of its own
+    fn space_item_waits(&self, record: &str, thing: &str) -> Result<Vec<(super::waiting::Waiting, Option<Own>)>, String> {
+        Ok(self.space_all()?.into_iter().filter(|w| w.record == record && w.namespace.as_deref() == Some(thing)).map(|w| { let own = self.beside(&w.kept).own; (w, own) }).collect())
+    }
+
+    // the names at the top of a space as known here, sent or not, without those
+    // of the item `but`
+    fn space_item_names(&self, record: &str, but: Option<&str>) -> Result<BTreeSet<String>, String> {
+        let mut had: BTreeSet<String> = self.space_listed(record)?.into_iter().filter(|(t, _)| but != Some(t)).map(|(_, n)| n).collect();
+        had.extend(self.space_all()?.into_iter().filter(|w| w.record == record && (but.is_none() || w.namespace.as_deref() != but)).map(|w| w.name));
+        had.extend(had.iter().filter_map(|n| n.split_once('/')).map(|(top, _)| top.to_string()).collect::<Vec<_>>());
+        Ok(had)
     }
 
     fn space_item_queue(&self, app: &str, edit: FileEdit, over: Vec<Key>, bytes: &[u8], after: Option<String>) -> Result<(String, u64), String> {
@@ -93,9 +122,10 @@ impl Device {
         Ok(out)
     }
 
-    /// What is known here of an item, asking nobody
+    /// What is known here of an item, asking nobody; of what waits, only what
+    /// apps put there: the person's own saves are told in Files
     pub fn space_item(&self, record: &str, thing: &str) -> Result<Item, String> {
-        let waiting: Vec<_> = self.space_all()?.into_iter().filter(|w| w.record == record && w.namespace.as_deref() == Some(thing)).collect();
+        let waiting: Vec<_> = self.space_item_waits(record, thing)?.into_iter().filter(|(_, o)| o.is_some()).map(|(w, _)| w).collect();
         let refused = waiting.iter().find_map(|w| self.refused_why(&w.kept));
         let files = self.space_last(record)?.map(|l| l.files).unwrap_or_default().into_iter().filter(|f| f.0 == thing && trashed(&f.1).is_none()).map(|f| (f.1, f.2, f.3)).collect();
         Ok(Item { files, waits: refused.is_none() && !waiting.is_empty(), refused })
@@ -188,10 +218,11 @@ impl Device {
     pub(super) fn space_item_named(&self, kept: &str, intent: &mut StreamIntent) -> Result<(), String> {
         let new = self.beside(kept).own.is_some_and(|o| o.over.is_empty());
         let Some(edit) = intent.edit.as_mut().filter(|e| new && intent.progress.is_none() && e.base.is_none()) else { return Ok(()) };
-        let mine = Some(&edit.namespace.thing);
-        let mut had: BTreeSet<String> = self.shared_things(&intent.record)?.into_iter().filter(|t| t.namespace.as_ref() != mine).map(|t| t.name).collect();
-        had.extend(self.space_all()?.into_iter().filter(|w| w.record == intent.record && w.namespace.as_ref() != mine).map(|w| w.name));
+        // asked of the boxes, now that they answer; what waits here too
+        let mine = edit.namespace.thing.clone();
+        let mut had: BTreeSet<String> = self.shared_things(&intent.record)?.into_iter().filter(|t| t.namespace.as_ref() != Some(&mine)).map(|t| t.name).collect();
         had.extend(had.iter().filter_map(|n| n.split_once('/')).map(|(top, _)| top.to_string()).collect::<Vec<_>>());
+        had.extend(self.space_item_names(&intent.record, Some(&mine))?);
         let free = crate::files::free(&edit.name, &had);
         if free != edit.name {
             (edit.name, intent.name) = (free.clone(), free);
