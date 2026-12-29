@@ -2005,7 +2005,9 @@ impl Saves {
         self.if_free(name, |c| change(c).map_err(|e| self.device.write_failed(e))).map(|done| done.is_some())
     }
 
-    // the same, with what the change gives; None and nothing done
+    // the same, with what the change gives; None and nothing done. What
+    // storage refuses of a record is kept here all the same: a refusal of the
+    // change itself is said again there
     fn if_free<T>(&self, name: &str, change: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<Option<T>, String> {
         let done = self.device.change_at_once(Some(self.app), |c| {
             let f = self.folder();
@@ -2043,7 +2045,7 @@ impl Saves {
     pub fn change(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(String, Vec<u8>), String> {
         self.record_of(name)?;
         let f = self.folder();
-        if let Some(Some((id, now))) = self.if_free(name, |c| merged::here(c, name).then(|| merged::change_on(c, name, join, f.version_of(name, seen), before, mine)).transpose())? {
+        if let Ok(Some(Some((id, now)))) = self.if_free(name, |c| merged::here(c, name).then(|| merged::change_on(c, name, join, f.version_of(name, seen), before, mine)).transpose()) {
             return Ok((merged::stamp(id), now));
         }
         let near = Near { seen: f.version_of(name, seen), stands: true, ..Near::default() };
@@ -2062,7 +2064,7 @@ impl Saves {
     /// to it that is, or as if there were none, and joined when it is read
     pub fn update_here(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
         self.record_of(name)?;
-        if let Some(Some(now)) = self.if_free(name, |c| merged::here(c, name).then(|| merged::update(c, name, join, change)).transpose())? {
+        if let Ok(Some(Some(now))) = self.if_free(name, |c| merged::here(c, name).then(|| merged::update(c, name, join, change)).transpose()) {
             return Ok(now);
         }
         let now = self.made(name, &Rules::joined(join), Some(&Near::default()), &mut None, |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)))?;
@@ -2072,7 +2074,7 @@ impl Saves {
     /// A new record, and its mark: `write` for one that is changed after
     pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
         self.record_of(name)?;
-        if let Some(id) = self.if_free(name, |c| c.put(name, bytes).map_err(|e| self.device.write_failed(e)))? {
+        if let Ok(Some(id)) = self.if_free(name, |c| c.put(name, bytes).map_err(|e| self.device.write_failed(e))) {
             return Ok(merged::stamp(id));
         }
         self.told(name, self.folder().write_whole(|| self.device.read_copy(), self.app, name, bytes)).map(mark)

@@ -294,6 +294,36 @@ fn many_changes_beside_a_silent_box_are_one_copy() {
     }
 }
 
+// Storage free, and refusing every write: a change is kept here all the same,
+// and there is one record with all of it once storage writes again
+#[test]
+fn what_storage_refuses_is_kept_here() {
+    crate::example_app::register_mail();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let m = d.saves("mail");
+    m.put_stamped(N, b"x y").unwrap();
+    let page = read(&d);
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    let refuses = |on: bool| d.with_client_mut(|c| { c.faults = on.then(|| full.clone()); Ok(()) }).unwrap();
+    let new = "mail/new";
+    refuses(true);
+    full.crash_after(0);
+    change(&m, &page, "typed", "x");
+    note(&m, "noted");
+    m.put_stamped(new, b"n").unwrap();
+    assert!(d.saves("mail").waits(), "storage took it");
+    full.disarm();
+    refuses(false);
+    d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    assert_eq!(said(&record(&m)), "noted typed y");
+    for name in [N, new] {
+        assert_eq!(d.with_client(|c| Ok(c.heads_of(name).len())).unwrap(), 1, "{name}");
+    }
+    assert_eq!(d.with_client(|c| c.get(new).map_err(|e| e.to_string())).unwrap(), b"n");
+}
+
 // One removed on the phone, or here with storage not told yet, is no longer
 // changed, and does not come back
 #[test]
