@@ -179,8 +179,8 @@
 .editor .codebar > * { pointer-events: auto; }
 .editor .codelang { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font: 500 var(--t-xs) var(--sans); cursor: pointer; }
 .editor .codelang:hover { background: var(--picked); }
-::highlight(code-comment) { color: var(--ink-4); }
-::highlight(code-string), ::highlight(code-added) { color: var(--accent); }
-::highlight(code-number) { color: var(--danger-ink); }
-::highlight(code-word) { color: var(--head); text-decoration: none; }
-::highlight(code-gone) { color: var(--danger-ink); }
+.editor .blk.code .txt::highlight(code-comment) { color: var(--ink-4); }
+.editor .blk.code .txt::highlight(code-string), .editor .blk.code .txt::highlight(code-added) { color: var(--accent); }
+.editor .blk.code .txt::highlight(code-number) { color: var(--danger-ink); }
+.editor .blk.code .txt::highlight(code-word) { color: var(--head); text-decoration: none; }
+.editor .blk.code .txt::highlight(code-gone) { color: var(--danger-ink); }

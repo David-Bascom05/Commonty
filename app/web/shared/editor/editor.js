@@ -189,7 +189,7 @@ export function editor(host) {
         l.language = v || undefined;
         send({ do: "set_prop", block: l.id, key: "language", value: v || null });
         redraw(mirror, l.id, "end");
-      } })).catch(fail) }, name, icon("down", 12));
+      } })).catch(fail) }, name, icon("down", 12)); // small words in the corner of the code, as Notion has them: no frame, and it opens a list with a search
     const copy = el("c-iconbutton", { icon: "copy", size: "small", label: "Copy the code", onclick: async () => {
       try { await navigator.clipboard.writeText(mirror.blocks.find((x) => x.id === b.id)?.text ?? ""); } catch (e) { fail(e); return; }
       copy.icon = "check";
