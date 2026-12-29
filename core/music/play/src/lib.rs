@@ -8,6 +8,7 @@ pub mod encode;
 mod flac;
 pub mod equalizer;
 pub mod gain;
+pub mod loudness;
 pub mod ogg;
 pub mod output;
 pub mod player;

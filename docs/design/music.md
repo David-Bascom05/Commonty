@@ -604,6 +604,8 @@ the tracks most likely next, downloads and the smart cache.
 - The next track is opened and its first second decoded before the
   current one ends; MP3 and MP4 encoder delays are read from their tags
   and cut, so albums play without gaps. ReplayGain by track or album.
+  A file whose tags do not say how loud it is, is measured as it is added
+  (BS.1770, to -18 LUFS), and its entry keeps that (`Track::loud`).
 - Reads go by range from storage, the whole of each chunk, in parallel
   ahead of the play head, decrypted in memory; nothing plaintext is
   written to disk.

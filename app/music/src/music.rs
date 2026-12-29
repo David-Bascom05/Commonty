@@ -831,7 +831,7 @@ pub(crate) fn import_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now:
 /// stored, where these very bytes are a song of it that is not in Trash
 pub(crate) fn store_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<Option<commonty_music_store::Added>, String> {
     let held = || lib.read().unwrap_or_else(|e| e.into_inner());
-    let adder = held().adder(b)?;
+    let mut adder = held().adder(b)?;
     let print = song.open().and_then(|mut f| adder.print(&mut f)).map_err(|e| e.to_string())?;
     if held().holds(&print).is_some() { return Ok(None); }
     let source = || song.open_parts().and_then(FileSource::new).map_err(|e| e.to_string());
@@ -845,6 +845,10 @@ pub(crate) fn store_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: 
         // a file the player cannot decode is still kept, as it came
         made.ok().map(|_| bytes)
     } else { None };
+    // how loud it is, where its tags do not say; a file the player cannot decode plays as it came
+    if read.tags.rg_track_gain.is_none() && read.tags.rg_album_gain.is_none() {
+        adder.loud = commonty_music_play::loudness::measure(&want, Arc::new(source()?)).ok().flatten();
+    }
     let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(song.open()?)) };
     let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
     // stored with the library free: the screens and the player go on
@@ -2357,6 +2361,7 @@ pub(crate) mod tests {
         let lib = RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
         let id = import_files(&lib, &mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {}).added.remove(0);
         let ((asked, is_asked), (go, goes)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        assert!(lib.read().unwrap().track(&id).unwrap().loud.is_some(), "its tags do not say how loud it is: it was measured");
         let slow = Slow(&mem, asked, Mutex::new(goes));
         std::thread::scope(|s| {
             let song = s.spawn(|| read_free(&lib, &slow, |m, b| m.track_range(b, &id, Quality::Original, 0, 1 << 20)));

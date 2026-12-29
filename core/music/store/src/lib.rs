@@ -24,7 +24,7 @@ mod kept;
 pub mod mine;
 
 use commonty_music_core::access::{self, Rung};
-use commonty_music_core::entry::{Track, TrackRef};
+use commonty_music_core::entry::{Loud, Track, TrackRef};
 use commonty_music_core::history::{self, Play};
 use commonty_music_core::names::{self, Kind, Library, Personal};
 use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
@@ -449,6 +449,8 @@ pub struct Adder {
     small_copies: bool,
     // what this device knows of storage is of today
     fresh: bool,
+    /// how loud the song was measured to be, for its entry
+    pub loud: Option<Loud>,
 }
 
 /// An add that is in storage, for `Music::added`.
@@ -508,7 +510,7 @@ impl Adder {
         };
         let id = random_id()?;
         let mut t = Track::from_read(&id, &content, len, read, now);
-        t.edited = edited;
+        (t.edited, t.loud) = (edited, self.loud);
         if let Some(small) = small.filter(|_| self.small_copies) {
             Music::put_small_object(b, &content, small)?;
             t.small = Some(content.clone());
@@ -1129,7 +1131,7 @@ impl Music {
     pub fn adder(&self, b: &dyn Blobs) -> Result<Adder, String> {
         self.writable(b)?;
         self.may(Action::Add)?;
-        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies, fresh: Self::fresh(b).is_ok() })
+        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies, fresh: Self::fresh(b).is_ok(), loud: None })
     }
 
     /// The stored original with this fingerprint, if a track that is not in Trash names it: one

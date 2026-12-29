@@ -503,7 +503,7 @@ impl Inner {
     fn spawn(&self, at: usize, start_ms: u64) -> Option<Stream> {
         let item = self.item(at)?;
         let version = quality::choose(item.small.is_some(), self.network, self.original_on_data);
-        let factor = gain::factor(self.gain, &item.track.tags());
+        let factor = gain::factor(self.gain, &item.track.level());
         let speed = self.speed_of(&item.track_ref);
         Some(Stream::spawn(at, item, version, start_ms, self.out, factor, speed))
     }
