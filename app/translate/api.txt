@@ -28,6 +28,7 @@ crate: impl Translate :: pub fn save(&self, when: &str, write: impl FnOnce(&str,
 crate: impl Translate :: pub fn start(self: &Arc<Self>) -> Result<(), String>
 crate: impl Translate :: pub fn stop(&self)
 crate: impl Translate :: pub fn text(&self) -> Option<String>
+crate: impl Unbegun
 crate: pub const MEMORY: u64
 crate: pub const TEXT_SIZES: u8
 crate: pub fn of(sitting: &Sitting, make: impl FnOnce() -> Arc<Translate>) -> Option<Arc<Translate>>

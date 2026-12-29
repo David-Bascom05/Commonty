@@ -394,12 +394,17 @@ crate::devkey: impl HeldKey :: pub fn transport_secret(&self) -> Zeroizing<[u8; 
 crate::devkey: impl KeySigner for HeldKey
 crate::devkey: pub const DEVICE_KEY: &str
 crate::devkey: pub const DEVICE_KEY_AGAIN: &str
+crate::devkey: pub const DEVICE_KEY_AGAIN_2: &str
 crate::devkey: pub const KEY_GONE: &str
+crate::devkey: pub const PASSWORDS_KEYS: &str
+crate::devkey: pub const PASSWORDS_MADE: &str
+crate::devkey: pub const PASSWORDS_UNFINISHED: &str
 crate::devkey: pub const PIN_LENGTH: usize
-crate::devkey: pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> Result<(), String>
+crate::devkey: pub fn change_pin(store: &dyn KeyStore, dir: &Path, now: &str, new: &str, public: &Key) -> Result<(), String>
 crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
 crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key, what: &str) -> Result<(), String>
-crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
+crate::devkey: pub fn promote(store: &dyn KeyStore, dir: &Path, name: &str, pin: Option<&str>) -> Result<(), String>
+crate::devkey: pub fn sealed_with_passwords_keys(dir: &Path) -> bool
 crate::devkey: pub struct HeldKey(FileDeviceKey)
 crate::emoji: impl Device
 crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value, String>
