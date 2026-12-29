@@ -46,7 +46,10 @@ top toward town tree tried true try turn twelve twenty two under until up upon u
 went were west what when where whether which while white who whole whose why wife will wind window wish with within without woman women won wonder wood word words wore \
 work works world worn would write written wrong wrote year years yes yesterday yet you young your yours yourself \
 i'm i've i'll i'd you're you've you'll he's she's it's we're we've we'll they're they've that's there's what's who's let's don't doesn't didn't isn't aren't wasn't weren't can't couldn't \
-won't wouldn't shouldn't haven't hasn't";
+won't wouldn't shouldn't haven't hasn't \
+bill bus cat clean cook dance dark dinner doctor dog dream drink dry fill fit fun garden glass green grey hang hat health heavy hill hit hurt ice kitchen lady laugh \
+lie lift lunch lucky mark market mix moon mouth music park pass pick pull push rest rich ride rise river rock shop shut sign simple sing sister brother skin sky sleep slow smile \
+snow soft song speed spend spring star store strange summer teach team test tiny touch train travel trip truth twice view visit wall wash winter wise worry worse worst worth";
 
 fn everyday(word: &str) -> bool {
     let w = word.to_lowercase().replace('’', "'");
@@ -151,7 +154,7 @@ fn pair(heard: &[Token], written: &[Token]) -> Option<Pair> {
     if nh == nw {
         // only the capitals, the marks or the spaces. A capital alone is the word's own where no sentence begins with it
         let inside = w.split(' ').any(|x| x.chars().skip(1).any(char::is_uppercase)) && w.chars().any(char::is_lowercase);
-        let named = !heard[0].first && !written[0].first && !all_everyday(heard) && w.chars().next().is_some_and(char::is_uppercase) && h.chars().next().is_some_and(char::is_lowercase);
+        let named = !heard[0].first && !written[0].first && !(all_everyday(heard) && (heard.len() == written.len() || all_everyday(written))) && w.chars().next().is_some_and(char::is_uppercase) && h.chars().next().is_some_and(char::is_lowercase);
         if !(inside || named) {
             return None;
         }
@@ -248,6 +251,8 @@ mod tests {
         assert_eq!(ask("I met will there.", "I met Wil there."), Some(true));
         assert_eq!(ask("Tell will be there.", "Tell Wilby there."), Some(true));
         assert_eq!(ask("I met for rest there.", "I met Forrest there."), Some(true));
+        assert_eq!(ask("I met will there.", "I met Will there."), None, "the sentence decides");
+        assert_eq!(ask("He may be there.", "He Maybe there."), None);
         assert_eq!(ask("Send it to Jon.", "Send it to John."), Some(false));
         assert_eq!(ask("I use common tea.", "I use Commonty."), Some(false), "one of them is not");
     }

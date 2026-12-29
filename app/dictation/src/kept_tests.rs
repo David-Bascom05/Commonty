@@ -559,6 +559,14 @@ impl commonty_ai_runtime::backend::Backend for Fails {
     }
 }
 
+// a speech model is on this device, as far as the shortcut asks before it records: the engine is the test's own
+fn has_a_model(d: &Device) {
+    std::fs::create_dir_all(models_dir(d)).unwrap();
+    for w in models::files(Role::Small) {
+        std::fs::File::create(models_dir(d).join(&w.file.sha256)).unwrap().set_len(w.file.size).unwrap();
+    }
+}
+
 #[test]
 fn what_is_said_into_a_password_field_is_typed_and_kept_nowhere() {
     use commonty_voice::dictator::{Dictator, Edge, TypeError};
@@ -592,6 +600,7 @@ fn what_is_said_into_a_password_field_is_typed_and_kept_nowhere() {
             let tmp = tempfile::tempdir().unwrap();
             let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
             hears(&d, 1, Arc::new(Fails(Arc::new(std::sync::atomic::AtomicBool::new(!hears_it)))));
+            has_a_model(&d);
             let id = device_id(&d).unwrap();
             let sitting = sitting(&d).unwrap();
             let (mut field, mut chord) = (Field(vec![press, end], types, vec![]), Dictator::default());
@@ -634,6 +643,7 @@ fn where_the_system_lets_nothing_be_typed_nothing_is_recorded() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    has_a_model(&d);
     let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
     let mut chord = Dictator::default();
     chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut Refuses, typist: None, spoken: None, secret: false }, Edge::Down, std::time::Duration::from_secs(1));
