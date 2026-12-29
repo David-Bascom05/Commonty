@@ -9,7 +9,7 @@ use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::saves::Stamp;
 use commonty_app_device::sitting::Sitting;
-use commonty_movies_store::waits::{carry, Change};
+use commonty_movies_store::waits::Change;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -177,6 +177,14 @@ fn no_room(e: &str) -> bool {
     ["no room on the boxes", "storage allowance is full", "shared manifest is full", "too many files"].iter().any(|w| e.contains(w))
 }
 
+// a test can say that a library is full
+#[cfg(all(test, unix))]
+use crate::e2e_family::taken;
+#[cfg(not(all(test, unix)))]
+fn taken(_: &Device, b: &dyn commonty_movies_store::Blobs, c: &commonty_movies_store::waits::Carried) -> Result<bool, String> {
+    commonty_movies_store::waits::carry(b, c)
+}
+
 enum Came {
     There,
     Gone,
@@ -239,7 +247,7 @@ fn round(s: &Sitting, fresh: bool) -> Result<bool, String> {
                     if held.contains(w.2.change.id()) {
                         return Came::Not("one before it waits".into());
                     }
-                    match carry(b, c) {
+                    match taken(device, b, c) {
                         Ok(true) => Came::There,
                         Ok(false) => Came::Gone,
                         Err(e) => {

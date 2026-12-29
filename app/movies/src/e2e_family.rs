@@ -15,12 +15,15 @@ use commonty_app_device::signin::Config;
 use commonty_app_device::testing::*;
 use commonty_app_keystore::FileStore;
 use commonty_app_org::prelude::*;
-use commonty_movies_store::Adding;
+use commonty_movies_store::waits::{carry, Carried};
+use commonty_movies_store::{Adding, Blobs};
 use commonty_storage::catalog::BoxRec;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CUT: u64 = u64::MAX;
@@ -237,4 +240,46 @@ fn a_film_added_with_no_connection_waits_and_goes_by_itself() {
     until("nothing is left to add", || pending(&opened(&w.ravi, ME).unwrap()).unwrap().is_empty());
     let l = w.ask(&w.ann, json!({ "do": "refresh" })).unwrap();
     assert_eq!(l["films"].as_array().unwrap().len(), 2, "{l}");
+}
+
+// How often each device was told that its library is full: by core's words for
+// it (core/accounts/keys/src/content.rs), as filling one takes thousands of files
+static FULL: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+
+/// `carry`, which such a library refuses (movies_waits.rs)
+pub(crate) fn taken(device: &Device, b: &dyn Blobs, c: &Carried) -> Result<bool, String> {
+    if let Some(tries) = FULL.lock().unwrap().get_mut(&device.dir) {
+        *tries += 1;
+        return Err("this shared manifest is full".into());
+    }
+    carry(b, c)
+}
+
+// The library is full for a while: said once, though it is asked again all that
+// time and after a lock, and the change goes in once there is room
+#[test]
+fn a_full_library_is_told_once_and_takes_the_change_later() {
+    let w = family();
+    let id = w.film("Harbour Lights (2019).mp4");
+    let shown = w.name(&w.ravi, &id, false).unwrap();
+    let tries = || FULL.lock().unwrap()[&w.ravi.dir];
+    let told = || w.ravi.movies(&json!({ "do": "open" })).unwrap()["refused"].clone();
+    FULL.lock().unwrap().insert(w.ravi.dir.clone(), 0);
+    w.rename(&id, "Lights over the Harbour");
+    until("it is told", || told() == json!([{ "title": shown, "typed": "Lights over the Harbour", "room": true }]));
+    w.ravi.movies(&json!({ "do": "refusedSaid", "n": 1 })).unwrap();
+    for _ in 0..2 {
+        let before = tries();
+        until("it is asked again", || {
+            assert_eq!((told(), w.waits()), (json!([]), 1));
+            tries() >= before + 2
+        });
+        assert_eq!(w.name(&w.ravi, &id, false).as_deref(), Some("Lights over the Harbour"));
+        w.ravi.lock(Why::Asked);
+        w.ravi.unlock(Some(PIN)).unwrap();
+    }
+    assert_eq!(w.name(&w.ann, &id, true).as_deref(), Some("Harbour Lights"));
+    FULL.lock().unwrap().remove(&w.ravi.dir);
+    until("it is there", || w.waits() == 0);
+    assert_eq!((w.name(&w.ann, &id, true).as_deref(), told()), (Some("Lights over the Harbour"), json!([])));
 }
