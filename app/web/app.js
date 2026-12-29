@@ -693,7 +693,8 @@ window.addEventListener("keydown", (e) => {
 // the app locks by itself when idle or the computer locks: notice it
 setInterval(async () => {
   const was = status?.unlocked;
-  const now = await readStatus();
+  let now;
+  try { now = await readStatus(); } catch { return; } // asked again at the next look
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
     || Boolean(now.clockWrong) !== clockWrong
     || Boolean(now.account) !== Boolean(status?.account)
@@ -718,9 +719,12 @@ async function openedByLink() {
   } catch { linkAgain = setTimeout(openedByLink, 2000); } // the link is kept until what it needs can be read
 }
 async function followLink() {
-  if (!link || !status || status.needsLock || (status.setUp && !status.unlocked)) return;
-  const joining = !status.setUp && ((await readStatus()).joining || joinSteps.includes(current?.name));
+  if (!link || !status) return;
+  // as it is now: the page's own may be from before a lock
+  const now = await readStatus();
   if (!link) return; // followed meanwhile
+  if ([now, status].some((s) => s.needsLock || (s.setUp && !s.unlocked))) return;
+  const joining = !status.setUp && (now.joining || joinSteps.includes(current?.name));
   const { kind, text } = link;
   link = null;
   if (joining) {
