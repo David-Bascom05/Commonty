@@ -13,8 +13,9 @@ import tomllib
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-# The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"]
+# The walk's sections (app/tauri/src/walk.rs, SECTIONS). Whatever walks, the
+# shell is walked too, on every machine, and "home" on one
+SECTIONS = ["shell", "home", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -42,19 +43,21 @@ WALKED = {
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # how files come in: watched folders (Photos) and picked files
+    "commonty-shared-take": ["files", "mail", "pages", "photos"],
     # casting: the player's TV button
     "commonty-shared-cast": ["movies"],
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
-    # nothing in the window uses it yet: its page brings a section of its own
-    "commonty-app-backup": ["shell"],
+    "commonty-app-backup": ["backups"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
     "app/web/screens/ai": ["ai"],
+    "app/web/screens/backups": ["backups"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -84,6 +87,7 @@ SCREENS = {
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
     "app/web/shared/notify": ["shell", "projects"],
     "app/web/shared/pdf": ["files", "pages", "mail"],
+    "app/web/shared/take": ["photos"],
     "app/web/shared/file": ["files", "mail", "git"],
     "app/web/shared/video": ["files", "photos", "movies"],
 }
@@ -96,6 +100,7 @@ PAGES = ["app/web", "app/isolation"]
 WALK_FILES = {
     "app/tauri/src/walk_ai.rs": ["ai"],
     "app/tauri/src/walk_movies.rs": ["movies"],
+    "app/tauri/src/walk_jumps.js": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_pdf.rs": ["files"],
@@ -105,11 +110,20 @@ WALK_FILES = {
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
+    "app/tauri/src/walk_backups.rs": ["backups"],
     "app/tauri/src/walk_people.rs": ["shell"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
             "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
+
+# the two long tests beside the walk, by the sections whose apps they open or
+# ask, and the unit they are the only ones to drive: Developer settings from
+# end to end (app/tauri/src/agenttest.rs) and hostile mail (frametest.rs).
+# The short ones, about every window (it comes back, a locked app, a TV), run
+# whenever something walks
+BESIDE = {"agent-test": ["settings", "files", "git", "photos", "pages"], "frame-test": ["mail"]}
+BESIDE_UNIT = {"commonty-agent": "agent-test"}
 
 # files outside a crate that crates read: the units they touch
 READ_BY = {
@@ -241,7 +255,7 @@ def plan(files, names, deps, walked=None):
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
-                "sections": list(SECTIONS), "walk": True}
+                "sections": list(SECTIONS), "beside": list(BESIDE), "walk": True}
     files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
     touched, promised, sections, tested = set(), set(), set(), set()
     for f in files:
@@ -279,7 +293,7 @@ def plan(files, names, deps, walked=None):
             sections.update(walked.get(f, SECTIONS))
     walk = bool(sections)
     if walk:
-        sections.add("shell")
+        sections.update({"shell", "home"})
     every = set(SECTIONS) <= sections
     return {
         "all": False,
@@ -288,6 +302,7 @@ def plan(files, names, deps, walked=None):
         "promised": sorted(names[d] for d in promised),
         "audits": sorted(names[d] for d in audits),
         "sections": [s for s in SECTIONS if s in sections],
+        "beside": [t for t, of in BESIDE.items() if sections & {*of} or any(BESIDE_UNIT.get(names[d]) == t for d in run)],
         "walk": walk,
         "every_section": every,
     }
@@ -295,31 +310,43 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-26, run 52003770257 (Movies
-# with its player's own window); ai's and translate's in a cloud session
+# these. Measured on GitHub's machines, 2026-12-28, nine whole walks (Movies
+# with its player's own window); org's is from 2026-12-26,
+# dictation's and translate's from another machine
 SHARDS = 5
-SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
-           "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
-           "dictation": 50, "ai": 90, "translate": 30}
+SECONDS = {"home": 52, "mail": 37, "photos": 230, "movies": 234, "files": 93, "git": 102, "settings": 81, "games": 115,
+           "computers": 66, "org": 10, "passwords": 211, "pages": 140, "projects": 184, "music": 162,
+           "ai": 38, "dictation": 50, "backups": 20, "translate": 30}
 # (Dictation's: from a walk on another machine, not measured there yet.)
 # the tests beside the walk, on the first machine: the window that comes back
-# and the locked app (42), Developer settings (173), hostile mail (86)
-AGENT = 301
-# organisations' steps start from Settings (walk.rs, NEEDS)
-TOGETHER = {"org": "settings"}
+# and the locked app always, the long ones where they are asked for
+WINDOW, LONG_ONES = 42, {"agent-test": 173, "frame-test": 86}
+# organisations' steps start from Settings and offer a friend of home's, as Games' do (walk.rs, NEEDS)
+TOGETHER = {"org": "settings", "home": "settings", "games": "settings"}
 
 
-def shards(sections, n=SHARDS):
-    """The walk job's matrix: every section on one machine, the shell on each"""
+# seconds one machine may take: with less to do there is one alone, which
+# builds for itself; more of them wait for a machine that builds for all
+ENOUGH = 420
+
+
+def shards(sections, beside=(), most=SHARDS):
+    """The walk job's matrix: every section on one machine, the shell on each,
+    the tests beside the walk on the first"""
+    if not sections and not beside:
+        return []
     groups = {}
     for s in SECONDS:
         if s in sections:
             groups.setdefault(TOGETHER.get(s, s), []).append(s)
-    bins = [[AGENT if i == 0 else 0, []] for i in range(n)]
-    for group in sorted(groups.values(), key=lambda g: (-sum(SECONDS[s] for s in g), g[0])):
-        least = min(bins, key=lambda b: b[0])
-        least[0] += sum(SECONDS[s] for s in group)
-        least[1] += group
-    used = [b[1] for b in bins if b[1]] or ([["shell"]] if sections else [])
-    # the agent, locked-app and mail-frame tests run on the first
-    return [{"shard": i + 1, "sections": ",".join(s), "agent": i == 0} for i, s in enumerate(used)]
+    for n in range(1, most + 1):
+        bins = [[0, []] for _ in range(n)]
+        bins[0][0] = WINDOW + sum(LONG_ONES[t] for t in beside)
+        for group in sorted(groups.values(), key=lambda g: (-sum(SECONDS[s] for s in g), g[0])):
+            least = min(bins, key=lambda b: b[0])
+            least[0] += sum(SECONDS[s] for s in group)
+            least[1] += group
+        if max(b[0] for b in bins) <= ENOUGH:
+            break
+    return [{"shard": i + 1, "sections": ",".join(s or ["shell"]), "beside": ",".join(["window", *beside]) if i == 0 else "none"}
+            for i, (_, s) in enumerate(bins)]

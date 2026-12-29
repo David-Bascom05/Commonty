@@ -54,7 +54,7 @@ fn first() -> Kept {
     let (t, day) = (now(), 86400);
     let files = [
         ("Lake house/porch.jpg", 4_200_000u64, 3), ("Lake house/steps.jpg", 3_100_000, 3), ("Recipes/bread.md", 2_400, 11), ("Recipes/soup.md", 1_900, 40),
-        ("School/essay.txt", 18_000, 6), ("School/Budget.xlsx", 9_000, 30), ("School/Report.docx", 12_000, 31), ("Taxes 2026/lease.pdf", 880_000, 22), ("Taxes 2026/receipts.zip", 22_400_000, 25),
+        ("School/essay.txt", 18_000, 6), ("School/Budget.xlsx", 9_000, 30), ("School/Report.docx", 12_000, 31), ("Taxes 2026/lease.pdf", 880_000, 22), ("Taxes 2026/receipt.pdf", 41_000, 23), ("Taxes 2026/receipts.zip", 22_400_000, 25),
         ("Budget 2027.csv", 64_000, 1), ("Lake house plan.md", 900, 0), ("Lease.pdf", 880_000, 22), ("backup.py", 700, 9), ("bread.jpg", 2_900_000, 4),
         ("dock at dawn.jpg", 4_600_000, 2), ("lake.jpg", 3_800_000, 2), ("lullaby.m4a", 5_100_000, 80), ("model.blend", 148_000_000, 120), ("swim race.mp4", 412_000_000, 5),
     ].iter().map(|(n, s, d)| (n.to_string(), *s, t - d * day - 600)).collect();
@@ -84,6 +84,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
             "uploads" => Ok(uploads(&act)),
             "who" => Ok(json!({ "people": [{ "name": "david", "change": true }, { "name": "sam", "change": false }], "all": true, "others": 0,
                 "mine": [{ "thing": "d1".repeat(32), "name": "Design/overview.txt", "size": 24, "time": now() }] })),
+            "acrossReaders" => Ok(json!({ "to": [{ "name": "overview.txt", "readers": ["david", "ann"], "change": ["david", "ann"] }] })),
             _ => Err("Only in your own files".into()),
         };
     }

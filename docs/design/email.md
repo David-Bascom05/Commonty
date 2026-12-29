@@ -97,10 +97,28 @@ appears. Replies to outside addresses are not built yet; the message says so.
   shown in a sandboxed frame. The email's own scripts are never run: the
   frame runs only the app's fixed click script, allowed by its hash, which
   tells the app which link was clicked and which key was pressed (Mail's keys
-  work on after a click into the message), and nothing else. Nothing remote is
-  ever loaded, so no tracking pixels: images are shown only when they are
-  part of the message. Links show their real target and open in the system
+  work on after a click into the message), and nothing else. The frame
+  loads nothing remote, so no tracking pixels: images are shown only when
+  they are part of the message, or asked for (Pictures from other servers).
+  Links show their real target and open in the system
   browser only from the app, after a click.
+- Pictures from other servers are fetched only when the person presses Show
+  pictures, for that one message, and never in Spam. Beside the button stands
+  "The sender can see that you opened it." Nothing is remembered: the message
+  opened again shows none, and neither do others from that sender. Those that
+  stand in a message are printed with it, from the app's memory: nothing is
+  fetched for a print, and a lock empties it.
+  - The app fetches them, not the frame, whose policy stays as it is: it gets
+    them as data. No cookies, no referrer, no name of the person or the device.
+  - Only https, on its own port and without a login in the address; an http
+    address is asked for over https. The app looks the name up itself, and a
+    name with even one private address among its answers is refused whole; the
+    connection goes to the addresses that passed. Redirects, at most three,
+    are followed one by one under the same rules. This is one piece with the
+    website icons of Passwords and the link cards of Pages (`core/web`).
+  - At most 100 pictures, 5 MB each and 15 MB together, within 20 seconds.
+  - PNG, JPEG, GIF and WebP, known by their first bytes, of at most 40
+    megapixels. No SVG.
 - A conversation is mail to and from one member under one subject. It is
   worked out from the list at each look and kept nowhere; a subject without
   its "Re:" begins another, and a search shows each message it finds. Its row
@@ -117,21 +135,32 @@ appears. Replies to outside addresses are not built yet; the message says so.
   then. A deleted message's words go with it. The file lost, it is made again.
 - Several selected messages are labelled at once, and a label is a whole
   conversation's.
-- A search looks through the inbox, the archive and the sent mail at once, and
-  through spam from there. Each word typed has to be said somewhere in a
+- A search looks through the inbox, the archive, the folders and the sent mail
+  at once, and each message found says where it is when that is not the inbox.
+  Begun in a folder, a label or the like, it is a press away in that alone, and
+  ends there again. Spam and the Trash are searched from there. Each word typed has to be said somewhere in a
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
-  `label:`, `has:attachment`, `is:unread` and `is:read` mean what they do in other
-  mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
+  `label:`, `has:attachment`, `is:unread`, `is:read` and `is:starred` mean what
+  they do in other mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
   to the day before), also with a month or a year alone.
 - The list works from the keyboard; `?` shows the keys. Several messages are
-  archived, marked spam or marked read as one change of the list.
+  archived, marked spam or marked read as one change of the list. All takes
+  the rows that are listed; where there are more, a line under the bar offers
+  all of the folder, or all a search finds. Those further down are read then,
+  and drawn as the person gets there. More than 500 are not marked spam at
+  once, as each is read for the filter.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
   is under Archive, its labels, its address and a search. It is kept as the
   label `" archived"`, with a space before it that no one can type, so it syncs
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- A star is on a message and shows on its whole conversation; taking it off
+  takes it off all of it. It is the label `" starred"`, kept as `" archived"` is,
+  and moves nothing: under Starred is what has one, sent mail too, but not Spam
+  and the Trash. A star in old mail brought in is one here. A version that does
+  not know it lists `starred` among the labels.
 - Snooze puts received mail out of the inbox and its count until a time; under
   Snoozed it is listed with that, the soonest first. A label, its address and a
   search have it as before. The time is kept in `mail/later.json`, sealed and
@@ -147,8 +176,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
   discarded, or has two versions. A device that has not synced since shortly
   before the time waits for that first, 3 minutes at most, so that it knows what
   the others did. Two that send it all the same send the same ids, and it
-  arrives once. An older app shows an ordinary draft; saved there unchanged it
-  still goes, once.
+  arrives once. A version that does not know of the time does not open the
+  draft (Drafts, below).
+  Of Send with no line, a time given and a time taken back, the later choice
+  stands, on whichever device it was made: a draft that waits and is given a
+  time does not go before it, and Send ends the time.
 - Delete puts a message into the Trash, with Undo; Put back brings it to where
   it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
   age. It is the label `" trash"`, kept as `" archived"` is, and all else known
@@ -156,13 +188,30 @@ appears. Replies to outside addresses are not built yet; the message says so.
   it goes back by taking the label off. What is in the Trash is in no other
   folder, count, conversation or search. A version that does not know it shows
   the message where it was, with `trash` as a label on it.
+- **Printing** (`app/tauri/src/print.rs`). The message's frame keeps its limits
+  and cannot print. The app makes a page of its own (`message::print_page`): who
+  it is from and to, the date, the names of attached files, then the message as
+  it was cleaned. It opens in a window that runs no script, is named by no
+  capability, so no command answers it, gets its page once, and goes nowhere
+  else. The app prints it through the web view's own print call, and it goes at a
+  lock, the system's dialog with it. On Linux that window is never shown. On
+  Windows the dialog is drawn inside the window and on macOS it hangs from it, so
+  there it shows and the person closes it. Android's web view has no such call:
+  Print is not offered on a phone.
 - Attachments are listed with name, type and size, and saved where the
   person picks; no other program is ever started with one. A file that has a
   viewer ([previews.md](previews.md)) can be looked at in its message: only
   when the person asks, read in the viewer's worker as every file there, and
   held by the app no longer than its last piece or the lock.
+- **Save all** writes a message's files into the folder the person picks, each
+  under the next free name, so nothing there is written over. A phone's dialog
+  takes one file: there they are one zip, named as the subject.
 - Files are attached from the system's dialog or dropped on the window while a
   mail is written; the app keeps their paths, the window never names one.
+- A mail whose own words say that a file is attached, and that has none, is
+  asked about once before it goes (`screens/mail/forgotten.js`): English words
+  only, on the device, and rather silent than wrong. What is quoted, forwarded
+  or in the signature is not asked about.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
@@ -202,7 +251,9 @@ whichever device takes it in; what the person does with the message afterwards
 stands. Where two name a folder, one of them does, the same on every device.
 "Never in Spam" is for mail whose sender is proved: a forged one stays there.
 Mail that is here already is left alone unless the person asks; then a message
-whose text is not on the device is counted and not fetched. An older app leaves
+whose text is not on the device is counted and not fetched. That run has Undo
+until the next one or the lock: what it changed goes back, but for what was
+changed again since, and the filter stays. An older app leaves
 the file alone and does nothing by it.
 
 **Old mail.** Brought in from another mailbox by IMAP, or on a computer from an
@@ -297,13 +348,12 @@ that goes to the end looks through every text once.
 ## Drafts
 
 A mail being written is saved by itself: after a pause, at least every second
-while the person types, at once when the screen is left or the app hides, and
-before the app closes, quits or is locked by hand. A lock the app makes by
-itself keeps the last pause's save. It is on this device's disk first (sealed
-to the device's key, written beside, synced, renamed, the folder synced),
-offline and during a sync too, and goes into the account's storage after. A draft
+while the person types, and at once when the screen is left, the app hides,
+closes or locks. It is on this device's disk first (sealed to the device's key,
+written beside, synced, renamed, the folder synced), which works locked,
+offline and during a sync, and goes into the account's storage after. A draft
 is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
-list of attached files, each file kept once by the hash of its bytes (text is
+list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
 place. A reply is written under the message it answers, and
@@ -313,6 +363,16 @@ leaves it under Drafts. Sending or discarding removes it on every device; a disc
 removed 10 seconds later or at the lock, so that its Undo brings back all of
 it.
 
+The first versions with drafts know a To, a subject, a text and files, and
+save a draft again with those alone. So one that holds more (Cc, Bcc, what it
+answers, a forward whose files are not in it yet, who already has it, a file
+kept under a name of its own), or that
+waits or goes by itself at a time, is saved in a form they refuse: `to` is
+null there, and the draft stands beside it under `draft` (`form` 1). They say
+that a draft cannot be read by that version and leave it, and its files, as
+they are. A draft without any of this is saved as they save it. A later field
+that an older version must not lose takes the next `form`.
+
 Two devices that typed on one draft keep both texts: the newest is the draft,
 the other is shown beside it until the person deletes it or opens it as a
 draft of its own. Sending or discarding takes away only what was seen: text
@@ -320,7 +380,10 @@ typed elsewhere since stays.
 
 Saving is core's one way to save (`device.saves("mail")`, layers.md), which
 takes no files: an attached file goes into storage when it is picked
-(`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
+(`mail/drafts-files/<random>`; its hash is in the sealed draft alone, so the disk
+does not tell which file it is), and goes when no draft names it. While a draft
+cannot be read (its text on a box, or written by a newer version), it may name
+any file, so none goes. While a save
 fails, the screen says so and tries again until it is saved.
 
 A send is written down on this device before the message goes and again once
@@ -339,6 +402,8 @@ Threats, each with a test (`app/mail/src/drafts/tests.rs`,
 - there is no network: saved here, sent when there is one;
 - two devices, or two windows, type on one draft: neither text is lost;
 - a device that missed the send brings the draft back: it does not;
+- a device on an older version saves a draft that holds more than it knows:
+  it cannot open it, and what it typed before stands beside it;
 - the window names something outside the drafts: refused;
 - someone reads this device's disk: what is kept is sealed.
 
@@ -373,7 +438,7 @@ its words stand; other words are another mail. The keys are new each time.
 |---|---|---|
 | before the service has it | the draft, said to be perhaps sent | sends it |
 | after, the answer unheard | the same | one message arrives |
-| after the Sent copy is kept | the draft | adds nothing |
+| after the Sent copy is kept | the draft | adds nothing, and lists the copy if it was not listed yet |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
 
 To several people (To, Cc and Bcc, at most 50 together), each person's copy is
@@ -406,8 +471,11 @@ once more, and where they cannot be had it says so, and they can be left out.
 With no answer from the services, or none from the hold, the mail waits: the
 draft stays, said to wait, and `mail-waiting/<id>` in the app's folder on this
 device holds a hash of just what Send was pressed for (names, subject, text and
-files), and whether it is held back. It is written before the first try, so an
-app that ends meanwhile goes on. Only that goes: the draft is read again right
+files), the aliases the person confirmed (hashed with the account's key), and
+whether it is held back. It is written as Send is pressed (`SendSoon`), before
+its 6 seconds of Undo and the first try, so an app that ends meanwhile sends it
+when it is open again; Undo takes the file away. Where it cannot be written and
+nothing answers, the person is told that the mail was not sent. Only that goes: the draft is read again right
 before each copy, and one that says anything else, or is gone, stops there. A
 discard holds it back at once, before its Undo has passed; Undo lets it wait
 again. A draft changed while it goes stays, with its new words. The window tries again after an unlock,

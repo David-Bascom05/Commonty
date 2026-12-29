@@ -26,6 +26,9 @@ pub struct Online {
 
 /// Any HTTP answer from `base` within 5 seconds
 pub fn answers(base: &str) -> bool {
+    if crate::outside::may_ask(base).is_err() {
+        return false;
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
         .http_status_as_error(false)

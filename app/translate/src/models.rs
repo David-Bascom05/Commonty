@@ -102,16 +102,24 @@ pub enum Stopped {
     Wrong,
     /// the server could not be reached, or the connection was lost
     Offline,
+    /// no room left on the device for so many bytes more
+    Full(u64),
     Failed(String),
 }
 
 impl Stopped {
+    /// Whether it goes on by itself once the network allows
+    pub fn waits(&self) -> bool {
+        matches!(self, Stopped::Metered | Stopped::Offline)
+    }
+
     pub fn words(&self) -> Option<String> {
         match self {
             Stopped::Asked => None,
             Stopped::Metered => Some("Waiting for Wi-Fi.".into()),
             Stopped::Wrong => Some("A downloaded file was damaged. Try again.".into()),
-            Stopped::Offline => Some("No connection. What is here is kept.".into()),
+            Stopped::Offline => Some("No connection. It goes on by itself.".into()),
+            Stopped::Full(more) => Some(format!("This phone is full. Make room for {:.1} GB, then press Resume.", (*more as f64 / 1e9).max(0.1))),
             Stopped::Failed(e) => Some(format!("Download stopped: {e}")),
         }
     }
@@ -147,6 +155,10 @@ impl Fetch<'_> {
             return Ok(());
         }
         let failed = |e: &dyn std::fmt::Display| Stopped::Failed(e.to_string());
+        let unwritten = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::StorageFull => Stopped::Full(self.manifest.size().saturating_sub(self.manifest.here(self.dir))),
+            _ => failed(&e),
+        };
         let part = part(self.dir, file);
         let mut have = fs::metadata(&part).map_or(0, |m| m.len());
         if have > file.size {
@@ -202,7 +214,7 @@ impl Fetch<'_> {
                     let _ = fs::remove_file(&part);
                     return Err(Stopped::Wrong);
                 }
-                out.write_all(&chunk[..n]).map_err(|e| failed(&e))?;
+                out.write_all(&chunk[..n]).map_err(unwritten)?;
                 have += n as u64;
                 self.got.fetch_add(n as u64, Ordering::SeqCst);
                 looked += n;
@@ -211,7 +223,7 @@ impl Fetch<'_> {
                     self.stop_here()?;
                 }
             }
-            out.sync_all().map_err(|e| failed(&e))?;
+            out.sync_all().map_err(unwritten)?;
         }
         let right = file.check(&part).is_ok();
         // cancelled by a lock: the files are the next sitting's now

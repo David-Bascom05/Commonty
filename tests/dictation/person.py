@@ -5,7 +5,7 @@ from gi.repository import Gio, GLib
 
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 MUTTER = "org.gnome.Mutter.RemoteDesktop"
-CONTROL, ALT, ESCAPE, RETURN, TAB, F9 = 0xFFE3, 0xFFE9, 0xFF1B, 0xFF0D, 0xFF09, 0xFFC6
+CONTROL, ALT, ESCAPE, RETURN, TAB, F9, F8, END = 0xFFE3, 0xFFE9, 0xFF1B, 0xFF0D, 0xFF09, 0xFFC6, 0xFFC5, 0xFF57
 
 
 def call(name, path, method, args=None):
@@ -57,6 +57,17 @@ class Dictation:
     def tell(self, line):
         self.p.stdin.write((line if isinstance(line, str) else json.dumps(line)) + "\n")
         self.p.stdin.flush()
+
+    def ask(self, **action):
+        n = len(self.said)
+        self.tell(action)
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            for _, v in self.said[n:]:
+                if "answer" in v:
+                    return v["answer"]
+            time.sleep(0.02)
+        sys.exit(f"FAILED: no answer to {action}")
 
     def until(self, what, test, most=20):
         end = time.monotonic() + most
@@ -177,6 +188,102 @@ def main():
     me.key(F9, False)
     time.sleep(0.5)
     check(going and still and near(typed, "05-1") and read("/tmp/field")[was:] == typed, f"held while it was said, and still held when the text came: {typed!r}")
+
+    # the next one begun at once, while the text of the last is still written: both stand there, whole and in their order
+    was, said = len(read("/tmp/field")), d.now["status"]["said"]
+    me.tap(F9)
+    d.until("the recording", lambda s: not s["level"], 8)
+    speak("05-0")
+    me.tap(F9)
+    time.sleep(0.4)
+    early = d.now["status"]["said"] == said
+    me.tap(F9)
+    speak("05-1")
+    me.tap(F9)
+    d.until("both in the history", lambda s: s["status"]["said"] == said + 2)
+    time.sleep(1.5)
+    typed = read("/tmp/field")[was:]
+    half = len(words(read("/root/sp/05-0.txt")))
+    one, two = words(typed)[:half], words(typed)[half:]
+    check(early and near(" ".join(one), "05-0") and near(" ".join(two), "05-1"), f"said while the last was still written: {typed!r}")
+
+    # the second shortcut: the text selected in the other program, what is said of it, and the answer put there by the same key
+    d.tell({"do": "setShortcut", "key": "F8", "of": "command"})
+    d.until("the second shortcut", lambda s: s["status"]["own"]["command"] == "F8" and s["status"]["hotkey"] == "on")
+    time.sleep(1)
+    whole = read("/tmp/field")
+
+    def all_selected():
+        me.key(CONTROL, True)
+        me.tap(0x61)
+        me.key(CONTROL, False)
+        time.sleep(0.5)
+
+    # the person has copied something
+    all_selected()
+    me.key(CONTROL, True)
+    me.tap(0x63)
+    me.key(CONTROL, False)
+    time.sleep(0.5)
+    me.tap(F8)
+    d.until("the recording", lambda s: not s["level"], 8)
+    picture("command")
+    speak("shorter")
+    me.tap(F8)
+    end = time.monotonic() + 15
+    while not (taken := d.ask(do="taken")) and time.monotonic() < end:
+        time.sleep(0.1)
+    check(taken and taken["text"] == whole and "shorter" in (taken["say"] or "").lower() and not taken["send"] and read("/tmp/field") == whole,
+          f"the selected text and what was said of it are shown, sent nowhere: {taken}")
+    new = "Lazy zebras, yes."
+    d.ask(do="armTaken", id=taken["id"], then={"text": new})
+    me.tap(F8)
+    time.sleep(3)
+    check(read("/tmp/field") == new, f"the answer stands in its place after a press there: {read('/tmp/field')!r}")
+    d.ask(do="armTaken", id=taken["id"], then="back")
+    me.tap(F8)
+    time.sleep(4 + len(whole) / 100)
+    check(read("/tmp/field") == whole, f"and the old words again: {read('/tmp/field')!r}, {d.ask(do='taken')}")
+    # other words selected by then: nothing is written over them
+    d.ask(do="armTaken", id=taken["id"], then={"text": new})
+    me.tap(END)
+    me.key(0xFFE1, True)
+    for _ in range(4):
+        me.tap(0xFF51)
+    me.key(0xFFE1, False)
+    time.sleep(0.5)
+    me.tap(F8)
+    d.until("a new command", lambda s: not s["level"], 8)
+    time.sleep(0.5)
+    me.tap(F8)
+    d.until("its end", lambda s: s["level"], 8)
+    time.sleep(2)
+    check(read("/tmp/field") == whole, "with other words selected it is a new command, and nothing is written")
+    me.tap(END)
+    me.key(CONTROL, True)
+    me.tap(0x76)
+    me.key(CONTROL, False)
+    time.sleep(1)
+    check(read("/tmp/field") == whole * 2, f"what was on the clipboard is there again: {read('/tmp/field')[len(whole):]!r}")
+
+    # a mail that can only be read, where letters do something
+    mail = subprocess.Popen(["python3", "/root/field.py", "mail"])
+    time.sleep(3)
+    all_selected()
+    last = d.ask(do="taken")["id"]
+    me.tap(F8)
+    d.until("the recording", lambda s: not s["level"], 8)
+    speak("shorter")
+    me.tap(F8)
+    end = time.monotonic() + 15
+    while (taken := d.ask(do="taken"))["id"] == last and time.monotonic() < end:
+        time.sleep(0.1)
+    d.ask(do="armTaken", id=taken["id"], then={"text": "It is late"})
+    me.tap(F8)
+    time.sleep(4)
+    now = d.ask(do="taken")
+    check(taken["text"] == "it are late" and now["copy"] and not now["armed"] and not os.path.exists("/tmp/mail-did"), f"a mail that can only be read gets no letters, and that is said: {now}")
+    mail.terminate()
 
     # a terminal: nothing runs
     subprocess.Popen(["gnome-terminal", "--", "sh", "-c", "cat >> /tmp/term"])

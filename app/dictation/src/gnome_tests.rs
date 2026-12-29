@@ -1,4 +1,5 @@
 use super::*;
+use commonty_voice_portal::Pressed::{Command as Selected, Dictate};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -49,16 +50,28 @@ fn the_shortcut_is_added_beside_the_persons_own_and_taken_out_again_alone() {
     let list = format!("['{THEIRS}']");
     let s = Fake::with(&list, &[(THEIRS, "Terminal's", "<Super>t")]);
     let before = s.0.borrow().clone();
-    assert_eq!(key(&s), None);
-    set_up_for(&s, "F9", "/opt/Commonty's app").unwrap();
-    assert_eq!(key(&s).as_deref(), Some("F9"));
+    assert_eq!(key(&s, Dictate), None);
+    set_up_for(&s, Dictate, "F9", "/opt/Commonty's app").unwrap();
+    assert_eq!(key(&s, Dictate).as_deref(), Some("F9"));
     assert_eq!(s.of(KEYS_OF, "custom-keybindings"), format!("['{THEIRS}', '{OURS}']"));
     assert_eq!(text(&s, OURS, "command").unwrap(), "sh -c 'gdbus call --session -d org.commonty.app.Dictation -o /org/commonty/app/Dictation -m org.commonty.app.Dictation.Press >/dev/null 2>&1 || exec \"$0\" --dictate' '/opt/Commonty'\\''s app'");
     // another key: changed, not added twice
-    set_up_for(&s, "Pause", "/opt/c").unwrap();
-    assert_eq!((key(&s).as_deref(), list_len(&s)), (Some("Pause"), 2));
-    remove(&s).unwrap();
+    set_up_for(&s, Dictate, "Pause", "/opt/c").unwrap();
+    assert_eq!((key(&s, Dictate).as_deref(), list_len(&s)), (Some("Pause"), 2));
+    remove(&s, Dictate).unwrap();
     assert_eq!(*s.0.borrow(), before);
+}
+
+#[test]
+fn the_second_shortcut_has_a_key_of_its_own() {
+    let s = Fake::with("@as []", &[]);
+    set_up_for(&s, Dictate, "F9", "/c").unwrap();
+    assert!(set_up_for(&s, Selected, "F9", "/c").unwrap_err().contains("Commonty Dictation"));
+    set_up_for(&s, Selected, "F8", "/c").unwrap();
+    assert_eq!((key(&s, Dictate).as_deref(), key(&s, Selected).as_deref(), list_len(&s)), (Some("F9"), Some("F8"), 2));
+    assert!(text(&s, OURS_TOO, "command").unwrap().contains("Dictation.Command "));
+    remove(&s, Selected).unwrap();
+    assert_eq!((key(&s, Dictate).as_deref(), key(&s, Selected)), (Some("F9"), None));
 }
 
 fn list_len(s: &Fake) -> usize {
@@ -69,23 +82,23 @@ fn list_len(s: &Fake) -> usize {
 fn a_list_that_is_not_understood_or_a_key_that_is_taken_changes_nothing() {
     for said in ["['/a/', ", "[1, 2]", "nonsense"] {
         let s = Fake::with(said, &[]);
-        assert!(set_up_for(&s, "F9", "/c").is_err() && remove(&s).is_err(), "{said}");
+        assert!(set_up_for(&s, Dictate, "F9", "/c").is_err() && remove(&s, Dictate).is_err(), "{said}");
         assert_eq!(s.0.borrow().len(), 1);
     }
     let s = Fake::with(&format!("['{THEIRS}']"), &[(THEIRS, "Screenshot", "F9")]);
     let before = s.0.borrow().clone();
-    assert!(set_up_for(&s, "F9", "/c").unwrap_err().contains("Screenshot"));
+    assert!(set_up_for(&s, Dictate, "F9", "/c").unwrap_err().contains("Screenshot"));
     // a key with Ctrl, or anything else that is not offered
-    assert!(set_up_for(&s, "<Control>F8", "/c").is_err());
+    assert!(set_up_for(&s, Dictate, "<Control>F8", "/c").is_err());
     assert_eq!(*s.0.borrow(), before);
-    set_up_for(&s, "F8", "/c").unwrap();
+    set_up_for(&s, Dictate, "F8", "/c").unwrap();
 }
 
 #[test]
 fn an_empty_list_is_one_and_a_key_the_person_gave_ctrl_is_not_typed_after() {
     let s = Fake::with("@as []", &[]);
-    set_up_for(&s, "F9", "/c").unwrap();
-    remove(&s).unwrap();
+    set_up_for(&s, Dictate, "F9", "/c").unwrap();
+    remove(&s, Dictate).unwrap();
     assert_eq!(s.of(KEYS_OF, "custom-keybindings"), "@as []");
     assert!(alone("F9") && !alone("<Control>F9") && !alone("<Shift>Pause"));
 }
@@ -155,8 +168,8 @@ fn a_held_key_is_one_press_until_it_is_let_go() {
     assert!(h.held() && h.let_go(at(3500)) && !h.held() && !h.let_go(at(4000)), "let go once");
     // pressed again to end what a tap began, and held while the text is written
     assert_eq!(h.came(at(6000)), Came::Press);
-    h.passed(at(6700));
-    assert_eq!(h.came(at(6735)), Came::Again, "nothing new begins with it");
+    assert_eq!((h.came(at(6510)), h.came(at(6545))), (Came::Unsure, Came::Again), "nothing new begins with it");
+    assert_eq!(h.came(at(6735)), Came::Again);
     assert!(h.let_go(at(7300)));
     assert_eq!(h.came(at(7400)), Came::Press);
 }
@@ -176,11 +189,32 @@ fn a_key_that_gnome_itself_uses_is_refused_with_what_it_does() {
     f.put("org.gnome.desktop.wm.keybindings", "toggle-fullscreen", "['<Super>f', 'F9']");
     f.put("org.gnome.desktop.interface", "font", "'F7'");
     f.put(KEYS_OF, "volume-step", "5");
-    let said = set_up_for(&f, "F9", "/opt/c").unwrap_err();
-    assert!(said.contains("toggle fullscreen") && key(&f).is_none(), "{said}");
+    let said = set_up_for(&f, Dictate, "F9", "/opt/c").unwrap_err();
+    assert!(said.contains("toggle fullscreen") && key(&f, Dictate).is_none(), "{said}");
     assert_eq!(taken(&f, "F7"), None, "with Alt it is another shortcut, and a font is none");
-    set_up_for(&f, "F7", "/opt/c").unwrap();
+    set_up_for(&f, Dictate, "F7", "/opt/c").unwrap();
     // put there later, in GNOME's settings
     f.put(KEYS_OF, "calculator-static", "['f7']");
     assert_eq!(taken(&f, "F7").as_deref(), Some("\u{201c}calculator\u{201d}"));
+}
+
+#[test]
+fn an_appimage_is_named_only_by_the_program_that_lies_in_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |p: &str| tmp.path().canonicalize().unwrap().join(p);
+    std::fs::create_dir_all(at(".mount_Common/usr/bin")).unwrap();
+    std::fs::create_dir_all(at(".mount_Commonty2")).unwrap();
+    std::os::unix::fs::symlink(at(".mount_Common"), at("link")).unwrap();
+    let image = PathBuf::from("/home/me/Commonty.AppImage");
+    let of = |this: PathBuf, folder: Option<PathBuf>| program_of(this, Some(image.clone()), folder);
+    let inside = at(".mount_Common/usr/bin/commonty-app");
+    assert_eq!(of(inside.clone(), Some(at(".mount_Common"))), image);
+    assert_eq!(of(inside.clone(), Some(at("link"))), image, "the folder by another name");
+    // started out of another AppImage, which left its two names
+    let mine = PathBuf::from("/usr/bin/commonty-app");
+    for folder in [Some(at(".mount_Common")), Some(at("gone")), Some("/".into()), Some("".into()), None] {
+        assert_eq!(of(mine.clone(), folder), mine);
+    }
+    assert_eq!(of(at(".mount_Commonty2/app"), Some(at(".mount_Common"))), at(".mount_Commonty2/app"));
+    assert_eq!(program_of(inside.clone(), None, Some(at(".mount_Common"))), inside);
 }

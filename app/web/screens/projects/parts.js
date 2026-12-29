@@ -3,7 +3,9 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup } from "../../kit/popup.js";
+import { shortDate } from "./symbols.js";
 import { writingIn } from "./written.js";
 
 // a small action in a row or a bar
@@ -20,8 +22,9 @@ export function backLink(label, onclick) {
 }
 
 // one of a few ways to look at the same thing
-export function seg(ariaLabel, options, active, onpick) {
-  return el("c-tabs", { className: "pj-seg", ariaLabel, tabs: options.map(([key, label]) => ({ key, label })), active, onchange: (e) => onpick(e.detail) });
+// `options`: [key, label, icon]; with an icon only that is seen
+export function seg(ariaLabel, options, active, onpick, cls = "") {
+  return el("c-tabs", { className: `pj-seg ${cls}`.trim(), ariaLabel, tabs: options.map(([key, label, ic]) => ({ key, label, ...(ic ? { icon: ic, only: true } : {}) })), active, onchange: (e) => onpick(e.detail) });
 }
 
 export const field = (label, props = {}) => el("c-field", { label, ...props });
@@ -50,10 +53,9 @@ export function inPlace(tag, { text, cls, label, hint = "", needed = false, save
 // a field as high as what is in it
 export function growing(box) {
   const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; };
-  // its width says how its words wrap; its height is set here, and set in the
-  // next frame, as a change of it while sizes are told is told as an error
+  // its width says how its words wrap; its height is set here
   let wide = -1;
-  new ResizeObserver(() => { if (box.offsetWidth === wide) return; wide = box.offsetWidth; requestAnimationFrame(fit); }).observe(box);
+  watchSizes(() => { if (box.offsetWidth === wide) return; wide = box.offsetWidth; fit(); }).observe(box);
   box.addEventListener("input", fit);
   return box;
 }
@@ -75,6 +77,22 @@ export function drawIdle(root, draw) {
   if (waiting.get(root) === at) return;
   waiting.set(root, at);
   at.addEventListener("blur", later, { once: true });
+}
+
+// how long a team's cycles are
+export const CYCLE_LENGTHS = [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]];
+
+// A day as a symbol that asks for another. `ask`: projects.js's askDay; `word`:
+// what stands before the day, where nothing beside it says what it is
+export function dayChoice(label, value, ask, on, { disabled = false, word = "" } = {}) {
+  const b = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", disabled, dataset: { choice: label }, onclick: () => ask(value, (d) => { if (d) { show(d); on(d); } }, label) }); // as every symbol of Projects (symbols.js)
+  const show = (d) => {
+    value = d;
+    b.ariaLabel = b.title = `${label}: ${d ? shortDate(d) : "none"}`;
+    b.replaceChildren(icon("calendar", 16), el("span", { className: "w", text: d ? word + shortDate(d) : "Pick a day" }));
+  };
+  show(value);
+  return b;
 }
 
 // One of a few, as a symbol that opens its list. `options`: [value, words,
@@ -102,8 +120,9 @@ export function choice(label, value, options, on, { disabled = false, cls = "" }
 
 // One thing of a list in Settings on one line: its mark, its name, more of it,
 // and what can be done to it as a symbol. `sure`: asked first, with that button
-export function item({ mark, title, meta = "", act = null, label = "", run = null, sure = null }) {
+export function item({ mark, title, meta = "", change = null, act = null, label = "", run = null, sure = null }) {
   const does = sure ? () => confirmPopup({ title: `${label}?`, text: sure[0], yes: sure[1], onyes: run }) : run;
   return el("div", { className: "pj-set-row pj-item" }, el("span", { className: "name" }, typeof mark === "string" ? icon(mark, 16) : mark, el("span", { className: "title", text: title, title }), meta ? el("span", { className: "meta", text: meta, title: meta }) : null),
+    change ? el("c-iconbutton", { icon: "pen", label: change[0], size: "small", onclick: change[1] }) : null, // beside what is done to it
     act ? el("c-iconbutton", { icon: act, label, size: "small", onclick: does }) : null);
 }

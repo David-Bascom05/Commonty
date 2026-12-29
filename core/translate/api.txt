@@ -5,8 +5,10 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang :: Zh
 crate: pub mod engine
 crate: pub mod pack
+crate: pub mod tongues
 crate: pub use engine::
 crate: pub use text::
+crate: pub use tongues::Tongue
 crate::audio: #[derive(Debug, Clone, Copy)] pub struct Noise
 crate::audio: impl Default for Noise
 crate::audio: impl Noise
@@ -46,7 +48,7 @@ crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
-crate::engine: impl Engine :: pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: impl Engine :: pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: impl Shared
 crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
 crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
@@ -55,6 +57,7 @@ crate::engine: impl std::fmt::Display for Error
 crate::engine: pub struct Engine
 crate::engine: pub trait Translator: Send
 crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: pub trait Translator: Send :: fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang
@@ -117,6 +120,7 @@ crate::standin: impl Engine :: pub fn stand_in(plan: Plan) -> Result<Engine, Err
 crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
+crate::standin: pub const WRITTEN: [(&str, &str, &str); 2]
 crate::talk: impl Drop for Held
 crate::talk: impl Halves
 crate::talk: impl Halves :: pub fn begin(self, begin: Begin) -> bool
@@ -140,3 +144,13 @@ crate::text: pub fn is_han(c: char) -> bool
 crate::text: pub fn key(unit: &str) -> String
 crate::text: pub fn pieces(s: &str) -> Vec<(&str, &str)>
 crate::text: pub fn units(s: &str) -> Vec<String>
+crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue
+crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub code: &'static str
+crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub english: &'static str
+crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub name: &'static str
+crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub spaced: bool
+crate::tongues: impl From<Lang> for &'static Tongue
+crate::tongues: impl Tongue
+crate::tongues: impl Tongue :: pub fn has(&self, s: &str) -> bool
+crate::tongues: impl Tongue :: pub fn of(code: &str) -> Option<&'static Tongue>
+crate::tongues: pub static TONGUES: &[Tongue]

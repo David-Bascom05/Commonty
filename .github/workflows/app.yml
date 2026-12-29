@@ -155,10 +155,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
@@ -170,7 +167,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb x11-utils x11-apps libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb x11-utils x11-apps xterm libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin fdisk
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -256,9 +253,9 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
-          # the tests' own code is not optimised, what they test is
-          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER=$("$GITHUB_WORKSPACE/.github/test-rustc.sh"); export RUSTC_WRAPPER
           p=(); keystore=
           for u in $UNITS; do
             case $u in
@@ -341,9 +338,7 @@ jobs:
       - name: No live service
         shell: bash
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -396,10 +391,8 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         if: needs.walk-build.result == 'skipped'
-        with:
-          toolchain: stable
       - uses: ./.github/actions/cargo-unify
         if: needs.walk-build.result == 'skipped'
       - uses: ./.github/actions/cargo-cache
@@ -447,7 +440,7 @@ jobs:
         timeout-minutes: 30
         env:
           WALK_SECTIONS: ${{ matrix.sections }}
-          UI_AGENT: ${{ matrix.agent && '1' || '0' }}
+          UI_BESIDE: ${{ matrix.beside }}
         run: ./check-native-ui.sh
       - name: Native window test logs
         if: always()
@@ -482,10 +475,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
@@ -523,9 +513,8 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
-          # the tests' own code is not optimised, what they test is (a script
-          # cargo cannot start on Windows)
-          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER=$("$GITHUB_WORKSPACE/.github/test-rustc.sh"); export RUSTC_WRAPPER
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on
@@ -604,10 +593,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -646,11 +632,9 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
-          components: clippy
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:

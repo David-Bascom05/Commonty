@@ -40,6 +40,7 @@ import * as pagesScreens from "./screens/pages/pages.js";
 import * as peopleScreens from "./screens/people/people.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as backupScreens from "./screens/backups/backups.js";
 import * as mailSettingsScreens from "./screens/mail/settings.js";
 import * as dictationSettingsScreens from "./screens/dictation/settings.js";
 import * as translateScreens from "./screens/translate/translate.js";
@@ -185,6 +186,7 @@ const screens = {
   ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...backupScreens.screens,
   ...translateScreens.screens,
   ...peopleScreens.screens,
   docs: docsScreens.docs,
@@ -265,7 +267,7 @@ let on = "";
 function nowOn(name) {
   if (!status?.unlocked || name === on) return;
   on = name;
-  invoke("notices", { action: { do: "screen", app: name } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
+  invoke("notices", { action: { do: "screen", app: name, ahead: -new Date().getTimezoneOffset() } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
 }
 async function openNote() {
   if (!status?.unlocked) return;
@@ -275,6 +277,8 @@ async function openNote() {
   if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
 }
 window.addEventListener("commonty-note", openNote);
+// a text was taken from another app by Dictation's command shortcut
+window.addEventListener("commonty-selected", () => { if (status?.unlocked) go("dictationSelected"); });
 // a phone's list of them drawn over the app and one pressed there
 window.addEventListener("focus", openNote);
 
@@ -290,13 +294,13 @@ installMonty(go, hasScreen);
 // organisation (space.js; docs/design/app.md, Spaces)
 function spaceBar(screen) {
   const list = spaceList();
-  // Settings and Friends are the person's own, outside spaces
-  if (list.length < 2 || ["Settings", "Friends", "Docs"].includes(screen.service)) return null;
+  // Settings, Friends and Backups are the person's own, outside spaces
+  if (list.length < 2 || ["Settings", "Friends", "Docs", "Backups"].includes(screen.service)) return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
 // the spaces read: a screen that shows one space's things is drawn again in it
-const scoped = ["home", "search", "files", "file", "git", "movies", "pages"];
+const scoped = ["home", "search", "files", "file", "git", "movies", "music", "pages"];
 onSpaces(() => {
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);
@@ -336,7 +340,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games, computerScreens].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games, computerScreens, backupScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -608,32 +612,36 @@ async function askLeaving(what, go) {
 }
 // "commonty-finish": what a screen left behind still has to do adds its promise.
 // What was typed (a screen's own unsaved words too) and what was changed in
-// Files is with the app, or 2 s have passed: a lock never hangs on it
+// Files is with the app, or 2 s have passed: a lock never hangs on it. What
+// could not be is still held, and asked about.
 // The page takes nothing more meanwhile: what stands in it is what was handed
 // over. `covered`: the computer locks, and nothing of it shows until the lock
-// screen does
+// screen does. `stays`: nobody is using it, and it goes on (leaving.rs)
 const still = (on) => { document.body.inert = on; };
 const cover = (on) => document.body.classList.toggle("covered", on);
 window.addEventListener("commonty-locked", () => { still(false); cover(false); });
-const sent = async (covered = false) => {
-  still(true);
+const sent = async ({ covered = false, stays = false } = {}) => {
+  if (!stays) still(true);
   if (covered) cover(true);
-  else setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
+  else if (!stays) setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
   const more = [];
   window.dispatchEvent(new CustomEvent("commonty-finish", { detail: more }));
-  await within(Promise.all([...more, current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+  const typed = Promise.all([...more, pagesScreens.sendNow(), aiScreens.sendNow(), current?.screen.flush?.()]);
+  await Promise.allSettled([within(typed, 2000), within(filesStore.settled(), 2000)]);
 };
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async ({ detail }) => {
   // asked twice (the screen locks, the computer sleeps), and locked by now
   if (detail?.covered && !status?.unlocked) return;
-  await sent(detail?.covered);
+  await sent(detail ?? {});
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
   await refresh();
 }
+// the person's lock: what was typed and changed is waited for, and what could
+// not be is asked about
 export async function lock() {
   await sent();
   if (holdsAny()) { still(false); await askLeaving("lock", lockNow); }
@@ -680,11 +688,10 @@ export function size(n) {
 // a second later, for a device that is moved to another time zone
 let written = null;
 function write(kind, d) {
-  if (!written) {
+  if (!written || performance.now() - written.at >= 1000) {
     const as = (o) => new Intl.DateTimeFormat([], o);
     written = { time: as({ hour: "numeric", minute: "2-digit" }), weekday: as({ weekday: "short" }), day: as({ month: "short", day: "numeric" }),
-      date: as({ year: "numeric", month: "short", day: "numeric" }) };
-    setTimeout(() => { written = null; }, 1000);
+      date: as({ year: "numeric", month: "short", day: "numeric" }), at: performance.now() };
   }
   return written[kind].format(d);
 }
@@ -739,7 +746,10 @@ header.addEventListener("friends", () => go("friends"));
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
-// Docs keeps where the person was, for its Back
+// Backups and Docs keep where the person was, for their Back
+header.addEventListener("backups", () => {
+  if (current?.name !== "backups") go("backups", { from: current && { name: current.name, params: current.params } });
+});
 document.addEventListener("monty-guide", (e) => go("docs", { page: e.detail, from: current && current.name !== "docs" ? { name: current.name, params: current.params } : null }));
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
@@ -811,12 +821,30 @@ async function openedByCode() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
 
-// a mail's notice pressed on the phone: the message, and what was asked
+// mails' notices pressed on the phone: the message, and what was asked, one
+// after the other. The phone keeps each until the page says it is done: what a
+// lock takes away comes again after the unlock
+let noting = false, noteAgain = false;
 async function openedByNote() {
   if (!status?.unlocked) return;
-  let note = null;
-  try { note = await invoke("opened_note"); } catch { return; } // locked meanwhile: asked again once it is not
-  if (note && status?.unlocked) go("mail", { open: note.id, act: note.act });
+  if (noting) { noteAgain = true; return; }
+  noting = true;
+  try {
+    let done = null;
+    do {
+      noteAgain = false;
+      const note = await invoke("opened_note", { done });
+      done = note && status?.unlocked && await shown(note) ? note : null;
+    } while ((done || noteAgain) && status?.unlocked);
+  } catch { /* locked meanwhile: asked again once it is not */ }
+  noting = false;
 }
+// true once Mail did what was asked, or could not; false when the app locked
+const shown = ({ id, act }) => new Promise((said) => {
+  const locked = () => end(false), late = setTimeout(() => end(true), 30000);
+  const end = (is) => { clearTimeout(late); window.removeEventListener("commonty-locked", locked); said(is); };
+  window.addEventListener("commonty-locked", locked);
+  go("mail", { open: id, act, did: () => end(Boolean(status?.unlocked)) });
+});
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

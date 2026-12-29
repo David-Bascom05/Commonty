@@ -2,8 +2,9 @@
 # The flake's checks that are no VM test, each a derivation: one that passed,
 # in a run whose changes are on main, is not built again (docs/design/ci.md,
 # The flake's checks).
-#   nixchecks.py build <record> <list>   builds what the record does not name;
-#                          all green, writes what it built (os.yml, checks)
+#   nixchecks.py build <record> <list> [part]   builds what the record does not
+#                          name, of one part (PARTS) or of all; all green,
+#                          writes what it built (os.yml, checks)
 #   nixchecks.py record <record>         on main: adds the lists of merged runs (passed.yml)
 # A derivation's name is a hash of all it is made from, so a record stays true
 # whatever main does next. No record, or a check that does not evaluate: all
@@ -29,9 +30,17 @@ image-builds-say firmware early-boot worker git-site ui-crawl git-ui photos-vide
 mail-config ai-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner
 tree-window docs-window
 photos-window tv-window previews-window tips-window editor-window extension-window kit-picker projects ai monty-window monty-w9-ui ci-windows-lean-capability
-popups-window
+popups-window sizes-window
 accounts-worker friends-whole buckets control-worker control-way-back storage-released
 """.split()
+# built side by side, each part on a machine of its own (os.yml): cold, one
+# machine took an hour. Each of these builds our crates with features of its
+# own, so they share next to nothing. What is not named is in "rest"
+PARTS = {
+    "friends": ["friends-whole"],
+    "workers": ["accounts-worker", "app-states", "buckets", "cargo-nix", "control-way-back", "control-worker", "projects"],
+}
+PARTS["rest"] = [n for n in CHECKS if n not in sum(PARTS.values(), [])]
 # how many names a record keeps, the newest, and how many runs it is made from
 KEEP, RUNS = 4000, 40
 # what decides whether a run's list is true: as on main, or the list counts for nothing
@@ -39,9 +48,9 @@ DECIDES = [".github/workflows/os.yml", ".github/nixchecks.py", ".github/actions/
 DRV = re.compile(r"/nix/store/[0-9a-z]{32}-[\w.+-]+\.drv", re.ASCII)
 
 
-def evaluated():
+def evaluated(checks):
     """name -> its derivation; None when one does not evaluate"""
-    ask = "cs: builtins.mapAttrs (n: _: { drv = cs.${n}.drvPath; }) { " + " ".join(f"{n} = 0;" for n in CHECKS) + " }"
+    ask = "cs: builtins.mapAttrs (n: _: { drv = cs.${n}.drvPath; }) { " + " ".join(f"{n} = 0;" for n in checks) + " }"
     done = subprocess.run(["nix", "eval", "--json", "--no-write-lock-file", f"{ROOT}#checks.x86_64-linux", "--apply", ask],
                           stdout=subprocess.PIPE, text=True)
     return json.loads(done.stdout) if done.returncode == 0 else None
@@ -59,17 +68,18 @@ def write(path, drvs):
     pathlib.Path(path).write_text("".join(f"{d}\n" for d in drvs))
 
 
-def left(found, passed):
+def left(checks, found, passed):
     """What to build, as Nix takes it"""
     if found is None:
-        return [f"{ROOT}#checks.x86_64-linux.{n}" for n in CHECKS]
-    return [f"{found[n]['drv']}^*" for n in CHECKS if found[n]["drv"] not in passed]
+        return [f"{ROOT}#checks.x86_64-linux.{n}" for n in checks]
+    return [f"{found[n]['drv']}^*" for n in checks if found[n]["drv"] not in passed]
 
 
-def build(record, to):
-    found = evaluated()
-    todo = left(found, set(names(record)))
-    print(f"{len(CHECKS) - len(todo)} of {len(CHECKS)} checks passed as they are; to build:", *(todo or ["none"]), sep="\n  ", flush=True)
+def build(record, to, part=""):
+    checks = PARTS[part] if part else CHECKS
+    found = evaluated(checks)
+    todo = left(checks, found, set(names(record)))
+    print(f"{len(checks) - len(todo)} of {len(checks)} checks passed as they are; to build:", *(todo or ["none"]), sep="\n  ", flush=True)
     ended = subprocess.run(["nix", "build", "-L", "--no-link", "--keep-going", *todo]).returncode if todo else 0
     if ended == 0:
         # what this run built, never what a record told it
@@ -111,8 +121,9 @@ def record(to):
         if not counts(run) or not merged(run["head_sha"]):
             continue
         with tempfile.TemporaryDirectory() as d:
-            got = subprocess.run(["gh", "run", "download", str(run["id"]), "-R", repo, "-n", "nix-passed", "-D", d], capture_output=True)
-            new = names(f"{d}/passed") if got.returncode == 0 else []
+            got = subprocess.run(["gh", "run", "download", str(run["id"]), "-R", repo, "-p", "nix-passed*", "-D", d], capture_output=True)
+            # one list a part, each in a folder of its artifact's name
+            new = [n for f in sorted(pathlib.Path(d).glob("*/passed")) for n in names(f)] if got.returncode == 0 else []
         # no honest list is longer
         new = [n for n in new if n not in passed] if len(new) <= len(CHECKS) else []
         print(f"run {run['id']} of {run['head_sha']}: {len(new)} new", flush=True)

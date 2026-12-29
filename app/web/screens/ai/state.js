@@ -3,6 +3,7 @@
 // All of it is a sitting's: a lock empties it (forgetSession)
 "use strict";
 
+import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
 export const ask = (action) => invoke("ai", { action });
@@ -10,9 +11,13 @@ export const ask = (action) => invoke("ai", { action });
 export const ai = {
   state: null,           // settings, keys, programs, this device's models
   chats: null,           // the recents, newest first
+  projects: [],          // { id, name }, by name
+  project: new Map(),    // project id -> its name, instructions and files (without their words)
+  told: null,            // a project's instructions typed and not saved yet: { save, timer }
   opened: new Map(),     // chat id -> { meta, records: Map, leaf }
   live: new Map(),       // answer id -> { chat, id, text } being written
   names: new Map(),      // key id -> its provider's models
+  drop: null,            // the composer's own for files dragged over the window, while a chat is shown
   draw: null,            // the page's redraw, while one of AI's is shown
   came: null,            // whose ChatGPT account came is shown, before it is used
   removed: null,         // a removed device had a ChatGPT sign-in: what is the person's to do
@@ -67,7 +72,9 @@ export function others(opts, failed) {
 }
 
 export async function loadState() { ai.state = await ask({ do: "state" }); }
-export async function loadChats() { ai.chats = (await ask({ do: "chats" })).chats; }
+export async function loadChats() { const r = await ask({ do: "chats" }); ai.chats = r.chats; ai.projects = r.projects; }
+// one there keeps its object, which its page draws from
+export async function loadProject(id) { const r = await ask({ do: "project", id }); ai.project.set(id, Object.assign(ai.project.get(id) ?? {}, r)); }
 export async function openChat(id) {
   const r = await ask({ do: "open", chat: id });
   const records = new Map(r.records.map((x) => [x.id, x]));
@@ -76,7 +83,7 @@ export async function openChat(id) {
     // the words since are in its events; never fewer than are shown
     const text = words(w);
     const at = ai.live.get(w.id);
-    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, ...at, chat: id, id: w.id, parent: w.parent, text });
+    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, sources: w.sources, without: w.without, ...at, chat: id, id: w.id, parent: w.parent, text });
     records.delete(w.id);
     leaf = w.parent;
   }
@@ -115,6 +122,11 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
   at.text = d.whole ?? at.text + (d.text ?? "");
   at.far = d.far ?? at.far;
   at.thinking ||= Boolean(d.thinking);
+  // until its next words
+  at.searching = Boolean(d.searching) || (Boolean(at.searching) && !d.text);
+  if ("looking" in d) at.looking = d.looking;
+  if (d.without) at.without = d.without;
+  if (d.source) at.sources = [...(at.sources ?? []), d.source];
   ai.live.set(d.id, at);
   ai.draw?.("words", at);
 });
@@ -179,11 +191,47 @@ export function dropDraft(chat) {
 }
 
 // what was typed is with the app before a lock, a close or a quit
-export const sendNow = () => Promise.all([...drafts.values()].map((d) => d.save()));
+export const sendNow = () => Promise.all([...[...drafts.values()].map((d) => d.save()), ai.told?.save()]);
 
 // a lock: nothing of the person's stays in the page
 export function forgetSession() {
   for (const d of drafts.values()) clearTimeout(d.timer);
   drafts.clear();
-  Object.assign(ai, { state: null, chats: null, opened: new Map(), live: new Map(), names: new Map(), draw: null });
+  clearTimeout(ai.told?.timer);
+  Object.assign(ai, { state: null, chats: null, projects: [], project: new Map(), told: null, opened: new Map(), live: new Map(), names: new Map(), draw: null });
 }
+
+// a file given to a chat or a project: read on this device, and only its words are kept
+export const MOST_FILE = 32 * 1024 * 1024;
+export const dataOf = (f) => new Promise((yes, no) => { const rd = new FileReader(); rd.onload = () => yes(String(rd.result).split(",")[1] ?? ""); rd.onerror = () => no(new Error(`${f.name} can't be opened`)); rd.readAsDataURL(f); });
+export const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("file", 16), el("span", { className: "ai-name", text: f.name, title: f.name }),
+  off ? el("c-iconbutton", { icon: "x", label: `Remove ${f.name}`, size: "small", onclick: off }) : f.cut ? el("span", { className: "ai-cut", text: "only its start" }) : null);
+
+// Who is asked with a key looks at pictures; ChatGPT and the person's own hardware take none
+export const looks = (pin) => Boolean(pin?.provider && pin.provider !== CHATGPT);
+// What of a chat the provider `name` was never sent: all since its last answer in it. An answer from before a picture was given says nothing of the picture
+export const newTo = (name, path) => path.slice(path.findLastIndex((r) => r.provenance?.route === "provider" && r.provenance.name === name) + 1);
+// A picture as it goes: drawn anew, so that where and with what it was taken stays here, and no larger than is looked at
+export async function pictureOf(f) {
+  const i = el("img", { src: `data:${f.type};base64,${await dataOf(f)}` });
+  try { await i.decode(); } catch { throw new Error(`${f.name} can't be opened`); }
+  const by = Math.min(1, 2048 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(i.naturalWidth * by));
+  c.height = Math.max(1, Math.round(i.naturalHeight * by));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; // under what is see-through
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(i, 0, 0, c.width, c.height);
+  return { mime: "image/jpeg", data: c.toDataURL("image/jpeg", 0.9).split(",")[1] };
+}
+
+// The person's own apps a question can be asked of: how a thing of each is opened, and its name where it has none
+export const APPS = {
+  files: { name: "Files", icon: "file", none: "File", open: (id) => ["file", { name: id }] },
+  pages: { name: "Pages", icon: "text", none: "Untitled", open: (id) => ["pages", { page: id }] },
+  mail: { name: "Mail", icon: "mail", none: "(no subject)", open: (id) => ["mail", { open: id }] },
+};
+// what may be looked through of them: where the person's own hardware answers, or a provider does
+export const mayGo = (app) => { const r = ai.state?.settings.services?.[app]; return !r?.on ? "off" : r.providers ? "all" : "own"; };
+export const asked = (provider) => Object.keys(APPS).filter((a) => (provider ? mayGo(a) === "all" : mayGo(a) !== "off"));
+export const setThings = (app, to) => ask({ do: "set", things: { [app]: to } }).then((r) => { ai.state.settings = r.settings; });

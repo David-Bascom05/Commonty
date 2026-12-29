@@ -2,6 +2,7 @@
 //! coming in as fast as it is spoken. A measuring tool, run by hand: `COMMONTY_WAV_DIR` (16 kHz, 16-bit mono) and
 //! `COMMONTY_FIRST_USE_DIR` (the models) `cargo test -p commonty-voice-run --test speed -- --ignored --nocapture`, or all of it by
 //! `core/voice/run/tests/speed.sh`. A recording with its words beside it (`name.txt`) has its word errors counted.
+//! `COMMONTY_LET_GO=0.3`: the key is let go that many seconds after the last word (at the last word). The time counts from there.
 //! `COMMONTY_SOUND` says how it sounds, one or more of: clean, quiet, fan, voices (`Sound`).
 use commonty_voice::settings::{Account, Device};
 use commonty_voice::vocab::Vocabulary;
@@ -52,6 +53,9 @@ fn to_the_last_word(mut pcm: Vec<f32>) -> Vec<f32> {
     let loudest = pcm.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     let end = pcm.iter().rposition(|s| s.abs() > loudest / 50.0).map_or(pcm.len(), |p| (p + 800).min(pcm.len()));
     pcm.truncate(end);
+    // nobody lets go at once
+    let later: f32 = std::env::var("COMMONTY_LET_GO").map_or(0.0, |s| s.parse().expect("COMMONTY_LET_GO in seconds"));
+    pcm.resize(end + (later * 16_000.0) as usize, 0.0);
     pcm
 }
 

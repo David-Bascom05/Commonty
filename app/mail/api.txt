@@ -42,14 +42,16 @@ crate::mail: pub const FILTER: &str
 crate::mail: pub const INDEX: &str
 crate::mail: pub struct Signer(pub(crate) Arc<dyn DeviceKey>)
 crate::mail: pub trait MailExt
-crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>
+crate::mail: pub trait MailExt :: #[cfg(any(test, target_os = "android"))] fn zipped_attachments(&self, id: &str) -> Result<(String, Vec<u8>, usize), String>
 crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>
 crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>
+crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn save_attachments(&self, id: &str, into: &Path) -> Result<usize, String>
 crate::mail: pub trait MailExt :: #[cfg(target_os = "android")] fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn addresses(&self, account: &Key) -> Vec<String>
 crate::mail: pub trait MailExt :: fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>
 crate::mail: pub trait MailExt :: fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>
+crate::mail: pub trait MailExt :: fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>
 crate::mail: pub trait MailExt :: fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>
 crate::mail: pub trait MailExt :: fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String>
@@ -58,6 +60,7 @@ crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_
 crate::mail: pub trait MailExt :: fn mail(&self, op: &Mail) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>
 crate::mail: pub trait MailExt :: fn mail_link(&self, id: &str, index: usize) -> Result<String, String>
+crate::mail: pub trait MailExt :: fn mail_page(&self, id: &str, when: &str, pictures: bool) -> Result<String, String>
 crate::mail: pub trait MailExt :: fn mark(&self, ids: &[String], marks: &Marks) -> Result<Vec<String>, String>
 crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
@@ -72,11 +75,14 @@ crate::old: impl<R: Read> Read for Counted<R>
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found
+crate::pictures: impl OfSitting for Shown
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
+crate::rules: impl Marks
 crate::rules: impl Mergeable for Rules
 crate::rules: impl Now
 crate::rules: impl OfSitting for Last
+crate::rules: impl OfSitting for Ran
 crate::rules: impl Ready
 crate::rules: pub const RULES: &str
 crate::send: impl Person

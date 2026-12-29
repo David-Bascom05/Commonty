@@ -17,7 +17,7 @@ if [ ! -e "$root/made" ]; then
   chmod +x "$root/usr/sbin/policy-rc.d"
   DEBIAN_FRONTEND=noninteractive chroot "$root" apt-get install -y --no-install-recommends kwin-wayland kwin-common qt6-wayland plasma-integration qml6-module-org-kde-kquickcontrols breeze konsole \
     xdg-desktop-portal xdg-desktop-portal-kde pipewire pipewire-bin pipewire-alsa wireplumber dbus dbus-user-session dconf-gsettings-backend libglib2.0-bin \
-    python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 at-spi2-core fonts-dejavu-core libgl1-mesa-dri libgtk-3-0t64
+    python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 at-spi2-core fonts-dejavu-core libgl1-mesa-dri libgtk-3-0t64 espeak-ng
   touch "$root/made"
 fi
 program=$(cd "$here/../.." && cargo build -p commonty-app --example gnome_session --message-format=json | python3 -c '
@@ -28,10 +28,11 @@ cp "$program" "$root/root/dictation-session"
 cp "$here"/{plasma_session.sh,plasma_person.py,person.py,field.py} "$root/root/"
 cp -r "$models"/. "$root/root/models/"
 cp "$recordings"/05-[0-3].* "$root/root/sp/"
+chroot "$root" espeak-ng -w /root/sp/shorter.wav "Make it shorter."
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
 scene() {
-  rm -f "$root/tmp/term" "$root/tmp/field"
+  rm -f "$root/tmp/term" "$root/tmp/field" "$root/tmp/mail-did"
   timeout 150 chroot "$root" env LIMIT=130 "$@" bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
   ! grep -q panicked "$root/tmp/out/dictation.log"
 }
@@ -45,6 +46,7 @@ else
   ln -sf /root/dictation-session "$root/usr/bin/commonty-app"
 fi
 scene
+scene ONLY=command
 if [ -n "${4:-}" ]; then
   chroot "$root" dpkg --purge commonty > /dev/null
 else
@@ -54,4 +56,4 @@ fi
 echo "as an AppImage, which installs nothing:"
 mkdir -p "$root/root/My Apps"
 ln -sf /root/dictation-session "$root/root/My Apps/Commonty.AppImage"
-scene BUTTON=1 APPIMAGE="/root/My Apps/Commonty.AppImage"
+scene BUTTON=1 APPIMAGE="/root/My Apps/Commonty.AppImage" APPDIR=/root

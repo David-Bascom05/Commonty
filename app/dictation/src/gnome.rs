@@ -5,6 +5,8 @@
 //!
 //! It is one key without Ctrl, Alt, Shift or Super: GNOME 46 tells no app which of these is held, and with one of them down a typed
 //! letter is a shortcut. For a key alone GNOME runs the command only while none of them is.
+use commonty_voice_portal::Pressed;
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -16,6 +18,14 @@ pub const KEYS: &[&str] = &["F9", "F6", "F7", "F8", "F10", "F12", "Pause", "Scro
 
 const KEYS_OF: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const OURS: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/commonty-dictation/";
+const OURS_TOO: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/commonty-selected-text/";
+
+fn path(of: Pressed) -> &'static str {
+    match of {
+        Pressed::Dictate => OURS,
+        Pressed::Command => OURS_TOO,
+    }
+}
 
 /// The desktop's settings, by its own `gsettings`.
 pub trait Settings {
@@ -90,8 +100,8 @@ pub fn here(s: &dyn Settings) -> bool {
 }
 
 /// The key that is set up, as GNOME has it now: the person may have changed it there, or taken it out.
-pub fn key(s: &dyn Settings) -> Option<String> {
-    list(s).ok()?.iter().any(|p| p == OURS).then(|| text(s, OURS, "binding").ok()).flatten().filter(|k| !k.is_empty())
+pub fn key(s: &dyn Settings, of: Pressed) -> Option<String> {
+    list(s).ok()?.iter().any(|p| p == path(of)).then(|| text(s, path(of), "binding").ok()).flatten().filter(|k| !k.is_empty())
 }
 
 /// Whether letters may be typed after a press of `key`: one with Ctrl, Alt, Shift or Super (`<Control>F9`) is held then.
@@ -148,13 +158,6 @@ impl Hold {
         if first { Came::Unsure } else { Came::Press }
     }
 
-    /// One that came while nothing listened: the key may still be held.
-    pub fn passed(&mut self, at: Instant) {
-        self.last = Some(at);
-        self.down = true;
-        self.pressed = true;
-    }
-
     pub fn held(&self) -> bool {
         self.down
     }
@@ -183,30 +186,37 @@ pub fn taken(s: &dyn Settings, key: &str) -> Option<String> {
 /// What GNOME starts: this program, as the shell would read it.
 /// It calls the running app itself: a press must be heard at once, and an AppImage first makes its folder at each start. Only where
 /// none answers is the program started, which tells the person.
-fn command(program: &str) -> String {
-    let (name, path) = (commonty_voice_portal::DICTATION, commonty_voice_portal::DICTATION_PATH);
-    format!("sh -c 'gdbus call --session -d {name} -o {path} -m {name}.Press >/dev/null 2>&1 || exec \"$0\" {PRESS_FLAG}' '{}'", program.replace('\'', "'\\''"))
+fn command(program: &str, of: Pressed) -> String {
+    let (name, path, method) = (commonty_voice_portal::DICTATION, commonty_voice_portal::DICTATION_PATH, of.method());
+    format!("sh -c 'gdbus call --session -d {name} -o {path} -m {name}.{method} >/dev/null 2>&1 || exec \"$0\" {PRESS_FLAG}' '{}'", program.replace('\'', "'\\''"))
 }
 
 pub(crate) fn program() -> Result<String, String> {
-    // an AppImage's program stands in a folder that is gone when it ends: the AppImage itself is started
-    match std::env::var("APPIMAGE") {
-        Ok(a) if !a.is_empty() => Ok(a),
-        _ => std::env::current_exe().map_err(|e| e.to_string())?.into_os_string().into_string().map_err(|_| "the program's path is not text".into()),
+    let set = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    program_of(std::env::current_exe().map_err(|e| e.to_string())?, set("APPIMAGE"), set("APPDIR")).into_os_string().into_string().map_err(|_| "the program's path is not text".into())
+}
+
+/// An AppImage's program stands in a folder that is gone when it ends (`folder`): the AppImage itself is started. Only if this
+/// program lies in there: one that was started out of another AppImage is given the same two names, and they are the other's.
+fn program_of(this: PathBuf, image: Option<PathBuf>, folder: Option<PathBuf>) -> PathBuf {
+    let folder = folder.filter(|f| f.is_absolute()).and_then(|f| f.canonicalize().ok()).filter(|f| f.parent().is_some());
+    match (image, folder) {
+        (Some(image), Some(folder)) if image.is_absolute() && this.starts_with(&folder) => image,
+        _ => this,
     }
 }
 
 /// Adds the shortcut beside the person's own, or changes its key.
-pub fn set_up(s: &dyn Settings, key: &str) -> Result<(), String> {
-    set_up_for(s, key, &program()?)
+pub fn set_up(s: &dyn Settings, of: Pressed, key: &str) -> Result<(), String> {
+    set_up_for(s, of, key, &program()?)
 }
 
-fn set_up_for(s: &dyn Settings, key: &str, program: &str) -> Result<(), String> {
+fn set_up_for(s: &dyn Settings, of: Pressed, key: &str, program: &str) -> Result<(), String> {
     if !KEYS.contains(&key) {
         return Err("not one of the keys".into());
     }
     let mut all = list(s)?;
-    for other in all.iter().filter(|p| *p != OURS) {
+    for other in all.iter().filter(|p| *p != path(of)) {
         if text(s, other, "binding").is_ok_and(|b| b.eq_ignore_ascii_case(key)) {
             let name = text(s, other, "name").unwrap_or_default();
             return Err(format!("{key} is your shortcut for \u{201c}{name}\u{201d} already. Choose another key."));
@@ -216,15 +226,18 @@ fn set_up_for(s: &dyn Settings, key: &str, program: &str) -> Result<(), String> 
         return Err(format!("{key} is GNOME's own shortcut for {what} already. Choose another key."));
     }
     // whole before it is in the list
-    s.run(&["set", &at(OURS), "name", &quoted("Commonty Dictation")])?;
-    s.run(&["set", &at(OURS), "command", &quoted(&command(program))])?;
-    s.run(&["set", &at(OURS), "binding", &quoted(key)])?;
-    if !all.iter().any(|p| p == OURS) {
-        all.push(OURS.into());
+    s.run(&["set", &at(path(of)), "name", &quoted(match of {
+        Pressed::Dictate => "Commonty Dictation",
+        Pressed::Command => "Commonty selected text",
+    })])?;
+    s.run(&["set", &at(path(of)), "command", &quoted(&command(program, of))])?;
+    s.run(&["set", &at(path(of)), "binding", &quoted(key)])?;
+    if !all.iter().any(|p| p == path(of)) {
+        all.push(path(of).into());
         write(s, &all)?;
     }
     // gsettings says yes too where nothing keeps it (no dconf)
-    if self::key(s).as_deref() != Some(key) {
+    if self::key(s, of).as_deref() != Some(key) {
         return Err("GNOME did not keep the shortcut.".into());
     }
     Ok(())
@@ -233,21 +246,23 @@ fn set_up_for(s: &dyn Settings, key: &str, program: &str) -> Result<(), String> 
 /// The program stands somewhere else than when the shortcut was set up (a new version): what GNOME starts is changed with it.
 pub fn refresh(s: &dyn Settings) {
     let Ok(program) = program() else { return };
-    let new = command(&program);
-    if text(s, OURS, "command").is_ok_and(|c| c != new) {
-        let _ = s.run(&["set", &at(OURS), "command", &quoted(&new)]);
+    for of in [Pressed::Dictate, Pressed::Command].into_iter().filter(|of| key(s, *of).is_some()) {
+        let new = command(&program, of);
+        if text(s, path(of), "command").is_ok_and(|c| c != new) {
+            let _ = s.run(&["set", &at(path(of)), "command", &quoted(&new)]);
+        }
     }
 }
 
 /// Takes it out again, and nothing else.
-pub fn remove(s: &dyn Settings) -> Result<(), String> {
+pub fn remove(s: &dyn Settings, of: Pressed) -> Result<(), String> {
     let mut all = list(s)?;
     let before = all.len();
-    all.retain(|p| p != OURS);
+    all.retain(|p| p != path(of));
     if all.len() != before {
         write(s, &all)?;
     }
-    s.run(&["reset-recursively", &at(OURS)]).map(drop)
+    s.run(&["reset-recursively", &at(path(of))]).map(drop)
 }
 
 /// Which of the keyboard map's groups is in use now: the place of the person's current input source among those they have. None where

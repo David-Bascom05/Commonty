@@ -5,13 +5,13 @@ use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Utterance, Voice};
 use commonty_app_translate::{Host, Translate};
 use commonty_translate::pack::{File, Part};
-use commonty_translate::{Engine, Lang};
+use commonty_translate::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -19,6 +19,12 @@ use std::time::Duration;
 static MIC: AtomicU64 = AtomicU64::new(0);
 // the network the files come over: fine, gone, or cut off half way
 static NET: AtomicU8 = AtomicU8::new(0);
+// the line the voice was asked for again
+static AGAIN: Mutex<String> = Mutex::new(String::new());
+// the talk it was opened for last
+static TALK: AtomicU64 = AtomicU64::new(0);
+// whether the person refuses the microphone
+static REFUSED: AtomicBool = AtomicBool::new(false);
 const FINE: u8 = 0;
 const GONE: u8 = 1;
 const HALF: u8 = 2;
@@ -46,7 +52,12 @@ impl Host for Phone {
         }
         Ok(true)
     }
-    fn mic_start(&self, _: bool) -> Result<(), String> {
+    fn mic_ask(&self) -> Result<(), String> {
+        if REFUSED.load(Ordering::SeqCst) { Err("Allow the microphone to translate.".into()) } else { Ok(()) }
+    }
+    fn mic_settings(&self) {}
+    fn mic_start(&self, _: bool, talk: u64) -> Result<(), String> {
+        TALK.store(talk, Ordering::SeqCst);
         let mine = MIC.fetch_add(1, Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             while MIC.load(Ordering::SeqCst) == mine {
@@ -71,13 +82,16 @@ impl Voice for Phone {
     fn can(&self) -> bool {
         true
     }
-    fn missing(&self, lang: Lang) -> bool {
-        lang == Lang::Zh
+    fn missing(&self, lang: &'static str) -> bool {
+        lang == "zh"
     }
     fn earbuds(&self) -> bool {
         false
     }
     fn say(&self, u: &Utterance) {
+        if u.again {
+            *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = u.text.clone();
+        }
         let id = u.id;
         std::thread::spawn(move || {
             if let Some(t) = now() {
@@ -85,6 +99,7 @@ impl Voice for Phone {
             }
         });
     }
+    fn pace(&self, _: u64, _: u32) {}
     fn hush(&self) {}
     fn settings(&self) {}
 }
@@ -159,6 +174,18 @@ pub fn translate(action: &Value) -> Result<Value, String> {
     // the walk's own: what the network does next
     if let Some(net) = action["net"].as_str() {
         NET.store(match net { "gone" => GONE, "half" => HALF, _ => FINE }, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
+    // and the phone: the microphone refused, or taken by a call
+    if let Some(refused) = action["refused"].as_bool() {
+        REFUSED.store(refused, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
+    if action["again"] == true {
+        return Ok(serde_json::json!({ "again": *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) }));
+    }
+    if let Some(held) = action["held"].as_bool() {
+        translator().held(TALK.load(Ordering::SeqCst), held);
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if action["do"] == "save" {

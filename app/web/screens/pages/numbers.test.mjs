@@ -1,12 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dressed, mailIn, part, phoneIn, whole, words } from "./numbers.js";
+import { dressed, mailIn, part, phoneIn, spoken, whole, words } from "./numbers.js";
 
 test("a number in the column's way", () => {
   const all = (n) => ["", "comma", "percent", "usd", "eur", "jpy", "cowries"].map((format) => words({ format }, n, "en-US"));
   assert.deepEqual(all(1234.5), ["1234.5", "1,234.5", "123,450%", "$1,234.50", "€1,234.50", "¥1,235", "1234.5"]);
   assert.deepEqual(all(-20), ["-20", "-20", "-2,000%", "-$20", "-€20", "-¥20", "-20"]);
   for (const n of [null, undefined, "", "12", NaN]) assert.equal(words({ format: "usd" }, n), "");
+});
+
+test("a system with no language writes money as English does", () => {
+  assert.deepEqual(["C", "POSIX", "en-US-u-va-posix", "en-US-POSIX", "C.UTF-8"].map(spoken), Array(5).fill("en-US"));
+  assert.deepEqual(["", "en-US", "de-DE", "ca", "cs-CZ", "fr"].map(spoken), Array(6).fill(undefined));
+  assert.equal(words({ format: "usd" }, 350, spoken("C")), "$350");
 });
 
 test("a part of the whole", () => {

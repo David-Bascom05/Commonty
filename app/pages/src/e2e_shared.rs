@@ -108,7 +108,9 @@ fn two(then: impl FnOnce(Two)) {
     ann.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
-    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    let people = org(json!({ "do": "read", "id": family }));
     let ravis = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
 
     // as at every sync of the app: from it on his device can be given the keys
@@ -408,4 +410,165 @@ fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi,
     for d in [ann, ravi] { assert!(d.space_things(&family).unwrap().is_empty()); }
     let choices = org(json!({ "do": "read", "id": family }))["things"].clone();
     assert_eq!(choices, json!([]));
+}) }
+
+// What this device kept of one shared page does not open: sealed to the key it had before the
+// PIN was forgotten, or its `place` damaged. One's own pages and the other shared page open, it
+// is said once, nothing is deleted, and the page comes again
+#[test]
+fn a_shared_page_whose_place_does_not_open_holds_up_nothing() { two(|Two { ann, ravi, reach, family, .. }| {
+    let titled = |d: &Device, section: &str, title: &str| {
+        let page = d.pages(&json!({ "do": "add_page", "section": section })).unwrap()["id"].as_str().unwrap().to_string();
+        d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
+        page
+    };
+    let own = titled(ravi, "private", "His own");
+    let bad = titled(ann, &family, "Holiday");
+    write(ann, &bad, "Tickets").unwrap();
+    let good = titled(ann, "private", "For ravi");
+    shared::all(ann).unwrap();
+    ann.pages(&json!({ "do": "share", "page": good, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    let shown = |d: &Device| tree(d).iter().map(|n| n["id"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+    let has = |all: &std::collections::BTreeSet<String>, want: &[&String]| want.iter().all(|w| all.contains(*w));
+    // (a device looks after its shared contents once a minute: here the minute is over)
+    let minute = |d: &Device| {
+        let f = d.dir.join("shared/maintenance-cycle.json");
+        if let Ok(b) = std::fs::read(&f) {
+            let mut v: Value = serde_json::from_slice(&b).unwrap();
+            v["next_at"] = json!(0);
+            std::fs::write(&f, v.to_string()).unwrap();
+        }
+        d.shared_maintenance().unwrap();
+    };
+    let there = || (0..20).any(|_| {
+        for d in [ravi, ann] { minute(d); }
+        for d in [ann, ravi] { let _ = shared::all(d); }
+        has(&shown(ravi), &[&own, &bad, &good]) || { std::thread::sleep(std::time::Duration::from_millis(300)); false }
+    });
+    assert!(there());
+    let again = |change: &dyn Fn()| { ravi.lock(Why::Asked); change(); ravi.unlock(Some(PIN)).unwrap(); reach(ravi); };
+    let dir = shared::folder_of(ravi, &bad);
+    let names = |of: &std::path::Path| std::fs::read_dir(of).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+
+    // not readable now is no damage: an error, and nothing is moved or written
+    write(ravi, &bad, "typed first").unwrap();
+    let (place, away) = (dir.join("place"), dir.join("away"));
+    again(&|| { std::fs::rename(&place, &away).unwrap(); std::fs::create_dir(&place).unwrap(); });
+    assert!(ravi.pages(&json!({ "do": "open" })).unwrap_err().contains("cannot be read now"));
+    assert!(names(&dir).iter().all(|n| !n.contains("unread")), "{:?}", names(&dir));
+    again(&|| { std::fs::remove_dir(&place).unwrap(); std::fs::rename(&away, &place).unwrap(); });
+    assert!(lines(ravi, &bad).contains(&"typed first".to_string()));
+
+    // `place` damaged, the words whole: they go out once the page is there again
+    let bent = vec![7u8; 300];
+    again(&|| std::fs::write(&place, &bent).unwrap());
+    let open = ravi.pages(&json!({ "do": "open" })).unwrap();
+    let said = open["said"].as_str().unwrap();
+    assert!(said.contains("set aside, not deleted") && !said.contains("not sent yet"), "{said}");
+    let now = shown(ravi);
+    assert!(has(&now, &[&own, &good]) && !now.contains(&bad), "{now:?}");
+    assert!(ravi.pages(&json!({ "do": "open" })).unwrap()["said"].is_null(), "said once");
+    write(ravi, &own, "his own go on").unwrap();
+    write(ravi, &good, "so does the other").unwrap();
+    assert_eq!(std::fs::read(dir.join("place.unread-0")).unwrap(), bent);
+    assert!(there());
+    shared::all(ravi).unwrap();
+    shared::all(ann).unwrap();
+    assert!(lines(ann, &bad).contains(&"typed first".to_string()));
+    assert!(lines(ann, &good).contains(&"so does the other".to_string()));
+
+    // all of it sealed to another key, with words not sent and an object that waits
+    write(ravi, &bad, "made, not sent").unwrap();
+    shared::next_out(ravi, dir.file_name().unwrap().to_str().unwrap());
+    write(ravi, &bad, "typed, not sent").unwrap();
+    let old = SigningKey::from_bytes(&[99; 32]).verifying_key().to_bytes();
+    again(&|| {
+        let to = ann.with_client(|c| Ok(commonty_storage::keys::DeviceKey::seal_public(c.device_key().as_ref()))).unwrap();
+        let out = dir.join("out");
+        for n in names(&dir).iter().filter(|n| ["place", "state", "journal", "wanted"].contains(&n.as_str())) { std::fs::write(dir.join(n), commonty_storage::keys::seal_to(&to, b"{}").unwrap()).unwrap(); }
+        for n in names(&out) {
+            let mut of: Vec<String> = n.split('_').map(str::to_string).collect();
+            if let Some(dev) = of.iter_mut().find(|p| p.len() == 64) { *dev = hex::encode(old); }
+            std::fs::remove_file(out.join(&n)).unwrap();
+            std::fs::write(out.join(of.join("_")), commonty_storage::keys::seal_to(&to, b"old").unwrap()).unwrap();
+        }
+        assert!(!names(&out).is_empty());
+    });
+    let open = ravi.pages(&json!({ "do": "open" })).unwrap();
+    assert!(open["said"].as_str().unwrap().contains("that were not sent yet stay in the set-aside file"), "{}", open["said"]);
+    let now = shown(ravi);
+    assert!(has(&now, &[&own, &good]) && !now.contains(&bad), "{now:?}");
+    for name in ["place.unread-1", "journal.unread-0", "state.unread-0"] { assert!(names(&dir).contains(&name.to_string()), "{name}: {:?}", names(&dir)); }
+    assert!(there());
+    let l = lines(ravi, &bad);
+    assert!(l.contains(&"Tickets".to_string()) && !l.contains(&"typed, not sent".to_string()), "{l:?}");
+    // and nothing old holds up what he writes now
+    write(ravi, &bad, "after that").unwrap();
+    shared::all(ravi).unwrap();
+    shared::all(ann).unwrap();
+    assert!(lines(ann, &bad).contains(&"after that".to_string()));
+}) }
+
+// The window and the work behind an unlock read what is kept at the same moment: that a page
+// was set aside is told all the same, and once
+#[test]
+fn what_was_set_aside_is_told_once_however_many_ask() { two(|Two { ann, ravi, .. }| {
+    let page = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
+    write(ann, &page, "Tickets").unwrap();
+    ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    for d in [ann, ravi] { d.shared_maintenance().unwrap(); shared::all(d).unwrap(); }
+    assert!(lines(ravi, &page).contains(&"Tickets".to_string()));
+    let dir = shared::folder_of(ravi, &page);
+    for n in 0..12 {
+        ravi.lock(Why::Asked);
+        std::fs::write(dir.join("place"), [n; 300]).unwrap();
+        ravi.unlock(Some(PIN)).unwrap();
+        let told = std::thread::scope(|on| {
+            let ask: Vec<_> = (0..6).map(|_| on.spawn(|| ravi.pages(&json!({ "do": "open" })).unwrap()["said"].is_string())).collect();
+            ask.into_iter().map(|a| a.join().unwrap()).filter(|said| *said).count()
+        });
+        assert_eq!(told, 1, "round {n}");
+    }
+}) }
+
+// A page inside the one that is shared is not read on this device yet: it is read first, and
+// nobody is asked in to a blank one, also where no box answers for a while
+#[test]
+fn a_page_is_shared_when_all_in_it_has_been_read() { shared_when_read(true) }
+
+// The same where its words are still on their way to storage, with core's saves
+#[test]
+fn a_page_is_shared_when_all_in_it_that_waits_here_has_been_read() { shared_when_read(false) }
+
+fn shared_when_read(given: bool) { two(|Two { ann, ravi, .. }| {
+    crate::register();
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let page = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    let inside = id(ann.pages(&json!({ "do": "add_page", "parent": page })).unwrap());
+    let deep = id(ann.pages(&json!({ "do": "add_page", "parent": inside })).unwrap());
+    ann.pages(&json!({ "do": "edit", "page": deep, "edits": [{ "do": "set_title", "title": "Dough" }] })).unwrap();
+    for (p, text) in [(&page, "Flour"), (&inside, "Yeast"), (&deep, "Wait an hour")] { write(ann, p, text).unwrap(); }
+    // stored, and then as on a device that has the list and not that page
+    let stored = || ann.with_client(|c| Ok(c.list().iter().any(|l| l.path.starts_with(&format!(".commonty/pages/{deep}/"))))).unwrap();
+    if given { ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap(); }
+    assert!(stored() || !given);
+    shared::not_read(ann, &deep);
+    shared::reach(ann, false);
+    let share = || ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN }));
+    let first = share().unwrap();
+    assert_eq!((first["waits"]["title"].as_str(), first["waits"]["pages"].as_u64()), (Some("Dough"), Some(1)), "{first}");
+    let ready = || ann.pages(&json!({ "do": "share_ready", "page": page })).unwrap();
+    let until = |what: &str, f: &dyn Fn(&Value) -> bool| assert!((0..100).any(|_| f(&ready()["waits"]) || { std::thread::sleep(std::time::Duration::from_millis(100)); false }), "{what}: {}", ready());
+    until("no box answers", &|w| w["away"] == true);
+    assert_eq!(tree(ann).iter().find(|n| n["id"] == *page).unwrap()["section"], "private", "nothing is shared yet");
+    shared::reach(ann, true);
+    until("read", &|w| w.is_null());
+    assert_eq!(share().unwrap()["people"].as_array().unwrap().len(), 2);
+    ravi.shared_maintenance().unwrap();
+    ann.shared_maintenance().unwrap();
+    shared::all(ann).unwrap();
+    ravi.shared_maintenance().unwrap();
+    shared::all(ravi).unwrap();
+    assert!(lines(ravi, &deep).contains(&"Wait an hour".to_string()));
+    assert!(lines(ravi, &inside).contains(&"Yeast".to_string()));
 }) }

@@ -23,4 +23,4 @@ Your [friends](../../sharing/friends.md) are offered first. To let any friend jo
 1. On the server's page, find **Who can join**.
 2. Click **Invite a guest** and send them the link. It works once, for 7 days.
 
-They paste it into **Paste an invite link** on their Games page and click **Add**. Then they turn on **Join through the system** there, so their game can reach the server. **Remove** takes their access away; **Leave** is how a guest goes.
+They paste it into **Paste an invite link** on their Games page and click **Add**. Then they turn on **Use your networks in every program** there, so their game can reach the server. **Remove** takes their access away; **Leave** is how a guest goes.

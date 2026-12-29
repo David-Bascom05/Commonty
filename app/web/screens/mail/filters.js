@@ -21,7 +21,8 @@ const asks = (r) => [r.from && `From ${r.from}`, r.to && `To ${r.to}`, r.subject
 const does = (r) => [r.trash ? "Trash" : r.folder ? `Move to ${r.folder.replaceAll("/", " / ")}` : r.archive && "Archive", r.label && `Label ${r.label}`, r.read && "Mark read", r.notSpam && "Never in Spam"].filter(Boolean).join(", ");
 
 // the window for one: `kept` { id, … } is changed, `from` begins a new one.
-// `done()` once it is saved
+// `done(back)` once it is saved; `back` takes back what was done with the
+// mail here, if anything was: null once it has been
 export async function filterPopup({ kept = null, from = "", done = () => {} }) {
   let all;
   try { all = await known(); } catch (e) { return fail(e); }
@@ -56,7 +57,8 @@ export async function filterPopup({ kept = null, from = "", done = () => {} }) {
     folder: place.startsWith("f:") ? place.slice(2) : null, archive: place === "archive", trash: place === "trash", label: label.value.trim() || null, read: read.checked, notSpam: notSpam.checked });
 
   // the mail here it takes, as it is typed
-  const found = el("div", { className: "filter-found", ariaLive: "polite" }), here = el("c-check", { label: "Also for the mail already here", hidden: true });
+  // (it stands beside Save: under the mail it is about, it was out of sight)
+  const found = el("div", { className: "filter-found", ariaLive: "polite" }), here = el("c-check", { className: "filter-here", label: "Also for the mail already here", hidden: true });
   let turn = 0, wait = 0;
   const soon = () => { clearTimeout(wait); wait = setTimeout(look, 250); };
   async function look() {
@@ -83,17 +85,23 @@ export async function filterPopup({ kept = null, from = "", done = () => {} }) {
     save.busy = true;
     try {
       await ask({ do: "ruleSave", id: kept?.id ?? null, rule });
-      const n = too ? (await ask({ do: "ruleRun", rule })).count : 0;
+      const { count: n, run } = too ? await ask({ do: "ruleRun", rule }) : { count: 0 };
       p.close();
-      toast(n ? `Filter saved, done with ${mails(n)}` : "Filter saved");
-      done();
+      // what it did with the mail here is taken back, the filter stays
+      const back = async () => {
+        shut?.then((f) => f?.());
+        try { await ask({ do: "ruleUndo", run }); toast("The mail is back as it was, the filter is kept"); } catch (why) { fail(why); }
+        done(null);
+      };
+      const shut = n ? toast(`Filter saved, done with ${mails(n)}`, "", back) : toast("Filter saved");
+      done(n ? back : undefined);
     } catch (why) { fail(why); } finally { save.busy = false; }
   } },
   el("div", { className: "filter-part" }, el("h3", { text: "Mail that comes in" }), sender, to, subject, words, file),
-  el("div", { className: "filter-part" }, el("h3", { text: "What is done with it" }), where, label, read, notSpam, found, here),
+  el("div", { className: "filter-part" }, el("h3", { text: "What is done with it" }), where, label, read, notSpam, found),
   // Enter in a field saves
   el("c-button", { type: "submit", label: "Save", hidden: true }));
-  const p = popup({ title: kept ? "Filter" : "New filter", body: form, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), save], onclose: () => { clearTimeout(wait); turn = -1; } });
+  const p = popup({ title: kept ? "Filter" : "New filter", body: form, foot: [here, el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), save], onclose: () => { clearTimeout(wait); turn = -1; } });
   (from ? where : sender).focus();
   look();
 }

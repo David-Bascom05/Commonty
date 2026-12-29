@@ -11,11 +11,23 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+mod across;
 mod names;
+pub(crate) mod opened;
 mod placed;
 mod waiting;
 pub use names::Rename;
 pub use placed::To;
+/// Music's kind in an access record: the first four have names there, a later one its number
+pub const MUSIC: commonty_accounts_core::access::Service = commonty_accounts_core::access::Service::Later(5);
+
+/// The services `k` reaches anything in that this app has a screen for
+pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service> {
+    use commonty_accounts_core::access;
+    let mut out = access::sections(a, k);
+    if access::reaches_service(a, k, MUSIC) { out.push(MUSIC); }
+    out
+}
 
 // Session metadata is durable when it changes, not on every read/open.
 fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
@@ -484,10 +496,11 @@ impl Device {
         if let Err(e)=self.names_left(){eprintln!("shared: renamed here, sent later: {e}");}
         self.shared_outbox()?;
         self.names_left()?;
+        self.across_left()?;
         self.shared_left()
     }
     pub(crate) fn shared_left(&self)->Result<bool,String>{
-        if self.names_wait()?{return Ok(true);}
+        if self.names_wait()? || self.across_waits()?{return Ok(true);}
         match std::fs::read_dir(self.dir.join("shared/outbox")){
             // one refused waits for the person
             Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path())))),
@@ -519,7 +532,7 @@ impl Device {
     /// head and cannot overwrite a concurrent edit.
     pub fn shared_maintenance(&self) -> Result<(), String> {
         let result=self.shared_maintenance_pass();
-        let renames=self.names_wait().unwrap_or(false);
+        let renames=self.names_wait().unwrap_or(false) || self.across_waits().unwrap_or(false);
         match self.names_left(){
             Err(e)=>eprintln!("shared: renamed here, sent later: {e}"),
             // what a rename held up goes now, not with the next round
@@ -531,6 +544,29 @@ impl Device {
             atomic_write(&self.dir.join("shared"),"protection.json",&bytes,None).map_err(|e|e.to_string())?;
         }
         result
+    }
+    /// Who said yes to an organisation comes in, by whoever of its people is
+    /// here first and may take them in: the service says so with the records
+    /// (`Listed::accepted`)
+    pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker) {
+        use commonty_accounts_core::access::{allows, Kind, Rung, Where};
+        let held = || users.access_held().iter().map(|(_, c)| c.len()).sum::<usize>();
+        let before = held();
+        for r in records.iter().filter(|r| r.accepted) {
+            let one = || -> Result<(), String> {
+                let a = users.access_read(&r.record, account, way)?.access;
+                if a.kind == Kind::Personal || !allows(&a, account, &Where::Everything, Rung::Manage) { return Ok(()); }
+                let came = users.access_take_in(&r.record, account, way);
+                // the record as it is with them in it, for the box: also where
+                // it stopped halfway, those before are in
+                users.access_read(&r.record, account, way)?;
+                came.map(|_| ())
+            };
+            // one that cannot be read never stops the others, nor the upkeep
+            if let Err(e) = one() { eprintln!("organisations: who said yes is not in yet: {e}"); }
+        }
+        // the network goes by what the box has
+        if held() > before { self.hand_over(); }
     }
     fn shared_maintenance_pass(&self) -> Result<(), String> {
         use commonty_accounts_core::access::{self, Rung, Where, Service};
@@ -548,6 +584,13 @@ impl Device {
             Err(e)=>return Err(e.to_string()),
         }
         let account = self.account_key()?;
+        // before the client is held, and whether or not a box is there
+        let records = {
+            let way = Way(self.with_client_lent(|c| Ok(c.device_key()))?);
+            let records = users.access_mine(&account, &way, now())?;
+            self.take_in(&users, &records, &account, &way);
+            records
+        };
         let (listed, readers, failed) = self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
@@ -573,7 +616,6 @@ impl Device {
             };
             ring.set_persist(persist.clone());
             ring.publish(self.cfg.transport.as_ref())?;
-            let records = users.access_mine(&account, way.as_ref(), now())?;
             // a record that cannot be read or synced stops its own upkeep, never the
             // other spaces'; without the users service at all, everything waits
             let mut failed: std::collections::BTreeMap<Key, String> = std::collections::BTreeMap::new();
@@ -597,8 +639,8 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
-                    if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS, MUSIC] {
+                    if !sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
                         let namespace=receipt.request.namespace;
@@ -804,11 +846,15 @@ impl Device {
         self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None,None).map(|_|())
     }
     fn queue_shared_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
+        self.queue_shared_as(None,record,name,input,edit,after)
+    }
+    // under an id that is known before it is kept, if one is given
+    fn queue_shared_as(&self,id:Option<Key>,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
         commonty_accounts::users::hex32(record)?;
         let checked=commonty_accounts_keys::content::FileEdit::new(Namespace{record:record.into(),service:"files".into(),thing:hex::encode([1;32])},name,&[],now())?;
         let (account,public):(Key,Key)=serde_json::from_slice(&read_limited(&self.dir.join("shared/inbox-public.json"),4096).map_err(|_|"unlock this device once before saving shared files while locked")?).map_err(|e|e.to_string())?;
         if account!=self.account_key()?{return Err("shared inbox belongs to another account".into());}
-        let id=edit.as_ref().map_or(checked.id,|edit|edit.id);let time=edit.as_ref().map_or(checked.time,|edit|edit.time);
+        let id=edit.as_ref().map_or(id.unwrap_or(checked.id),|edit|edit.id);let time=edit.as_ref().map_or(checked.time,|edit|edit.time);
         let staged=commonty_storage::outbox::stage(&self.dir.join("shared/outbox-data"),id,&public,input).map_err(|e|e.to_string())?;
         let filename=format!("{}.stream",hex::encode(id));
         let intent=StreamIntent{account,record:record.into(),name:name.into(),time,id,source:staged.source().clone(),edit,progress:None,chain:[0;32]};
@@ -858,7 +904,7 @@ impl Device {
         })?;
         if let Some(lost)=lost{return self.space_lost(filename,lost);}
         if complete {
-            if let Some((mark,name))=went{self.space_listed_with(&namespace.record,&namespace.thing,&name,(intent.source.bytes,intent.time),mark)?;self.names_follow(filename,&namespace.thing,&intent.name,&name)?;self.space_followed(filename,&namespace,&name,mark)?;}
+            if let Some((mark,name))=went{self.space_listed_with(&namespace.record,&namespace.thing,&name,(intent.source.bytes,intent.time),mark)?;self.names_follow(filename,&namespace.thing,&intent.name,&name)?;self.space_followed(filename,&namespace,&name,mark)?;self.across_sent(filename,&namespace.thing,&name)?;}
             commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
             self.beside_done(filename);
         }

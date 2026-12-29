@@ -4,7 +4,7 @@
 //! prompt) and hands its press and release to the dictator. Text is typed as
 //! posted key events carrying its Unicode (Accessibility), refused while a password
 //! field has the keyboard; where an app drops them the clipboard and Command+V are used.
-use super::host::{Hosted, Platform};
+use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
@@ -47,6 +47,7 @@ pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut platform = Mac(sitting);
+    let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut Mac(sitting)));
     let mut dictator = Dictator::default();
     while working(sitting) {
         let Some(chord) = chord_of(device, &id) else {
@@ -74,14 +75,11 @@ pub(crate) fn run(sitting: &Sitting) {
                 MEdge::Down => Edge::Down,
                 MEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));
             std::thread::sleep(Duration::from_secs(5));
         }
-    }
-    if let Some(rec) = device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten() {
-        rec.cancel();
     }
 }

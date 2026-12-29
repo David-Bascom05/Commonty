@@ -14,7 +14,7 @@ pub use direct::{Cached, Direct};
 mod missing;
 #[path = "whole.rs"]
 mod whole;
-pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
+pub use missing::{Look, Resend, ShortBundle, Untold, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
@@ -34,7 +34,7 @@ mod based;
 mod listed;
 #[path = "last_word.rs"]
 mod last_word;
-pub use based::safe_name;
+pub use based::{safe_name, Saved};
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
@@ -64,6 +64,7 @@ use crate::erasure;
 use crate::folder::{atomic_write, Dir, Folder, Turn};
 use crate::health::{Health, HEALTH};
 use crate::inbox;
+use crate::sent;
 use crate::kept;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
@@ -3779,6 +3780,8 @@ impl Client {
 
     fn drain_from(&mut self, place: u64, from: Option<&dyn PieceStore>, places: Vec<Place>, out: &mut Drain) -> Result<(), Error> {
         let places = self.without_drained(places);
+        let all = self.places();
+        let on = |place: u64| repair::box_of(&all, place);
         let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
         for id in ids {
             let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
@@ -3816,7 +3819,7 @@ impl Client {
                 // its second only until this copy moves
                 if elsewhere.is_some_and(|e| {
                     // nothing to ask when that box is listed for this piece alone
-                    !st.holders.iter().chain(&added).any(|h| h.place == e.place && h.piece != i)
+                    !st.holders.iter().chain(&added).any(|h| on(h.place) == on(e.place) && h.piece != i)
                         || self.apart_without(&st, &added, place)
                 }) {
                     continue;
@@ -3935,8 +3938,9 @@ impl Client {
         Ok(())
     }
 
-    // whether the pieces of `st` that are there sit on different disks,
-    // `place` left out; not known (false) when a box does not say
+    // whether the pieces of `st` that are there sit on different disks, and on
+    // as many boxes as there are for them, `place` left out; not known (false)
+    // when a box does not say
     fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
         let mut choices = vec![Vec::new(); st.n() as usize];
         for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
@@ -3948,7 +3952,11 @@ impl Client {
             }
         }
         choices.retain(|c| !c.is_empty());
-        repair::distinct_places(&choices)
+        let places = self.places();
+        let boxes: Vec<Vec<u64>> = choices.iter().map(|c| c.iter().map(|p| repair::box_of(&places, *p)).collect()).collect();
+        let mut there: BTreeSet<u64> = places.iter().filter(|p| p.id != place && p.up && p.free > st.piece_len).map(|p| p.box_id).collect();
+        there.extend(boxes.iter().flatten());
+        repair::distinct_places(&choices) && repair::apart(&boxes).len() >= choices.len().min(there.len())
     }
 
     // Copies on a drained box the catalog does not put there, so the loop
@@ -4397,7 +4405,7 @@ impl Client {
             parent,
             content,
             size,
-            time: if let Base::Late(made) = base { made } else { self.now() },
+            time: self.time_for(path, parent, base, &[]),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
@@ -4440,6 +4448,14 @@ impl Client {
         };
         let refs = self.append_chunks(prepared)?;
         let time = self.now();
+        let done = self.commit_over(&path, refs, data.len() as u64, base, time, over);
+        self.unpin(&ids);
+        done
+    }
+
+    // a version and the deletes of what it took the place of, in one commit
+    // and at one time, one by one after it (merged.rs, `History`)
+    pub(super) fn commit_over(&mut self, path: &str, refs: Vec<ChunkRef>, size: u64, parent: Option<VersionId>, time: u64, over: &[VersionId]) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs.into());
@@ -4447,9 +4463,9 @@ impl Client {
         let mut new = vec![Version {
             id,
             path: path.as_bytes().to_vec(),
-            parent: base,
+            parent,
             content,
-            size: data.len() as u64,
+            size,
             time,
             deleted: false,
         }];
@@ -4475,9 +4491,7 @@ impl Client {
             self.insert_version(v);
         }
         self.pending.push(Entry::Seq(self.cat.seq));
-        let done = self.commit_new(&ids_new);
-        self.unpin(&ids);
-        done.map(|()| id)
+        self.commit_new(&ids_new).map(|()| id)
     }
 
     /// The live versions at exactly `path`: the one that holds the name
@@ -7242,20 +7256,7 @@ impl Client {
                         // the conservative check of actual piece availability.
                         s.home_failures = 0;
                     }
-                    worst = Some(match worst {
-                        None => s,
-                        Some(w) => Spread {
-                            pieces: w.pieces.max(s.pieces),
-                            regions: w.regions.min(s.regions),
-                            homes: w.homes.min(s.homes),
-                            boxes: w.boxes.min(s.boxes),
-                            disks: w.disks.min(s.disks),
-                            region_failures: w.region_failures.min(s.region_failures),
-                            home_failures: w.home_failures.min(s.home_failures),
-                            box_failures: w.box_failures.min(s.box_failures),
-                            disk_failures: w.disk_failures.min(s.disk_failures),
-                        },
-                    });
+                    worst = Some(worst.map_or(s, |w| missing::least(w, s)));
                 }
                 (BundleState::Stored, None) => home_loss_unverified += 1,
                 _ if b.len > 0 => pending += 1,

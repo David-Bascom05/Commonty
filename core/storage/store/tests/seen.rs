@@ -251,3 +251,58 @@ fn a_save_still_on_its_way_is_not_what_a_file_became() {
         assert_eq!((w.c.became(v1), w.c.became(v2)), (None, Some(v2)));
     }
 }
+
+// The very bytes of an earlier save, changed since or still there: this one is
+// a file of its own, not taken for that one, and stays when that one goes
+#[test]
+fn threat_equal_bytes_never_make_two_files_one() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    let v2 = w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
+    w.c.put_seen("a.txt", &b"three"[..], Some(v2)).unwrap();
+    w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
+    assert_eq!(stored(&w.c), files(&[("a.txt", b"three"), ("a.txt", b"two")]));
+    let there = w.c.put_seen("b.txt", &b"same"[..], None).unwrap();
+    let own = w.c.put_seen("b.txt", &b"same"[..], None).unwrap();
+    assert_ne!(own, there);
+    assert!(w.c.delete_seen(there).unwrap());
+    assert_eq!(w.c.version_at("b.txt"), Some(own));
+}
+
+// This device's clock far behind the other's: what a person saves, renames or
+// moves here has the name they gave it, not a conflict copy's
+#[test]
+fn a_change_made_last_has_the_name_whatever_the_clock_says() {
+    let mut w = world();
+    let (holds, _) = w.two_of_a_name();
+    let other = w.c.put("other.txt", b"renamed").unwrap();
+    w.c.put("new/x", b"theirs").unwrap();
+    let x = w.c.put("old/x", b"moved").unwrap();
+    w.c.clock = Some(5);
+    let saved = w.c.put_seen("a.txt", &b"saved"[..], Some(holds)).unwrap();
+    assert_eq!(w.c.version_at("a.txt"), Some(saved));
+    let renamed = w.c.rename_seen(other, "a.txt", None).unwrap();
+    assert_eq!(w.c.version_at("a.txt"), renamed);
+    w.c.rename_folder_seen("old", "new", &[x]).unwrap().unwrap();
+    assert_eq!(w.c.get("new/x").unwrap(), b"moved");
+    assert_eq!(w.c.list().len(), 5, "each other file is beside it");
+}
+
+#[test]
+fn threat_a_save_given_again_after_a_quit_is_one_file_and_never_anothers() {
+    let mut w = world();
+    let v1 = w.c.put_seen("a.txt", &b"one"[..], None).unwrap();
+    let from = w.c.next_version();
+    let v2 = w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
+    assert_eq!(v2, from);
+    assert_eq!(w.c.made_since(from, None).iter().map(|v| v.id).collect::<Vec<_>>(), [v2]);
+    assert!(w.c.made_since(from, Some(from)).is_empty());
+    // that very save, also once it was renamed
+    assert_eq!(w.c.put_seen_again("a.txt", &b"two"[..], Some(v1), v2).unwrap(), v2);
+    let v3 = w.c.rename_seen(v2, "b.txt", None).unwrap().unwrap();
+    assert_eq!(w.c.put_seen_again("b.txt", &b"two"[..], Some(v1), v2).unwrap(), v2);
+    assert_eq!(stored(&w.c), [("b.txt".to_string(), b"two".to_vec())]);
+    // other bytes than that version's: a save as any, beside it
+    w.c.put_seen_again("b.txt", &b"three"[..], None, v3).unwrap();
+    assert_eq!(stored(&w.c).len(), 2);
+}

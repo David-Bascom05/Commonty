@@ -363,9 +363,13 @@ Risks, and what meets them:
   device: document, device, sequence number, the version range the update
   covers (read from the engine's blob header) and the access position it
   was written at.
-- A device flushes after 2 seconds without typing, at most every 10
-  seconds while typing, and when the page closes or the app goes to the
-  background. Each flush is a storage write and a feed signal (feed.md).
+- An edit is in the device's saves (layers-saving.md, `grow`) before the
+  window's call returns, whatever a sync is doing. The device sends the
+  object, the flush, after 2 seconds without typing, at most 10 seconds
+  after its first edit; the next edit begins the next object. Each flush is
+  a storage write and a feed signal (feed.md). The journal and the documents
+  kept in the app's folder are a second copy, to open from with no box to be
+  had; they say of an object storage lacks only that it is still to be sent.
 - Live co-editing goes faster than storage. A new feed frame, `live`,
   carries a sealed update or a cursor (at most 16 KB) from a device to its
   box, which passes it to the followers of that space it already lets read
@@ -524,6 +528,12 @@ keeps Owner.
   have people all the same, the page is listed once, a page's words go into both,
   its people are those of both, and who is taken out is taken out of both. Nobody
   is asked in anywhere by a device alone.
+- A page is shared when this device has read all that stands in it (`to_come`,
+  `fetch`): a page inside it that is not here yet would be blank for whoever is asked
+  in. What is missing is read in the background, the panel says "Sharing when “…” has
+  loaded", and the page is shared by itself then. While no box answers, the panel says
+  that too. It can be called off there, and it ends when the app locks: the PIN it goes
+  with is kept nowhere.
 - A photo of the person's Photos or a file of their Files gets a copy in the page
   before it is shared. One that could not be copied, and a file still to be sent,
   is said at the top of the page to those who may write there. It is not copied
@@ -1439,7 +1449,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 169 are the same, 43 differ, 85 are missing. A pull request that closes
+297 lines: 176 are the same, 46 differ, 75 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1486,10 +1496,10 @@ then the rest from the top.
 | Alt+Shift+click adds a line to the selection | same |  |
 | Delete, Enter and arrows on a selected line | same |  |
 | Alt held while dragging duplicates | same |  |
-| Space shows a selected picture on the full screen | missing |  |
+| Space shows a selected picture on the full screen | same |  |
 | Ctrl+N, a new page | same |  |
 | Ctrl+K and Ctrl+P, search | same |  |
-| Ctrl+F, find in the page | missing |  |
+| Ctrl+F, find in the page | same |  |
 | Ctrl+L copies the page's link | same |  |
 | Ctrl+[ and Ctrl+], back and forward | same |  |
 | Ctrl+Shift+U, up to the page above | same |  |
@@ -1588,14 +1598,14 @@ then the rest from the top.
 | Several lines dragged at once | same |  |
 | Drag from the margin to select lines | same |  |
 | Selection of words over several lines | differs | whole lines are chosen, not words |
-| Drag of a line onto a page | missing |  |
+| Drag of a line onto a page | same |  |
 | Right click opens the menu | same |  |
 | Turn into, Colour, Duplicate, Move to, Delete, Comment | same |  |
-| Turn into a page | missing |  |
+| Turn into a page | same |  |
 | Turn into a synced block, an equation | differs | a synced block, yes; no equations |
 | Copy link to the line | missing |  |
 | Search field in the menu | missing |  |
-| Count of words and letters of what is selected | missing |  |
+| Count of words and letters of what is selected | same |  |
 | Suggest edits | missing |  |
 
 ### The bar over chosen words
@@ -1606,7 +1616,7 @@ then the rest from the top.
 | Comment on the words | same |  |
 | Equation | missing |  |
 | Emoji as a reaction | missing |  |
-| Link to a page by its name | missing | the bar takes only web addresses |
+| Link to a page by its name | differs | the words become the page's name |
 
 ### The top of a page
 
@@ -1635,7 +1645,7 @@ then the rest from the top.
 | Lock the page | same |  |
 | Turn into a wiki, verified pages | missing |  |
 | Notify me | missing |  |
-| Count of words of the page | missing |  |
+| Count of words of the page | same |  |
 | Present | missing |  |
 | Archive | missing |  |
 | Search field in the menu | missing |  |
@@ -1662,10 +1672,10 @@ then the rest from the top.
 | "+" on a page and on Private | same |  |
 | Menu on a page: rename, duplicate, copy link, move, delete | same |  |
 | Favourites | same |  |
-| Recent pages | missing |  |
+| Recent pages | same |  |
 | Shared | same |  |
 | A section for each team space | missing |  |
-| Sections folded, moved and hidden | missing |  |
+| Sections folded, moved and hidden | differs | folded, not moved or hidden |
 | Sorted by last change | missing |  |
 | Views under a database | missing |  |
 | Width drawn by its edge, hidden and shown | differs | its width cannot be drawn |
@@ -1694,7 +1704,7 @@ then the rest from the top.
 | On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | missing |  |
-| Filter: open, resolved, a person | missing |  |
+| Filter: open, resolved, a person | differs | not by a person |
 | Reactions | missing |  |
 | Mention in a comment | missing |  |
 | Name and picture of who wrote it | missing |  |

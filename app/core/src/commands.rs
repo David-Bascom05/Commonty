@@ -25,6 +25,7 @@ pub const COMMANDS: &[&str] = &[
     "manage",
     "mail",
     "monty",
+    "rewrite",
     "set_setting",
     "my_boxes",
     "rename_box",
@@ -53,9 +54,11 @@ pub const COMMANDS: &[&str] = &[
     "computers",
     "ai",
     "crash",
+    "backups",
     "buckets",
-    "git_keys",
+    "api_keys",
     "git_save",
+    "git_add",
     "projects",
     "dictation",
     "passwords",
@@ -103,7 +106,7 @@ pub fn scanned_code(text: &str) -> Option<String> {
 }
 
 /// What a mail's notice on a phone was pressed for
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Noted {
     pub id: String,
     /// "open", "archive" or "reply"
@@ -650,6 +653,8 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
+    /// a star on each of these messages, or off them
+    Star { ids: Vec<String>, on: bool },
     /// a label's colour, one of the window's names for them; none: grey
     LabelColour { label: String, colour: Option<String> },
     /// a label put before another in the column, or last
@@ -692,9 +697,8 @@ pub enum Mail {
     Drafts,
     DraftOpen { id: String },
     /// kept on this device before the answer: works locked and offline
-    /// `on` is what of it the window had when this was typed (none: new);
-    /// `now` when the screen goes (left, hidden, locking), with no pause
-    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
+    /// `on` is what of it the window had when this was typed (none: new)
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String> },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
     /// what the messages opened here take on this device (`size`, bytes)
@@ -719,6 +723,11 @@ pub enum Mail {
     /// the person's devices that is open then, while it says what it says now;
     /// none: not by itself. `confirm` as in `Send`
     SendLater { id: String, when: Option<u64>, #[serde(default)] confirm: BTreeMap<String, String> },
+    /// Send was pressed for the draft as it is saved: kept at once on this
+    /// device, so that an app that ends before `Send` is asked, while its Undo
+    /// stands, sends it when it is open again. `confirm` as in `Send`; none:
+    /// taken back
+    SendSoon { id: String, confirm: Option<BTreeMap<String, String>> },
     /// mail to people outside Commonty: whether it can be sent, and how each
     /// that was sent in the last 30 days stands (`Outside`)
     Outside,
@@ -737,8 +746,11 @@ pub enum Mail {
     RuleRemove { id: String },
     /// which mail that is here already it would take (`RuleLook`)
     RuleLook { rule: MailRule },
-    /// done with that mail: answers how much there was
+    /// done with that mail: answers how much there was, and the run's number
     RuleRun { rule: MailRule },
+    /// the last run taken back, by its number: what it changed is as it was,
+    /// but for what was changed again since. Answers how much mail that was
+    RuleUndo { run: u64 },
     /// deleted, with the folders in it: their mail goes back to the inbox.
     /// Answers the folders' names and where the mail was
     FolderRemove { folder: String },
@@ -748,11 +760,23 @@ pub enum Mail {
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
+    /// every attachment of a message, into a folder the person picks; on a
+    /// phone, where a dialog takes one file, as one zip
+    SaveAll { id: String },
     /// one attachment's text, as `view` gives a file's
     Look { id: String, index: usize },
+    /// a message on paper, through the system's print dialog. `when`: the time
+    /// it came, as the page says it
+    /// `pictures`: those from other servers stand in it now (`Pictures`), and are
+    /// printed as they are there; none is fetched for it
+    Print { id: String, when: String, pictures: bool },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },
+    /// the pictures of an open message that are on other servers, fetched now:
+    /// the person asked, and was told that the sender can see it. Answers the
+    /// frame's document with them, and how many did not come
+    Pictures { id: String },
     Aliases,
     MakeAlias { name: String },
     SwitchAlias { name: String, on: bool },
@@ -780,6 +804,9 @@ pub struct DraftText {
     /// conversation by that
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
+    /// it waits to be sent, or goes by itself at a time
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub goes: bool,
 }
 
 /// A mail that began to go: its words stand, and who has it is
@@ -813,9 +840,13 @@ pub enum Role {
     Bcc,
 }
 
-/// A file attached to a draft, kept by the hash of its bytes
+/// A file attached to a draft, kept under `id`, a random name: one made from
+/// its bytes would tell whoever has the disk which file it is
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
+    /// none in a draft of the version before: its files are kept by hash
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub name: String,
     pub mime: String,
     pub size: u64,
@@ -906,6 +937,8 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// it, or another of its conversation, has a star
+    pub starred: bool,
     /// put off until then
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snoozed: Option<u64>,
@@ -1062,6 +1095,8 @@ pub struct MailMessage {
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,
     pub links: Vec<String>,
+    /// which of `links` a mailing is left by (message::Shown)
+    pub unsubscribe: Option<usize>,
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,
@@ -1073,6 +1108,8 @@ pub struct MailMessage {
     pub token: String,
     /// remote images and other content, left out
     pub blocked: usize,
+    /// how many of those a press can have shown (`Mail::Pictures`); none in Spam
+    pub pictures: usize,
     pub note: Option<String>,
     /// the tooltip on the greyed-out Reply of outside mail
     pub no_reply: Option<String>,
@@ -1194,6 +1231,7 @@ mod tests {
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"passwords"));
+        assert!(COMMANDS.contains(&"backups"));
         assert!(COMMANDS.contains(&"projects"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));

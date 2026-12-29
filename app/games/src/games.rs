@@ -892,7 +892,8 @@ impl Games {
         let mut p = page(&k, &heard, joining, &list, &src.names(), &src.players_of(&k.thing));
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
-        p["backupFailed"] = json!(took);
+        // not taken into storage, or not made on the box at all
+        p["backupFailed"] = json!(took.or_else(|| heard.backups["failed"].as_str().map(str::to_string)));
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         // a runner is as old as its server: one from before knows no mods for
@@ -2087,6 +2088,9 @@ impl Source for Live {
     }
 
     fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        if let Some(kept) = self.on()?.saves("games").kept(path)? {
+            return Ok(kept);
+        }
         self.on()?.with_client(|c| match c.get(path) {
             Ok(b) => Ok(Some(b)),
             Err(commonty_storage::Error::NotFound(_)) => Ok(None),
@@ -2095,14 +2099,12 @@ impl Source for Live {
     }
 
     fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.on()?.by("games").with_client_lent(|c| {
-            c.put(path, bytes).map_err(|e| e.to_string())?;
-            c.save().map_err(|e| e.to_string())
-        })
+        self.on()?.saves("games").write(path, bytes)
     }
 
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String> {
         let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        // the world itself: too large to keep, so a sync is waited out
         self.on()?.by("games").with_client_lent(|c| {
             let v = c.put_reader(path, std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())?;
@@ -2854,7 +2856,7 @@ mod tests {
         g.at(&*src, |st| {
             st.asked = Some(1_000);
             st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
-            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }] }), ..Heard::default() });
+            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }], "failed": "no world found" }), ..Heard::default() });
         }).unwrap();
         f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
         f.now.store(2_000, std::sync::atomic::Ordering::SeqCst);
@@ -2864,6 +2866,7 @@ mod tests {
         assert_eq!((&p["unheard"], &p["why"]), (&json!(true), &json!("its box did not answer")), "{p}");
         assert_eq!(p["mods"], json!([{ "name": "lithium" }]));
         assert_eq!(p["backups"], json!([{ "save": 3 }]));
+        assert_eq!(p["backupFailed"], "no world found", "its box made none");
         assert_eq!(p["autoStopMins"], 7);
         let asks = || f.waited.lock().unwrap().iter().filter(|(what, _)| what == "status").count();
         let before = asks();
@@ -3271,5 +3274,82 @@ mod tests {
         assert_eq!((got[0].node.as_str(), got[0].owner.as_str(), got[0].place, got[0].carrier), ("craft.sam", "sam", Place::Player, [50; 32]));
         assert!(invited_from(&f, &dana, &[99; 32]).is_empty(), "another account's device");
         assert_eq!(players_from(&f, &craft), vec![(hex::encode(dana), "Dana".to_string(), false)]);
+    }
+}
+
+// What a sync holding the storage would have refused is kept by core's saves
+#[cfg(all(test, unix))]
+mod kept_when_busy {
+    use super::*;
+    use commonty_app_device::testing::{alone, hold_client, PIN};
+
+    // The release and this version wrote the list in turn in one folder
+    #[test]
+    fn a_folder_two_versions_worked_in_has_the_last_list() {
+        crate::register();
+        commonty_app_device::testing::between(|d| {
+            assert_eq!(Live::new(d).store_read(".commonty/games/1/worlds.json").unwrap().unwrap(), b"three");
+        });
+    }
+
+    // The list of a game's backups changed by an app that ends at every step,
+    // also while a sync has the storage
+    #[test]
+    fn a_backup_list_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::device::Device;
+        use commonty_app_device::testing::ended_at_every_step;
+        crate::register();
+        const LIST: &str = ".commonty/games/1/worlds.json";
+        let live = |d: &Device| Live::new(d);
+        let before = |d: &Device| live(d).store_write(LIST, b"one").unwrap();
+        let shows = |d: &Device| format!("{:?} {:?}", live(d).store_read(LIST).unwrap(), live(d).store_list(".commonty/games/"));
+        ended_at_every_step(&before, &|d| live(d).store_write(LIST, b"two"), &shows);
+        ended_at_every_step(
+            &before,
+            &|d| {
+                let _sync = hold_client(d);
+                live(d).store_write(LIST, b"two")
+            },
+            &shows,
+        );
+    }
+
+    // another device's version of a file this one writes whole is never let
+    // go unread, a sync under way or not
+    #[test]
+    fn a_copy_beside_a_file_stays_when_it_is_written() {
+        crate::register();
+        let (one, other) = (".commonty/games/1/worlds.json", ".commonty/games/2/worlds.json");
+        commonty_app_device::testing::a_copy_stays_beside_a_write("games", one, other, &|d, n, b| Live::new(d).store_write(n, b), &|d, n| Live::new(d).store_read(n)?.ok_or_else(|| "not there".into()));
+    }
+
+    #[test]
+    fn a_backup_list_is_kept_and_a_world_waits_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let live = Live::new(&d);
+        let list = ".commonty/games/1/worlds.json";
+        live.store_write(list, b"one").unwrap();
+
+        let sync = hold_client(&d);
+        live.store_write(list, b"two").unwrap();
+        assert_eq!(live.store_read(list).unwrap().unwrap(), b"two", "read back at once");
+        let world = tmp.path().join("world.zip");
+        std::fs::write(&world, b"the world").unwrap();
+        // a world waits the sync out
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            drop(sync);
+        });
+        live.store_put(".commonty/games/1/world.zip", &world).unwrap();
+        let_go.join().unwrap();
+        d.with_client_mut(|c| {
+            assert_eq!(c.get(list).map_err(|e| e.to_string())?, b"two");
+            assert_eq!(c.get(".commonty/games/1/world.zip").map_err(|e| e.to_string())?, b"the world");
+            Ok(())
+        })
+        .unwrap();
     }
 }
