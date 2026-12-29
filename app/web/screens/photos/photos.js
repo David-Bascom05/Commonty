@@ -1104,7 +1104,7 @@ export const photoShared = {
         b.addEventListener("pointerdown", soon, { once: true });
         return b;
       })));
-      drawGrid.tools = () => { tools.firstChild.textContent = picked.size ? `Remove ${picked.size} from album` : "Remove from album"; };
+      drawGrid.tools = () => { tools.firstChild.label = picked.size ? `Remove ${picked.size} from album` : "Remove from album"; };
     }
 
     // one photo, its screen picture, or a video playing as the viewer
@@ -1191,7 +1191,7 @@ export const photoShared = {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick: () => {
           if (chosen.has(e.id)) chosen.delete(e.id); else chosen.add(e.id);
           b.classList.toggle("picked", chosen.has(e.id));
-          go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
+          go_.label = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
         squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
         return b;
@@ -1254,7 +1254,7 @@ export const photoSettings = {
     } });
     ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
       kept = k.days;
-      days.update({ value: kept, options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: d, label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })) });
+      days.update({ value: String(kept), options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })) });
       days.disabled = false;
     }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
