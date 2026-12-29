@@ -1251,6 +1251,7 @@ crate::testing: impl Authenticator for Plugged
 crate::testing: impl Drop for Held
 crate::testing: impl Slow
 crate::testing: impl Slow :: pub fn asked(&self) -> usize
+crate::testing: impl Slow :: pub fn back(&self)
 crate::testing: impl Slow :: pub fn each(&self, ms: u64)
 crate::testing: impl Slow :: pub fn halve(&self, on: bool)
 crate::testing: impl Slow :: pub fn hold(&self)
