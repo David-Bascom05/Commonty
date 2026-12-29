@@ -33,21 +33,21 @@ export function openBeside(page, what, by) {
   close(page);
   const code = what.lang !== null;
   const where = {
-    pages: { name: "Pages", keep: async () => {
+    pages: { name: "Pages", icon: "file", keep: async () => {
       const own = !code && /^\s*# /.test(what.text);
       const f = fence(what.text);
       const text = code ? `${f}${what.lang}\n${what.text}\n${f}` : what.text;
       const made = await invoke("pages", { action: { do: "import", section: "private", markdown: own ? text : `# ${what.title}\n\n${text}` } });
       return () => go("pages", { page: made.id });
     } },
-    files: { name: "Files", keep: async () => {
+    files: { name: "Files", icon: "folder", keep: async () => {
       const { name } = await ask({ do: "keep", name: `${what.title}.${code ? ENDS[what.lang.toLowerCase()] ?? "txt" : "md"}`, text: what.text });
       return () => go("files", { view: "search", query: name });
     } },
   };
   const keeps = Object.entries(where).filter(([app]) => has(app)).map(([app, w]) => {
     let open = null;
-    const b = el("c-button", { label: `Keep in ${w.name}`, icon: app, variant: "secondary", size: "small", dataset: { keep: app }, onclick: async () => {
+    const b = el("c-button", { label: `Keep in ${w.name}`, icon: w.icon, variant: "secondary", size: "small", dataset: { keep: app }, onclick: async () => {
       if (open) { await pickSpace(null); open(); return; }
       b.disabled = true;
       try { open = await w.keep(); b.label = `Open in ${w.name}`; } catch (e) { fail(e); } finally { b.disabled = false; }
