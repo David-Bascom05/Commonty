@@ -431,7 +431,7 @@ async function doSaveEntry(page, r) {
   } else if (editing === r) endEdit("item");
   // somebody else changed it since it was opened: theirs stayed, and this one stands beside it
   if (sent._shared && sent.id && saved.id !== sent.id) toast("Somebody else changed it meanwhile: yours is kept beside it");
-  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", { ms: 15000 });
+  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", "long");
   else toast("Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;

@@ -1364,6 +1364,14 @@ sections above:
   app that does not know of it keeps it: the later choice wins, 500 places at
   most. A saved view stays as it was saved.
   Fields of that file an app does not know are kept as they are.
+- An issue has one row in the inbox, by the newest said of it, with how many
+  there are and the symbol of its status; reading, snoozing and archiving the row
+  is for all of them, and the counts are of rows.
+- The inbox is filtered as a list is (F, the same menu and words), by what was
+  said (`type`), status, project and team; the filter is kept as a list's is.
+  What a press does to a row, or to all, is done to what the filter shows. Its
+  Display puts the unread first (one read there keeps its place until the inbox
+  is left) and shows what is snoozed, under its own head, with a way back.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive

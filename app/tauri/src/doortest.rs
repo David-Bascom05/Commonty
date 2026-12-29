@@ -49,6 +49,7 @@ pub fn start() {
         return;
     }
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     commonty_git::local_only();
     // the control calls are to be refused for the lock: there is an address
     // to refuse to ask, where nothing listens
@@ -212,6 +213,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "copy", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "cut": false } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "paste", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "now": 46382.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "fill", "session": 1, "sheet": "Budget", "area": [0, 0, 1, 0], "across": false, "now": 46382.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "dress", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "look": { "bold": true } } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "lines", "session": 1, "sheet": "Budget", "columns": false, "at": 0, "count": 1, "gone": false, "now": 46000.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "sort", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "column": 0, "down": false, "now": 46000.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "filtering", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "column": 0 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "filter", "session": 1, "sheet": "Budget", "area": [0, 0, 5, 1], "column": 0, "keep": { "texts": ["a"], "blank": false, "days": [] }, "hidden": [[1, 2]], "now": 46000.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "size", "session": 1, "sheet": "Budget", "columns": true, "sizes": [[0, 1, 90.5]], "hidden": null, "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "undo", "session": 1 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "redo", "session": 1 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "save", "session": 1 } } })),
@@ -365,6 +372,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "ruleRemove", "id": "x" }),
         json!({ "do": "ruleLook", "rule": { "from": "bo", "archive": true } }),
         json!({ "do": "ruleRun", "rule": { "from": "bo", "archive": true } }),
+        json!({ "do": "ruleUndo", "run": 1 }),
         json!({ "do": "bringOld" }),
         json!({ "do": "bringFrom", "address": "a@example.invalid", "password": "x", "server": null }),
         json!({ "do": "oldState" }),
@@ -376,6 +384,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "signatureDrop", "text": "x" }),
         json!({ "do": "snooze", "emails": [{ "ids": [id], "until": 1 }] }),
         json!({ "do": "sendLater", "id": id, "when": 1 }),
+        json!({ "do": "sendSoon", "id": id, "confirm": {} }),
     ];
     all.extend(mail.into_iter().map(|a| ("mail", json!({ "action": a }))));
     let admin = [
@@ -446,8 +455,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
-            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile",
+            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile", "dropped", "keep", "shareSee", "share",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+            "memoryAdd", "memoryEdit", "memoryDelete", "memoryClear", "memoryTo",
             "project", "projectSet", "projectFile", "projectFileOff", "projectDelete",
             "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",
         ]),
@@ -481,10 +491,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
-            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "taken", "leaveTaken", "armTaken", "writeTaken", "writeBack", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
+            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {
@@ -501,6 +511,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, r#"{"do":"open"}"#, r#"{"do":"stop"}"#, r#"{"do":"who"}"#, r#"{"do":"did","ask_id":1,"ok":true}"#, face,
     ];
     all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
+    let rewrite = [r#"{"do":"who"}"#, r#"{"do":"change","text":"it are late","say":"grammar","by":"own"}"#, r#"{"do":"stop"}"#];
+    all.extend(rewrite.iter().map(|a| ("rewrite", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,
     // grouped by shape, every value one the window's edge takes
     let repo = |d: &str, more: &str| format!(r#"{{"do":"{d}","repo":"x"{more}}}"#);
@@ -604,6 +616,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("ungrant", &grant),
         org("remove", &person),
         org("leave", ""),
+        org("answer", r#","yes":true"#),
+        org("withdraw", &person),
         org("addTeam", r#","name":"t""#),
         org("dropTeam", r#","team":1"#),
         org("join", r#","team":1,"usernames":["bo"]"#),

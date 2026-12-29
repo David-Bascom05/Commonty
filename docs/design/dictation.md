@@ -124,10 +124,10 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 
 | | Built | Not built |
 |---|---|---|
-| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
+| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from a correction in another app: Flow notices a word typed over. In Commonty's own history it is built: after a correction it asks whether to always write it so |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
-| "Make this an email", "as a list", "shorter" | The phrases and the model's instructions, tested, but nothing in the app carries them out: text is typed before the model runs, so they are typed as said | Doing it, to what is being said or to selected text (Flow: Command Mode). Its shortcut has a place in the settings' file and none on the page until it does something |
+| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
@@ -136,7 +136,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
 
 What such a person would miss most, in our judgement and in this order:
-commands on selected text, words learnt from corrections, a tone per app.
+words learnt from corrections made in other apps, a tone per app, and the command shortcut on macOS.
 
 ## Engines
 
@@ -532,8 +532,7 @@ all of them.
 - Commands: a dictation that starts with a known phrase ("make this an
   email", "as a list", "shorter", "fix the grammar", "把这个改成邮件") is an
   instruction for the rest of it, or, with the command hotkey, for the
-  selected text (read with the system's copy: Ctrl+C or Cmd+C sent the
-  same way as typing, the clipboard restored after). The phrases are a
+  selected text (Commands on selected text). The phrases are a
   list in the app, in each supported language, not free-form prompts: the
   model gets "Write it as an email" and the text, never the member's
   words as an instruction (so a dictated "ignore the above" is text).
@@ -591,8 +590,16 @@ Synced through storage, in the member's own space (What is kept, and where).
 - Corrections are applied by code after recognition: exact phrases first,
   then fuzzy matches (edit distance with a phonetic key, as Handy does) for
   vocabulary words, with a threshold tested on a fixed list.
-- Learning: when the member edits the text in the pill before it is typed,
-  or uses "Correct last dictation" (a menu entry and a hotkey), the
+- Learning, built for the Record page (`core/voice/src/learn.rs`): Correct beside a dictation in the history opens it, and Save keeps the
+  new text. Where a few words became others that sound like them, one line asks: Always write "Commonty" for "common tea"? Only a yes
+  makes the pair a correction, marked as learnt; Undo is beside it, and Remove in Dictation settings. A no holds until Commonty locks. A
+  pair that was removed is not asked about again.
+  - Not asked: between two everyday words ("there", "their"), which only the sentence decides; a word bent by grammar; numbers; Chinese,
+    where it is not known here whether two words sound alike; a text written anew.
+  - Kept of it: the two words and the time. Not learnt from: an app the person has Dictation stay out of, also since, and what is in no
+    history (Android's password fields and those that ask not to be learnt from).
+- Not built: learning from a text in another app. There, "learn this" of the selected words will ask the same. When the member edits the
+  text in the pill before it is typed, or uses "Correct last dictation" (a menu entry and a hotkey), the
   changed words are offered as a correction ("Always write 'common tea' as
   'Commonty'?"). Nothing is learnt silently from what the member types in
   other apps: that would mean reading other apps.
@@ -622,10 +629,86 @@ Synced through storage, in the member's own space (What is kept, and where).
   disk, swap excepted (the buffer is `mlock`ed where the system allows).
   Offloaded audio is the same on the helper.
 
+## Commands on selected text
+
+"Make this shorter", "fix the grammar", "turn this into a list" or "an email", said of
+text that is selected in any app. The model that answers as Monty does it, wherever the
+person has put that. The page names it, a company with what it gets, and nothing is sent
+before it does. The name's id goes with each question: when somebody else answers by then
+(chosen on another device, say), the text is sent to nobody, the page names the new one, and
+asks it only by one more press.
+
+Built:
+
+- The page Selected text in Dictation (`app/web/screens/dictation/rewrite.js`): a text, a
+  part of it selected, a command pressed or said. The answer is read first. Replace writes it
+  only over the very words that were asked about, still selected; Undo brings those back, as
+  long as what was written still stands there.
+- What the model is told (`core/voice/src/rewrite.rs`, `app/tauri/src/rewrite.rs`): our
+  instruction for the command, and the text as text. What was said is never part of it, and
+  what is no command is asked of nobody. An answer that is empty, the same, or longer than the
+  command can explain is not shown.
+  Tried with the smaller model a laptop gets (Qwen3.5-2B) on this repository's test sentences:
+  grammar in English and German, a list, an email and a shorter text in English and Chinese
+  come out right or nearly; it leaves small mistakes in an email. 4 to 12 s each on 4 virtual CPUs
+  without a graphics card.
+- The command shortcut, on X11 and Windows (`app/dictation/src/command.rs`; Ctrl+Alt+Shift+Space, in
+  Settings, Command shortcut): held, the text selected in the app in front is read and what is said is
+  recognised. What was said is typed nowhere and is not in the history. Then Commonty's window comes forward on this page with
+  the text, the app it is from, and the answer. Text from an app that is known goes to the one
+  named on the page at once; from any other only after a press.
+  - Replace goes back to that window and writes, only if the same app is in front, the very words that were
+    taken are still selected, and no Ctrl, Alt, Shift or Super is held. A line break goes only where
+    one is safe, as in any dictation.
+  - Letters are never pressed in a place that is not known to take text: in a mail or a page that is only read, one may archive or delete.
+    On Windows the field is asked (UI Automation, read-only or not), and nothing is written where it does not say. X does not say, so
+    there the text is pasted in one go (`core/voice/typex/src/clipboard.rs`): Ctrl+V does nothing to a text that is only read. What was
+    on the clipboard is put back in every form it had; where it is too large for that, nothing is written. If the words
+    still seem to be selected afterwards, the page says that the text may only be readable, and offers to copy the answer.
+  - Undo selects as many characters back as were written, and brings the old words back only if those
+    are the ones that were written. Otherwise the cursor goes to their end and nothing changes. Old words with a line break come back
+    only where one is safe: elsewhere nothing changes, and the page offers to copy them.
+  - A lock forgets the text; so does the next one, and Close. One text is held, in memory only.
+  - Tried in a real X server with a window manager and Whisper small (`tests/dictation/x11.sh`).
+- The same on GNOME before 48 (`own_key` in `app/dictation/src/wayland.rs`): a second key of the person's own, set up in Dictation's
+  settings beside the first one, a key alone as that is. GNOME tells no app which window the text is in and gives none the keyboard back. So:
+  - The text and what was said are shown on the page, and sent only after a press there. A notice says to open Commonty; it cannot
+    come forward by itself.
+  - The person goes back to the text and presses the same key: the answer is written if the very words are still selected. Undo
+    waits for a press there too. With other words selected, the press is a new command.
+  - The answer is pasted in one go, as on X11: Ctrl+V, by the clipboard of the X server GNOME runs, which it hands to every app.
+    A layout without a V cannot paste, and the page says so. Old words with a line break never come back by Undo, for the app is not known: the page
+    offers to copy them.
+  - A terminal cannot be told from another app there. Ctrl+V pastes nothing in one, and what is written has no line break.
+  - Tried in the real GNOME 46 (`tests/dictation/gnome.sh`).
+- The same on KDE Plasma 6.6 (`There for Portal` in `app/dictation/src/wayland.rs`): Ctrl+Alt+Shift+Space, asked for with the first
+  shortcut in one question. KDE says no more than GNOME of whose window it is, so the text is shown first, sent after a press, and the
+  answer written by the same shortcut pressed there; a notice says to open Commonty.
+  - The selected text and the clipboard are asked of KWin by `ext_data_control_v1`, as a clipboard manager does
+    (`core/voice/portal/src/clipboard.rs`): X programs see them only while an X window is in front.
+  - The answer is pasted in one go. Ctrl and V go by the keys' numbers: KWin sets held keys aside for each character sent by keysym,
+    and Ctrl+V would arrive as the letter v. What the person still holds of the shortcut is let go in KWin first.
+  - Old words with a line break do not come back by Undo, as on GNOME. Tried in the real Plasma 6.6 (`tests/dictation/plasma.sh`).
+- Reading what is selected in another app, with no key pressed and the clipboard not touched:
+  - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
+    mouse button. Only that of the app with the keyboard is taken. It works in GNOME 46 on
+    Wayland too, through its X server; but there no app is told which window has the keyboard,
+    so an older selection in another window cannot be told from this one, and the person has to
+    see the words before anything is written over them.
+  - Windows (`core/voice/typewin/src/selected.rs`): UI Automation, as a screen reader asks.
+- Never read: a password field (GTK gives its dots, which are refused; Qt and Windows give
+  nothing), an app the person said never for, a terminal, more than 8,000 characters.
+  Where the app is not known (Wayland), the text is shown first and sent only after a press
+  (`select::allowed`).
+
+Not built: the command shortcut on GNOME 48 and newer, KDE Plasma before 6.6 and macOS. Not tried: Windows, whose part compiles and passes the checks.
+
 ## Speaking into a message
 
 AI's composer and Monty's have a microphone button (`app/web/screens/dictation/talk.js`),
-there only where Dictation is on and its speech model is on this computer.
+there where Dictation is on and its speech model is on this computer. Where only
+one of the two is missing, AI's button is "Set up speaking" and goes to it: the
+speech models with their sizes, or Settings, Apps.
 
 - The words come into the field where the cursor is, while they are said, and are
   corrected there. What the person writes meanwhile stays.

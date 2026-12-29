@@ -380,6 +380,15 @@ pub enum Kind {
     Plain,
 }
 
+/// `boss` takes `who` into the record by `op`, the way it goes with a users
+/// service that wants everybody's own yes: invited, accepted, made
+pub fn comes_in(boss: &Device, who: &Device, record: &Key, op: &serde_json::Value) {
+    let of = |d: &Device| (d.account_key().unwrap(), d.with_client(|c| Ok(c.device_key())).unwrap());
+    let ((b, kb), (w, kw)) = (of(boss), of(who));
+    let (kb, kw) = (crate::signin::Speak(kb.as_ref()), crate::signin::Speak(kw.as_ref()));
+    boss.users().unwrap().comes_in(record, (&b, &kb), (&w, &kw), op).unwrap();
+}
+
 /// A box of its own on the loopback network, taking `owner`'s account and
 /// gating shared spaces by the users service at `gate`; its spec
 #[cfg(unix)]

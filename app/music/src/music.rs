@@ -2171,7 +2171,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_change_is_there_whichever_step_the_app_ends_at() {
-        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        use crate::turn_test::{ended_at_every_step, hold_client};
         crate::register();
         let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
         let (one, gone, new) = (id(1), id(2), id(3));
@@ -2205,7 +2205,7 @@ pub(crate) mod tests {
     fn a_copy_beside_a_file_stays_when_it_is_written() {
         crate::register();
         let (one, other) = (format!("music/t/{}", "1".repeat(32)), format!("music/t/{}", "2".repeat(32)));
-        commonty_app_device::testing::a_copy_stays_beside_a_write("music", &one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
+        crate::turn_test::a_copy_stays_beside_a_write(&one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
     }
 
     // a playlist, a setting or a delete never waits for a sync that has the
@@ -2215,15 +2215,15 @@ pub(crate) mod tests {
     fn what_a_person_changes_is_kept_while_a_sync_holds_the_storage() {
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let s = Store(&d);
         let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
         let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
         let (list, gone, new) = (id(1), id(2), id(3));
         s.put(&list, b"one").unwrap();
         s.put(&gone, b"old").unwrap();
-        let sync = commonty_app_device::testing::hold_client(&d);
+        let sync = crate::turn_test::hold_client(&d);
         s.update(&list, newest, &mut |was| { assert_eq!(was, Some(&b"one"[..])); Ok(Some(b"two".to_vec())) }).unwrap();
         s.put(&new, b"new").unwrap();
         s.delete(&gone).unwrap();

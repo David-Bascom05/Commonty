@@ -1160,6 +1160,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # the Files folder's core: the tree, names, changes held until they are sent
+  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # calendar: times over every zone, repeats, calendar files, reminders
   calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
   # contacts: vCard files in and out, names in order, likely doubles
@@ -1176,6 +1178,12 @@ in
   # of a real Chromium's window (tests/window/popups.mjs)
   popups-window = inBrowser "popups-window" [ ] ''
     node ${./window}/popups.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # sizes watched without an error of the page, on a slowed processor too
+  sizes-window = inBrowser "sizes-window" [ ] ''
+    node ${./window}/sizes.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
   '';
