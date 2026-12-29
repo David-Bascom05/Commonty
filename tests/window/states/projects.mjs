@@ -192,6 +192,9 @@ async function newcomer(p, width) {
     await go({ kind: "settings", team: undefined }); no("one's own settings wait for a team", $(".pj-main").innerText.includes("On this device"));
     window.__bare = true; await forget(); await go({ kind: "projects" });
     b("New project", $(".pj-projects"))?.click(); await wait(100); no("no first project offered in the empty list", $(".pj-in-title")?.placeholder === "Project name"); $(".c-popup-x")?.click(); await wait(60);
+    // somebody who just joined: nothing is theirs yet, and the team's issues are a press away
+    await go({ kind: "mine", team: undefined }); no("nothing assigned says " + $(".pj-main c-empty")?.innerText, $(".pj-main c-empty")?.innerText.includes("Nothing assigned to you"));
+    b("House issues")?.click(); await wait(200); no("no way from there to the team's issues", $(".pj-title")?.textContent === "House · Issues");
     await go({ kind: "cycles" }); no("a browser's own date field", !$(".pj-main input[type=date]"));
     window.__sent.length = 0; b("Turn on cycles").click(); await wait(200);
     const sent = window.__sent.filter((a) => a.do === "setTeam"), first = new Date(sent[0]?.value + "T12:00"), ago = (Date.now() - first) / 864e5;
