@@ -24,10 +24,15 @@ struct Controller {
     engine: Mutex<Engine>,
     users: Users,
     signer: SigningKey,
+    /// answers nothing
+    away: std::sync::atomic::AtomicBool,
 }
 
 impl Controller {
     fn answer(&self, body: &[u8]) -> Result<Vec<u8>, String> {
+        if self.away.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("not there".into());
+        }
         let req: ClientRequest = serde_json::from_slice(body).map_err(|e| e.to_string())?;
         let config = Config { fleet: hex::encode(OWNER), controller: hex::encode(self.signer.verifying_key().to_bytes()), epoch: 1 };
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -123,7 +128,7 @@ fn the_accounts_box_keys_outlive_a_lost_device() {
     let url = format!("http://{addr}");
     let signer = SigningKey::from_bytes(&[250; 32]);
     let users = || Users::new(Box::new(Http::new(&url)), OWNER, vec![admin_public.clone()]);
-    let c = Arc::new(Controller { engine: Mutex::new(Engine::new(1, now()).unwrap()), users: users(), signer: signer.clone() });
+    let c = Arc::new(Controller { engine: Mutex::new(Engine::new(1, now()).unwrap()), users: users(), signer: signer.clone(), away: Default::default() });
     let at: &'static str = Box::leak(c.serve().into_boxed_str());
     stand_in("controlUrl", at);
     stand_in("usersOwner", Box::leak(hex::encode(OWNER).into_boxed_str()));
@@ -225,6 +230,28 @@ fn the_accounts_box_keys_outlive_a_lost_device() {
     // retired, so that what follows has the boxes it had
     phone.change_box(&box_key(25), "retire").unwrap();
     c.engine.lock().unwrap().fleet = without;
+    synced(&phone);
+    synced(&laptop);
+
+    // taken off, then added again without a code (a pinned box, as one from a
+    // stick): on the list on every device, also while the controller is away
+    let before = c.engine.lock().unwrap().fleet.clone();
+    laptop.claim_box(&c.code(25)).unwrap();
+    c.engine.lock().unwrap().fleet = before.clone();
+    laptop.change_box(&box_key(25), "takeOff").unwrap();
+    synced(&laptop);
+    synced(&phone);
+    c.engine.lock().unwrap().pinned.insert(box_key(25));
+    assert_eq!(laptop.claim_pinned().unwrap(), [box_key(25)]);
+    synced(&laptop);
+    synced(&phone);
+    c.away.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!((shown(&phone).as_deref(), shown(&laptop).as_deref()), (Some("unknown"), Some("unknown")));
+    c.away.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!((shown(&phone).as_deref(), shown(&laptop).as_deref()), (Some("active"), Some("active")));
+    phone.change_box(&box_key(25), "retire").unwrap();
+    c.engine.lock().unwrap().pinned.clear();
+    c.engine.lock().unwrap().fleet = before;
     synced(&phone);
     synced(&laptop);
 
