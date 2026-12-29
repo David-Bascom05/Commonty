@@ -1500,13 +1500,9 @@ mod sitting_tests {
     }
 }
 
-// a phone's picker gives a file's bytes, all in memory
+// what a phone saves out of Files is all in memory
 #[cfg(any(target_os = "android", test))]
 const PHONE_MOST: u64 = 500 << 20;
-#[cfg(target_os = "android")]
-fn phone_files() -> Result<Vec<(String, Vec<u8>)>, String> {
-    commonty_shared_take::picked::read_whole(&commonty_app_device::android::pick_files()?, PHONE_MOST, "Too large for a phone: 500 MB at once")
-}
 
 #[cfg(test)]
 mod phone_limits {
@@ -1553,7 +1549,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(target_os = "android")]
         {
             let _ = (&app, folders);
-            return device.upload_bytes(phone_files()?, to, space.as_deref());
+            return device.upload_picked(commonty_app_device::android::pick_files()?, to, space.as_deref());
         }
     }
     if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }

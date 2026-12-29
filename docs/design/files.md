@@ -153,8 +153,9 @@ behind the window, each step by step (storage.md, Taking in a large file).
   same.
 - The page looks at the queue by itself, and that counts as nobody's doing.
   A look changes the uploads' own rows and the line below, no other.
-- A phone's picker gives whole files in memory: 500 MB at once. After a lock
-  or a crash those not in yet are named, to be picked again.
+- What a phone's picker gives is opened when its turn comes and read part by
+  part (`app/shared/take`, `picked.rs`), so a film goes in like a photo. After a
+  lock or a crash those not in yet are named, to be picked again.
 
 | What could go wrong | What holds it | Test (`uploads.rs`) |
 |---|---|---|
@@ -165,6 +166,7 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | a sync that an upload waits for brings in a file of its name | it is saved as a new file, beside that, unless a new version was asked for | `a_name_that_comes_in_with_the_sync_it_waits_for_is_not_written_over` |
 | a step that waited past a lock saves in the next sitting | the sitting is compared again once it has the storage | `a_step_that_waited_past_a_lock_does_nothing_in_the_next_sitting` (`e2e_take.rs`) |
 | some of the old and some of the new of a file is saved | its size and time are compared before it is saved | `a_file_that_changes_while_it_is_read_does_not_go_in` |
+| a cloud app on the phone breaks off in the middle of a file | one that ends before the size it was said to have does not go in | `what_a_picker_gave_is_opened_in_its_turn_and_a_stream_cut_short_does_not_go_in` |
 | every file left fails one by one on a full disk | the queue waits at the first | `with_no_room_the_queue_waits_and_goes_on_when_there_is_some` |
 | Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
