@@ -4407,16 +4407,22 @@ impl Client {
         }
     }
 
+    // whether `id` is a deletion of `path` that nothing replaced
+    fn is_deletion(&self, path: &str, id: VersionId) -> bool {
+        !self.cat.index.versions.is_replaced(&id) && self.cat.index.versions.iter().any(|v| v.id == id && v.deleted && v.path == path.as_bytes())
+    }
+
     /// `data` saved at `path` on `base` (the version it was made from, none
     /// for a new file), taking the place of the conflict copies in `over`,
     /// all in one commit: a crash leaves all of it or none. Refused if `base`
     /// is no longer the path's version or one of `over` is no longer live.
     /// The deletes of `over` follow the save's id one by one, which is how
-    /// `merged` knows later what the save was made from
+    /// `merged` knows later what the save was made from. One of `over` may be
+    /// a deletion of the path that nothing replaced yet: known of from here on
     pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error> {
         let path = clean_path(path)?;
         let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
-        if live.first().copied() != base || over.iter().any(|o| !live.contains(o) || Some(*o) == base) {
+        if live.first().copied() != base || over.iter().any(|o| !(live.contains(o) || self.is_deletion(&path, *o)) || Some(*o) == base) {
             return Err(Error::Refused(format!("{path} changed while it was being merged")));
         }
         let cuts = pipeline::cut(data);
@@ -4510,6 +4516,18 @@ impl Client {
             }
         }
         deleted.difference(&live).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
+    }
+
+    // the paths under `prefix` with both a version that stands and a deletion
+    // nothing replaced (merged.rs, `outlived`)
+    pub(crate) fn outlived_under(&self, prefix: &str) -> BTreeSet<String> {
+        let (mut deleted, mut live) = (BTreeSet::new(), BTreeSet::new());
+        for v in &self.cat.index.versions {
+            if v.path.starts_with(prefix.as_bytes()) && !self.cat.index.versions.is_replaced(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id) {
+                if v.deleted { &mut deleted } else { &mut live }.insert(v.path.as_slice());
+            }
+        }
+        deleted.intersection(&live).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
     }
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {

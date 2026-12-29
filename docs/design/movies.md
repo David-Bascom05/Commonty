@@ -104,6 +104,15 @@ test (`core/movies/store/tests/devices.rs`):
   later, by the mark's clock and the device's own, if storage read again has
   nothing referring to them. A record not read, or clocks that disagree, free
   nothing (as Photos).
+- A film changed here while another device deleted it for good
+  (`core/movies/store/src/outlived.rs`). What a person changed (name, match,
+  episode, in or out of Trash) brings it back, the title with its files, as
+  long as the file is there; the entry then refers to the file, so it is not
+  freed. What the app writes by itself (a place, tracks read late, a still)
+  brings nothing back. With the file gone the entry goes too, and the device
+  the change was made on says once "<title> was deleted on another device."
+  That device alone writes; the others only do not show an entry that will go.
+  A family's shared library refuses a write behind another, so it has none.
 
 An entry that does not come, or does not read, stops nothing else: it stays
 as last read, the page says one could not be read, and asks again by itself.

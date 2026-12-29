@@ -33,12 +33,13 @@ pub trait Blobs: Sync {
             _ => Ok(now),
         }
     }
-    /// `mine`, a record as a person here changed it, made from `before`, which
+    /// `mine`, a record as a person here changed it (or, with `_person` false,
+    /// as the app did by itself), made from `before`, which
     /// this device read when its stamp was `seen`: saved without waiting for
     /// what is only elsewhere (`commonty_storage::merged::change_on`, which a
     /// person's own storage answers with). Its stamp, and the record as it
     /// now is; no stamp where that is not known
-    fn change(&self, name: &str, join: commonty_storage::merged::Join, _seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    fn change(&self, name: &str, join: commonty_storage::merged::Join, _seen: Option<&str>, before: &[u8], mine: &[u8], _person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         let gone = "another device removed it";
         let now = self.update(name, join, &mut |now| {
             join(Some(before), now.ok_or(gone)?, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
@@ -50,6 +51,15 @@ pub trait Blobs: Sync {
     fn update_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
         self.update(name, join, change)
     }
+    /// The records under a prefix that stand though another device deleted them
+    /// (`commonty_storage::merged::outlived`), where storage can say so
+    fn outlived(&self, _prefix: &str) -> Result<Vec<commonty_storage::merged::Outlived>, String> { Ok(vec![]) }
+    /// Such a record is to stay (`commonty_storage::merged::stands`). False:
+    /// not now, and `outlived` still has it
+    fn stands(&self, _name: &str) -> Result<bool, String> { Ok(false) }
+    /// The names under a prefix that were deleted; `update` still reads what
+    /// each said last
+    fn deleted(&self, _prefix: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
     /// A new file; its stamp where that is known
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
         self.put(name, bytes)?;
