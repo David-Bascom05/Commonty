@@ -175,6 +175,9 @@ pub enum Action {
         #[serde(default)]
         inputs: std::collections::BTreeMap<String, String>,
     },
+    /// the earlier repository of a deleted name, still on a box that was away;
+    /// nothing where the name is in use again
+    DeleteEarlier { repo: String },
     RunDelete { repo: String, run: String },
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
@@ -1831,6 +1834,10 @@ impl Local {
                 }
                 crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
+                Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
+            }
+            Action::DeleteEarlier { repo } => {
+                let deleted = repo::delete_earlier(c, &repo)?;
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),

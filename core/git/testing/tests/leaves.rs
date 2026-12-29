@@ -1021,7 +1021,7 @@ fn a_box_that_was_away_keeps_the_earlier_one() {
     let mut c = w.open("laptop");
     // until the person says it goes too
     assert!(repo::delete(&mut c, "garden").is_err());
-    assert_eq!(repo::delete_with(&mut c, "garden", true).unwrap().waiting, 0);
+    assert_eq!(repo::delete_earlier(&mut c, "garden").unwrap().waiting, 0);
     drop(c);
     assert_eq!(w.stored(), Vec::<String>::new());
 }
@@ -1311,4 +1311,156 @@ fn a_clean_up_waits_for_a_box_that_says_what_it_holds() {
     let f = repo::Fresh::sync(&mut c, 0);
     repo::clean_public(&mut c, "garden", &m, &f).unwrap();
     assert_eq!(w.on_box2().len(), had.len() + 1);
+}
+
+impl World {
+    // the newer of two of the name deleted while box2, which has the earlier
+    // one, was away
+    fn earlier_on_box2() -> World {
+        let (w, _) = World::made_again(true, false);
+        for f in w.on_boxes() {
+            if f.starts_with(w.p("box1")) { std::fs::remove_file(f).unwrap() }
+        }
+        w.away("box2");
+        let mut c = w.open("laptop");
+        for l in c.list().into_iter().filter(|l| l.path.starts_with("git/garden/meta/")) {
+            let theirs = record::Meta::decode(&c.get(&l.name).unwrap()).is_some_and(|m| m.signer != c.device_key().public());
+            if theirs { c.delete(&l.name).unwrap() }
+        }
+        repo::delete(&mut c, "garden").unwrap();
+        drop(c);
+        w.back("box2");
+        w
+    }
+    // the name in use again, by the app's own way
+    fn makes_new(&self, device: &str, public: bool) {
+        let mut c = self.open(device);
+        c.sync().unwrap();
+        let f = repo::Fresh::sync(&mut c, 0);
+        repo::create(&mut c, "garden", "ann", "", public, &f).unwrap();
+        c.sync().unwrap();
+        drop(c);
+        std::fs::remove_dir_all(self.p("src")).unwrap();
+        // as the app forgets a deleted one
+        for d in ["laptop", "tablet"] { let _ = std::fs::remove_dir_all(self.p(&format!("{d}-kept"))); }
+        self.git(&["init", "-q", "-b", "main"]);
+        self.push(device, "main", "third");
+    }
+    fn asks_to_delete_the_earlier(&self) -> Result<serde_json::Value, String> {
+        let mut c = self.open("laptop");
+        let action = serde_json::from_value(serde_json::json!({ "do": "deleteEarlier", "repo": "garden" })).map_err(|e| e.to_string())?;
+        let r = commonty_git::app::Local::new(&self.p("app-git"), "ann").run(&mut c, action);
+        c.sync().unwrap();
+        r
+    }
+}
+
+/// The yes to an earlier one a box still has is for that one alone: made again
+/// meanwhile, the new one stays whole on every box
+#[test]
+fn deleting_the_earlier_one_never_touches_one_made_since() {
+    for public in [false, true] {
+        let w = World::earlier_on_box2();
+        assert_eq!(repo::with_an_earlier_one(&mut w.open("laptop")).into_iter().collect::<Vec<_>>(), ["garden"]);
+        w.makes_new("laptop", public);
+        let (shown, stored) = (w.shows(), w.stored());
+        assert_eq!((shown.0, shown.1, shown.2.len()), (1, public, 1));
+        assert!(repo::with_an_earlier_one(&mut w.open("laptop")).is_empty(), "offered while the name is in use");
+        assert!(w.asks_to_delete_the_earlier().unwrap_err().contains("in use again"), "public {public}");
+        assert_eq!((w.shows(), w.stored()), (shown, stored), "public {public}");
+    }
+    // while it is not, the earlier one goes
+    let w = World::earlier_on_box2();
+    assert_eq!(w.asks_to_delete_the_earlier().unwrap()["waiting"], 0);
+    assert_eq!(w.stored(), Vec::<String>::new());
+    // and with nothing of it left there is nothing to do
+    w.makes_new("laptop", false);
+    let stored = w.stored();
+    assert!(w.asks_to_delete_the_earlier().is_err());
+    assert_eq!(w.stored(), stored);
+}
+
+/// A yes to both counts for that delete alone, not for a later one of the name
+#[test]
+fn a_yes_to_both_is_for_one_delete() {
+    let (w, _) = World::made_again(true, false);
+    w.away("box2");
+    let mut c = w.open("laptop");
+    assert_eq!(repo::delete_with(&mut c, "garden", true).unwrap().waiting, 1);
+    drop(c);
+    w.makes_new("laptop", false);
+    let mut c = w.open("laptop");
+    assert_eq!(repo::delete(&mut c, "garden").unwrap().waiting, 1);
+    drop(c);
+    w.back("box2");
+    let had = w.on_box2();
+    assert!(!had.is_empty());
+    let mut c = w.open("laptop");
+    repo::retry_purges(&mut c, &|_| Ok(0));
+    assert_eq!(w.on_box2(), had);
+}
+
+/// What a device wrote to the one made since is that one's, though a box still
+/// has the earlier one
+#[test]
+fn what_was_written_to_the_one_made_since_stays_its_own() {
+    for public in [false, true] {
+        for maker in ["laptop", "tablet"] {
+            let case = format!("public {public}, made on the {maker}");
+            let w = World::earlier_on_box2();
+            w.joins("tablet", "laptop", "box1");
+            w.makes_new(maker, public);
+            w.push("tablet", "seeds", "fourth");
+            let shown = w.shows();
+            assert_eq!((shown.0, shown.1, shown.2.len()), (1, public, 2), "{case}");
+            let had = w.on_box2();
+            w.leaves("tablet", "laptop");
+            let _ = std::fs::remove_dir_all(w.p("laptop/left-waiting"));
+            // public, only one home has it while the other has the earlier one
+            let asked = w.writes_down("laptop");
+            assert_eq!(asked.is_empty(), !public, "{case}: {asked:?}");
+            let mut c = w.open("laptop");
+            for j in left_out::judge(&c, &c.left_waiting("git").unwrap(), &|_| false) {
+                c.keep_left(j.waited.device, &j.ask.keys().copied().collect()).unwrap();
+            }
+            drop(c);
+            assert_eq!(w.shows(), shown, "{case}");
+            let c = w.open("laptop");
+            let judged = left_out::judge(&c, &c.left_waiting("git").unwrap(), &|_| false);
+            assert!(judged.iter().any(|j| j.earlier.contains("garden")), "{case}: the earlier one is not named");
+            drop(c);
+            assert!(had.iter().all(|p| w.on_box2().contains(p)), "{case}");
+        }
+    }
+}
+
+/// Renamed without what cannot be read: whole under the new name, and the box
+/// that has it keeps the old name's files
+#[test]
+fn renamed_in_doubt_the_box_keeps_what_it_has() {
+    let w = World::public();
+    std::fs::write(w.p("box2/git/pub/garden/meta").join("a".repeat(64)), b"not what its name says").unwrap();
+    let before = w.shows();
+    let had = w.on_box2();
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    assert!(repo::rename(&mut c, "garden", "yard", &f).is_err());
+    let f = repo::Fresh::sync(&mut c, 0);
+    repo::rename_with(&mut c, "garden", "yard", &f, true).unwrap();
+    c.sync().unwrap();
+    let (owner, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+    let mut a = repo::area(&mut c, "yard", true);
+    let l = repo::Loaded::load(a.as_mut(), &owner, "yard", &signers);
+    assert_eq!(l.listing(), before.2);
+    let packs = a.packs();
+    assert!(!packs.is_empty());
+    for p in packs { a.get_pack(&p).unwrap(); }
+    let oid = commonty_git::area::sha256_hex(b"one");
+    a.lfs_get(&oid, 3, &w.p("back")).unwrap();
+    drop(a);
+    assert!(repo::locate(&mut c, "garden").0.is_none());
+    repo::retry_purges(&mut c, &|_| Ok(0));
+    drop(c);
+    let now = w.on_box2();
+    assert!(had.iter().all(|p| now.contains(p)), "cleared");
 }

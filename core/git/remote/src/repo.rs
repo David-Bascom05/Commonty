@@ -1,7 +1,7 @@
 // One repository of the owner's, on this device: where it lives (storage, or
 // published on the boxes), its records checked and folded, and a push.
 
-use crate::left_out::Which;
+use crate::left_out::{made_by_one_that_left, Which};
 use crate::area::{Area, Private, Public};
 use crate::gitcli::Git;
 use crate::record::{hex, id_of, newest_meta, unhex32, Key, Meta, TipRecord};
@@ -2079,6 +2079,12 @@ pub fn being_removed(c: &dyn Storage) -> BTreeSet<String> {
     keys.into_iter().filter(|k| !not_removed(c, k).is_empty()).collect()
 }
 
+/// Those of them nothing has now: a box that was away may still have an earlier
+/// repository, which its person may delete too (`delete_earlier`)
+pub fn with_an_earlier_one(c: &mut dyn Storage) -> BTreeSet<String> {
+    being_removed(c).into_iter().filter(|k| locate(c, k).0.is_none()).collect()
+}
+
 /// Every delete not yet finished, taken further on the boxes that answer now;
 /// how many boxes still have not removed it, by repository
 pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize> {
@@ -2154,7 +2160,7 @@ fn remove_from(c: &dyn Storage, store: &dyn PieceStore, prefix: &str, seq: u64) 
     store.free().map_err(e)?;
     let names = store.list(prefix).map_err(e)?;
     let key = prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-    if !both_at(c, key).exists() && crate::left_out::earlier_here(c, store, &names) {
+    if !both_said(c, key, seq) && crate::left_out::earlier_here(c, store, &names) {
         return Err(EARLIER.into());
     }
     for name in names {
@@ -2229,8 +2235,7 @@ pub const EARLIER: &str = "an earlier repository of this name is still stored, m
 /// Said where that cannot be told
 pub const UNSURE: &str = "it cannot be told whether an earlier repository of this name is still stored: some of its settings cannot be read now";
 
-/// `both`: the person said the earlier one of this name goes too, also where
-/// the newer one is deleted and a box still has the earlier one
+/// `both`: the person said the earlier one of this name goes too
 pub fn delete_with(c: &mut dyn Storage, repo: &str, both: bool) -> Result<Deleted, String> {
     if let Some(result) = c.delete_repository(repo) { return result.map(|()| Deleted { waiting: 0, finished: true }); }
     if !both {
@@ -2240,25 +2245,45 @@ pub fn delete_with(c: &mut dyn Storage, repo: &str, both: bool) -> Result<Delete
             Which::Open => return Err(format!("{UNSURE}. It would be deleted too: nothing was deleted")),
         }
     }
-    if both {
-        // for a box that is away now (`remove_from`)
-        let at = both_at(c, &commonty_git_core::name::repo_key(repo));
-        std::fs::create_dir_all(at.parent().unwrap()).and_then(|()| std::fs::write(&at, b"")).map_err(|e| e.to_string())?;
-        let key = commonty_git_core::name::repo_key(repo);
-        if locate(c, repo).0.is_none() && being_removed(c).contains(&key) {
-            return Ok(Deleted { waiting: finish_delete(c, &key)?, finished: true });
-        }
-    }
-    delete_now(c, repo)
+    delete_now(c, repo, both)
 }
 
-// that the person deleted both of a name, in this device's folder: this device
-// then has the boxes that were away remove both
+/// The delete of a name taken further on the boxes that still have an earlier
+/// repository of it, which the person said goes too. Never one that has the
+/// name now: where it is in use again nothing is deleted
+pub fn delete_earlier(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
+    // made again on another device
+    if let Err(e) = c.sync() {
+        eprintln!("git {repo}: not synced: {e}");
+    }
+    if locate(c, repo).0.is_some() || made_by_one_that_left(c, repo) {
+        return Err(format!("the name {repo} is in use again: nothing was deleted"));
+    }
+    let key = commonty_git_core::name::repo_key(repo);
+    if !being_removed(c).contains(&key) {
+        return Ok(Deleted { waiting: 0, finished: true });
+    }
+    say_both(c, &key, deleted_at(c, repo))?;
+    Ok(Deleted { waiting: finish_delete(c, &key)?, finished: true })
+}
+
+// that the person deleted both of a name by the delete `seq`, in this device's
+// folder: this device then has the boxes that were away remove both
+fn say_both(c: &dyn Storage, key: &str, seq: u64) -> Result<(), String> {
+    let at = both_at(c, key);
+    std::fs::create_dir_all(at.parent().unwrap()).and_then(|()| std::fs::write(&at, seq.to_string())).map_err(|e| e.to_string())
+}
+
+fn both_said(c: &dyn Storage, key: &str, seq: u64) -> bool {
+    // one that cannot be read is no yes
+    matches!(commonty_storage::kept::read(&both_at(c, key)), Ok(Some(b)) if b == seq.to_string().as_bytes())
+}
+
 fn both_at(c: &dyn Storage, key: &str) -> std::path::PathBuf {
     c.dir().join("git-both").join(key)
 }
 
-fn delete_now(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
+fn delete_now(c: &mut dyn Storage, repo: &str, both: bool) -> Result<Deleted, String> {
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
     let key = commonty_git_core::name::repo_key(repo);
@@ -2271,6 +2296,9 @@ fn delete_now(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
         m = Fresh::sync(c, m.seq - 1).record(c, m)?;
     }
     let seq = (m.seq / AFTER + 1) * AFTER;
+    if both {
+        say_both(c, &key, seq)?;
+    }
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
     let _ = std::fs::remove_file(purge_at(c, &key));
@@ -2442,7 +2470,7 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     }
     match c.delete_repository(repo) {
         Some(r) => r?,
-        None => { delete_now(c, repo)?; }
+        None => { delete_now(c, repo, false)?; }
     }
     Ok(m)
 }

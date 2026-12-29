@@ -41,7 +41,7 @@ impl SharedGitExt for Device {
         let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
         let scope = Where::Thing(Service::Git, thing);
         let need = match &action {
-            Action::Delete { .. } => Rung::Owner,
+            Action::Delete { .. } | Action::DeleteEarlier { .. } => Rung::Owner,
             Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
             | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. }

@@ -55,15 +55,15 @@ const TESTS = {
     must(card?.textContent.includes("still stored") && card.textContent.includes("garden") && !card.querySelector("button"), card?.textContent);
   },
   async "an earlier repository on a box that was away can be deleted too"() {
-    const p = await page({ mine: [], left: () => ({ asks: [], earlier: ["garden"], deleted: ["garden"] }), remove: {}, recent: { hits: [] } }, to.home());
+    const p = await page({ mine: [], left: () => ({ asks: [], earlier: ["garden"], deleted: ["garden"] }), removeEarlier: {}, recent: { hits: [] } }, to.home());
     const cards = [...box.querySelectorAll(".left-behind")];
     must(cards.length === 1 && cards[0].textContent.includes("a box that was away"), box.textContent);
     cards[0].querySelector("button").click();
     await settle();
-    must(!p.asked("remove").length, "deleted without asking");
+    must(!p.asked("removeEarlier").length, "deleted without asking");
     [...document.querySelectorAll(".c-popup button")].find((b) => b.textContent.trim() === "Delete").click();
     await settle();
-    must(p.asked("remove")[0][1] === "garden" && p.asked("remove")[0][2] === true && !box.querySelector(".left-behind"), "not deleted after yes");
+    must(p.asked("removeEarlier")[0][1] === "garden" && !p.asked("remove").length && !box.querySelector(".left-behind"), "not deleted after yes");
   },
   async "a job that failed and passed when run again says Passed"() {
     await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] });

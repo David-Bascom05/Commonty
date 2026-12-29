@@ -90,6 +90,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: C
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Create { repo: String, description: String, public: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Delete { repo: String, both: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: DeleteBranch { repo: String, name: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: DeleteEarlier { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Describe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentApprove { repo: String, run: String, environment: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentDelete { repo: String, name: String }
@@ -935,6 +936,7 @@ crate::repo: pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fres
 crate::repo: pub fn create(c: &mut dyn Storage, repo: &str, username: &str, description: &str, public: bool, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn create_fork(c: &mut dyn Storage, repo: &str, username: &str, description: &str, default_branch: &str, from: crate::record::ForkOf, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String>
+crate::repo: pub fn delete_earlier(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String>
 crate::repo: pub fn delete_with(c: &mut dyn Storage, repo: &str, both: bool) -> Result<Deleted, String>
 crate::repo: pub fn describe(c: &mut dyn Storage, repo: &str, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize>
@@ -960,6 +962,7 @@ crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh
 crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
 crate::repo: pub fn say_again(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<usize, String>
 crate::repo: pub fn wants_newer(e: &str) -> bool
+crate::repo: pub fn with_an_earlier_one(c: &mut dyn Storage) -> BTreeSet<String>
 crate::repo: pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String>
 crate::repo: pub struct Deleted
 crate::repo: pub struct Deleted :: pub finished: bool

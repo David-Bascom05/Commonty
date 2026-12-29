@@ -731,6 +731,8 @@ and Git's front page says so. In doubt they are taken as two. Each device's
 settings are compared by themselves, by their id, or without one by their
 number and date: that one device's are of the repository there now says nothing
 of another's. Settings lying in another repository's folder count for nothing.
+What a box holds under a name it has still to remove is never of a repository
+made since under that name.
 
 **Nothing is freed for not counting.** That a record does not count is no
 reason to delete, purge or write over anything. A cleaning, a move, a rename or

@@ -53,6 +53,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Create { .. }
         | Action::Rename { .. }
         | Action::Delete { .. }
+        | Action::DeleteEarlier { .. }
         | Action::NewBranch { .. }
         | Action::DeleteBranch { .. }
         | Action::Visibility { .. }

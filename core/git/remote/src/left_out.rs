@@ -473,7 +473,7 @@ fn all(a: &mut dyn Area, dir: &str, unread: &mut BTreeSet<String>) -> Vec<(Strin
 pub(crate) fn an_earlier_one(c: &mut dyn Storage, repo: &str) -> Which {
     let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
     let Some(known) = known else { return Which::One };
-    let mut metas = Metas::default();
+    let mut metas = Metas { gone: crate::repo::deleted_at(c, repo), ..Default::default() };
     for public in [false, true] {
         let mut unread = BTreeSet::new();
         for (_, b) in all(area(c, repo, public).as_mut(), "meta", &mut unread) {
@@ -509,6 +509,9 @@ struct Metas {
     theirs: Vec<Meta>,
     now: Vec<Meta>,
     unread: bool,
+    // the number of the name's last delete: what is numbered up to it is not
+    // of a repository made since
+    gone: u64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -525,7 +528,9 @@ impl Metas {
     fn note(&mut self, owner: &Key, folder: &str, b: &[u8], now: &Signers, left: &dyn Fn(&Key) -> bool) {
         match Meta::decode(b) {
             None => self.unread |= later(b, b"CGM", &[b"CGM1", b"CGM2", b"CGM3"]),
-            Some(m) if m.valid(owner, folder, now) => self.now.push(m),
+            Some(m) if m.valid(owner, folder, now) => {
+                if m.seq > self.gone { self.now.push(m) }
+            }
             Some(m) if left(&m.signer) && m.valid(owner, folder, &Signers { owner: *owner, root: None, devices: vec![m.signer], left: Default::default() }) => self.theirs.push(m),
             Some(_) => {}
         }
@@ -539,10 +544,11 @@ impl Metas {
         let mut of: Vec<&Meta> = self.now.iter().collect();
         if of.is_empty() {
             // of those that left, the one made last
-            of.extend(self.theirs.iter().max_by_key(|m| (m.time, m.seq)));
+            of.extend(self.theirs.iter().filter(|m| m.seq > self.gone).max_by_key(|m| (m.time, m.seq)));
         }
         let mut rest: Vec<&Meta> = self.theirs.iter().filter(|t| !of.iter().any(|m| std::ptr::eq(*m, *t))).collect();
         let by_id = |t: &Meta, of: &[&Meta]| t.rid.is_some() && of.iter().any(|m| m.rid == t.rid);
+        let apart = |t: &Meta, of: &[&Meta]| t.seq <= self.gone || apart(t, of);
         while let Some(i) = rest.iter().position(|t| by_id(t, &of))
             .or_else(|| rest.iter().position(|t| of.iter().any(|m| m.signer == t.signer) && !apart(t, &of)))
             .or_else(|| rest.iter().position(|t| !apart(t, &of)))
@@ -550,6 +556,11 @@ impl Metas {
             of.push(rest.remove(i));
         }
         rest
+    }
+
+    /// Whether a repository has the name since its last delete
+    fn there(&self) -> bool {
+        !self.now.is_empty() || self.theirs.iter().any(|m| m.seq > self.gone)
     }
 
     fn which(&self) -> Which {
@@ -647,6 +658,8 @@ struct Found {
     what: String,
     // the repository's folder
     repo: String,
+    // held where the repository that has the name now is
+    here: bool,
 }
 
 // a box's home, and what it stores
@@ -679,9 +692,13 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
     let mut metas: BTreeMap<String, Metas> = BTreeMap::new();
     let mut unread: BTreeSet<String> = BTreeSet::new();
     let owner = c.owner();
-    let mut note = |dir: &str, repo: &str, b: &[u8], home: Option<&BTreeSet<String>>| {
-        if dir == "meta" {
-            metas.entry(repo.to_string()).or_default().note(&owner, repo, b, &said, &|k| waiting.iter().any(|w| w.device == *k));
+    // a box that has not removed a deleted repository has nothing of one made
+    // since under its name
+    let deleted: BTreeMap<String, BTreeSet<u64>> = crate::repo::being_removed(c).into_iter().map(|k| { let on = crate::repo::not_removed(c, &k); (k, on) }).collect();
+    let fresh = |repo: &str| Metas { gone: crate::repo::deleted_at(c, repo), ..Default::default() };
+    let mut note = |dir: &str, repo: &str, b: &[u8], home: Option<&BTreeSet<String>>, here: bool| {
+        if dir == "meta" && here {
+            metas.entry(repo.to_string()).or_insert_with(|| fresh(repo)).note(&owner, repo, b, &said, &|k| waiting.iter().any(|w| w.device == *k));
         }
         for (w, all) in waiting.iter().zip(&mut found) {
             if signer_named(dir, &w.device, b) {
@@ -689,6 +706,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
                 f.what = format!("{repo}: {}", what(dir, b));
                 f.repo = repo.to_string();
                 f.ours |= home.is_none();
+                f.here |= here;
                 f.homes.extend(home.into_iter().flatten().cloned());
             }
         }
@@ -696,7 +714,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
     for l in c.list() {
         if l.path.starts_with(crate::images::ENTRIES) {
             match c.get(&l.name) {
-                Ok(b) => note(crate::images::ENTRIES, "images", &b, None),
+                Ok(b) => note(crate::images::ENTRIES, "images", &b, None, true),
                 Err(_) => whole = false,
             }
             continue;
@@ -705,7 +723,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         let (Some(repo), Some(dir), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
         if repo != "pub" && DIRS.contains(&dir) {
             match c.get(&l.name) {
-                Ok(b) => note(dir, repo, &b, None),
+                Ok(b) => note(dir, repo, &b, None, true),
                 Err(_) => {
                     whole = false;
                     if dir == "meta" { unread.insert(repo.to_string()); }
@@ -714,7 +732,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         }
     }
     // public: named by their hashes, and each box's own bytes looked at
-    let mut at: BTreeMap<String, Vec<OnBox>> = BTreeMap::new();
+    let mut at: BTreeMap<String, Vec<(u64, OnBox)>> = BTreeMap::new();
     for b in c.boxes().iter().filter(|b| !c.removed(b.place)) {
         let Some((s, names)) = c.store(b.place).and_then(|s| Some((s, [s.list("git/pub/").ok()?, s.list("git/talk/").ok()?].concat()))) else {
             whole = false;
@@ -722,7 +740,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         };
         for n in names {
             if in_the_clear(&n).is_some() {
-                at.entry(n).or_default().push((b.home.clone(), s.clone()));
+                at.entry(n).or_default().push((b.place, (b.home.clone(), s.clone())));
             }
         }
     }
@@ -730,30 +748,36 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         let Some((repo, dir, id)) = in_the_clear(&n) else { continue };
         let mut homes = BTreeSet::new();
         let mut bytes = None;
-        for (home, s) in held {
+        let old = |place: &u64| deleted.get(repo).is_some_and(|on| on.contains(place));
+        let here = held.iter().any(|(place, _)| !old(place));
+        for (home, s) in held.into_iter().filter(|(place, _)| !here || !old(place)).map(|(_, b)| b) {
             if let Some(b) = s.get(&n).ok().filter(|b| id_of(b) == id) {
                 homes.insert(home);
                 bytes = Some(b);
             }
         }
         match bytes {
-            Some(b) => note(dir, repo, &b, Some(&homes)),
+            Some(b) => note(dir, repo, &b, Some(&homes), here),
             None => {
                 whole = false;
-                if dir == "meta" { unread.insert(repo.to_string()); }
+                if dir == "meta" && here { unread.insert(repo.to_string()); }
             }
         }
     }
     for r in unread {
-        metas.entry(r).or_default().unread = true;
+        metas.entry(r.clone()).or_insert_with(|| fresh(&r)).unread = true;
     }
     whole &= metas.values().all(|m| !m.unread);
-    // a box that was away has what it had of a deleted repository's name
-    let deleted = crate::repo::being_removed(c);
+    // of the deleted one, or of one before it: held only where that is still
+    // to be removed, or under a name nothing has now
+    let earlier = |f: &Found| !f.here || deleted.contains_key(&f.repo) && !metas.get(&f.repo).is_some_and(Metas::there);
     waiting.iter().zip(found).map(|(w, all)| {
         let mut j = Judged { waited: w.clone(), stay: BTreeSet::new(), ask: BTreeMap::new(), earlier: BTreeSet::new(), whole };
         for (id, f) in all {
-            let of = metas.get(&f.repo).filter(|_| !said.left.has(&w.device, &id)).map(|m| if deleted.contains(&f.repo) { Which::Another } else { m.which_of(&w.device) });
+            let of = match earlier(&f) {
+                true => Some(Which::Another),
+                false => metas.get(&f.repo).map(|m| m.which_of(&w.device)),
+            }.filter(|_| !said.left.has(&w.device, &id));
             if of == Some(Which::Another) {
                 j.earlier.insert(f.repo);
             } else if of == Some(Which::Open) {

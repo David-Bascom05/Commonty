@@ -2,6 +2,7 @@
 //! repositories (docs/design/storage.md): after a sync, behind everything a
 //! person does, each device looks once at the records of one that left and
 //! writes down which stay.
+use crate::beside::GitStorage;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_git::left_out::Judged;
@@ -76,8 +77,8 @@ pub fn answer(device: &Device, keep: Option<bool>) -> Result<Value, String> {
         what.sort();
         let (earlier, mut deleted) = sitting.memory(|l: &mut Look| (l.earlier.clone(), l.deleted.clone())).ok_or("locked")?;
         if !deleted.is_empty() {
-            // done since, by the person or another device
-            let still = commonty_git::repo::being_removed(&*device.read_copy()?);
+            // done since, by the person or another device, or the name in use again
+            let still = device.git_beside(|c| Ok(commonty_git::repo::with_an_earlier_one(c)))?;
             deleted.retain(|n| still.contains(n));
         }
         return Ok(json!({ "asks": what, "earlier": earlier, "deleted": deleted }));

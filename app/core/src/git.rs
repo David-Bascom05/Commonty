@@ -147,6 +147,8 @@ pub enum Git {
         #[serde(default)]
         inputs: std::collections::BTreeMap<String, String>,
     },
+    /// the earlier repository of a deleted name, still on a box that was away
+    DeleteEarlier { repo: String },
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
@@ -549,7 +551,7 @@ impl Git {
             Git::Repos | Git::Activity | Git::Left { .. } | Git::Search { .. } => Ok(()),
             Git::Refresh { repo: Some(r) } => repo(r),
             Git::Refresh { repo: None } => Ok(()),
-            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r, .. } | Git::Visibility { repo: r, .. } => repo(r),
+            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r, .. } | Git::DeleteEarlier { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } | Git::Bytes { repo: r, at: a, path: p, .. } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
             Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } | Git::About { repo: r, at: a } => repo(r).and(at(a)),

@@ -373,7 +373,7 @@ function leftBehind(host, section) {
     for (const n of deleted) {
       const go = el("c-button", { variant: "danger", label: "Delete it too", onclick: () => confirmPopup({ title: `Delete the earlier ${n} too?`, yes: "Delete", safe: true,
         text: "It is removed from every box, with its history. This cannot be undone.",
-        onyes: async () => { try { await host.data.remove(n, true); card.remove(); host.toast(`Deleted the earlier ${n}`); } catch (e) { host.fail(e); } } }) });
+        onyes: async () => { try { await host.data.removeEarlier(n); card.remove(); host.toast(`Deleted the earlier ${n}`); } catch (e) { host.fail(e); } } }) });
       const card = el("section", { className: "card left-behind" },
         el("h2", { text: "From a device you removed" }),
         el("p", { text: `You deleted ${n}. An earlier repository of the same name is still on a box that was away then.` }),
@@ -2629,6 +2629,7 @@ export function appData(call, me, onChange) {
     left: (keep) => (keep === undefined ? call({ do: "left" }) : wrote(call({ do: "left", keep }))),
     rename: (r, toName, loseMissing = false) => wrote(call({ do: "rename", repo: r, to: toName, loseMissing })),
     // gone from every list at once, not drawn from what was kept
+    removeEarlier: (r) => wrote(call({ do: "deleteEarlier", repo: r })),
     remove: (r, both = false) => wrote(call({ do: "delete", repo: r, both })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
     setPublic: (r, isPublic, loseMissing = false) => wrote(call({ do: "visibility", repo: r, public: isPublic, loseMissing })),
     rulesets: (r) => call({ do: "rulesets", repo: r }),
