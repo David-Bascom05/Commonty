@@ -490,7 +490,7 @@ in
           pkgs.gtk3
           pkgs.webkitgtk_4_1
         ];
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        FONTCONFIG_FILE = fonts;
         # Mesa's EGL in software: there is no /run/opengl-driver in the build
         __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
         LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
