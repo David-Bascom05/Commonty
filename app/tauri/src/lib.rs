@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod agent;
 mod monty;
+mod rewrite;
 mod agent_kept;
 mod agenttest;
 mod background;
@@ -131,6 +132,7 @@ fn handler() -> Handler {
         commands::manage,
         commands::mail,
         commands::monty,
+        commands::rewrite,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -505,8 +507,9 @@ pub fn run() {
                     return;
                 }
                 // Movies' pictures (movies.rs): posters, backdrops, stills;
-                // Games' covers, fetched from Steam here (games_covers.rs)
-                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                // Games' covers, fetched from Steam here (games_covers.rs); a UI
+                // test's are made up, as Home asks for them in every one
+                let found = if kind == "gc" { if commonty_app_device::outside::is_shut() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
@@ -593,6 +596,7 @@ pub fn run() {
             }
             app.manage(device);
             services::tell_ai(app.handle().clone());
+            services::front_dictation(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());

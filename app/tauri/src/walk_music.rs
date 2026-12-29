@@ -392,7 +392,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if come < 2 { rows.truncate(come as usize); }
             if come > 4 { songs.reverse(); }
             let played = if come > 3 { vec![record(4)] } else { vec![] };
-            Ok(json!({ "played": played, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3 }))
+            Ok(json!({ "played": played, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3, "again": OFFLINE.load(Ordering::SeqCst).then_some(1) }))
         }
         "catalogueSuggest" => {
             let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();
