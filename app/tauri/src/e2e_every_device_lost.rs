@@ -81,7 +81,10 @@ impl Fleet {
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         };
-        Arc::new(Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None))
+        let d = Arc::new(Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None));
+        // what is shared comes back once files may go into a space, too
+        commonty_app_device::testing::space_writing(&d, true);
+        d
     }
 }
 
