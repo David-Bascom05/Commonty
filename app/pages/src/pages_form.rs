@@ -103,7 +103,7 @@ impl Pages {
     }
 
     /// An empty page becomes a copy of a template, with the pages in it. Its own title stays
-    pub(super) fn from_form(&mut self, a: &Value) -> Result<Value, String> {
+    pub(super) fn filled_from(&mut self, a: &Value) -> Result<Value, String> {
         let (page, form) = (a["page"].as_str().ok_or("no page")?, a["form"].as_str().ok_or("no form")?);
         let (section, f) = self.find(form).filter(|(_, f)| is_own(f)).ok_or("no such template")?;
         let (at, n) = self.find(page).ok_or("no such page")?;

@@ -235,7 +235,7 @@ impl Pages {
             Some("form_add") => self.form_add(action),
             Some("form_set") => self.form_set(action),
             Some("own_form") => self.own_form(action),
-            Some("from_form") => self.from_form(action),
+            Some("from_form") => self.filled_from(action),
             Some("db_read") => self.db_read(action),
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
