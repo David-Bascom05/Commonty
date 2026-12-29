@@ -71,7 +71,8 @@ fn new_device(tmp: &Path, pushes: usize, files: usize, size: usize, rate: Option
     c
 }
 
-fn pushed(d: &Device, tmp: &Path, pushes: usize, files: usize, size: usize) {
+fn pushed(d: &Device, tmp: &Path, pushes: usize, files: usize, size: usize) { pushed_as(d, tmp, "first-garden", pushes, files, size); }
+pub(crate) fn pushed_as(d: &Device, tmp: &Path, name: &str, pushes: usize, files: usize, size: usize) {
     let work = tmp.join("work");
     std::fs::create_dir_all(work.join("assets")).unwrap();
     std::fs::create_dir_all(work.join("src")).unwrap();
@@ -92,7 +93,7 @@ fn pushed(d: &Device, tmp: &Path, pushes: usize, files: usize, size: usize) {
         d.with_client_mut(|c| {
             let up = [commonty_git::repo::Update { src: Some(tip.clone()), dst: "refs/heads/main".into(), force: false }];
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            let (answers, _) = commonty_git::repo::push(c, &g, "first-garden", "maria", &up, &listed, &fresh, &kept, &|_, _| true);
+            let (answers, _) = commonty_git::repo::push(c, &g, name, "maria", &up, &listed, &fresh, &kept, &|_, _| true);
             answers.into_iter().try_for_each(|(_, a)| a)
         }).unwrap();
         listed.insert("refs/heads/main".to_string(), tip);

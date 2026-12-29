@@ -1,0 +1,63 @@
+// Reads a spreadsheet away from the page (open.js): what sheets it has, each
+// when it is looked at, and of it the cells in view (sheets.js).
+"use strict";
+
+import { regional } from "./read/format.js";
+import { serve } from "./read/given.js";
+import { ods } from "./read/ods.js";
+import { xlsx } from "./read/xlsx.js";
+
+const books = {}, told = {};
+let may = false; // whether cells may be changed (sheets-edit.js)
+const later = new Map(); // changed on sheets not read yet, by their number
+const date = regional();
+
+async function look(side, no) {
+  const book = books[side];
+  // each is read once: from one to another and back is at once
+  const read = book.read ??= new Map(), had = read.get(no) ?? await book.sheet(no);
+  if (may && !read.has(no)) { had.grid.edit = true; had.grid.put(later.get(no) ?? []); later.delete(no); Object.assign(had, had.grid.measured()); }
+  read.set(no, had);
+  const { rows, columns, shown, lefts, tops, frozen, lines, left, merged } = had;
+  return { side, no, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [] };
+}
+
+// of the bytes shown: those changed must be the same (core/sheets, sum)
+function sumOf(b) {
+  const by = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; return c; });
+  let c = 0xffffffff;
+  for (let i = 0; i < b.length; i++) c = by[(c ^ b[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// what a change came to, on every sheet; `no` is the one looked at
+function changed(no, { sheets, styles }) {
+  const book = books.now;
+  for (const [n, like, id] of styles) if (!book.looks[n]) book.style(n, like, id);
+  let grown = false;
+  for (const [name, list] of Object.entries(sheets)) {
+    const at = book.names.indexOf(name), had = book.read.get(at);
+    if (at < 0) continue;
+    if (!had) { later.set(at, [...(later.get(at) ?? []), ...list]); continue; }
+    if (had.grid.put(list)) { Object.assign(had, had.grid.measured()); grown ||= at === no; }
+    [had.rows, had.columns] = [had.grid.last[0] + 1, had.grid.last[1] + 1];
+  }
+  const had = book.read.get(no);
+  postMessage({ is: "changed", no, rows: had.rows, columns: had.columns, grown });
+}
+
+serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
+  may = edit;
+  for (const [side, b] of [["old", old], ["now", now]]) if (b) { books[side] = await (kind === "ods" ? ods(b) : xlsx(b, date)); told[side] = new Set(); }
+  if (may) books.given = now;
+  const about = (book) => book && { names: book.names, first: book.first }, side = books.now ? "now" : "old";
+  postMessage({ is: "done", old: about(books.old), now: about(books.now), sheet: await look(side, books[side].first) });
+}, async ({ side, no, block, sum, put, words }) => {
+  if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
+  if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
+  if (put) { changed(no, put); return; }
+  if (!block) { postMessage({ is: "sheet", sheet: await look(side, no) }); return; }
+  const book = books[side], [from, to, left, right] = block, cells = book.read.get(no).grid.block(from, to, left, right), looks = [];
+  for (const { look: n } of cells) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, ...l } = book.looks[n] ?? {}; void write; void format; void seen; looks.push([n, l]); }
+  postMessage({ is: "cells", side, no, key: `${from} ${left}`, cells, looks });
+});
