@@ -1449,6 +1449,29 @@ App 0.14 reads neither `here/` nor `kept-here`; nothing it reads is changed.
 A shared space's files are read another way and kept as shared-content.md says
 (With no connection), on the same list.
 
+### What each app does with no connection
+
+As the code is now. The walk opens every app with the network gone
+(`OfflineEveryApp`): each shows what it has and no error. An app's lists and
+names open from this device, unless a cell says otherwise. "Kept" is Keep on
+this device, and opens after a restart too. What was opened lately opens as
+well, as far as "Keep recently viewed" reaches. A test in brackets proves the
+cell; the rest is read from the code.
+
+| App | Opens | Changed at once, sent later | Needs a connection | Search | Can be kept |
+| --- | --- | --- | --- | --- | --- |
+| Files | what is kept or was opened lately (`what_is_kept_opens_with_no_box_and_after_a_restart`, `what_was_opened_lately_opens_with_no_box`) | adding, folders, renaming, moving, copying, stars, Trash and back, older versions | saving a file elsewhere that is not here; buckets | names; inside files that were read for search before | any file or folder |
+| Files, a shared space | its list as last read; text files opened or kept here, for 30 days (`a_shared_file_opened_here_opens_with_no_connection`, `a_shared_file_kept_here_opens_though_it_never_was`) | built and tested, off with `SPACE_WRITES` | who has a file | names | folders, and files up to 16 MB |
+| Photos | tiles and pictures looked at lately; kept ones whole (`a_kept_photo_opens_with_no_box_and_after_a_restart`) | favourites, captions, hiding, Trash and back, new albums | adding photos; everything in a shared album but its list | all of it | a photo, the favourites, all photos |
+| Music | kept songs, and those of the queue that played (`a_kept_album_plays_with_no_box_and_takes_in_a_song_added_later`) | adding songs, Trash and back, a new playlist; an existing one where its record is here | podcasts not here, the free catalogue, other servers | own songs | a song, an album, a playlist, all songs |
+| Movies | kept films (`a_kept_film_plays_with_no_box_and_after_a_restart`) | adding films, how far one was watched; My list and Trash where the record is here | what TMDB says of a film; changes to a family's library | none in Movies | a film, a season |
+| Mail | kept mail and what was read here (`all_mail_is_read_with_the_box_away_and_spam_is_not_kept`) | drafts with their files (`a_draft_saved_with_no_network_is_here_sealed_and_reaches_the_other_device`), archive, read, labels, spam | sending; addresses | senders and subjects; texts that are here | all mail |
+| Pages | every page's words; its files where kept or opened lately (`a_kept_page_has_its_pictures_with_no_box_and_those_of_the_pages_inside`) | everything, files put in too (`all_is_there_on_both_devices_after_a_kill`, `a_file_is_taken_while_a_sync_has_the_client`) | nothing | titles and words | a page with those inside it, all pages |
+| Projects | all of it once kept (`kept_projects_open_with_no_box_and_nothing_else_left_here`); else while its files stay (`projects_not_kept_are_shut_by_the_same`) | everything, new issues with their numbers (`issues_numbered_on_two_devices_offline_each_end_with_one_number`) | an import with a token | all of it | all of Projects |
+| Passwords | all entries; files on them once kept (`kept_passwords_have_their_files_with_no_box_and_off_lets_go`) | adding and changing entries (`passwords_keep_both`) | the check for leaked passwords; an export with a file that is not here | all entries | all of it |
+| Git | an own private repository once kept (`a_kept_repository_opens_with_no_box_once_its_copy_was_cleared_away`) or opened here | a push to it | a new issue or pull request, whose number the users service gives; making, renaming or publishing a repository; anybody else's repository | what is in a repository that is here | an own private repository |
+| Calendar, Contacts | not built yet | | | | |
+
 ### An app's Download button
 
 An app writes one function and places one element. It never downloads, counts,
