@@ -64,11 +64,19 @@
 .msg { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); cursor: pointer; font-family: var(--sans); color: var(--ink); }
 .msg:hover { background: var(--panel); }
 .msg.on { background: var(--picked); }
-.msg .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.msg .top { position: relative; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .msg .who { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .many { flex: none; margin-right: auto; margin-left: -4px; font-size: var(--t-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .msg .time { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .msg .time .icon { width: 14px; height: 14px; }
+.msg .quick { display: none; position: absolute; right: -6px; top: 50%; transform: translateY(-50%); gap: 2px; background: var(--panel); }
+.msg.on .quick { background: var(--picked); }
+.msg .quick > span { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 6px; color: var(--ink-2); }
+.msg .quick > span:hover { background: var(--line-soft); color: var(--ink); }
+@media (hover: hover) and (min-width: 721px) {
+  .mail:not(.picking) .msg:hover .quick { display: flex; }
+  .mail:not(.picking) .msg:hover .time { visibility: hidden; }
+}
 .msg .subj { font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .start { font-size: var(--t-sm); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
