@@ -82,6 +82,12 @@ pub enum Git {
     },
     /// the days with commits in every repository of the account
     Activity,
+    /// what a device that left had signed and only the person can say of;
+    /// `keep`: the answer
+    Left {
+        #[serde(default)]
+        keep: Option<bool>,
+    },
     About {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -530,7 +536,7 @@ impl Git {
             Some(p) => Err(format!("{p} is not a path in a repository")),
         };
         match self {
-            Git::Repos | Git::Activity | Git::Search { .. } => Ok(()),
+            Git::Repos | Git::Activity | Git::Left { .. } | Git::Search { .. } => Ok(()),
             Git::Refresh { repo: Some(r) } => repo(r),
             Git::Refresh { repo: None } => Ok(()),
             Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
