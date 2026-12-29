@@ -147,7 +147,10 @@ fn dictation(
     now: u64,
 ) -> Result<Dictated, Refused> {
     let mode = account.mode_for(app).ok_or(Refused::NeverHere)?;
-    let segments = recognise(ears, pcm, device, vocab)?;
+    let mut segments = recognise(ears, pcm, device, vocab)?;
+    // a sound that is no speech is not typed
+    segments.iter_mut().for_each(|s| s.text = crate::marks::without(&s.text));
+    segments.retain(|s| !s.text.trim().is_empty());
     let raw = segments.iter().map(|s| s.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
     if raw.is_empty() {
         return Err(Refused::NothingHeard);
@@ -310,6 +313,14 @@ mod tests {
         assert!(run(&ears, None, None, &off).unwrap().record.is_none());
         assert_eq!(run(&ears, None, None, &Account::default()).err(), Some(Refused::NothingHeard));
         assert_eq!(run(&ears, None, None, &Account::default()).err(), Some(Refused::NothingHeard));
+    }
+
+    #[test]
+    fn what_whisper_writes_for_a_sound_is_not_typed() {
+        let ears = Scripted::answering(vec![heard(&[(0.0, 1.0, " [BLANK_AUDIO]")]), heard(&[(0.0, 1.0, "Bring the book."), (1.0, 2.0, "[BLANK_AUDIO]")])]);
+        assert_eq!(run(&ears, None, None, &Account::default()).err(), Some(Refused::NothingHeard));
+        let d = run(&ears, None, None, &Account::default()).unwrap();
+        assert_eq!((d.outcome.text.as_str(), d.outcome.raw.as_str()), ("Bring the book.", "Bring the book."));
     }
 
     #[test]

@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn CGEventSetFlags(event: Ptr, flags: u64);
     fn CGEventPost(tap: u32, event: Ptr);
     fn CGEventGetFlags(event: Ptr) -> u64;
+    fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventGetIntegerValueField(event: Ptr, field: u32) -> i64;
     fn CGEventTapCreate(tap: u32, place: u32, options: u32, events_of_interest: u64, callback: extern "C" fn(Ptr, u32, Ptr, Ptr) -> Ptr, user: Ptr) -> Ptr;
     fn CGEventTapEnable(tap: Ptr, enable: bool);
@@ -177,6 +178,12 @@ pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> R
     }
     drop(state);
     Ok(())
+}
+
+/// Whether Control, Option, Shift or Command is held down now.
+pub fn keys_held() -> bool {
+    // SAFETY: takes which state is asked for (1: the keyboard's own) and has no other effect.
+    !mac::mods_of(unsafe { CGEventSourceFlagsState(1) }).none()
 }
 
 fn post(code: u16, down: bool, flags: u64, text: Option<&[u16]>) {

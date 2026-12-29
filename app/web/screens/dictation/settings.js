@@ -42,8 +42,28 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       if (keyNote.text !== text) keyNote.update({ tone: hotkey && hotkey !== "on" ? "warn" : "ok", text });
     } catch { /* not shown now */ }
   };
-  tellKey();
-  const keyTimer = setInterval(() => { if (!keyNote.isConnected) clearInterval(keyTimer); else tellKey(); }, 3000);
+  // the two small speech models, one in the place of the other: a choice only where one of them is what hears
+  const modelRow = el("c-row", { icon: "mic", title: "Speech model", hidden: true });
+  let modelDrawn = "";
+  const tellModel = async () => {
+    try {
+      const two = (await ask({ do: "models" })).models.filter((m) => m.instead);
+      const now = two.find((m) => m.hears), comes = two.find((m) => m.got != null);
+      modelRow.hidden = !now;
+      const is = JSON.stringify(two.map((m) => [m.role, m.hears, m.got]));
+      if (!now || is === modelDrawn) return;
+      modelDrawn = is;
+      modelRow.update({ meta: comes ? `Downloading ${comes.name}: ${Math.round((comes.got / comes.size) * 100)}%` : `${now.name}: ${now.note}`,
+        end: select("Speech model", two.map((m) => [m.role, m.role === "base" ? "Faster, more mistakes" : "More exact"]), (comes ?? now).role, async (role) => {
+          try { await ask({ do: "download", role }); } catch (e) { fail(e); }
+          modelDrawn = "";
+          tellModel();
+        }) });
+    } catch { /* not shown now */ }
+  };
+  const tell = () => { tellKey(); tellModel(); };
+  tell();
+  const keyTimer = setInterval(() => { if (!keyNote.isConnected) clearInterval(keyTimer); else tell(); }, 3000);
   const words = el("div", { className: "card rows" });
   const drawWords = () => {
     words.replaceChildren(
@@ -84,6 +104,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     block("This device", keyNote, el("div", { className: "card rows" },
       el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
         end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),
+      modelRow,
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }))),
     block("Words and corrections", words, el("div", { className: "card rows" },

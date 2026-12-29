@@ -59,11 +59,12 @@ impl Record {
         format!(".commonty/dictation/history/{y:04}-{m:02}/{}.json", self.id)
     }
 
+    /// `now`: a confirmed time, never the bare clock (`Api::sure`). One dated ahead of it is not old: it waits for its date.
+    /// One dated ten years back was dated by a clock that had stopped, and is not old by it either
     pub fn expired(&self, now: u64, keep: Retention) -> bool {
+        const NO_DATE: u64 = 10 * 365 * 86_400;
         let Some(limit) = keep.seconds() else { return false };
-        // a record dated past the reader's clock and its allowance cannot
-        // pin itself: it goes (deleting early is the safe way to be wrong)
-        self.at > now + SKEW || now.saturating_sub(self.at) >= limit
+        limit == 0 || (limit..NO_DATE).contains(&now.saturating_sub(self.at))
     }
 }
 
@@ -125,11 +126,17 @@ mod tests {
     }
 
     #[test]
-    fn a_future_record_cannot_pin_itself() {
-        let now = 1_000_000;
-        let r = rec(now + 10 * 365 * 86_400, "from a fast clock");
-        assert!(r.expired(now, Retention::Year));
-        assert!(!rec(now + SKEW, "a little fast").expired(now, Retention::Day));
+    fn a_date_that_is_no_age_deletes_nothing() {
+        let (day, now) = (86_400, 1_800_000_000);
+        for at in [now + 1, now + SKEW + 1, now + 10 * 365 * day, u64::MAX, 0, 1000, now - 11 * 365 * day] {
+            for keep in [Retention::Day, Retention::Year] {
+                assert!(!rec(at, "from a wrong clock").expired(now, keep), "{at}");
+            }
+            assert!(rec(at, "none is kept").expired(now, Retention::Off));
+        }
+        assert!(rec(now - day, "a day old").expired(now, Retention::Day));
+        // dated ahead, and that long ago by now
+        assert!(rec(now + 1, "ahead then").expired(now + 1 + day, Retention::Day));
     }
 
     #[test]

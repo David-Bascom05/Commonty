@@ -382,6 +382,15 @@ memory for "Try again" until the next recording or a lock.
   on Windows, `org.nspasteboard.ConcealedType` on macOS,
   `x-kde-passwordManagerHint: secret` on KDE), pasted, and the previous
   clipboard put back after 500 ms.
+- Nothing is typed while Ctrl, Alt, Shift or Super is held: a letter typed
+  then is a shortcut, and in a terminal Ctrl+M and Ctrl+J are Return. A tap
+  ends when its second press is let go, the text waits for the keys (two
+  seconds at most; after that it is in the history and typed nowhere), and
+  on X11 the server is asked again before every key. The RemoteDesktop
+  portal does not say which keys are held, so until something does
+  (`ConnectToEIS`, not tried), nothing is typed on Wayland and the desktop
+  is not asked to allow it: what is said is in the history.
+- A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; the portal maps it with a
   temporary keymap. Where an app drops them (some XWayland apps), the
@@ -523,7 +532,9 @@ Synced through storage, in the member's own space (What is kept, and where).
 - Auto-delete after the member's period (Dictation settings, "Keep
   history": off, 1 day, 7 days, 30 days (default), 1 year, forever).
   Each device deletes expired records at an unlock, after a dictation is kept and once a day, and shows none that is due, so the deletion holds
-  even if one device is lost; storage's history of deleted files is not
+  even if one device is lost. Only by a time the users service confirmed in this sitting (`Device::confirmed_now`): offline, or with a
+  clock that is off, none is old, deleted or hidden, until a later look. A record dated ahead waits for its date, and one dated ten years
+  back was dated by a clock that had stopped and stays; "off" and clearing need no clock; storage's history of deleted files is not
   kept for these (they are written with a no-history flag, Open, 3).
 - History off: no record is written; the last dictation stays in memory
   for "Correct last dictation" until the next one.
@@ -951,13 +962,15 @@ session is on the laptop's list).
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
    chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards
    in the desktop's own keyboard settings, not in Dictation.
-3. **The keyboard's question**, straight after, and before anything is said: *"Your desktop is asking whether Dictation may
-   type for you. Answer its question to go on."* The desktop's dialog asks to allow Commonty to control the keyboard. Dictation
-   asks for the answer to be kept, and keeps the token the desktop gives back (in the member's saves, for this device), so
-   the next start does not ask again. Nothing is asked while the person is speaking.
-4. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go: the text is typed where the
-   cursor is. A Wayland desktop does not say which app has the keyboard, so it is typed as heard (no clean-up model, no
-   line break) and "never dictate into this app" cannot be applied: it is on the Record page's list of what Wayland cannot do.
+3. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go. For now nothing is typed on
+   Wayland and the desktop is not asked to allow it: it does not say when the shortcut's keys are let go (Typing into other
+   apps). What was said is in the history and on the Record page, which say so.
+
+   Once it does: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
+   the shortcut's question and before anything is said. Dictation keeps the token the desktop gives back (in the member's
+   saves, for this device), so the next start does not ask again. A Wayland desktop does not say which app has the keyboard,
+   so the text is typed as heard (no clean-up model, no line break) and "never dictate into this app" cannot be applied: it is
+   on the Record page's list of what Wayland cannot do.
 
 If the desktop refuses (each message is shown beside the shortcut in Settings and on the Record page; the Record button
 works in every case):
@@ -976,11 +989,15 @@ works in every case):
 
 One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the chat (Qwen3.5) models, on one ggml.
 
-- **A device begins with Whisper small (Q5_1, 0.19 GB, MIT)**, which is enough to dictate and is there in a moment. **Qwen3-ASR-0.6B (Q8_0, 0.80 GB + its
+- **A device begins with Whisper small (Q5_1, 0.19 GB, MIT)**, which is enough to dictate and is there in a moment.
+  **Whisper base (Q5_1, 0.06 GB, MIT) is offered as "faster, more mistakes"**: a 5 s sentence took 0.28 s with it and 1.4 s with small on a
+  laptop's processor, and over 4,600 words it got 14.7 in a hundred wrong against 8.9 (26 against 13 when others talk). It hears only where it was
+  asked for; both files stay, so the way back is no download. **Qwen3-ASR-0.6B (Q8_0, 0.80 GB + its
   audio part 0.21 GB, Apache-2.0) is the better one**, offered beside it with its size, and used from the next recording on once it is here, through
   llama.cpp's `mtmd` (vendored from the same pinned release). Whisper large-v3-turbo (0.57 GB) is offered only for a language Qwen lacks (Hebrew,
   Ukrainian, Bengali, Urdu, Swahili, Tamil), when one of them is chosen. One is loaded at a time, the best that is here (`models::hears`). Qwen names
-  the language it heard and takes the vocabulary as context; Whisper does not take it.
+  the language it heard and takes the vocabulary as context; Whisper does not take it. What Whisper writes for a sound that is no speech
+  (`[BLANK_AUDIO]`, `(music)`) is taken out of dictations (`core/voice/src/marks.rs`); subtitles keep it.
 - **Words and speed, four cores of a 2.1 GHz Xeon, no GPU, 73 LibriSpeech utterances (481 s of speech):**
 
   | engine | word errors | time for 481 s | per utterance (median / p90) |

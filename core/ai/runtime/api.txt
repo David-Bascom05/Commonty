@@ -267,6 +267,7 @@ crate::store: impl From<io::Error> for Error
 crate::store: impl Stamp
 crate::store: impl Store
 crate::store: impl Store :: pub fn checked(&self, file: &ModelFile) -> Result<PathBuf, Error>
+crate::store: impl Store :: pub fn dir(&self) -> &Path
 crate::store: impl Store :: pub fn fetch(&self, file: &ModelFile, source: &dyn crate::fetch::Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
 crate::store: impl Store :: pub fn held(&self) -> Result<Vec<Held>, Error>
 crate::store: impl Store :: pub fn new(dir: &Path) -> io::Result<Store>

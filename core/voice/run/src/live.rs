@@ -39,7 +39,7 @@ impl State {
     }
 
     fn text(&self) -> String {
-        let all: Vec<String> = self.heard.iter().map(|h| words(&h.1)).chain([self.after.clone()]).filter(|t| !t.is_empty()).collect();
+        let all: Vec<String> = self.heard.iter().map(|h| commonty_voice::marks::without(&words(&h.1))).chain([self.after.clone()]).filter(|t| !t.is_empty()).collect();
         all.join(" ")
     }
 }

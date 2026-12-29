@@ -394,6 +394,7 @@ MAY = {
     "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
+    "core/voice/src/models.rs": {ASKED: "choose"},
 }
 
 # On its way in open pull requests, which so need not touch this file: a line

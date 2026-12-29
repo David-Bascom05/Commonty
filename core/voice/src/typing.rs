@@ -22,23 +22,24 @@ pub const CHUNK: usize = 200;
 /// The most a dictation types at all (a ten-minute dictation is far less).
 pub const MOST: usize = 20_000;
 
-/// Characters that never reach an app: controls (except the line break and
-/// the tab), the escape and delete characters, and invisible marks that
+/// Characters that never reach an app: controls (except the line break; a
+/// tab is a space, for the Tab key completes in a terminal and leaves the
+/// field in a form), the escape and delete characters, and invisible marks that
 /// change how text reads (bidirectional overrides and isolates, zero-width
 /// joiners, the byte order mark, the object replacement character).
 fn typeable(c: char) -> bool {
     match c {
-        '\n' | '\t' => true,
+        '\n' => true,
         c if c.is_control() => false,
         '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFFC}' | '\u{FFF9}'..='\u{FFFB}' => false,
         _ => true,
     }
 }
 
-/// The text on one line: a space for every line break, of whatever kind, and none at its end. What goes anywhere a line break may
+/// The text on one line: a space for every line break, of whatever kind, and for every tab, and none at its end. What goes anywhere a line break may
 /// run what was typed or send it, typed or pasted.
 pub fn on_one_line(text: &str) -> String {
-    let breaks = |c: char| matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let breaks = |c: char| matches!(c, '\n' | '\r' | '\t' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}');
     text.split(breaks).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
@@ -46,7 +47,7 @@ pub fn on_one_line(text: &str) -> String {
 /// is ever typed (a line break there runs what was typed); elsewhere a line
 /// break the text carries is a Return.
 pub fn plan(text: &str, mode: Mode) -> Vec<Action> {
-    let clean: String = text.chars().filter(|c| typeable(*c)).take(MOST).collect();
+    let clean: String = text.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| typeable(*c)).take(MOST).collect();
     let clean = clean.replace("\r\n", "\n");
     let mut out = Vec::new();
     let mut line = String::new();
@@ -142,7 +143,7 @@ mod tests {
     fn controls_escapes_and_invisible_marks_never_reach_an_app() {
         let evil = "hello\u{1b}[31m \u{7}world\u{202E}evil\u{200B}\u{FEFF}\u{2066}x\u{7f}";
         assert_eq!(texts(&plan(evil, Mode::Clean)), "hello[31m worldevilx");
-        assert_eq!(texts(&plan("tab\there", Mode::Raw)), "tab\there");
+        assert_eq!(texts(&plan("tab\there", Mode::Raw)), "tab here", "never the Tab key");
         assert_eq!(texts(&plan("你好, wörld ñ", Mode::Clean)), "你好, wörld ñ");
     }
 

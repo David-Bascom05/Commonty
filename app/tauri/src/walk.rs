@@ -2170,7 +2170,7 @@ fn desktop() -> Vec<Step> {
         // Dictation (dictation.md, The app): the model it needs, a recording from the
         // page and one the shortcut started, what was said found again, a text
         // opened and changed, and Dictation in Settings with its way back
-        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Whisper small · 191 MB · from huggingface.co,Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
+        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Whisper small · 191 MB · from huggingface.co,Whisper base · 61 MB · from huggingface.co · optional,Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
         // no speech model here: said before anything is recorded
         s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
         s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && !document.querySelector('.dic-hint')"),
@@ -2192,6 +2192,9 @@ fn desktop() -> Vec<Step> {
         s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
         s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
         s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
+        // the faster of the two small speech models, chosen in the place of the other, and back
+        s("DictationFaster", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'base'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper base: faster, with more mistakes'))"),
+        s("DictationExact", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'small'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper small: speech, in 99 languages'))"),
         s("DictationSettingsBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.dic-rec')"),
         // Settings opens on its last tab: the first, for the steps after
         s("DictationLeft", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
