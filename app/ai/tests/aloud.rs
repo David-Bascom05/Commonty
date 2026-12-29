@@ -26,6 +26,9 @@ fn service(l: UnixListener, modules: Arc<Mutex<Vec<&'static str>>>, heard: Sende
                     }
                     let text = speaks.take().unwrap();
                     let _ = write!(out, "225-7\r\n225 OK MESSAGE QUEUED\r\n");
+                    if text != "Never begins" {
+                        let _ = write!(out, "701-7\r\n701-1\r\n701 BEGIN\r\n");
+                    }
                     if text.contains("short") {
                         let _ = write!(out, "702-7\r\n702-1\r\n702 END\r\n");
                     }
@@ -63,7 +66,7 @@ fn it_reads_here_only_and_is_silent_when_stopped_or_locked() {
     assert_eq!(ask(json!({ "do": "voices" })).unwrap(), none, "not installed");
 
     std::fs::create_dir(tmp.path().join("speech-dispatcher")).unwrap();
-    let modules = Arc::new(Mutex::new(vec!["espeak-ng", "mary-generic"]));
+    let modules = Arc::new(Mutex::new(vec!["espeak-ng", "pico-generic"]));
     let (tx, heard) = channel();
     let l = UnixListener::bind(tmp.path().join("speech-dispatcher/speechd.sock")).unwrap();
     let has = modules.clone();
@@ -75,7 +78,7 @@ fn it_reads_here_only_and_is_silent_when_stopped_or_locked() {
         if v.get("aloud").is_some() { return v }
     };
 
-    // with a module that may ask a server nothing is said, whichever voice is asked for
+    // with a module that may ask a server, or puts the words on a command line, nothing is said, whichever voice is asked for
     assert_eq!(ask(json!({ "do": "voices" })).unwrap(), none);
     say(1, "short").unwrap();
     assert_eq!(aloud()["error"], "no such voice");
@@ -99,12 +102,20 @@ fn it_reads_here_only_and_is_silent_when_stopped_or_locked() {
     assert_eq!(next(&heard), "CANCEL SELF");
     say(3, "Late").unwrap();
 
+    // its module crashed, of which the service says nothing: the reading ends, and says so
+    for (run, text) in [(4, "Never begins"), (5, "Never ends")] {
+        say(run, text).unwrap();
+        assert_eq!([next(&heard), next(&heard)][1], text);
+        assert_eq!(aloud(), json!({ "aloud": run, "error": "the voice stopped" }));
+        assert_eq!(next(&heard), "CANCEL SELF");
+    }
+
     // locked: silent, though nobody said so to the page
-    say(4, "Long too").unwrap();
+    say(6, "Long too").unwrap();
     assert_eq!([next(&heard), next(&heard)][1], "Long too");
     d.lock(Why::Asked);
     assert_eq!(next(&heard), "CANCEL SELF");
-    assert_eq!(say(5, "Locked").unwrap_err(), "locked");
+    assert_eq!(say(7, "Locked").unwrap_err(), "locked");
     std::thread::sleep(Duration::from_millis(300));
     assert!(heard.try_iter().all(|l| l.starts_with("SET ")) && told.try_iter().all(|v| v.get("aloud").is_none()));
 }

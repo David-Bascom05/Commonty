@@ -14,17 +14,21 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
-/// The service's modules that speak on this computer alone. It accepts any
-/// name and goes on with another module when one fails, so with a module it
-/// has that is not among these it is not used at all
-const HERE: &[&str] = &[
-    "espeak-ng", "espeak-ng-mbrola", "espeak-ng-mbrola-generic", "espeak", "espeak-mbrola", "espeak-mbrola-generic", "flite", "pico", "pico-generic", "rhvoice",
-    "openjtalk", "cicero", "llia_phon-generic",
-];
+/// The service's modules that speak on this computer alone, and by
+/// themselves: one ending in `-generic` starts another program with the words
+/// on its command line. It accepts any name and goes on with another module
+/// when one fails, so with a module it has that is not among these it is not used at all
+const HERE: &[&str] = &["espeak-ng", "espeak-ng-mbrola", "espeak", "espeak-mbrola", "flite", "pico", "rhvoice", "openjtalk", "cicero"];
 /// A person listens to a piece for longer; a reply to a question comes at once
 const REPLY: Duration = Duration::from_secs(3);
 /// How soon it is silent after a lock
 const LOOK: Duration = Duration::from_millis(50);
+/// Of a module that crashed the service says nothing: a piece that has not
+/// begun by then, or has not ended in the time the slowest voice needs, is given up
+const BEGINS: Duration = Duration::from_secs(8);
+const fn longest(bytes: usize) -> Duration {
+    Duration::from_millis(5000 + 250 * bytes as u64)
+}
 const MOST: usize = 4000;
 
 /// The readings that are over, up to this one: what comes late for one of them is not said
@@ -149,6 +153,7 @@ fn spoken(module: &str, voice: &str, text: &str, on: &dyn Fn() -> bool) -> Resul
     }
     t.ask(&format!("SET SELF OUTPUT_MODULE {module}"))?;
     t.ask(&format!("SET SELF SYNTHESIS_VOICE {voice}"))?;
+    t.ask("SET SELF NOTIFICATION BEGIN ON")?;
     t.ask("SET SELF NOTIFICATION END ON")?;
     t.ask("SET SELF NOTIFICATION CANCEL ON")?;
     if !on() {
@@ -156,8 +161,14 @@ fn spoken(module: &str, voice: &str, text: &str, on: &dyn Fn() -> bool) -> Resul
     }
     t.ask("SPEAK")?;
     t.send(text)?;
+    let mut until = Instant::now() + BEGINS;
     while on() {
+        if Instant::now() > until {
+            let _ = t.send("CANCEL SELF\r\nQUIT\r\n");
+            return Err("the voice stopped".into());
+        }
         match t.next()? {
+            Some(l) if l.starts_with("701 ") => until = Instant::now() + longest(text.len()),
             // ended, or stopped by another program: a screen reader comes first
             Some(l) if l.starts_with("702 ") || l.starts_with("703 ") => return Ok(()),
             Some(l) if l.starts_with(['3', '4', '5']) => return Err(l),
