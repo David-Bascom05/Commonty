@@ -3,10 +3,10 @@
 
 import { el, icon } from "../../kit/dom.js";
 
-// items: { label, icon, run, danger }, { note, icon } for a line that only says
-// something, "-" for a rule. With `on()` a line is on or off, and the menu stays as it is
-// pressed unless it `shuts`. { choice, of: [[value, name]], now(), pick(value) }: one of a few,
-// side by side
+// items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
+// { note, icon } for a line that only says something, "-" for a rule. With `on()` a line is on
+// or off, and the menu stays as it is pressed unless it `shuts`. { choice, of: [[value, name]],
+// now(), pick(value) }: one of a few, side by side
 export function pageMenu(items) {
   const button = el("button", { type: "button", className: "pmenu-open", title: "Page menu", ariaLabel: "Page menu", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("more", 18));
   const shut = () => {
@@ -21,6 +21,11 @@ export function pageMenu(items) {
   const looks = [], fresh = () => looks.forEach((f) => f());
   const list = el("div", { className: "pmenu", role: "menu", ariaLabel: "Page menu", hidden: true }, ...items.filter(Boolean).map((i) => {
     if (i === "-") return el("hr", {});
+    if (typeof i === "function") {
+      const b = item({ className: "pmenu-item" }, () => i().run());
+      looks.push(() => { const now = i(); b.replaceChildren(icon(now.icon, 16), now.label); });
+      return b;
+    }
     if (i.note) return el("p", { className: "pmenu-note" }, icon(i.icon, 16), i.note);
     if (i.choice) return el("div", { className: "pmenu-choice", role: "group", ariaLabel: i.choice }, ...i.of.map(([v, name]) => {
       const b = el("button", { type: "button", role: "menuitemradio", tabIndex: -1, className: v ? `as-${v}` : "", onclick: () => { i.pick(v); fresh(); } }, el("b", { text: "Ag", ariaHidden: "true" }), name); // drawn in its font
