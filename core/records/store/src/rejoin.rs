@@ -264,6 +264,11 @@ impl Store {
             while at < shut.min(cut.unwrap_or(u64::MAX)) && same(at) && on_box(at).all(|x| self.replica.wrote(&log, at, &x.2)) {
                 at += 1;
             }
+            // closed at a batch written here: all up to that counts, whatever
+            // another self of this folder left on a box under these numbers
+            if let Some((end, _)) = self.chain.access.cut(&log).filter(|(end, last)| self.replica.own_ends_at(*end, last)) {
+                at = at.max(end.min(shut));
+            }
             // another stands right there: nothing of it was counted unseen
             let there_too = on_box(at).any(|x| !self.replica.wrote(&log, at, &x.2));
             // else what counts under these numbers may be others that no box

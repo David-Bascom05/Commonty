@@ -642,6 +642,7 @@ Each was red before its mend.
 | 142 | C2 | Of two selves of a folder the first batch of one came alone, and counted as long as what follows was not here. That then named the other's, but the first was not taken back until the app was opened again: it showed something else before than after |
 | 143 | C3 | A device wrote on a batch that can never count, as its writer stood on the self of a folder that does not. Until that writer came back and closed its log, the device showed none of what it wrote after, and could write no more |
 | 144 | C4 | Plays were made again under the new keys, past where their log was closed. A checkpoint of those who lack the keys then counted them where they were first written: each counted twice. What such a checkpoint counts is taken off what was made again |
+| 145 | C5 | The list closed a log at what this device wrote, but a checkpoint had taken its first batch off the box and another self of the folder had one there under the same number. Put back, the device took all its plays for uncounted and made them again |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

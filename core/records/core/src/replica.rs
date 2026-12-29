@@ -389,6 +389,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         cp.frontier.get(&self.log).filter(|h| self.own_ends_otherwise(h.count, &h.last, sent)).map(|h| h.count)
     }
 
+    /// Whether a log closed at `count` batches, the last of them `last`, ends
+    /// with what was written here, and so all before that is this one's too: each
+    /// names the one before
+    pub fn own_ends_at(&self, count: u64, last: &Hash) -> bool {
+        let end = count.checked_sub(1).and_then(|n| self.held.get(&(self.log, n)));
+        end.is_some_and(|v| v.iter().any(|h| h.own && h.hash == *last))
+    }
+
     /// The same, of anything that says how many batches of this log count and
     /// what the last of them is: the link that closed it does
     pub fn own_ends_otherwise(&self, count: u64, last: &Hash, sent: u64) -> bool {

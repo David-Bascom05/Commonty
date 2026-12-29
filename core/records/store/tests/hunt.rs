@@ -6864,3 +6864,80 @@ fn plays_made_again_and_then_settled_by_others_count_once() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// Two selves of a folder wrote under the same numbers, and the list closes the
+/// log at what one wrote. A checkpoint took its first batch off the box, so that
+/// only the other's is there under that number. The self that counts is put back
+/// and makes none of its plays again
+#[test]
+fn plays_that_count_by_the_list_are_not_made_again() {
+    let (mut wrong, mut settled) = (Vec::new(), 0);
+    for (way, call) in (0..4).flat_map(|w| (1..14).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        // one without the new keys is told it cannot read who may write
+        let try_sync = |db: &mut Db| {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(0));
+            db.refresh().unwrap();
+        };
+        let play = |db: &mut Db| db.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        let back = |from: &str| {
+            std::fs::remove_dir_all(home("b")).unwrap();
+            copy_dir(&home(from), &home("b"));
+        };
+        // both joined under the keys all have
+        let (mut c, mut e) = (open_with_keys(&home("c"), 13, 0), open_with_keys(&home("e"), 14, 0));
+        sync(&mut c, &boxes, days(0));
+        sync(&mut e, &boxes, days(0));
+        drop(e);
+        let mut e = open_with_keys(&home("e"), 14, 1);
+        let mut b = open_with_keys(&home("b"), 12, 0);
+        play(&mut b);
+        drop(b);
+        copy_dir(&home("b"), &home("first"));
+        let mut b = open_with_keys(&home("b"), 12, 0);
+        play(&mut b);
+        b.checkpoint(&boxes).unwrap();
+        drop(b);
+        copy_dir(&home("b"), &home("second"));
+        // e agrees first and settles last, under the keys the others lack, and
+        // meanwhile the first self puts its own first batch on the box
+        for db in [&mut e, &mut c] {
+            if on(0) {
+                add(db, "more");
+            }
+            sync(db, &boxes, days(0));
+        }
+        let first = || {
+            back("first");
+            try_sync(&mut open_with_keys(&home("b"), 12, 0));
+        };
+        let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(first))) };
+        let _ = e.syncer().unwrap().sync_at(&[&between], days(0));
+        e.refresh().unwrap();
+        settled += u32::from(e.store().unwrap().replica.settled().is_some_and(|c| !c.frontier.is_empty()));
+        back("second");
+        let mut b = open_with_keys(&home("b"), 12, 0);
+        let _ = match on(1) {
+            true => b.checkpoint(&boxes),
+            false => b.syncer().unwrap().sync_at(&boxes, days(0)),
+        };
+        drop((b, c));
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 1));
+        for _ in 0..4 {
+            for db in [&mut b, &mut c, &mut e] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        let total = [&b, &c, &e].map(|db| db.total(&T, [7; 16], PLAYS));
+        let asked = b.unsent().iter().any(|u| u.field == "plays");
+        if total.iter().any(|t| *t != 2) && !asked {
+            wrong.push(format!("way {way:02b}, put back at call {call}: {total:?} of 2 plays, nobody asked"));
+        }
+    }
+    assert!(settled > 0, "nothing was settled");
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
