@@ -800,6 +800,14 @@ impl Vault {
         self.save_item(store, r)
     }
 
+    /// The files the entries name, Trash and conflict copies too
+    pub fn files_named(&self) -> Vec<String> {
+        let copies = self.copies.values().filter_map(|c| Some((c.of.strip_prefix("items/")?.strip_suffix(".json")?, &c.record)));
+        (self.items.iter().map(|(id, r)| (id.as_str(), r)).chain(copies))
+            .flat_map(|(id, r)| attachments(r).into_iter().filter_map(|a| a["id"].as_str().filter(|a| valid_attachment_id(a)).map(|a| file_name(id, a))).collect::<Vec<_>>())
+            .collect()
+    }
+
     /// An attachment's name and its plain bytes
     pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError> {
         let (r, _) = self.item(item).ok_or(VaultError::NotFound)?;

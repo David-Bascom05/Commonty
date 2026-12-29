@@ -464,9 +464,10 @@ pub(crate) fn let_files_go(device: &Device) {
     device.behind("passwords", |s| {
         let d = s.device();
         let heard = d.heard_whole();
-        if d.with_client(|c| Ok(!files_to_bring_back(c).is_empty())) == Ok(true) {
-            if let Err(e) = d.by("passwords").with_client_lent(bring_back) {
-                eprintln!("a shared file is not back for now: {e}");
+        let named = SERVER.get().and_then(|p| p.api()).map(|a| a.files_named()).unwrap_or_default();
+        if d.with_client(|c| Ok(!files_to_bring_back(c, &named).is_empty())) == Ok(true) {
+            if let Err(e) = d.by("passwords").with_client_lent(|c| bring_back(c, &named)) {
+                eprintln!("files are not back for now: {e}");
             }
         }
         // out of the memory while it is worked on: the storage takes its time
@@ -483,20 +484,24 @@ pub(crate) fn let_files_go(device: &Device) {
     });
 }
 
-// The files of Sends that are there, but went with their Send: a device that was
-// off then has given it a later day. The storage keeps what was deleted, and which
-fn files_to_bring_back(c: &Client) -> Vec<(String, commonty_storage::VersionId)> {
-    let sends: BTreeSet<String> = c.list_under(&format!("{FOLDER}sends/")).into_iter().map(|l| l.path).collect();
-    let lost = |send: &String| {
-        let file = format!("{FOLDER}files/sends/{}", send.strip_prefix(FOLDER)?.strip_prefix("sends/")?.strip_suffix(".json")?);
+// The files that entries name and that are only in the storage's history: an entry
+// that is there has its files. So has a Send: a device that was off when it went may
+// have given it a later day
+fn files_to_bring_back(c: &Client, named: &[String]) -> Vec<(String, commonty_storage::VersionId)> {
+    let lost = |name: &String| {
+        let file = format!("{FOLDER}{name}");
+        if !c.heads_of(&file).is_empty() {
+            return None;
+        }
         let last = c.versions_of(&file).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| (v.time, v.id.device, v.id.seq))?;
-        c.heads_of(&file).is_empty().then_some((file, last.id))
+        Some((file, last.id))
     };
-    sends.iter().filter_map(lost).collect()
+    let sends = c.list_under(&format!("{FOLDER}sends/")).into_iter().filter_map(|l| Some(format!("files/sends/{}", l.path.strip_prefix(FOLDER)?.strip_prefix("sends/")?.strip_suffix(".json")?)));
+    named.iter().cloned().chain(sends).collect::<BTreeSet<_>>().iter().filter_map(lost).collect()
 }
 
-fn bring_back(c: &mut Client) -> Result<(), String> {
-    let files = files_to_bring_back(c);
+fn bring_back(c: &mut Client, named: &[String]) -> Result<(), String> {
+    let files = files_to_bring_back(c, named);
     for (file, version) in &files {
         c.restore(file, *version).map_err(|e| e.to_string())?;
     }
@@ -1767,11 +1772,12 @@ mod tests {
             self.look().unwrap();
         }
         fn look(&mut self) -> Result<(), String> {
+            let named = Vault::load(self.0)?.files_named();
+            bring_back(&mut self.0.c(), &named)?;
             let ready = {
                 let c = self.0.c();
                 look_for_unnamed(&c, &mut self.1, self.2, true) && entries_read(&c)
             };
-            bring_back(&mut self.0.c())?;
             if ready { drop_unnamed(&mut self.0.c(), &mut self.1, self.2) } else { Ok(()) }
         }
     }
@@ -1969,6 +1975,44 @@ mod tests {
             there.sync();
         }
         assert!([&a, &b].iter().all(|d| Vault::load(*d).unwrap().sends.is_empty() && d.get(&file).is_err()));
+    }
+
+    // An entry has the files it names, on every device, also when two look for them at
+    // once. One taken off by a person stays off
+    #[test]
+    fn an_entry_has_the_files_it_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let (id, file) = with_a_deed(&a, &b);
+        let mut r = Vault::load(&b).unwrap().item(&id).unwrap().0;
+        r["name"] = "Bank, changed".into();
+        Vault::load(&b).unwrap().update(&b, &id, r, None).unwrap();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        let (mut here, mut there) = (Sitting(&a, BTreeMap::new(), None), Sitting(&b, BTreeMap::new(), None));
+        for _ in 0..3 {
+            here.sync();
+        }
+        assert!(a.get(&file).is_err());
+        b.sync();
+        a.sync();
+        b.sync();
+        here.look().unwrap();
+        there.look().unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        let att = file.rsplit('/').next().unwrap();
+        for d in [&a, &b] {
+            let (_, bytes) = Vault::load(d).unwrap().attachment(d, &id, att).unwrap();
+            assert_eq!(bytes, b"the deed");
+        }
+        Vault::load(&a).unwrap().remove_attachment(&a, &id, att).unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        assert!(a.get(&file).is_err() && b.get(&file).is_err());
     }
 
     // In the app: a box that says nothing takes nothing, however often it is
