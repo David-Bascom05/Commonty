@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, find and replace, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -28,6 +28,16 @@ With a mouse you can fill the cells beside those you chose:
 Numbers go on in the same steps, dates by day or by month, and names of days and months in English start over at the end. One number alone is repeated. Hold Ctrl when you let go for the opposite: one number counts up, and everything else is repeated.
 
 To only repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. Rows that a filter hides stay as they are. A formula you copy looks at the cells next to its new place. When you cut cells and paste them elsewhere, the formulas that use them follow.
+
+## Find and replace
+
+1. Choose **Find and replace**, the magnifying glass above the sheet, or press Ctrl+F.
+2. Type what to find. Enter goes to the next cell, Shift+Enter to the one before.
+3. To change it, type what should stand there instead, and choose **Replace** or **Replace all**.
+
+This looks through one sheet, at what cells show and at what is typed in them, formulas too. To look through some cells only, choose them first. **Match case** tells `Rent` from `rent`, and **Whole cell** finds cells that hold nothing else.
+
+Only what is typed in a cell can be replaced. Hidden cells and cells that can't be changed stay as they are.
 
 ## Type a formula
 

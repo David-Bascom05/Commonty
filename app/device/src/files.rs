@@ -100,6 +100,10 @@ pub enum Sheet {
     /// cells drawn on to fill `to`, which holds them; without it down, as far as the cells beside them go.
     /// `other`: one number counts, all else is put in again as it is
     Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 },
+    /// the cells that hold these words, as they are typed
+    Find { session: u64, sheet: String, what: String, case: bool, whole: bool, order: String, now: f64 },
+    /// others in their place, in these cells of them
+    Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 },
     /// how cells look
     Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
     /// rows, or columns, put in before `at` or taken out from it on

@@ -113,7 +113,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     },
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
-  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide)] : [over]), tabs);
+  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.finder, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide)] : [over]), tabs);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
 
   // its worker answers one after the other: each has its time from the last

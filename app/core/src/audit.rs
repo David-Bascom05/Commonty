@@ -297,7 +297,7 @@ pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
         ("shared/preview/picture-worker.js", "postMessage(", 1),
         ("shared/preview/plan-worker.js", "postMessage(", 3),
         ("shared/preview/read/given.js", "postMessage(", 1),
-        ("shared/preview/sheets-worker.js", "postMessage(", 9),
+        ("shared/preview/sheets-worker.js", "postMessage(", 10),
         ("shared/preview/solid-worker.js", "postMessage(", 1),
         ("shared/preview/table-worker.js", "postMessage(", 4),
     ];

@@ -7,7 +7,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::files::{Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Size, Value as Holds};
+use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Seek, Size, Value as Holds};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -47,7 +47,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
     }
 }
 
@@ -69,6 +69,18 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
             let (changed, a) = book.series(place(book, sheet)?, area_of(area), to.as_ref().map(area_of), *other, *now).map_err(|e| e.0)?;
             let mut out = told(book, &changed);
             out["area"] = json!([a.top, a.left, a.bottom, a.right]);
+            return Ok(out);
+        }
+        Sheet::Find { sheet, what, case, whole, order, now, .. } => {
+            let seek = Seek { what: what.clone(), case: *case, whole: *whole };
+            let (cells, more) = book.find(place(book, sheet)?, &seek, order_of(order)?, *now).map_err(|e| e.0)?;
+            return Ok(json!({ "cells": cells, "more": more }));
+        }
+        Sheet::Replace { sheet, cells, what, with, case, whole, order, now, .. } => {
+            let seek = Seek { what: what.clone(), case: *case, whole: *whole };
+            let (changed, n, left) = book.replace(place(book, sheet)?, cells, &seek, with, order_of(order)?, *now).map_err(|e| e.0)?;
+            let mut out = told(book, &changed);
+            out["replaced"] = json!([n, left]);
             return Ok(out);
         }
         Sheet::Dress { sheet, area, look, .. } => {

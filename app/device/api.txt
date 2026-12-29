@@ -503,11 +503,13 @@ crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Dress { ses
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Find { session: u64, sheet: String, what: String, case: bool, whole: bool, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Open { name: String, sum: u32 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Redo { session: u64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Save { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 }

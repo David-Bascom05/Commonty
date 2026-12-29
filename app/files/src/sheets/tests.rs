@@ -170,6 +170,21 @@ fn cells_are_drawn_on_and_the_page_is_told_how_far() {
 }
 
 #[test]
+fn words_are_found_replaced_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "Zebra 1"], [121, 0, "zebra 2"], [122, 0, "=LEN(\"zebra\")"]])).unwrap();
+    let base = |more: Value| { let mut a = json!({ "session": s, "sheet": "Budget", "what": "zebra", "case": false, "whole": false, "order": "mdy", "now": 46382.5 }); a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); ask(&d, a) };
+    assert_eq!(base(json!({ "do": "find" })).unwrap(), json!({ "cells": [[120, 0], [121, 0], [122, 0]], "more": false }));
+    assert!(base(json!({ "do": "find", "what": "" })).is_err());
+    let out = base(json!({ "do": "replace", "cells": [[120, 0], [122, 0]], "with": "Ox" })).unwrap();
+    assert_eq!((&out["replaced"], &out["at"]), (&json!([2, 0]), &json!(["Budget", 120, 0])));
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 120, 0), holds(&d, 121, 0), holds(&d, 122, 0)), (Holds::Text("Ox 1".into()), Holds::Text("zebra 2".into()), Holds::Number(2.0)));
+}
+
+#[test]
 fn a_look_is_given_told_to_the_page_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

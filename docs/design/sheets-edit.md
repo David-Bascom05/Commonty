@@ -55,6 +55,8 @@ a file is shown is previews.md's.
   goes to what fits.
 - Cells are drawn on over those beside them by the corner of what is chosen, or by
   pressing it twice down as far as the column beside goes. Ctrl+D and Ctrl+R repeat.
+- Words are found on one sheet, or among the cells chosen, and others put in their
+  place, one by one or all at once: **Find and replace** or Ctrl+F.
 - Undo and Redo, as far back as it was opened, over a save too.
 - Nothing is written before Save. Leaving with changes asks first.
 - A cell that can't be changed says why: the sheet is protected, it belongs to
@@ -124,6 +126,20 @@ more than four million cells).
   seen is not written on. A row hidden by hand is a row like any other, as in Excel.
 - Names of days and months are English alone. Excel also knows those of the
   computer's language, and lists a person made.
+
+## Finding and replacing
+
+`core/sheets/src/find.rs` looks at what cells hold, as it is typed; the page's
+worker looks at what they show, since `$1,250.00` holds `1250`. Both are found.
+
+- Replaced is only what is held, and what comes of it is typed anew, as in Excel:
+  `Item 12` without `Item ` is the number 12. Words that would read as a number
+  and are words now stay so.
+- All of it is one step for Undo. One formula that can't be read then refuses all.
+- What is hidden is neither found nor changed. Cells that can't be changed are
+  left out and counted.
+- 255 characters are looked for at most, 100,000 cells found at once. `*` and `?`
+  stand for themselves; in Excel they stand for any characters.
 
 ## Sorting
 
@@ -240,6 +256,8 @@ as any other.
 | the window sends widths that can't be | in order, within the sheet, numbers alone, 100,000 rows at most; a protected sheet is refused | `a_size_that_can_t_be_is_refused_and_changes_nothing` |
 | cells that can't be seen are written on | rows a filter hides are passed over | `rows_a_filter_hides_are_passed_over`, tests/window/previews.mjs |
 | the window asks for a fill that can't be, or without an end | it reaches one way and holds where it began, 100,000 cells at most | `what_can_t_be_drawn_on_is_refused_and_changes_nothing`, `a_function_not_known_here_and_a_hostile_text_are_no_danger` |
+| cells are replaced that nobody saw, or that changed since they were found | the page asks for cells it shows, and each is looked at again | `what_can_t_be_replaced_stays_and_is_counted`, tests/window/previews.mjs |
+| words replaced become another value than was typed | they are typed anew by the same rules | `what_is_replaced_is_typed_anew` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |

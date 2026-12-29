@@ -6,6 +6,7 @@
 import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
 import "../../kit/check.js";
+import "../../kit/field.js";
 import { swatch } from "../../kit/colour.js";
 import "../../kit/iconbutton.js";
 import { contextMenu, menuButton } from "../../kit/menu.js";
@@ -34,6 +35,11 @@ adopt("preview-sheets-edit", `
 .pv-line textarea { flex: 1; min-width: 0; box-sizing: border-box; height: 34px; max-height: 120px; padding: 6px 10px; resize: none; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: var(--t-sm)/20px var(--sans); }
 .pv-line textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .pv-line textarea:read-only { color: var(--ink-3); background: none; }
+.pv-find { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: 6px var(--s3); border-bottom: 1px solid var(--line); background: var(--bar); }
+.pv-find[hidden] { display: none; }
+.pv-find .part { display: flex; align-items: center; gap: var(--s2); max-width: 100%; } .pv-find .part > :not(c-field) { flex: none; } .pv-find c-field { flex: 0 1 200px; min-width: 0; }
+.pv-find [role=status] { min-width: 80px; color: var(--ink-3); font-size: var(--t-sm); }
+.pv-find .up .icon { transform: rotate(180deg); }
 .pv-looks { flex: none; padding: 4px var(--s3); border-bottom: 1px solid var(--line); background: var(--bar); }
 .pv-colours { display: grid; grid-template-columns: repeat(6, auto); gap: 8px; justify-content: start; }
 @media (pointer: coarse) { .pv-colours { gap: 14px; } .pv-colours .c-swatch { width: 32px; height: 32px; } }
@@ -97,7 +103,9 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   const icon = (label, sign, f) => el("c-iconbutton", { label, icon: sign, onclick: f, disabled: true });
   const undoes = icon("Undo", "undo", () => step("undo")), redoes = icon("Redo", "redo", () => step("redo"));
   const saves = el("c-button", { label: "Save", variant: "primary", size: "small", disabled: true, onclick: save });
-  tools.append(undoes, redoes, saves);
+  const finds = icon("Find and replace", "search", () => { if (finder.hidden) seek(); else unseek(); });
+  finds.disabled = false;
+  tools.append(finds, undoes, redoes, saves);
   // how the cells chosen look; what the first one has already is down
   let has = { style: -1, look: {} };
   const tool = (label, sign, f) => el("c-iconbutton", { label, icon: sign, size: "small", onclick: f, disabled: true });
@@ -300,6 +308,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   function heard(out, go, area) {
     if (ended) return;
     state = out;
+    // rows and columns came or went: the cells it was kept to may be others by now
+    if (!finder.hidden) { if (out.file && within) unseek(false); else { clearTimeout(soon); soon = setTimeout(search, 250); } }
     if (out.file) {
       sent++;
       taken = words = null;
@@ -462,6 +472,86 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     const [t, l, b, r] = area(), one = across ? l === r : t === b, from = across ? [t, one ? l - 1 : l, b, r] : [one ? t - 1 : t, l, b, r];
     if (from[0] >= 0 && from[1] >= 0) changes({ do: "fill", area: from, across });
   }
+  // words found on this sheet: in what cells hold, as typed, and in what they show. `within`: only among the
+  // cells that were chosen; hidden ones are neither found nor changed
+  let hits = null, sought = 0, within = null, soon = 0;
+  const wanted = el("c-field", { label: "Find", placeholder: "Find", bare: true, maxlength: 255 }), instead = el("c-field", { label: "Replace with", placeholder: "Replace with", bare: true });
+  const cased = el("c-check", { label: "Match case", onchange: () => search() }), entire = el("c-check", { label: "Whole cell", onchange: () => search() });
+  const tally = el("span", { role: "status" });
+  const ups = el("c-iconbutton", { label: "Previous match", icon: "down", size: "small", className: "up", onclick: () => hop(-1) }), nexts = el("c-iconbutton", { label: "Next match", icon: "down", size: "small", onclick: () => hop(1) });
+  const once = el("c-button", { label: "Replace", variant: "secondary", size: "small", onclick: () => replace(false) }), every = el("c-button", { label: "Replace all", variant: "secondary", size: "small", onclick: () => replace(true) });
+  const finder = el("div", { className: "pv-find", hidden: true, role: "search", ariaLabel: "Find and replace",
+    oninput: (e) => { if (wanted.contains(e.target)) { clearTimeout(soon); soon = setTimeout(search, 250); } },
+    onkeydown: (e) => {
+      if (e.isComposing) return;
+      const does = e.key === "Escape" ? () => unseek() : e.key === "Enter" && wanted.contains(e.target) ? () => hop(e.shiftKey ? -1 : 1) : e.key === "Enter" && instead.contains(e.target) ? () => replace(false) : (e.ctrlKey || e.metaKey) && /^[fh]$/i.test(e.key) ? seek : null;
+      if (does) { e.preventDefault(); does(); }
+      e.stopPropagation();
+    } },
+    el("div", { className: "part" }, wanted, ups, nexts, tally), el("div", { className: "part" }, instead, once, every), el("div", { className: "part" }, cased, entire), el("c-iconbutton", { label: "Close", icon: "x", size: "small", onclick: () => unseek() }));
+  const here = () => hits?.all.findIndex(([r, c]) => at && r === at.r && c === at.c) ?? -1;
+  function counts() {
+    const n = hits?.all.length ?? 0, i = here(), where = within ? ` in ${view.letters(within[1])}${within[0] + 1}:${view.letters(within[3])}${within[2] + 1}` : "";
+    tally.textContent = !hits ? "" : !n ? `Nothing found${where}` : `${i < 0 ? "" : `${(i + 1).toLocaleString("en")} of `}${n.toLocaleString("en")}${hits.more ? " or more" : ""}${i < 0 ? " found" : ""}${where}`;
+    ups.disabled = nexts.disabled = once.disabled = !n;
+    every.disabled = !hits?.held.size;
+  }
+  function seek() {
+    if (!view.sheet()) return;
+    end(true);
+    if (finder.hidden) { within = at && (top() !== bottom() || left() !== right()) && joined().join() !== [...(merged(at.r, at.c) ?? [])].join() ? joined() : null; finder.hidden = false; finds.pressed = true; search(); }
+    wanted.focus();
+    wanted.input?.select();
+  }
+  function unseek(focus = true) { finder.hidden = true; finds.pressed = false; hits = within = null; sought++; clearTimeout(soon); soon = 0; if (focus) over.focus({ preventScroll: true }); }
+  function search() {
+    clearTimeout(soon);
+    soon = 0;
+    const mine = ++sought, what = wanted.value;
+    if (finder.hidden) return last;
+    if (!what) { hits = null; counts(); return last; }
+    return turn(async () => {
+      if (mine !== sought || ended || moving()) return;
+      const how = { what, case: cased.checked, whole: entire.checked }, sheet = view.name();
+      const [held, shown] = await Promise.all([asks({ do: "find", sheet, ...how, order: ORDER, now: moment() }), new Promise((got) => { finding = got; ask({ no: view.sheet().no, find: how }); })]);
+      if (mine !== sought || ended || view.name() !== sheet) return;
+      const s = view.sheet(), seen = ([r, c]) => r < s.shown && c < s.lefts.length - 1 && s.tops[r + 1] > s.tops[r] && s.lefts[c + 1] > s.lefts[c] && (!within || (r >= within[0] && r <= within[2] && c >= within[1] && c <= within[3]));
+      const all = new Map(), of = held.cells.filter(seen);
+      for (const x of [...of, ...shown.filter(seen)]) all.set(x.join(), x);
+      hits = { all: [...all.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]), held: new Map(of.map((x) => [x.join(), x])), more: held.more, how };
+      counts();
+    });
+  }
+  let finding = null;
+  function hop(way) {
+    if (soon || !hits) { search().then(() => { if (hits) goes_on(way); }); } else goes_on(way);
+  }
+  function goes_on(way) {
+    const { all } = hits, i = here();
+    if (!all.length) return;
+    // from the cell chosen on, and round again
+    const next = i >= 0 ? (i + way + all.length) % all.length : ((k) => (way > 0 ? (k < 0 ? 0 : k) : ((k < 0 ? all.length : k) - 1 + all.length) % all.length))(all.findIndex(([r, c]) => at && (r > at.r || (r === at.r && c > at.c))));
+    choose(...all[next]);
+    counts();
+  }
+  function replace(all) {
+    if (!hits || moving()) return;
+    const i = here(), one = hits.all[i];
+    if (!all && !one) { hop(1); return; }
+    if (!all && !hits.held.has(one.join())) { note("This cell shows these words, but what is typed in it is something else. Change it in the line above the sheet."); return; }
+    const cells = all ? [...hits.held.values()] : [one], { how } = hits, sheet = view.name(), n = (k) => `${k.toLocaleString("en")} ${k === 1 ? "cell" : "cells"}`;
+    tell(null);
+    turn(async () => {
+      let out;
+      try { out = await asks({ do: "replace", sheet, cells, ...how, with: instead.value, order: ORDER, now: moment() }); } catch (e) { throw new Error(`Nothing was replaced. ${e.message ?? e}`); }
+      if (ended) return;
+      const [done, left] = out.replaced;
+      heard(out, false);
+      if (all || left) note(`${done || !left ? `Replaced in ${n(done)}. ` : ""}${left ? `${n(left)} can't be changed: protected, or part of a table's headings, a pivot table or a formula over several cells.` : ""}`.trim());
+      search().then(() => { if (!all && hits && !left) { const k = hits.all.findIndex(([r, c]) => r > one[0] || (r === one[0] && c > one[1])); if (hits.all.length) { choose(...hits.all[k < 0 ? 0 : k]); counts(); } } });
+    });
+  }
+
   // the corner of what is chosen, pulled over the cells beside it, one way: `to` is what would be filled
   let drawn = null, rolls = 0;
   const grips = (e) => { const [, , r, c] = at ? joined() : [], k = at && !moving() && e.pointerType !== "touch" ? view.corner(r, c) : null, b = over.getBoundingClientRect(); return Boolean(k) && Math.abs(e.clientX - b.left - k[0]) <= REACH && Math.abs(e.clientY - b.top - k[1]) <= REACH; };
@@ -545,6 +635,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     if (e.isComposing || !s) return;
     const done = () => { e.preventDefault(); e.stopPropagation(); };
     if (mod && !e.altKey && /^[zys]$/i.test(key)) { done(); if (key.toLowerCase() === "s") save(); else step(key.toLowerCase() === "y" || e.shiftKey ? "redo" : "undo"); return; }
+    if (mod && !e.altKey && !e.shiftKey && /^[fh]$/i.test(key)) { done(); seek(); return; }
     if (now) {
       if (key === "Escape") { done(); end(false); }
       else if (key === "Enter" && e.altKey) { done(); const t = now.bar ? line : cell; t.setRangeText("\n", t.selectionStart, t.selectionEnd, "end"); t.dispatchEvent(new Event("input", { bubbles: true })); }
@@ -646,7 +737,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   root.holds = () => state.unsaved || Boolean(now && typed() !== now.was);
 
   return {
-    looks, bar, said, cell, guide, place,
+    looks, bar, said, finder, cell, guide, place,
     /// what of the choice is drawn: [class, r, c, r2, c2]
     typing: (r, c) => Boolean(now && !now.bar && at?.r === r && at.c === c),
     marks() {
@@ -661,6 +752,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     heard(data) {
       if (data.is === "sum") { summed?.(data.sum); return true; }
       if (data.is === "look") { if (has.style === data.style) { has.look = data.look; downs(); } return true; }
+      if (data.is === "told" && data.showing) { finding?.(data.showing); finding = null; return true; }
       if (data.is === "told") { const f = filtering; filtering = null; if (data.why) f?.no(new Error(data.why)); else f?.got(data); return true; }
       if (data.is === "words") { if (words?.of === data.of) words.text = data.text; return true; }
       return false;
@@ -668,6 +760,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     /// a sheet is laid out
     laid(files) {
       laid = files;
+      if (!finder.hidden) search();
       if (moving() || !then) return;
       const [r, c, r2, c2] = then;
       then = null;
@@ -675,9 +768,9 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       if (r2 !== r || c2 !== c) choose(r2, c2, true, false);
     },
     /// another sheet: nothing is chosen on it
-    left() { end(true); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; has = { style: -1, look: {} }; downs(); },
+    left() { end(true); hits = within = null; sought++; counts(); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; has = { style: -1, look: {} }; downs(); },
     /// not saved: the page is not to be given up for one slow answer
     holds: () => root.holds?.() ?? false,
-    leave() { ended = true; clearInterval(rolls); session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },
+    leave() { ended = true; clearInterval(rolls); clearTimeout(soon); session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },
   };
 }

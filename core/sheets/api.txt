@@ -15,6 +15,7 @@ crate: impl std::fmt::Display for Refused
 crate: pub fn sum(bytes: &[u8]) -> u32
 crate: pub use book::
 crate: pub use filter::
+crate: pub use find::Seek
 crate: pub use formula::Area
 crate: pub use shift::Lines
 crate: pub use size::Size
@@ -77,6 +78,14 @@ crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub s
 crate::filter: impl Book
 crate::filter: impl Book :: pub fn filter(&mut self, f: &Filter, now: f64) -> Result<Changed, Refused>
 crate::filter: impl Book :: pub fn to_filter(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused>
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek :: pub case: bool
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek :: pub what: String
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek :: pub whole: bool
+crate::find: impl Book
+crate::find: impl Book :: pub fn find(&self, sheet: usize, seek: &Seek, order: Order, now: f64) -> Result<(Vec<(u32, u32)>, bool), Refused>
+crate::find: impl Book :: pub fn replace(&mut self, sheet: usize, cells: &[(u32, u32)], seek: &Seek, with: &str, order: Order, now: f64) -> Result<(Changed, usize, usize), Refused>
+crate::find: impl Sought
 crate::follow: impl Move
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub bottom: u32

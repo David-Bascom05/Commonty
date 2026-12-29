@@ -9,6 +9,9 @@ mod eval;
 mod filter;
 #[cfg(test)]
 mod filter_tests;
+mod find;
+#[cfg(test)]
+mod find_tests;
 mod follow;
 mod formula;
 mod functions;
@@ -33,6 +36,7 @@ mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
+pub use find::Seek;
 pub use filter::{Filter, Keep};
 pub use shift::Lines;
 pub use size::Size;

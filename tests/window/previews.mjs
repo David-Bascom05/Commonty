@@ -149,6 +149,12 @@ const APP = `() => {
     }
     if (ask.do === "size") return said({}, [ask.sheet, 0, 0]);
     if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
+    if (ask.do === "find") return ask.what === "?" ? { cells: [], more: false } : { cells: [[1, 0], [5, 0], [9, 0], [1_000_000, 0]], more: false };
+    if (ask.do === "replace") {
+      const to = ask.cells.map(([r, c]) => [[ask.sheet, r, c].join("|"), ask.with]);
+      steps.length = done; steps.push({ at: [ask.sheet, ...ask.cells[0]], to, from: to.map(([k]) => [k, get(k)]) }); done++;
+      return { ...said(change(to), steps[done - 1].at), replaced: [to.length, 0] };
+    }
     if (ask.do === "series") {
       const [t, l, b, r] = ask.area, area = ask.to ?? [t, l, b + 3, r], to = [];
       for (let y = area[0]; y <= area[2]; y++) for (let x = area[1]; x <= area[3]; x++) if (y < t || y > b || x < l || x > r) to.push([[ask.sheet, y, x].join("|"), 777]);
@@ -513,6 +519,38 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run("p.querySelector('[aria-label=Undo]').click()");
   await p.until("p.view.still && !p.querySelector('.size').textContent.includes('Filtered')", "as it was");
   await p.rest();
+  await press(3, "B"); await known();
+  // words found: in what cells hold and in what they show, one after the other, and others in their place
+  const tally = () => p.run("p.querySelector('.pv-find [role=status]').textContent"), into = (label, text) => p.run(`(() => { const f = p.querySelector('.pv-find input[aria-label="${label}"]'); f.focus(); f.value = ${JSON.stringify(text)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await p.run("p.querySelector('[aria-label=\"Find and replace\"]').click()");
+  await into("Find", "rent");
+  await p.until("p.querySelector('.pv-find [role=status]').textContent.includes('found')", "words found");
+  await p.rest();
+  await p.keep(`cell-find-${width}`);
+  // (the last is none of the sheet's; the others that show it are found by the page)
+  const many = Number((await tally()).split(" ")[0]);
+  hold(many > 3 && many < 40, `how many ${at}: ${await tally()}`);
+  await p.key("Enter", 13);
+  hold(await name() === "A6" && await tally() === `2 of ${many}`, `the first from the cell chosen on ${at}: ${await name()} ${await tally()}`);
+  await p.run("p.querySelector('.pv-find [aria-label=\"Previous match\"]').click()");
+  await p.run("p.querySelector('.pv-find [aria-label=\"Previous match\"]').click()");
+  hold(await tally() === `${many} of ${many}`, `and round again ${at}: ${await tally()}`);
+  await p.run("p.querySelector('.pv-find [aria-label=\"Next match\"]').click()");
+  await known(); await p.rest();
+  await into("Replace with", "Home");
+  await p.run("[...p.querySelectorAll('.pv-find button')].find((b) => b.textContent === 'Replace').click()");
+  await p.until("p.view.still && window.asked.some((a) => a.do === 'replace')", "one replaced");
+  await p.until("p.querySelector('.pv-line .name').textContent === 'A6'", "on to the next");
+  hold(await cell(2, "A") === "Home", `it stands there ${at}`);
+  await p.rest();
+  await p.run("[...p.querySelectorAll('.pv-find button')].find((b) => b.textContent === 'Replace all').click()");
+  await p.until("p.view.still && p.querySelector('.pv-line-said').textContent.includes('Replaced in 3 cells')", "all replaced, and how many");
+  hold(await p.run("window.asked.filter((a) => a.do === 'replace').map((a) => a.cells.length).join()") === "1,3", `no cell that is not there ${at}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'find' || a.do === 'replace').every((a) => Object.keys(a).sort().join() === (a.do === 'find' ? 'case,do,now,order,session,sheet,what,whole' : 'case,cells,do,now,order,session,sheet,what,whole,with'))"), `with nothing the app does not take ${at}`);
+  await p.rest();
+  await p.run("p.querySelector('.pv-find input[aria-label=Find]').focus()"); await p.key("Escape", 27);
+  hold(await p.run("p.querySelector('.pv-find').hidden && document.activeElement === p.querySelector('.over')"), `Escape closes it, and the sheet has the keys ${at}`);
+  for (let i = 0; i < 2; i++) { await p.run("p.querySelector('[aria-label=Undo]').click()"); await p.until("p.view.still", "one back"); await p.rest(); }
   await press(3, "B"); await known();
   // a width typed as Excel counts it, one as wide as what is in it, and one hidden
   const wants = async () => JSON.parse(await asked("size")), sizes = "[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Width and height')";

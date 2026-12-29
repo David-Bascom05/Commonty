@@ -136,6 +136,17 @@ export class Grid {
     }
     return out.join("\n");
   }
+  // The cells that show these words, row by row: [[row, column], ...], `most` of them
+  showing({ what, whole, case: large }, most) {
+    const out = [], small = (s) => (large ? s : s.toLowerCase()), wanted = small(what);
+    for (let k = 0; k < this.rows.n; k++) for (let i = this.first.a[k]; i < this.first.a[k + 1]; i++) {
+      const kind = this.kind.a[i], said = kind === EMPTY ? null : this.text(kind, this.value.a[i], this.style.a[i]);
+      if (!said) continue;
+      const text = small(said.general ? String(this.value.a[i]) : said.text.replaceAll("\0", " ").trim());
+      if ((whole ? text === wanted : text.includes(wanted)) && out.push([this.rows.a[k], this.column.a[i]]) >= most) return out;
+    }
+    return out;
+  }
   // Of each column from `left` to `right` the longest it says in each look, that one may see how wide it must be:
   // [column, [[text, style], ...]]. Cells made one do not count, nor those whose words go on to the next line
   longest(left, right) {
