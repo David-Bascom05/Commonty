@@ -287,7 +287,7 @@ function historyRow(r) {
   const words = el("div", { className: "dic-text" }, say,
     el("span", { className: "dic-meta", text: [when(r.at), r.app, r.lang].filter(Boolean).join(" · ") }));
   const correct = () => {
-    const text = el("textarea", { className: "dic-edit dic-right", value: r.text, ariaLabel: "Text", spellcheck: true });
+    const text = el("textarea", { className: "dic-edit dic-right", value: r.text, ariaLabel: "Text", spellcheck: true }); // its spelling is checked: c-field's is not
     const close = () => { righting.delete(r.id); form.replaceWith(say); pen.disabled = false; };
     const save = el("c-button", { label: "Save", size: "small", onclick: async () => {
       if (text.value.trim() === r.text.trim()) return close();
