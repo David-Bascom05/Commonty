@@ -292,8 +292,8 @@ SECONDS = {"home": 83, "mail": 37, "photos": 230, "movies": 234, "files": 93, "g
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301
-# organisations' steps start from Settings and offer a friend of home's (walk.rs, NEEDS)
-TOGETHER = {"org": "settings", "home": "settings"}
+# organisations' steps start from Settings and offer a friend of home's, as Games' do (walk.rs, NEEDS)
+TOGETHER = {"org": "settings", "home": "settings", "games": "settings"}
 
 
 def shards(sections, n=SHARDS):

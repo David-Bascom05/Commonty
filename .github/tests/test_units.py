@@ -174,6 +174,8 @@ class Shards(unittest.TestCase):
             for m in got:
                 if "org" in m["sections"].split(","):
                     self.assertLessEqual({"settings", "home"} & {*asked}, {*m["sections"].split(",")})
+                if "games" in m["sections"].split(","):
+                    self.assertIn("home", m["sections"].split(","))
         self.assertEqual(units.shards([]), [])
         self.assertEqual(set(units.SECONDS), set(units.SECTIONS) - {"shell"})
 

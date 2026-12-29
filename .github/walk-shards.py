@@ -18,8 +18,9 @@ SECONDS = {"home": 83, "mail": 22, "photos": 119, "movies": 177, "files": 10, "g
 # passwords, pages, projects and music: guesses from their steps (9, 37, 47 and 15, about 1.7 s each as
 # Passwords' were), not measured yet; ai: its 21 steps at 3.7 s, each photographed
 # walked together, on one machine: organisations' steps start from Settings
-# and expect Home as Settings' steps arranged it, and home's friend (walk.rs, NEEDS)
-TOGETHER = {"org": "settings", "home": "settings"}
+# and expect Home as Settings' steps arranged it, and home's friend,
+# as Games' do (walk.rs, NEEDS)
+TOGETHER = {"org": "settings", "home": "settings", "games": "settings"}
 
 
 def shards(sections, n=SHARDS):

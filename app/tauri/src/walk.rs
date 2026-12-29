@@ -4226,8 +4226,8 @@ fn desktop() -> Vec<Step> {
 
 fn phone() -> Vec<Step> {
     vec![
-        // from wherever the section before it ended, Home too
-        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => { __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
+        // from wherever the section before it ended: inside a screen the arrow is the screen's own way back
+        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => import('./app.js')).then((m) => { m.go('home'); __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // no folder pane there: an address by the menu, and back by the tab
         s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
@@ -4490,8 +4490,8 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
 /// What a section's steps find left by another's: walked with it, in the
 /// walk's order. The organisations' steps start from Settings (the phone's
 /// from its side list) and expect Home as Settings' steps arranged it, and
-/// offer the friend that home's steps found
-const NEEDS: &[(&str, &str)] = &[("org", "settings"), ("org", "home")];
+/// offer the friend that home's steps found, as a game server does
+const NEEDS: &[(&str, &str)] = &[("org", "settings"), ("org", "home"), ("games", "home")];
 
 /// The sections WALK_SECTIONS asks for, with what they need; None for all
 fn chosen() -> Option<Vec<&'static str>> {
@@ -4722,8 +4722,9 @@ pub fn run(app: tauri::AppHandle) {
         let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
             "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
-             window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
-             window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
+             const after = () => ' (after ' + (window.__steps.at(-1)?.[0] ?? 'the start') + ')';\
+             window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno + after()));\
+             window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason) + after()));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\

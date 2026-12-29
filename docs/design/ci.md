@@ -1569,7 +1569,7 @@ the complete run catches it, and the fix is a contract test.
 The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up to
 Home), `home` (the help, the offline banner, Friends, locking) and one section a
 service. Each starts from Home, so it holds alone; `NEEDS` names the one that
-relies on others (`org` on `settings` and `home`). `WALK_SECTIONS=photos,git`
+relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
 walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
