@@ -576,6 +576,7 @@ impl Account {
             owner: self.owner,
             root: Some(self.root()),
             devices: self.devices().iter().map(|d| d.sign).collect(),
+            left: Default::default(),
         }
     }
 
@@ -588,7 +589,7 @@ impl Account {
             devices.extend(l.hand_over.iter().map(|h| h.root));
             devices.extend(l.checkpoint.iter().flat_map(|c| c.roots.iter().chain(&c.devices)));
         }
-        Signers { owner: self.owner, root: Some(self.owner), devices: sorted(devices) }
+        Signers { owner: self.owner, root: Some(self.owner), devices: sorted(devices), left: Default::default() }
     }
 
     pub fn member(&self, sign: &Key) -> Option<&Member> {

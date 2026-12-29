@@ -78,10 +78,11 @@ THREADS = {
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
+    "core/backup/src/running.rs": (1, "no: it reads which sectors of a disk were written, and ends with the backup"),
     "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
-    "core/voice/portal/src/lib.rs": (1, "no: it waits for the desktop to say that the keyboard session is over, sees no text, and ends with the connection, which the closer ends"),
+    "core/voice/portal/src/lib.rs": (2, "no: one waits for the desktop to say that the keyboard session is over, sees no text, and ends with the connection, which the closer ends; one sends a single key and waits for the desktop's answer, so that a lock need not wait for it (`within`), and ends with the answer or that connection"),
     "core/voice/run/src/worker.rs": (3, "no: one reads the engine process's answers and ends when that process does, one inside that process reads the requests and ends with it, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
     "core/voice/run/src/live.rs": (1, "no: it writes a dictation down while it is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is given up, zeroed and thrown away)"),

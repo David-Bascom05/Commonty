@@ -5,6 +5,7 @@
 //!
 //! It is one key without Ctrl, Alt, Shift or Super: GNOME 46 tells no app which of these is held, and with one of them down a typed
 //! letter is a shortcut. For a key alone GNOME runs the command only while none of them is.
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -188,11 +189,18 @@ fn command(program: &str) -> String {
     format!("sh -c 'gdbus call --session -d {name} -o {path} -m {name}.Press >/dev/null 2>&1 || exec \"$0\" {PRESS_FLAG}' '{}'", program.replace('\'', "'\\''"))
 }
 
-fn program() -> Result<String, String> {
-    // an AppImage's program stands in a folder that is gone when it ends: the AppImage itself is started
-    match std::env::var("APPIMAGE") {
-        Ok(a) if !a.is_empty() => Ok(a),
-        _ => std::env::current_exe().map_err(|e| e.to_string())?.into_os_string().into_string().map_err(|_| "the program's path is not text".into()),
+pub(crate) fn program() -> Result<String, String> {
+    let set = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    program_of(std::env::current_exe().map_err(|e| e.to_string())?, set("APPIMAGE"), set("APPDIR")).into_os_string().into_string().map_err(|_| "the program's path is not text".into())
+}
+
+/// An AppImage's program stands in a folder that is gone when it ends (`folder`): the AppImage itself is started. Only if this
+/// program lies in there: one that was started out of another AppImage is given the same two names, and they are the other's.
+fn program_of(this: PathBuf, image: Option<PathBuf>, folder: Option<PathBuf>) -> PathBuf {
+    let folder = folder.filter(|f| f.is_absolute()).and_then(|f| f.canonicalize().ok()).filter(|f| f.parent().is_some());
+    match (image, folder) {
+        (Some(image), Some(folder)) if image.is_absolute() && this.starts_with(&folder) => image,
+        _ => this,
     }
 }
 

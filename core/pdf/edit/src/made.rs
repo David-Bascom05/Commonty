@@ -2,7 +2,9 @@
 use crate::append::{may_append, Clean};
 use crate::arrange::{dict_of, whole_tree};
 use crate::forms::{acro, look, read, rounded, ticked, Chain, Kind, COMBO, LINES, LOCKED, NEEDED, RADIO};
-use crate::marks::{annotations, finish, from_view, helvetica, key, name, reals, said, Bounds, Out, MOST, MOST_TEXT};
+use crate::marks::{annotations, finish, from_view, key, name, reals, said, Bounds, Out, MOST, MOST_TEXT};
+use crate::lines::Face;
+use crate::retype::standard;
 use crate::totals::{script, How, Total};
 use crate::rewrite::may_delete;
 use crate::Refused;
@@ -20,7 +22,21 @@ pub struct Made {
     pub name: String,
     pub required: bool,
     pub kind: Making,
+    /// how its answer is written; none: as is usual
+    pub letters: Option<Letters>,
 }
+
+/// How a field's answer is written
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letters {
+    pub face: Face,
+    /// 0 for as large as fits
+    pub size: f64,
+    pub color: [u8; 3],
+}
+
+/// The sizes a field's letters can have, but for 0
+pub const SIZES: std::ops::RangeInclusive<f64> = 4.0..=72.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Making {
@@ -62,6 +78,23 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
     let mut form = acro(doc).unwrap_or_default();
     let (mut clean, layers) = (Clean::new(doc, cancel), Layers::of(doc));
     let mut out = Out { changed: BTreeMap::new(), next: doc.size() };
+
+    // the fonts the new ones name, beside those of the form; a name it has for another font stays its own
+    let sub = |d: &Dict, k: &str| doc.dict_get(d, k).and_then(|x| x.as_dict().cloned()).unwrap_or_default();
+    let mut dr = sub(&form, "DR");
+    let mut fonts = sub(&dr, "Font");
+    let mut named: BTreeMap<Face, String> = BTreeMap::new();
+    for face in on.iter().filter_map(|m| Some(m.letters?.face)).chain([Face::Sans]) {
+        if named.contains_key(&face) {
+            continue;
+        }
+        let is = |f: &Object| doc.resolve(f).as_dict().is_some_and(|d| doc.dict_get(d, "BaseFont").is_some_and(|b| b.as_name().is_some_and(|b| *b == *face.base())));
+        let own = (0..).map(|n| if n == 0 { face.key().to_string() } else { format!("{}{n}", face.key()) }).find(|k| fonts.get(&key(k)).is_none_or(is)).ok_or(Refused::TooMuch)?;
+        fonts.entry(key(&own)).or_insert_with(|| Object::Dict(standard(face.base())));
+        named.insert(face, own);
+    }
+    dr.insert(key("Font"), Object::Dict(fonts));
+    form.insert(key("DR"), Object::Dict(dr));
 
     // the names there are, those of the fields to stay, and what goes
     let (mut names, mut called) = (BTreeSet::new(), BTreeMap::new());
@@ -137,11 +170,19 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
             (key("MK"), Object::Dict(look_of)), (key("T"), said(own)), (key("TU"), said(&m.name)),
         ]);
         let mut ff = if m.required { NEEDED } else { 0 };
-        let letters = |size: u8| said(&format!("/Helv {size} Tf 0 g"));
+        if m.letters.is_some_and(|l| l.size != 0.0 && !SIZES.contains(&l.size)) {
+            return Err(Refused::TooMuch);
+        }
+        let letters = |usual: f64| {
+            let l = m.letters.unwrap_or(Letters { face: Face::Sans, size: usual, color: [0; 3] });
+            let font = named.get(&l.face).map_or("Helv", String::as_str);
+            let [r, g, b] = l.color.map(|c| f64::from(c) / 255.0);
+            said(&if l.color == [0; 3] { format!("/{font} {} Tf 0 g", l.size) } else { format!("/{font} {} Tf {r:.3} {g:.3} {b:.3} rg", l.size) })
+        };
         match &m.kind {
             Making::Text { lines } => {
                 ff |= if *lines { LINES } else { 0 };
-                d.extend([(key("FT"), name("Tx")), (key("DA"), letters(if *lines { 11 } else { 0 }))]);
+                d.extend([(key("FT"), name("Tx")), (key("DA"), letters(if *lines { 11.0 } else { 0.0 }))]);
             }
             Making::Tick => {
                 d.extend([(key("FT"), name("Btn")), (key("AS"), name("Off"))]);
@@ -184,14 +225,14 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
                     return Err(Refused::TooMuch);
                 }
                 ff |= COMBO;
-                d.extend([(key("FT"), name("Ch")), (key("DA"), letters(0)), (key("Opt"), Object::Array(options.iter().map(|o| said(o)).collect()))]);
+                d.extend([(key("FT"), name("Ch")), (key("DA"), letters(0.0)), (key("Opt"), Object::Array(options.iter().map(|o| said(o)).collect()))]);
             }
             Making::Total(of) => {
                 ff |= LOCKED;
                 let of: Option<Vec<String>> = of.iter().map(|o| match o { Of::There(n) => called.get(n).cloned(), Of::New(i) => full.get(*i).cloned() }).collect();
                 let of = of.filter(|of| !of.is_empty()).ok_or(Refused::OtherFile)?;
                 let js = Dict::from([(key("S"), name("JavaScript")), (key("JS"), said(&script(&Total { how: How::Sum, of })))]);
-                d.extend([(key("FT"), name("Tx")), (key("DA"), letters(0)), (key("Q"), Object::Int(2)), (key("AA"), Object::Dict(Dict::from([(key("C"), Object::Dict(js))])))]);
+                d.extend([(key("FT"), name("Tx")), (key("DA"), letters(0.0)), (key("Q"), Object::Int(2)), (key("AA"), Object::Dict(Dict::from([(key("C"), Object::Dict(js))])))]);
             }
         }
         // a button's flags are its field's
@@ -257,15 +298,6 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
     let mut order: Vec<Object> = list(&form, "CO").into_iter().filter(|f| !gone(f)).collect();
     order.extend(sums);
     if order.is_empty() { form.remove(&key("CO")); } else { form.insert(key("CO"), Object::Array(order)); }
-    // the letters the new ones name
-    let sub = |d: &Dict, k: &str| doc.dict_get(d, k).and_then(|x| x.as_dict().cloned()).unwrap_or_default();
-    let (mut dr, own) = (sub(&form, "DR"), helvetica());
-    let mut fonts = sub(&dr, "Font");
-    if let Some(helv) = own.as_dict().and_then(|d| d.get(&key("Font"))?.as_dict()?.get(&key("Helv")).cloned()) {
-        fonts.entry(key("Helv")).or_insert(helv);
-    }
-    dr.insert(key("Font"), Object::Dict(fonts));
-    form.insert(key("DR"), Object::Dict(dr));
     form.entry(key("DA")).or_insert_with(|| said("/Helv 0 Tf 0 g"));
     // the form once more in XML, which would not have them
     form.remove(&key("XFA"));

@@ -1275,7 +1275,10 @@
     "app": 728470,
     "game": 361420
    },
-   "wine": true
+   "wine": true,
+   "world": [
+    "Astro/Saved/SaveGames"
+   ]
   },
   {
    "auto_stop": {
@@ -10765,7 +10768,10 @@
     "app": 374040,
     "game": 374040
    },
-   "wine": true
+   "wine": true,
+   "world": [
+    "dedicated_server/savedata"
+   ]
   },
   {
    "auto_stop": {
@@ -11079,8 +11085,9 @@
    },
    "wine": false,
    "world": [
-    "Zomboid/Saves",
-    "Zomboid/db"
+    ".cache/Saves",
+    ".cache/db",
+    ".cache/Server"
    ]
   },
   {
@@ -18106,7 +18113,10 @@
     "app": 3349480,
     "game": 2933130
    },
-   "wine": true
+   "wine": true,
+   "world": [
+    "Moria/Saved/SaveGamesDedicated"
+   ]
   },
   {
    "auto_stop": {
@@ -18831,7 +18841,10 @@
     "app": 1829350,
     "game": 1604030
    },
-   "wine": true
+   "wine": true,
+   "world": [
+    "save-data/Saves"
+   ]
   },
   {
    "auto_stop": {
@@ -19174,7 +19187,10 @@
     "app": 1829350,
     "game": 1604030
    },
-   "wine": true
+   "wine": true,
+   "world": [
+    "save-data/Saves"
+   ]
   },
   {
    "auto_stop": {

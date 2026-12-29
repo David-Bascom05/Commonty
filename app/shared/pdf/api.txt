@@ -68,6 +68,7 @@ crate: impl Viewer :: pub fn files(&self, cancel: &Cancel) -> Result<Value, Fail
 crate: impl Viewer :: pub fn has_lock(&self) -> bool
 crate: impl Viewer :: pub fn hold(&self, file: &[u8], cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
+crate: impl Viewer :: pub fn layers(&self) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure>
 crate: impl Viewer :: pub fn made(&self, bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn made_bare(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>

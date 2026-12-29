@@ -3,9 +3,13 @@ use commonty_shared_pdf::{asked, placed, Failure, Sessions, Viewer, Which, MAX_O
 use serde_json::{json, Value};
 
 fn file() -> Vec<u8> {
+    file_with("")
+}
+// the same with more in its catalog
+fn file_with(more: &str) -> Vec<u8> {
     let content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
     let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Catalog /Pages 2 0 R {more}>>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Rotate 90 /Contents 4 0 R >>".to_string(),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
@@ -425,6 +429,12 @@ fn a_form_is_made_and_adds_up() {
     assert_eq!((list.len(), &read["sums"], &list[2]["total"], &list[0]["total"]), (4, &json!(false), &json!(true), &json!(false)));
     let of = |i: usize| list[i]["of"].clone();
     assert_eq!(new.totals(&json!({ "fields": [[of(0), "2"], [of(1), "3.5"]] })).unwrap(), json!([[of(2), "5.5"]]));
+    let dressed = |l: Value| save(&new, json!({ "make": [one("E", 140, json!({ "letters": l }))], "off": [] }));
+    let e = dressed(json!({ "face": "serif-bold", "size": 14, "color": "#1d4ed8" })).unwrap().fields().unwrap()["pages"][0][4].clone();
+    assert_eq!([&e["face"], &e["size"], &e["color"]], [&json!("serif-bold"), &json!(14.0), &json!("#1d4ed8")]);
+    for bad in [json!({ "face": "comic", "size": 14, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 1e9, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 14, "color": "blue" }), json!(7)] {
+        assert!(dressed(bad.clone()).is_err(), "{bad}");
+    }
     let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
     assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
     for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),
@@ -555,4 +565,26 @@ fn every_place_of_a_name_is_found_however_it_is_set() {
     for none in ["", "  ", "Jones"] {
         assert_eq!(ask(none, true), json!({ "boxes": [], "next": null }));
     }
+}
+
+#[test]
+fn a_layer_is_switched_for_reading_and_saved_only_when_asked() {
+    let s = Sessions::new();
+    // its page as the layer: any object that has a dictionary will do
+    let id = s.open(file_with("/OCProperties << /OCGs [3 0 R] /D << /OFF [3 0 R] >> >> "), &Cancel::new()).unwrap();
+    let ask = |a: Value| { let mut a = a; a["session"] = json!(id); s.handle(&a) };
+    assert_eq!(ask(json!({ "do": "info" })).unwrap()["layers"], true);
+    let is = |on: bool| json!({ "layers": [{ "name": "", "depth": 0, "id": 3, "on": on, "locked": false }], "other": on });
+    assert_eq!(ask(json!({ "do": "layers" })).unwrap(), is(false));
+    let v = s.get(id).unwrap();
+    assert!(v.changed(&json!({ "layers": true }), &Default::default(), &Cancel::new()).is_err());
+    assert_eq!(ask(json!({ "do": "layer", "layer": 3, "on": true })).unwrap(), is(true));
+    let new = v.changed(&json!({ "layers": true }), &Default::default(), &Cancel::new()).unwrap();
+    assert_eq!(new.layers().unwrap()["other"], false);
+    assert_eq!(ask(json!({ "do": "layer", "layer": null })).unwrap(), is(false));
+    for bad in [json!(9), json!("4"), json!(-1), json!(1e20)] {
+        assert!(ask(json!({ "do": "layer", "layer": bad, "on": true })).is_err(), "{bad}");
+    }
+    let plain = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "info", "session": plain })).unwrap()["layers"], false);
 }

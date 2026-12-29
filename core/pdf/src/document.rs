@@ -1,5 +1,6 @@
 //! A PDF as it was read: its bytes, its header, its revisions and a way to
 //! each object by number. The editor starts here.
+use crate::layers::Layers;
 use crate::cancel::Cancel;
 use crate::error::{Error, Result};
 use crate::limits::Limits;
@@ -75,6 +76,8 @@ pub struct Document {
     compressed: Mutex<HashMap<u32, Arc<Object>>>,
     // fonts, read once for all pages, and how many bytes of font programs they hold
     fonts: Mutex<(HashMap<ObjId, Arc<Font>>, usize)>,
+    // the layers that are off since the person switched some; none: as the file says
+    switched: Mutex<Option<Layers>>,
 }
 
 // what the kept fonts may hold together; past either, they are let go and read again as pages ask for them
@@ -132,7 +135,19 @@ impl Document {
             Some(c) => Key::Held(c, self.lock_dict().ok_or(Error::Cipher)?),
             None => Key::Password(""),
         };
-        Self::open_by(data.into(), key, self.limits.clone(), cancel)
+        let new = Self::open_by(data.into(), key, self.limits.clone(), cancel)?;
+        // after an update its layers have the numbers they had, and stay as the person has them
+        if let Some(l) = self.switched().filter(|_| new.data.starts_with(&self.data)) {
+            new.switch(Some(l));
+        }
+        Ok(new)
+    }
+
+    pub(crate) fn switched(&self) -> Option<Layers> {
+        self.switched.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub(crate) fn switch(&self, to: Option<Layers>) {
+        *self.switched.lock().unwrap_or_else(|e| e.into_inner()) = to;
     }
 
     // `data` as it came: a copy of a large file takes as long as reading it
@@ -165,7 +180,7 @@ impl Document {
     fn empty(data: Arc<Vec<u8>>, header: Header, limits: Limits) -> Document {
         Document {
             data, header, revisions: vec![], index: BTreeMap::new(), parsed: HashMap::new(), trailer: Dict::new(),
-            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()), fonts: Mutex::default(),
+            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()), fonts: Mutex::default(), switched: Mutex::default(),
         }
     }
 

@@ -6,6 +6,7 @@
 use cap_std::fs::{Dir, MetadataExt, OpenOptions};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::path::Path;
 
 /// A file's size, and when it last changed: seconds and nanoseconds
@@ -192,6 +193,20 @@ impl Folder {
         }
         out.sort();
         Ok(out)
+    }
+
+    /// Free bytes on the folder's disk, and all of it
+    pub fn space(&self) -> std::io::Result<(u64, u64)> {
+        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstatvfs(self.dir.as_raw_fd(), &mut s) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok((s.f_bavail * s.f_frsize, s.f_blocks * s.f_frsize))
+    }
+
+    /// A file's size, a link's own if it is one
+    pub fn size(&self, rel: &str) -> std::io::Result<u64> {
+        Ok(self.dir.symlink_metadata(check(rel)?)?.len())
     }
 
     pub fn is_dir(&self, rel: &str) -> bool {

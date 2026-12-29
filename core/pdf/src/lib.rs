@@ -52,7 +52,7 @@ pub mod raster;
 pub mod render;
 pub mod text;
 pub mod type1;
-mod widths;
+pub mod widths;
 pub mod xref;
 
 pub use cancel::Cancel;
