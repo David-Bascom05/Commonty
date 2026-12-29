@@ -236,6 +236,11 @@ impl Workspace {
     /// Teams that went to a space: put away while the new one is held, and
     /// what another device still wrote in the old one written into the new
     pub fn settle_moved(&mut self, now: i64) {
+        self.settle_teams(now);
+        self.follow_moved();
+    }
+
+    fn settle_teams(&mut self, now: i64) {
         let all = std::mem::take(&mut self.teams).into_iter().chain(std::mem::take(&mut self.past)).collect::<Vec<_>>();
         let held: HashSet<String> = all.iter().map(|e| e.team.id.clone()).collect();
         // an own team only: nobody else's change sends a shared one anywhere

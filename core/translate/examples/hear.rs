@@ -57,6 +57,7 @@ fn run() -> Result<(), String> {
                 Event::Translated { line, solid, open, after_ms: 0, .. } => println!("{at:7.2}  {line} means  {solid} | {open}"),
                 Event::Translated { line, solid, open, after_ms, .. } => println!("{at:7.2}  {line} means  {solid} | {open}  (final after {after_ms} ms)"),
                 Event::Done { line } => println!("{at:7.2}  {line} over"),
+                Event::Noisy { on } => println!("{at:7.2}  noisy: {on}"),
                 Event::Behind { ms, lost_ms } => println!("{at:7.2}  behind {ms} ms, lost {lost_ms} ms"),
                 Event::Failed { error, .. } => println!("{at:7.2}  failed: {error:?}"),
             }

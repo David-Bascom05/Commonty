@@ -255,9 +255,11 @@ const TESTS = {
     await visit("/full"); await on("#one"); await now("a"); await wait(400); await on("#two"); await now("b"); await wait(400);
     await run("d.showModal()"); await wait(200); await on("#u"); const b = await up();
     await run("a.className = 'through'; a.requestFullscreen()"); await now("a");
-    // at once: ours goes up again, and once it has been seen anew a press counts
+    // at once, and once it could have been seen anew: it is gone
+    await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
     await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
     assert.deepEqual(await values(), ["", ""]);
+    assert.equal(await box(), null, "no menu");
     await run("return document.exitFullscreen().catch(() => {})"); await wait(300);
   },
   "what a page raises elsewhere is in nobody's way for long": async () => {

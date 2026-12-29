@@ -30,6 +30,7 @@ pub fn start() {
         return;
     }
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(90));
         fail("no verdict within ninety seconds".into());

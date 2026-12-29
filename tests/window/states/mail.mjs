@@ -354,14 +354,14 @@ await look({
       }
       const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
       const pause = () => p.settled();
-      const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+      const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "${name}").click()`);
       const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
       const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
       await mail();
       if (!await expect(list, "the list is not there")) return found;
       await row("3");
       await see(shows("What Ann wrote", "3"), "a sent message does not open");
-      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd")].some((b) => b.textContent.trim() === "Spam" && !b.disabled)`)) found.push("Spam is offered for a message the person sent");
+      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].some((b) => b.textContent.trim() === "Spam" && !b.disabled)`)) found.push("Spam is offered for a message the person sent");
       // an act on one message, answered once another is open, leaves that one open
       for (const [act, name] of [["markAll", "Spam"], ["label", null]]) {
         await row("1");
@@ -369,7 +369,7 @@ await look({
         await pause();
         await p.run(`window.__held = "${act}"`);
         if (name) await cmd(name);
-        else await p.run(`(() => { [...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "Label").click(); const i = document.querySelector(".label-field input"); i.value = "work"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        else await p.run(`(() => { [...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "Label").click(); const i = document.querySelector(".label-field input"); i.value = "work"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
         await p.run("window.__held = null");
         await row("2");
         await see(shows("A subject that", "2"), "the second message does not open");
@@ -453,11 +453,11 @@ await look({
         if (!await p.run(folders)) found.push("no folders in a large window");
         await p.resize(800, 600);
         await see(`!${folders}`, "a small window has the folders beside a narrow message");
-        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.run(`document.querySelector('.cmdbar button[aria-label="Show or hide folders"]').click()`);
         await see(folders, "the folders do not come when asked for");
-        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.run(`document.querySelector('.cmdbar button[aria-label="Show or hide folders"]').click()`);
         if (await p.run(folders)) found.push("the folders do not go when asked to");
-        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.run(`document.querySelector('.cmdbar button[aria-label="Show or hide folders"]').click()`);
         await p.resize(1280, 720);
         // and at the size the app opens at, a search's heading is whole
         await p.resize(960, 680);
@@ -482,7 +482,7 @@ await look({
       const dropped = `window.__mail.filter((a) => a.do === "attachDropped").length`;
       await drops(`"dropped"`);
       if (await p.run(dropped)) found.push("files dropped with nothing being written are taken");
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply").click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply").click()`);
       await see(`document.querySelector(".reply textarea")`, "no answer to drop files into");
       await drops("true");
       if (!await p.run(`document.querySelector(".reply").matches(".over")`)) found.push("files held over an answer do not show where they go");
@@ -877,12 +877,12 @@ await look({
       const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
       const open1 = async () => { await see(there("1"), "the first message is not listed"); await row("1"); await see(shows("About the boiler", "1"), "the first message does not open"); };
       await open1();
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
       await see(`!${there("1")} && !document.querySelector(".reader h2")`, "an archived message stays in the inbox");
       await undo();
       await see(there("1"), "Undo does not bring an archived message back");
       await open1();
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
       await see(`!${there("1")}`, "an archived message stays in the inbox");
       if (width >= 720) {
         await press("Archive");
@@ -1143,10 +1143,10 @@ await look({
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       await row("2");
       await see(shows("A subject that", "2"), "a message in the Trash does not open");
-      const offers = await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts > c-button button")].filter((b) => b.checkVisibility() && !b.disabled).map((b) => b.textContent.trim()).join("|")`);
+      const offers = await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts > c-button button")].filter((b) => b.checkVisibility() && !b.disabled).map((b) => b.textContent.trim()).join("|")`);
       if (!offers.includes("Put back") || /Archive|Spam|Delete/.test(offers)) found.push(`a message in the Trash is offered ${offers}`);
       if (await p.run(`document.querySelector(".tags").textContent.includes("trash")`)) found.push("the Trash is shown as a label");
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts > c-button button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Put back").click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts > c-button button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Put back").click()`);
       await see(`!${there("2")} && ${toast("Put back")}`, "a message is not put back");
       await p.run(`document.querySelector('.msg[data-id="1"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
       await see(`${said} === "1 selected"`, "a message in the Trash is not picked");
@@ -1162,7 +1162,7 @@ await look({
         await see(shows("A subject that", "2"), "message 2 does not open");
         const unread = `document.querySelector('.msg[data-id="2"]')?.classList.contains("unread")`, tagged = `[...document.querySelectorAll(".tags .chip")].some((c) => c.textContent.includes("bills"))`;
         await p.run(`window.__held = "markAll"`);
-        const press = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+        const press = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "${name}").click()`);
         await press("Mark unread");
         await see(unread, "Mark unread waits for the save");
         await p.run(`window.__held = null; window.__answer("the disk is full")`);
@@ -1273,7 +1273,7 @@ await look({
       // a reply is written under its message, which stays; another message takes
       // it to Drafts, and sending leaves the message open
       const writes = (words) => p.run(`(() => { const b = document.querySelector(".reply textarea"); b.value = ${JSON.stringify(words)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-      const answer = () => p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply")?.click()`);
+      const answer = () => p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply")?.click()`);
       const saved = (words) => `window.__mail.some((a) => a.do === "draftSave" && a.text.body === ${JSON.stringify(words)} && a.text.to === "bob" && a.text.subject === "Re: About the boiler")`;
       await mail();
       await open1();
@@ -1399,7 +1399,7 @@ await look({
       await mail();
       await p.run(`window.__held = "open"; document.querySelector('.items .msg[data-id="2"]').click()`);
       await see(`document.querySelector(".reader [aria-busy] h2")?.textContent.startsWith("A subject that") && document.querySelector(".reader").innerText.includes("Opening")`, "a message on its way shows nothing");
-      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd")].some((b) => /Archive|Spam|Forward/u.test(b.textContent) && !b.disabled)`)) found.push("a message on its way can be acted on");
+      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].some((b) => /Archive|Spam|Forward/u.test(b.textContent) && !b.disabled)`)) found.push("a message on its way can be acted on");
       await p.run("window.__held = null; window.__answer()");
       await see(shows("A subject that", "2"), "a message that was on its way does not open");
       // Forward opens at once, and its files come while it is written

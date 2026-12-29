@@ -215,9 +215,11 @@ pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dy
     };
     // ended: nothing more is written, and a new start finds the disk as it is
     let end = |d: Device, dir: &Path| {
-        std::mem::forget(d);
         let tmp = tempfile::tempdir().unwrap();
         copy_dir(dir, tmp.path());
+        // what it still does is done in the folder nobody opens again; its memory is let go, for there are thousands of these
+        d.lock(commonty_app_core::lock::Why::Asked);
+        drop(d);
         for f in ["lock", "lock.who"] {
             let _ = std::fs::remove_file(tmp.path().join("laptop").join(crate::device::STORAGE).join(f));
         }
@@ -376,6 +378,15 @@ pub enum Kind {
     Retaining,
     /// without one
     Plain,
+}
+
+/// `boss` takes `who` into the record by `op`, the way it goes with a users
+/// service that wants everybody's own yes: invited, accepted, made
+pub fn comes_in(boss: &Device, who: &Device, record: &Key, op: &serde_json::Value) {
+    let of = |d: &Device| (d.account_key().unwrap(), d.with_client(|c| Ok(c.device_key())).unwrap());
+    let ((b, kb), (w, kw)) = (of(boss), of(who));
+    let (kb, kw) = (crate::signin::Speak(kb.as_ref()), crate::signin::Speak(kw.as_ref()));
+    boss.users().unwrap().comes_in(record, (&b, &kb), (&w, &kw), op).unwrap();
 }
 
 /// A box of its own on the loopback network, taking `owner`'s account and
@@ -550,6 +561,8 @@ pub struct Slow {
     whole: std::sync::Condvar,
     // done as something of the first name's kind is read next
     then: std::sync::Mutex<Option<Then>>,
+    // how the device of `with_slow_box` reaches it
+    reach: std::sync::OnceLock<std::sync::Weak<crate::net::Reach>>,
 }
 
 // Whether this call to a box can be left for someone who waits (net.rs, its
@@ -571,6 +584,7 @@ pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
     d.unlock(Some(PIN)).unwrap();
     let slow = std::sync::Arc::new(Slow::default());
     let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+    let _ = slow.reach.set(std::sync::Arc::downgrade(&reach));
     d.with_client_mut(|c| {
         c.attach(PLACE, "r", "h", "box", reach);
         Ok(())
@@ -744,6 +758,13 @@ impl Slow {
     /// Unplugged, or back: every call fails while it is
     pub fn off(&self, off: bool) {
         self.off.store(off, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// Back, and on a new network: the device leaves a box that did not answer
+    /// alone for half a minute, then a whole one (core::sync, next_wait), and
+    /// a new network ends that (Net::reset). Only a test of the wait waits it out
+    pub fn back(&self) {
+        self.off(false);
+        self.reach.get().and_then(std::sync::Weak::upgrade).expect("the box of with_slow_box").reset();
     }
     fn plugged(&self) -> std::io::Result<()> {
         if self.off.load(std::sync::atomic::Ordering::SeqCst) { Err(std::io::ErrorKind::ConnectionRefused.into()) } else { Ok(()) }

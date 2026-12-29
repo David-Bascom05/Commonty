@@ -6,6 +6,9 @@
 #![forbid(unsafe_code)]
 mod book;
 mod eval;
+mod filter;
+#[cfg(test)]
+mod filter_tests;
 mod follow;
 mod formula;
 mod functions;
@@ -13,7 +16,13 @@ mod graph;
 mod load;
 mod package;
 mod save;
+mod shift;
+mod size;
+#[cfg(test)]
+mod size_tests;
+mod sort;
 mod styles;
+mod tree;
 mod typed;
 mod work;
 mod written;
@@ -21,6 +30,10 @@ mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
+pub use filter::{Filter, Keep};
+pub use shift::Lines;
+pub use size::Size;
+pub use styles::{Across, Colour, Look, Made, Numbers};
 use std::sync::Arc;
 
 /// Why a file, a cell or a change is refused, in words for a person
@@ -65,3 +78,7 @@ pub enum Order {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod shift_tests;
+#[cfg(test)]
+mod sort_tests;

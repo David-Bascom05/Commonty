@@ -57,9 +57,10 @@ def closure(names):
 RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/actions/rust"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
-           "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
-# what Windows and the Macs test
-DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
+           "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim",
+           "commonty-drive", "commonty-sim", "commonty-storage-sim"]
+# what Windows and the Macs test (typewin reads a field of a real Windows in its test)
+DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords", "commonty-voice-typewin"))
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
@@ -76,7 +77,7 @@ JOBS = {
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
     "storage": {"tests": RUST + closure(STORAGE + ["commonty-git", "commonty-git-testing"]) + SETUP
-                + [".github/test-run.py", ".github/workflows/storage.yml"]},
+                + [".github/test-run.py", ".github/storage/speed.py", ".github/workflows/storage.yml"]},
     "proofs": {
         "current": EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
         "models": ["proofs/model", ".github/workflows/proofs.yml"],

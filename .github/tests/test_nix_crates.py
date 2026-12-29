@@ -24,10 +24,11 @@ class Crates(unittest.TestCase):
     def test_a_job_that_reads_the_crates_gets_what_main_saves(self):
         root = pathlib.Path(__file__).parents[1]
         action, saves = (root / "actions/nix-crates/action.yml").read_text(), (root / "workflows/kept.yml").read_text()
-        self.assertIn("path: ${{ runner.temp }}/crates\n", action)
+        self.assertIn("    default: crates\n", action)
+        self.assertIn("path: ${{ runner.temp }}/${{ inputs.what }}\n", action)
         self.assertEqual(saves.count("path: ${{ runner.temp }}/crates\n"), 2)
         self.assertRegex(crates.key(), "^nix-crates-[0-9a-f]{32}$")
-        self.assertIn("restore-keys: nix-crates-\n", action)
+        self.assertIn("restore-keys: nix-${{ inputs.what }}-\n", action)
 
     def test_only_what_nixpkgs_cache_lacks_is_written(self):
         info = {"narHash": "sha256-x", "narSize": 5, "references": [], "signatures": []}

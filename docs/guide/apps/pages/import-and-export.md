@@ -7,7 +7,7 @@ description: Bring in Markdown, Notion or Evernote, and save a page as a file.
 
 1. Click **Import** under your private pages, or in a page's menu.
 2. Choose one:
-   - **Markdown file**: one `.md` or text file.
+   - **Files**: one or more Markdown, text, HTML or CSV files. Each becomes a page; a CSV file becomes a database.
    - **Folder**: a folder of Markdown, HTML, text or CSV files, such as from Obsidian, Logseq or an unzipped Notion export.
    - **Evernote export**: an `.enex` file.
 
@@ -27,4 +27,4 @@ Pictures in the page are in a PDF and in an HTML file. A Markdown file is only t
 
 ## If something goes wrong
 
-- A file is too large: a single Markdown file can be up to 5 MB, a text in a folder and an Evernote export up to 20 MB, and a picture up to 100 MB.
+- A file is too large: a text, a table and an Evernote export can be up to 20 MB, and a picture up to 100 MB.

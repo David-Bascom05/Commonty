@@ -20,6 +20,7 @@ crate: pub mod quality
 crate: pub mod queue
 crate: pub mod resample
 crate: pub mod source
+crate: pub mod stretch
 crate: pub use encode::
 crate: pub use gain::Gain
 crate: pub use output::
@@ -160,6 +161,7 @@ crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub p
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub position_ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub sleep: Sleep
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub sleep_left_ms: Option<u64>
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub speed: u32
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub track: Option<TrackRef>
 crate::player: impl Alive
 crate::player: impl Alive :: pub fn is(&self) -> bool
@@ -203,6 +205,7 @@ crate::player: impl Player :: pub fn set_queue_since(&self, queue: LockedQueue, 
 crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_sleep(&self, sleep: Sleep) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_speed(&self, space: &str, speed: u32)
 crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn sleep_in(&self, ms: u64) -> Result<(), Refused>
 crate::player: impl Player :: pub fn snapshot(&self) -> State
@@ -274,3 +277,10 @@ crate::source: impl symphonia::core::io::MediaSource for Cursor
 crate::source: pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut[u8]) -> io::Result<usize>
 crate::source: pub fn tag_len(head: &[u8]) -> u64
 crate::source: pub use commonty_music_core::source::RangeSource
+crate::stretch: impl Stretch
+crate::stretch: impl Stretch :: pub fn flush(&mut self, out: &mut Vec<f32>)
+crate::stretch: impl Stretch :: pub fn new(speed: u32, rate: u32, channels: usize) -> Stretch
+crate::stretch: impl Stretch :: pub fn process(&mut self, sound: &[f32], out: &mut Vec<f32>)
+crate::stretch: pub const SPEED_LEAST: u32
+crate::stretch: pub const SPEED_MOST: u32
+crate::stretch: pub struct Stretch

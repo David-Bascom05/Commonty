@@ -29,6 +29,10 @@ static COMING: AtomicU64 = AtomicU64::new(3);
 // the searches made before, the newest first
 static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LOOKUPS: AtomicBool = AtomicBool::new(false);
+// covers: 0 never asked, 1 no, 2 yes; and what the page last showed (`catalogueWarm`)
+static COVERS: AtomicU64 = AtomicU64::new(0);
+static SHOWN: Mutex<Value> = Mutex::new(Value::Null);
+fn covers() -> Option<bool> { [None, Some(false), Some(true)][COVERS.load(Ordering::SeqCst) as usize % 3] }
 
 pub fn set(value: &Value) {
     if let Some(on) = value["musicEmpty"].as_bool() {
@@ -186,6 +190,7 @@ fn library() -> Value {
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": (*album == "Small Hours").then_some("mr/made/r5"), "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
         "token": "walk",
+        "covers": covers(),
         "listened": true,
         "songs": songs,
         "free": free(&LISTS.lock().unwrap_or_else(|e| e.into_inner()).0),
@@ -209,7 +214,7 @@ fn status() -> Value {
         None => Value::Null,
         Some((queue, at, playing)) => json!({
             "podcast": queue.get(*at).and_then(|id| look(id)),
-            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false, "radio": RADIO.load(Ordering::SeqCst), "from": *FROM.lock().unwrap_or_else(|e| e.into_inner()),
+            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "speed": SOUND.lock().unwrap_or_else(|e| e.into_inner())["speed"].as_u64().unwrap_or(100), "locked": false, "radio": RADIO.load(Ordering::SeqCst), "from": *FROM.lock().unwrap_or_else(|e| e.into_inner()),
             "sleep": *SLEEP.lock().unwrap_or_else(|e| e.into_inner()),
             "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
@@ -296,7 +301,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "catalogueWarm" => {
             static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
             let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-            if action["tell"] == true { return Ok(json!({ "asked": *asked })); }
+            if action["tell"] == true { return Ok(json!({ "asked": *asked, "shown": *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) })); }
+            if action["shown"].is_array() { *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = action["shown"].clone(); return Ok(json!({ "ok": true })); }
             asked.push(if action["next"] == true { "next".into() } else { format!("{} {}", action["id"].as_str().unwrap_or_default(), action["song"].as_str().unwrap_or("first")) });
             Ok(json!({ "ok": true }))
         }
@@ -362,8 +368,13 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         // a podcast and another server, each with its own picture
         "podcasts" => Ok(json!({ "feeds": if EMPTY.load(Ordering::SeqCst) || UNFOLLOWED.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "feed": FEED, "title": "Field Notes" })] } })),
-        "podcastShow" => Ok(json!({ "feed": FEED, "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": !UNFOLLOWED.load(Ordering::SeqCst),
-            "episodes": EPISODES.iter().map(|(id, title, at, seconds)| json!({ "id": id, "title": title, "published": at, "seconds": seconds })).collect::<Vec<_>>() })),
+        "podcastShow" => Ok(json!({ "feed": FEED, "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": !UNFOLLOWED.load(Ordering::SeqCst), "description": "Walks with a microphone.\n\nEvery other week Anna goes out before it is light.\nWhat she hears is here as it was, without a word over it, and at the end she says what sang.",
+            "episodes": EPISODES.iter().map(|(id, title, at, seconds)| json!({ "id": id, "title": title, "published": at, "seconds": seconds, "about": "An hour at the edge of the reeds, from the first light on. Bitterns, a water rail, and the ferry's horn far off." })).collect::<Vec<_>>() })),
+        "podcastEpisode" => {
+            let (id, title, at, seconds) = EPISODES.iter().find(|e| action["episode"] == e.0).ok_or("no such episode")?;
+            Ok(json!({ "feed": FEED, "title": "Field Notes", "image": "https://field.example/a.png", "episode": { "id": id, "title": title, "published": at, "seconds": seconds, "description": "An hour at the edge of the reeds.\n\n• Bitterns\n• A water rail" } }))
+        }
+        "podcastChapters" => Ok(json!({ "chapters": [{ "ms": 0, "title": "In the dark" }, { "ms": 60_000, "title": "The bitterns" }, { "ms": 150_000, "title": "What sang" }] })),
         "podcastFollow" | "podcastUnfollow" => { UNFOLLOWED.store(action["do"] == "podcastUnfollow", Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "podcastPlay" => {
             let (id, title, ..) = EPISODES.iter().find(|e| action["episode"] == e.0).ok_or("no such episode")?;
@@ -392,7 +403,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if come < 2 { rows.truncate(come as usize); }
             if come > 4 { songs.reverse(); }
             let played = if come > 3 { vec![record(4)] } else { vec![] };
-            Ok(json!({ "played": played, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3 }))
+            Ok(json!({ "played": played, "episodes": if EMPTY.load(Ordering::SeqCst) || UNFOLLOWED.load(Ordering::SeqCst) { vec![] } else { EPISODES.iter().map(|(id, title, at, seconds)| json!({ "feed": FEED, "show": "Field Notes", "image": "https://field.example/a.png", "id": id, "title": title, "published": at, "seconds": seconds })).collect::<Vec<_>>() }, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3, "again": OFFLINE.load(Ordering::SeqCst).then_some(1) }))
         }
         "catalogueSuggest" => {
             let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();
@@ -458,12 +469,13 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "sound" => {
             let mut s = SOUND.lock().unwrap_or_else(|e| e.into_inner());
             if s.is_null() { *s = json!({ "fade": 0, "fadeMost": 12, "on": false, "bands": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "hz": [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "most": 120 }); }
-            for k in ["fade", "on", "bands"] { if !action[k].is_null() { s[k] = action[k].clone(); } }
+            for k in ["fade", "on", "bands", "speed"] { if !action[k].is_null() { s[k] = action[k].clone(); } }
             Ok(s.clone())
         }
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
-            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "folders": true, "songs": SONGS.len(), "trash": 3 }))
+            if let Some(on) = action["covers"].as_bool() { COVERS.store(1 + u64::from(on), Ordering::SeqCst); }
+            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "covers": covers(), "folders": true, "songs": SONGS.len(), "trash": 3 }))
         }
         _ => Err("no such action".into()),
     }

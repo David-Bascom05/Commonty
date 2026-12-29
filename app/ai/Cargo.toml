@@ -13,8 +13,11 @@ base64 = "0.22"
 blake3 = "1"
 commonty-ai = { path = "../../core/ai/core" }
 commonty-app-device = { path = "../device" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
 # the words of files given to a chat; quick-xml and zip are in the tree already
 commonty-pdf = { path = "../../core/pdf" }
+commonty-shared-pdf = { path = "../shared/pdf" }
 commonty-storage = { path = "../../core/storage/store" }
 commonty-storage-net = { path = "../../core/storage/net" }
 commonty-transport = { path = "../../core/transport" }

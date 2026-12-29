@@ -187,6 +187,7 @@ crate::inbox: impl Workspace :: pub fn due_on(&self, day: crate::date::Date, now
 crate::inbox: impl Workspace :: pub fn given(&mut self, teams: impl IntoIterator<Item = String>)
 crate::inbox: impl Workspace :: pub fn load_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn merge_personal(&mut self) -> Result<(), String>
+crate::inbox: impl Workspace :: pub fn next_reminder(&self, now: i64) -> Option<i64>
 crate::inbox: impl Workspace :: pub fn notice(&mut self)
 crate::inbox: impl Workspace :: pub fn sync_git(&mut self, now: i64)
 crate::inbox: impl Workspace :: pub fn to_say(&mut self, now: i64) -> Vec<Say>
@@ -380,13 +381,19 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub at: i64
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub by: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub copied: Option<Copied>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub deleted: bool
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub edited: bool
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub issue: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub reactions: Vec<(String, Vec<String>)>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub resolved: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub text: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub to: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copied
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copied :: pub by: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copied :: pub name: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copied :: pub team: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Cycle
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Cycle :: pub end: Date
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Cycle :: pub id: String
@@ -421,6 +428,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub labels: Vec<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub milestone: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub moved: Option<(String, String)>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub number: Option<u64>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub order: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub parent: Option<String>
@@ -591,6 +599,9 @@ crate::model: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)
 crate::model: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)] pub struct Capacity
 crate::model: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)] pub struct Capacity :: pub days_off: std::collections::BTreeSet<Date>
 crate::model: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)] pub struct Capacity :: pub hours: f64
+crate::model: impl Copied
+crate::model: impl Copied :: pub fn text(&self, words: &str) -> String
+crate::model: impl Copied :: pub fn words<'a>(&self, text: &'a str) -> Option<&'a str>
 crate::model: impl Default for Settings
 crate::model: impl Estimates
 crate::model: impl Estimates :: pub fn values(self) -> &'static[u32]
@@ -685,14 +696,19 @@ crate::notify: impl NoteKind
 crate::notify: impl NoteKind :: pub fn word(self) -> &'static str
 crate::notify: impl Personal
 crate::notify: impl Personal :: pub fn auto_sub(&mut self, issue: &str, at: i64)
+crate::notify: impl Personal :: pub fn drafts(&self) -> impl Iterator<Item = (&str, i64, &serde_json::Value)>
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
 crate::notify: impl Personal :: pub fn merge(&mut self, other: &Personal)
 crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note) -> bool
+crate::notify: impl Personal :: pub fn reminders(&self) -> impl Iterator<Item = (&str, i64)>
+crate::notify: impl Personal :: pub fn set_draft(&mut self, of: &str, words: serde_json::Value, now: i64) -> Result<i64, String>
 crate::notify: impl Personal :: pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64)
+crate::notify: impl Personal :: pub fn set_reminder(&mut self, issue: &str, at: Option<i64>, now: i64)
 crate::notify: impl Personal :: pub fn set_shape(&mut self, place: &str, mut shape: View, now: i64) -> i64
 crate::notify: impl Personal :: pub fn set_sub(&mut self, issue: &str, on: bool, at: i64)
 crate::notify: impl Personal :: pub fn shapes(&self) -> impl Iterator<Item = (&str, i64, &View)>
 crate::notify: impl Personal :: pub fn shown(&self, now: i64, archived: bool) -> Vec<(&Note, NoteState)>
+crate::notify: impl Personal :: pub fn snoozed(&self, now: i64) -> Vec<(&Note, NoteState)>
 crate::notify: impl Personal :: pub fn subscribed(&self, issue: &str) -> bool
 crate::notify: impl Personal :: pub fn take_preview(&self, me: &str, p: &Preview) -> Option<Reach>
 crate::notify: impl Personal :: pub fn to_bytes(&self) -> Vec<u8>
@@ -701,11 +717,16 @@ crate::notify: impl PersonalFile for MemoryFile
 crate::notify: impl Settings
 crate::notify: impl Settings :: pub fn decide(&self, k: NoteKind, team: &str, project: Option<&str>, issue: Option<&str>) -> Reach
 crate::notify: impl Settings :: pub fn reach_of(&self, k: NoteKind) -> Reach
+crate::notify: pub const DRAFTS: &str
 crate::notify: pub const FOLDED: &str
 crate::notify: pub const KINDS: [NoteKind; 10]
+crate::notify: pub const MAX_DRAFTS: usize
+crate::notify: pub const MAX_DRAFT_BYTES: usize
 crate::notify: pub const MAX_FILE: usize
 crate::notify: pub const MAX_NOTES: usize
+crate::notify: pub const MAX_REMINDERS: usize
 crate::notify: pub const MAX_SHAPES: usize
+crate::notify: pub const REMINDERS: &str
 crate::notify: pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview>
 crate::notify: pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Note>
 crate::notify: pub trait PersonalFile: Send
@@ -923,12 +944,14 @@ crate::store: impl Team :: pub fn keeps_block(&self, first: u64, last: u64, peer
 crate::store: impl Team :: pub fn labels(&self) -> Vec<Label>
 crate::store: impl Team :: pub fn last_order(&self) -> Option<String>
 crate::store: impl Team :: pub fn milestones(&self) -> Vec<Milestone>
+crate::store: impl Team :: pub fn moved(&self) -> impl Iterator<Item = &str>
 crate::store: impl Team :: pub fn new(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>) -> Team
 crate::store: impl Team :: pub fn number_came(&self, id: &str) -> Option<i64>
 crate::store: impl Team :: pub fn number_taken(&self, n: u64) -> bool
 crate::store: impl Team :: pub fn numbers_given(&self) -> impl Iterator<Item = (u64, crate::numbers::Block, &str)>
 crate::store: impl Team :: pub fn numbers_unsaid(&self, peer: u64) -> Option<u64>
 crate::store: impl Team :: pub fn open(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, now: i64) -> Team
+crate::store: impl Team :: pub fn others_of(&self, k: &Key) -> Option<&str>
 crate::store: impl Team :: pub fn parent_of(&self, id: &str) -> Option<String>
 crate::store: impl Team :: pub fn project_templates(&self) -> Vec<ProjectTemplate>
 crate::store: impl Team :: pub fn projects(&self) -> Vec<Project>
@@ -1119,6 +1142,8 @@ crate::workspace::extras: impl Workspace :: pub fn import_bytes(&mut self, team:
 crate::workspace::extras: impl Workspace :: pub fn import_pages(&mut self, team: &str, format: Format, found: Found) -> Result<Value, String>
 crate::workspace::extras: impl Workspace :: pub fn open_money(&mut self, team: &str, log: Box<dyn Log>, access: Arc<dyn Access>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn report(&self, a: &Value, now: i64) -> Result<Report, String>
+crate::workspace::issue_moved: impl Workspace
+crate::workspace::issue_moved: impl Workspace :: pub fn follow_moved(&mut self)
 crate::workspace::moved: impl Names
 crate::workspace::moved: impl Workspace
 crate::workspace::moved: impl Workspace :: pub fn holds(&self, team: &str) -> bool

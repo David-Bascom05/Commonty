@@ -15,6 +15,7 @@ pub mod quality;
 pub mod queue;
 pub mod resample;
 pub mod source;
+pub mod stretch;
 
 pub use encode::{encode_small, Small};
 pub use gain::Gain;

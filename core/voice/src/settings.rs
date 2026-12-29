@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::claims::Auto;
 use crate::history::Retention;
 use crate::pipeline::Mode;
+use crate::tone::Tone;
 
 /// The one folder Dictation keeps anything in, in the member's own space: Files does
 /// not show it, and a folder the person calls `dictation` is theirs (docs/design/dictation.md,
@@ -40,6 +41,10 @@ pub struct Account {
     pub modes: Vec<AppMode>,
     /// The apps the person allowed or refused a line break (`takes_lines`)
     pub line_breaks: BTreeMap<String, bool>,
+    /// How a text for another app is written: in the apps with one of their own (by `app_key`), and in all others, also where the
+    /// system does not say which app it is
+    pub tones: BTreeMap<String, Tone>,
+    pub tone: Tone,
     /// Seconds since the epoch of the last change; the later file wins.
     pub edited: u64,
 }
@@ -136,6 +141,8 @@ impl Default for Account {
                 .chain(TERMINALS.iter().map(|a| AppMode { app: a.to_string(), mode: Mode::Code, never: false }))
                 .collect(),
             line_breaks: BTreeMap::new(),
+            tones: BTreeMap::new(),
+            tone: Tone::Full,
             edited: 0,
         }
     }
@@ -152,6 +159,15 @@ impl Account {
             _ if is_terminal(app) => Some(Mode::Code),
             Some(m) => Some(m.mode),
             None => Some(default),
+        }
+    }
+
+    /// The tone of a text for this app; in a terminal always as heard.
+    pub fn tone_for(&self, app: Option<&str>) -> Tone {
+        match app {
+            Some(a) if self.mode_for(app) == Some(Mode::Code) || is_terminal(a) => Tone::Full,
+            Some(a) => self.tones.get(&app_key(a)).copied().unwrap_or(self.tone),
+            None => self.tone,
         }
     }
 
