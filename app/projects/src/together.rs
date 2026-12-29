@@ -27,6 +27,9 @@ use std::sync::{Arc, Mutex};
 
 // what is known of the shared teams, on this device alone
 const KNOWN: &str = ".commonty/projects/shared";
+// there once this device has looked for shared teams: those it finds the first
+// time were shared before it was set up, and are no news
+const LOOKED: &str = ".commonty/projects/looked";
 // another device's commit first: the namespace is opened again and what is
 // still to go goes with it
 const TURNS: usize = 4;
@@ -68,6 +71,9 @@ struct Shared {
     // the pictures in its namespace, by address
     #[serde(default)]
     pictures: BTreeSet<String>,
+    // shared with this person since the last round, and not told of yet
+    #[serde(default)]
+    untold: bool,
 }
 
 fn yes() -> bool {
@@ -182,6 +188,14 @@ impl Known {
     /// Who the person is in a shared team, its space and its people
     pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)> {
         self.0.get(team).map(|s| (s.me.clone(), s.space.clone(), Arc::new(Seats(Mutex::new(s.seated())))))
+    }
+
+    /// What was shared with this person and not told of yet
+    pub fn untold(&self) -> Vec<Untold> {
+        let one = |t: &String, s: &Shared, project, by| Untold { team: t.clone(), me: s.me.clone(), project, by };
+        let teams = self.0.iter().filter(|(_, s)| s.untold && s.whole).map(|(t, s)| one(t, s, None, None));
+        let given = self.0.iter().flat_map(|(t, s)| s.projects.iter().filter(|(_, g)| g.untold).map(move |(p, g)| one(t, s, Some(p.clone()), g.giver().map(|p| p.name.clone()))));
+        teams.chain(given).collect()
     }
 
     /// The others' files
@@ -310,18 +324,45 @@ pub fn carry(s: &Sitting) -> Result<bool, String> {
         records.extend(o["id"].as_str().map(String::from));
     }
     let mine = mine(device)?;
+    let first = device.saves(APP).read_here(LOOKED)?.is_none();
     let (mut came, mut out) = (false, Ok(()));
     for record in records {
-        match space(s, &record, &mine) {
+        match space(s, &record, &mine, first) {
             Ok(c) => came |= c,
             // the other spaces' still go; this one with the next round
             Err(e) => out = Err(e),
         }
     }
+    if first && out.is_ok() {
+        device.saves(APP).keep_here(LOOKED, b"1").map_err(|e| e.to_string())?;
+    }
     out.map(|_| came)
 }
 
-fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
+/// A team shared with the person, or a project of it they are a guest on
+pub struct Untold {
+    pub team: String,
+    pub project: Option<String>,
+    /// the person's own account's key
+    pub me: String,
+    /// who gave the project
+    pub by: Option<String>,
+}
+
+/// `all` are told of
+pub fn told(device: &Device, all: &[&Untold]) -> Result<(), String> {
+    let mut known = Known::read(device);
+    for u in all {
+        let Some(s) = known.0.get_mut(&u.team) else { continue };
+        match &u.project {
+            None => s.untold = false,
+            Some(p) => if let Some(g) = s.projects.get_mut(p) { g.untold = false },
+        }
+    }
+    known.keep(device)
+}
+
+fn space(sitting: &Sitting, record: &str, mine: &Mine, first: bool) -> Result<bool, String> {
     let device = sitting.device();
     let (users, account) = (device.users()?, device.account_key()?);
     let key = device.with_client(|c| Ok(c.device_key()))?;
@@ -354,6 +395,8 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
         let things = teams.iter().map(|t| Ok((t.clone(), commonty_accounts::users::hex32(&namespace(record, t).thing)?))).collect::<Result<Vec<_>, String>>()?;
         for (team, people) in fold(&chain, &users, &id, crate::now() as u64, &things)? {
             let s = known.0.entry(team).or_default();
+            // (one this person makes has them in it from the start)
+            s.untold |= s.people.is_empty() && !first;
             (s.space, s.me, s.len, s.people, s.whole) = (record.into(), hex::encode(account), len, people, true);
         }
         came = true;
@@ -384,7 +427,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
     for project in &projects {
         let mut last = Ok(false);
         for _ in 0..TURNS {
-            last = given::round(sitting, record, project, &mut known, false);
+            last = given::round(sitting, record, project, &mut known, false, !first);
             if last.is_ok() {
                 break;
             }

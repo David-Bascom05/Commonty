@@ -16,6 +16,7 @@ use commonty_app_device::signin::Config;
 use commonty_app_device::testing::*;
 use commonty_app_keystore::FileStore;
 use commonty_app_org::prelude::*;
+use commonty_shared_notify::{Board, Shown, System};
 use commonty_storage::catalog::BoxRec;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
@@ -125,6 +126,22 @@ fn people(role: &str) -> People {
     // as the app does by itself: from then on he can be given a namespace's keys
     ravi.shared_maintenance().unwrap();
     People { ann, ravi, family, rt: Some(rt), _tmp: tmp }
+}
+
+/// What a person is told outside the app
+fn board(d: &Device) -> std::sync::mpsc::Receiver<Shown> {
+    struct Screen(std::sync::mpsc::Sender<Shown>);
+    impl System for Screen {
+        fn show(&mut self, n: &Shown) {
+            let _ = self.0.send(n.clone());
+        }
+        fn take(&mut self, _: &[String]) {}
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    // a computer whose own lock locks the app: a note has its words
+    d.locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(d.notes.set(Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+    rx
 }
 
 /// One round behind the window, waited for
@@ -247,12 +264,19 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     let before = ask(&p.ann, json!({ "do": "guests", "project": gate }));
     assert_eq!((&before["guests"], &before["at"], &before["can"]), (&json!([]), &json!(null), &json!(true)));
     let at = ask(&p.ann, json!({ "do": "guests", "project": gate, "make": true }))["at"].clone();
+    // he has looked before, as after any sync
+    round(&p.ravi);
+    let (to_ann, to_ravi) = (board(&p.ann), board(&p.ravi));
     org(&p.ann, json!({ "do": "add", "id": p.family, "username": "ravi", "rung": "write", "at": at, "pin": PIN }));
     round(&p.ann);
     let guests = ask(&p.ann, json!({ "do": "guests", "project": gate }))["guests"].clone();
     assert_eq!(guests[0]["name"], "ravi", "{guests}");
 
     round(&p.ravi);
+    let told = to_ravi.recv_timeout(std::time::Duration::from_secs(20)).expect("nobody told him of the project");
+    assert_eq!(told.title, "ann shared Gate with you");
+    assert!(p.ravi.notes.get().unwrap().press(&told.key));
+    assert_eq!(p.ravi.notes.get().unwrap().take_pressed(), Some(json!({ "app": "projects", "place": { "place": { "kind": "project", "team": team, "project": gate } } })));
     assert_eq!(teams(&p.ravi).iter().map(|t| t["name"].clone()).collect::<Vec<_>>(), [json!("House")]);
     assert_eq!(issue(&p.ravi, &hinge)["title"], "Oil the hinge");
     // nothing of the rest is on his device, opened or not
@@ -288,6 +312,10 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     assert!(ask(&p.ravi, json!({ "do": "issue", "id": hinge })).to_string().contains("Olive"));
     assert_eq!(issue(&p.ravi, &squeak)["key"], issue(&p.ann, &squeak)["key"]);
 
+    // once, and never to who gave it
+    assert_eq!(to_ann.try_recv().ok(), None);
+    assert!(!to_ravi.try_iter().any(|n| n.title.contains("shared")));
+
     // taken out again: what comes after does not reach him
     let key = guests[0]["key"].clone();
     org(&p.ann, json!({ "do": "ungrant", "id": p.family, "who": { "person": key }, "at": at, "pin": PIN }));
@@ -305,9 +333,17 @@ fn a_team_of_ones_own_goes_to_the_family_and_both_go_on_in_it() {
     let old = id(ask(&p.ann, json!({ "do": "create", "team": own, "title": "Paint the door", "assignee": "ann" })));
     ask(&p.ann, json!({ "do": "comment", "id": old, "text": "Two coats" }));
     let before = pictured(&p.ann, &own, &old, "before");
+    // each has looked before, as after any sync
+    round(&p.ann);
+    round(&p.ravi);
+    let (to_ann, to_ravi) = (board(&p.ann), board(&p.ravi));
     let team = id(ask(&p.ann, json!({ "do": "moveTeam", "team": own, "space": p.family })));
     round(&p.ann);
     round(&p.ravi);
+    let told = to_ravi.recv_timeout(std::time::Duration::from_secs(20)).expect("nobody told him of the team");
+    assert_eq!((told.title.as_str(), told.quiet().title.as_str()), ("ann shared House with you", "Projects"));
+    assert!(p.ravi.notes.get().unwrap().press(&told.key));
+    assert_eq!(p.ravi.notes.get().unwrap().take_pressed(), Some(json!({ "app": "projects", "place": { "place": { "kind": "list", "team": team, "scope": "" } } })));
     let door = ask(&p.ravi, json!({ "do": "list", "team": team }))["rows"].as_object().unwrap().keys().next().unwrap().clone();
     let there = issue(&p.ravi, &door);
     assert_eq!((&there["title"], &there["key"]), (&json!("Paint the door"), &json!("HM-1")));
@@ -317,6 +353,9 @@ fn a_team_of_ones_own_goes_to_the_family_and_both_go_on_in_it() {
     round(&p.ravi);
     round(&p.ann);
     assert_eq!(issue(&p.ann, &door)["priority"], 1);
+    // once, and never to who shared it
+    round(&p.ravi);
+    assert_eq!((to_ravi.try_recv().ok(), to_ann.try_recv().ok()), (None, None));
     // read again after a lock: one team, not two, and nothing written twice
     p.ann.lock(Why::Asked);
     p.ann.unlock(Some(PIN)).unwrap();
