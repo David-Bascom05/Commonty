@@ -68,7 +68,7 @@ const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; char
 // the page's rules, as the box's program sends them
 const rules = /RULES: &str = "([^;]+(?:;[^"]*)?)"/s.exec(await readFile(join(core, "boxes/src/serving.rs"), "utf8"))[1].replace(/\\\n\s*/g, "");
 const links = new Map(), asked = [], came = new Map();
-let slow = 0, thin = 0, busy = 0, lost = 0;
+let slow = 0, thin = 0, busy = 0, lost = 0, hold = null, fails = null;
 const door = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   asked.push({ when: Date.now(), url: req.url, headers: JSON.stringify(req.headers), method: req.method });
@@ -76,6 +76,9 @@ const door = createServer(async (req, res) => {
   if (url.pathname === "/") return say(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": rules, "referrer-policy": "no-referrer" }, await readFile(join(files, "index.html")));
   const file = /^\/_\/([\w./-]+)$/.exec(url.pathname)?.[1];
   if (file && !file.includes("..") && TYPES[extname(file)]) {
+    // one that comes late, and one that does not come the first time
+    if (hold?.file === file) await hold.until;
+    if (fails === file) { fails = null; return req.socket.destroy(); }
     const head = { "content-type": TYPES[extname(file)], "service-worker-allowed": "/" };
     const small = /\bgzip\b/.test(req.headers["accept-encoding"]) && await readFile(join(files, `${file}.gz`)).catch(() => null);
     if (small) return say(200, { ...head, "content-encoding": "gzip" }, small);
@@ -107,8 +110,10 @@ const door = createServer(async (req, res) => {
     l.who ??= req.headers["link-opening"];
     if (!l.who || l.who !== req.headers["link-opening"]) return say(404);
   }
-  const all = pack === "list" ? l.list : l.packs[pack], from = Number(url.searchParams.get("from")), to = Number(url.searchParams.get("to"));
-  if (!all || !(from < to && to <= all.length && to - from <= 4 << 20)) return say(404);
+  const all = pack === "list" ? l.list : l.packs[pack], from = Number(url.searchParams.get("from")), asks = Number(url.searchParams.get("to"));
+  // the list is given as far as it goes, as the door does
+  const to = pack === "list" && all ? Math.min(asks, all.length) : asks;
+  if (!all || !(from < to && to <= all.length && asks - from <= 4 << 20)) return say(404);
   if (slow) await new Promise((r) => setTimeout(r, slow));
   // a thin line: a little at a time
   if (thin) {
@@ -159,13 +164,24 @@ for (const l of [all, one, secret]) links.set(l.id, l);
 // ---- the page
 
 const b = await browser(chromium);
-const shot = async (p, name) => { if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}.png`), await p.shot()); } };
+// the kit's own styles, all of them: what of them fits something on the page has
+// to be in those the page was given (app/links-site.py)
+const KIT = await readFile(process.env.KIT ?? join(core, "../../app/web/kit/kit.css"), "utf8"), undressed = new Set();
+const dressed = async (p) => { for (const s of await p.run(`(() => {
+  const each = (rules) => [...rules].flatMap((r) => (r.selectorText ? r.selectorText.split(/,(?![^(\\[]*[)\\]])/).map((s) => s.trim()) : r.cssRules && !(r instanceof CSSKeyframesRule) ? each(r.cssRules) : []));
+  const kit = new CSSStyleSheet(); kit.replaceSync(${JSON.stringify(KIT)});
+  const given = [...document.styleSheets].find((s) => s.href?.endsWith("/kit.css"));
+  if (!given) return ["no kit.css"];
+  const has = new Set(each(given.cssRules));
+  return each(kit.cssRules).filter((s) => { if (has.has(s)) return false; try { return document.querySelector(s.replace(/::[\\w-]+|:(hover|active|focus(-visible|-within)?|disabled|checked|open)/g, "") || "*"); } catch { return false; } });
+})()`)) undressed.add(s); };
+const shot = async (p, name) => { await dressed(p); if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}.png`), await p.shot()); } };
 // what is saved is kept here instead of on a disk
 const SAVED = `window.saved = []; const real = URL.createObjectURL; const blobs = new Map();
   URL.createObjectURL = (b) => { const u = real.call(URL, b); blobs.set(u, b); return u; };
   HTMLAnchorElement.prototype.click = function () { window.saved.push({ name: this.download, blob: blobs.get(this.href), type: blobs.get(this.href)?.type }); };
   delete window.showSaveFilePicker;`;
-const open = async (hash, o = {}) => { const p = await page(b, { width: 1100, height: 760, script: SAVED, ...o }); await p.open(`${site}#${hash}`); return p; };
+const open = async (hash, o = {}) => { const p = await page(b, { width: 1100, height: 760, script: SAVED, ...o }); await p.open(`${site}#${hash}`); const close = p.close; p.close = async () => { await dressed(p); await close.call(p); }; return p; };
 const press = (p, find) => p.run(`(${find}).click()`);
 const back = async (p) => { await press(p, "document.querySelector('[aria-label=Back]')"); await p.until("!document.querySelector('.lk-one')", "the list again"); };
 const row = (name) => `[...document.querySelectorAll(".lk-open")].find((r) => r.querySelector("b").textContent === ${JSON.stringify(name)})`;
@@ -612,12 +628,65 @@ async function photos() {
   await p.close();
 }
 
+// ---- how soon: what is seen first waits for nothing that it does not need
+
+async function soon() {
+  const text = await link({ title: "Note", items: [["note.txt", Buffer.from("under the blue pot")]] }), tile = items[0][1];
+  const album = await link({ title: "Lake", kind: "photos", items: Array.from({ length: 40 }, (_, i) => [`IMG_${i}.jpg`, png(30, 20), { w: 30, h: 20 }, { tile }]) });
+  const single = await link({ title: "Bank", kind: "passwords", opens: 1, items: [["Bank.txt", Buffer.from("x")]] });
+  for (const l of [text, album]) links.set(l.id, l);
+  links.set(single.id, { ...single, once: true });
+  const of = (l, from) => asked.slice(from).map((a) => a.url).filter((u) => u.includes(l.id)).map((u) => u.split("/").pop().replace(/\?.*/, ""));
+  const till = async (what, ok) => { for (let i = 0; i < 200; i++) { if (ok()) return true; await new Promise((r) => setTimeout(r, 50)); } check(what, false); return false; };
+  // with the page's own script still on its way, the list and the content are asked for
+  let go;
+  const late = (file) => { hold = { file, until: new Promise((r) => { go = r; }) }; };
+  late("site/page.js");
+  let at = asked.length;
+  const opening = open(text.hash);
+  if (await till("the content is asked for before the page's script is here", () => of(text, at).length >= 2)) held++;
+  check("no letters before it", !asked.slice(at).some((a) => a.url.includes("/fonts/")));
+  go();
+  const p = await opening;
+  await settled(p);
+  check("and each once", of(text, at).join() === "list,0", of(text, at));
+  await p.until("[...document.fonts].some((f) => f.family.includes('Public Sans') && f.status === 'loaded')", "the letters after it");
+  await p.close();
+  // a list longer than a step of its length is one question
+  at = asked.length;
+  const a = await open(album.hash, { width: 390, height: 780 });
+  await a.until("document.querySelectorAll('.lk-photo img').length > 1", "the photos");
+  check("a long list is one question", links.get(album.id).list.length > 8192 && of(album, at).filter((x) => x === "list").length === 1, of(album, at));
+  await a.close();
+  // what opens once is not opened ahead
+  late("site/page.js");
+  at = asked.length;
+  const opens = open(single.hash);
+  await till("its list", () => of(single, at).length >= 1);
+  await new Promise((r) => setTimeout(r, 500));
+  go();
+  const o = await opens;
+  await o.until("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Open it')", "the button");
+  check("what opens once is opened by its button only", of(single, at).join() === "list", of(single, at));
+  await o.close();
+  hold = null;
+  // a script that did not come is asked for again when it is needed
+  fails = "site/save.js";
+  const s = await open(text.hash);
+  await settled(s);
+  await s.until("[...document.styleSheets].some((x) => x.href?.endsWith('letters.css'))", "what comes after");
+  await press(s, "document.querySelector('.lk-bar .lk-wide button')");
+  await s.until("saved.length === 1", "it is saved all the same");
+  check("the script had failed once", fails === null);
+  await s.close();
+}
+
 // ---- by hand, on a phone with a poor line: what was found there
 
 async function phone() {
   const html = await readFile(join(files, "index.html"), "utf8"), wants = new Set(), seen = new Set(["site/page.js"]);
-  for (const f of seen) for (const [, to] of (await readFile(join(files, f), "utf8")).matchAll(/^(?:import|export)\b(?:[^;"]*\bfrom)? *"(\.[^"]+)"/gm)) { const n = join(f, "..", to); seen.add(n); wants.add(n); }
-  const ahead = [...html.matchAll(/modulepreload" href="\/_\/([^"]+)"/g)].map((m) => m[1]);
+  for (const f of seen) for (const [, to] of (await readFile(join(files, f), "utf8")).matchAll(/\b(?:import|from) *"(\.[^"]+)"/g)) { const n = join(f, "..", to); seen.add(n); wants.add(n); }
+  const ahead = [...html.matchAll(/(?:modulepreload" href|module" async src)="\/_\/([^"]+)"/g)].map((m) => m[1]);
   check("every script is asked for at once, not one after another", ahead.sort().join() === [...wants].sort().join(), { ahead, wants: [...wants].sort() });
   check("something moves before any script is here", /<main id="view">.*c-spin/.test(html));
   const before = html.slice(0, html.indexOf("<main")), styles = [...before.matchAll(/rel="stylesheet" href="\/_\/([^"]+)"/g)].map((m) => m[1]);
@@ -689,10 +758,11 @@ async function phone() {
   await m.close();
 }
 
-for (const f of [vectors, phone, outside, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, soon, phone, outside, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 
+check("it has every style of the kit that fits it", !undressed.size, [...undressed]);
 // what the box was told, all along
 const told = asked.map((a) => `${a.method} ${a.url} ${a.headers}`).join("\n");
 check("a shared script asked for nothing", !told.includes("/ran"));

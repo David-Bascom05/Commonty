@@ -6,13 +6,18 @@
 
 import { el, icon } from "../kit/dom.js";
 import "../kit/button.js";
-import "../kit/field.js";
 import "../kit/iconbutton.js";
-import "../kit/copyfield.js";
 import { kindOf, iconOf, languageOf, endOf } from "../shared/kinds.js";
-import { read, wait, Opened, Gone, Locked, Later, Newer, SEGMENT } from "./opens.js";
-import { saveOne, saveAll, base } from "./save.js";
-import { add, Full, TooLarge } from "./adds.js";
+import { read, wait, sound, base, Opened, Full, Gone, Locked, Later, Newer, TooLarge, SEGMENT } from "./opens.js";
+import { taken } from "./ahead.js";
+
+// what the first look does not need comes after it. A browser may remember that
+// a script did not come: it is asked for once more under another address
+let again = 0;
+const script = (name) => import(name).catch(() => import([name, ++again].join("?")));
+const saveOne = async (...a) => (await script("./save.js")).saveOne(...a);
+const saveAll = async (...a) => (await script("./save.js")).saveAll(...a);
+const add = async (...a) => (await script("./adds.js")).add(...a);
 
 // the types a file is ever given, by its name's ending. An SVG can hold a
 // script and has none: it is saved, not shown
@@ -31,7 +36,7 @@ const files = (n) => `${n} ${n === 1 ? "file" : "files"}`;
 let opened = null, list = null, folder = "", close = null;
 
 function draw(...what) { close?.(); close = null; view.replaceChildren(...what); scrollTo(0, 0); }
-function card(title, ...rest) { draw(el("div", { className: "lk-mid" }, el("div", { className: "lk-card" }, el("h1", { text: title }), ...rest))); }
+function card(title, ...rest) { draw(el("div", { className: "lk-mid" }, el("div", { className: "lk-card" }, el("h1", { text: title }), ...rest))); seen(); }
 
 const at = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const why = (e) => (e instanceof Gone ? "This link has ended." : e instanceof Later ? `This link has been opened too often. It opens again at ${at(e.seconds)}.` : "This could not be fetched.");
@@ -41,7 +46,10 @@ function failed(e) {
   else card("This could not be opened", el("c-button", { label: "Try again", variant: "secondary", onclick: () => start() }));
 }
 
-function asks(wrong) {
+async function asks(wrong) {
+  const mine = opened;
+  try { await script("../kit/field.js"); } catch (e) { if (mine === opened) failed(e); return; }
+  if (mine !== opened) return;
   const field = el("c-field", { id: "password", label: "Password", type: "password", error: wrong ? "That is not the password." : "" });
   const button = el("c-button", { label: "Open", type: "submit", full: true });
   card("This link has a password", el("form", { className: "lk-ask", onsubmit: async (e) => {
@@ -54,7 +62,15 @@ function asks(wrong) {
   field.focus();
 }
 
-const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteger(n) && n >= 0) && /^[0-9a-f]{64}$/.test(p.key);
+// the first is seen: now what it did not need, and would have waited for
+let after = false;
+function seen() {
+  if (after) return;
+  after = true;
+  document.head.append(el("link", { rel: "stylesheet", href: new URL("./letters.css", import.meta.url).href }));
+  for (const s of ["./save.js", ...(list?.adds ? ["./adds.js"] : [])]) script(s).catch(() => {}); // asked for again when it is pressed
+}
+
 // ---- where one is: the browser's own Back goes from a photo to the list and
 // from a folder to the one above, and only then out of the link
 
@@ -92,6 +108,7 @@ function shown(got) {
   else if (list.films.length === 1 && !list.coming && !list.adds) first = () => one(list.films, 0);
   else if (list.items.length === 1 && !list.coming && !list.adds) first = () => one(list.items, 0); else first = all;
   place();
+  setTimeout(seen, 3000); // or its pictures take long
   if (list.coming) more(opened);
 }
 
@@ -153,6 +170,7 @@ function all() {
       here.map((i) => row(iconOf(i.name), called(i), long(i), () => to({ folder, name: i.name }),
         el("c-iconbutton", { icon: "download", label: `Download ${called(i)}`, onclick: () => saveThis(i) }))))));
   close = photos?.end ?? null;
+  if (!here.some((i) => list.photos && i.parts.tile)) seen();
 }
 
 // a playlist: what its songs are called, and no sound
@@ -179,6 +197,7 @@ async function songs(item) {
       el("span", { className: "n", text: String(n + 1) }),
       el("div", {}, el("b", { text: word(s.title) }), el("span", { text: [word(s.artist), word(s.album)].filter(Boolean).join(" · ") })),
       el("span", { className: "n", text: Number.isFinite(s.ms) ? clock(s.ms) : "" }))))));
+  seen();
 }
 
 // what opens once: said before it is, and then shown for as long as the page is open
@@ -186,8 +205,9 @@ function once() {
   const button = el("c-button", { label: "Open it", full: true, onclick: async () => {
     const mine = opened, item = list.items[0];
     button.busy = true;
-    mine.open();
     try {
+      await script("../kit/copyfield.js"); // before it is opened, which is once
+      mine.open();
       const rows = item.parts.rows ? JSON.parse(await new Blob(await mine.whole(item.parts.rows)).text()) : null;
       if (mine === opened) entry(item, rows);
     } catch (e) { if (mine === opened) failed(e); }
@@ -213,7 +233,7 @@ async function written(item) {
   close = () => left.abort();
   let blocks, lines;
   try {
-    [{ lines }, blocks] = await Promise.all([import("./lines.js"), opened.whole(item.parts.lines, left.signal).then((b) => new Blob(b).text()).then(JSON.parse)]);
+    [{ lines }, blocks] = await Promise.all([script("./lines.js"), opened.whole(item.parts.lines, left.signal).then((b) => new Blob(b).text()).then(JSON.parse)]);
   } catch (e) { if (!left.signal.aborted) failed(e); return; }
   if (left.signal.aborted) return;
   const near = new IntersectionObserver((seen) => { for (const s of seen) if (s.isIntersecting) { near.unobserve(s.target); s.target.fetch(); } }, { rootMargin: "800px" });
@@ -240,17 +260,19 @@ async function written(item) {
       el("c-button", { label: "Download", icon: "download", variant: "secondary", onclick: () => (others ? save(`${list.title}.zip`, list.items.reduce((n, i) => n + i.parts.whole.size, 0), (s, t) => saveAll(opened, list.title, list.items, s, t)) : saveThis(item)) })),
     list.adds ? el("p", { className: "lk-adds", text: "Only whoever made this link sees what you add." }) : null,
     el("article", { className: "lk-lines" }, lines(Array.isArray(blocks) ? blocks : [], file))));
+  seen();
   close = () => { left.abort(); near.disconnect(); urls.forEach((u) => URL.revokeObjectURL(u)); };
 }
 
 // photos as a grid of squares: each picture is fetched as it comes near, a few at a time
+// (the first by itself, or on a poor line none is seen until all are here)
 const FETCHES = 6;
 function grid(items) {
   const left = new AbortController(), urls = [], waits = new Set();
-  let busy = 0;
+  let busy = 0, came = 0;
   const next = async () => {
     const [cell] = waits;
-    if (!cell || busy >= FETCHES || left.signal.aborted) return;
+    if (!cell || busy >= (came ? FETCHES : 1) || left.signal.aborted) return;
     waits.delete(cell);
     busy++;
     next();
@@ -262,7 +284,7 @@ function grid(items) {
       const img = el("img", { alt: "", src: url });
       await img.decode();
       cell.querySelector(".icon")?.replaceWith(img);
-    } catch { /* its sign stays, and it still opens */ } finally { busy--; next(); }
+    } catch { /* its sign stays, and it still opens */ } finally { busy--; came++; seen(); next(); }
   };
   const near = new IntersectionObserver((seen) => {
     for (const s of seen) if (s.isIntersecting) { near.unobserve(s.target); waits.add(s.target); }
@@ -377,7 +399,7 @@ function one(among, n) {
     // its picture first, which is small; the film takes the line for longer
     if (tile) await Promise.race([picture(tile, signal).then((u) => { e.poster = own(u); }).catch(() => {}), wait(4000, signal)]); // only the picture before it plays
   };
-  const put = (e, src) => { if (src) e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(kind === "audio" ? el("div", { className: "lk-sound" }, icon(iconOf(item.name), 40), el("b", { text: base(item.name) }), e) : e); return e; };
+  const put = (e, src) => { if (src) e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(kind === "audio" ? el("div", { className: "lk-sound" }, icon(iconOf(item.name), 40), el("b", { text: base(item.name) }), e) : e); seen(); return e; };
   // a photo by its tile at once, then as it is to be looked at, and the next one after it
   const photo = async () => {
     const { about, parts: { tile, screen } } = item, whole = (x) => Number.isSafeInteger(x) && x > 0;
@@ -426,10 +448,7 @@ function one(among, n) {
       url = await blob(part, type, signal, told);
       put(kind === "pdf" ? el("iframe", { title: base(item.name) }) : el("img", { alt: base(item.name) }), url);
     } else if (["text", "code", "markdown"].includes(kind) && part.size <= MOST_TEXT) {
-      // its letters come with it: a text without them is an empty page
-      const letters = kind === "markdown" ? null : Promise.race([document.fonts.load("500 1em 'IBM Plex Mono'").catch(() => null), wait(5000, signal).catch(() => null)]); // without them, the browser's own
       const said = await text().catch((e) => { if (e instanceof TypeError) return null; throw e; });
-      await letters;
       if (signal.aborted) return;
       if (said === null) { none(); return; }
       stage.classList.remove("c-dark"); // read as on paper
@@ -442,7 +461,7 @@ function one(among, n) {
         stage.replaceChildren(el("c-code", { className: "lk-text", text: said, language: languageOf(item.name) }));
       } else stage.replaceChildren(el("div", { className: "lk-text plain", text: said }));
     } else none();
-  })().catch((e) => { if (!signal.aborted) none(why(e), e instanceof Gone || e instanceof Later ? null : el("c-button", { label: "Try again", variant: "secondary", onclick: () => one(among, n) })); }).finally(() => { if (signal.aborted && url) URL.revokeObjectURL(url); });
+  })().catch((e) => { if (!signal.aborted) none(why(e), e instanceof Gone || e instanceof Later ? null : el("c-button", { label: "Try again", variant: "secondary", onclick: () => one(among, n) })); }).finally(() => { seen(); if (signal.aborted && url) URL.revokeObjectURL(url); });
 }
 
 // ---- adding: one file after another, with how far it is and a way to stop
@@ -523,10 +542,12 @@ async function start() {
   let link;
   try { link = read(location.hash); } catch (e) { if (!(e instanceof Newer)) throw e; card("This page is older than the link", el("c-button", { label: "Load it again", variant: "secondary", onclick: () => location.reload() })); return; }
   if (!link) { card("Part of this link is missing", el("p", { text: "Copy all of it, to its last letter." })); return; }
-  opened = new Opened(link);
+  // begun while this script was still on its way (ahead.js)
+  const begun = taken();
+  opened = begun?.opened ?? new Opened(link);
   draw(el("div", { className: "lk-mid" }, el("span", { className: "c-spin" })));
   const mine = opened;
-  try { const got = await mine.list(); if (mine === opened) shown(got); } catch (e) { if (mine === opened) { if (e instanceof Locked) asks(false); else failed(e); } }
+  try { const got = await (begun?.list ?? mine.list()); if (mine === opened) shown(got); } catch (e) { if (mine === opened) { if (e instanceof Locked) asks(false); else failed(e); } }
 }
 addEventListener("hashchange", start);
 start();

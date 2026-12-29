@@ -348,6 +348,18 @@ On a poor line and a phone (`tests/links/page.mjs`, `phone`):
   one after another. `first.css` is all that something moving waits for; the
   kit's styles come after it. The door sends its scripts and styles packed
   (gzip) to a browser that takes that.
+- The first script (`ask.js`) is under 1 KB and asks for the list while the
+  others are on their way; as soon as the list is open, `ahead.js` asks for
+  what is seen first of it: a text, a page's lines, a list's songs, the first
+  small picture. Never of a link that opens so many times: that is its button's.
+- Nobody knows how long a list is before it is here. The page asks for 64 KiB
+  and the door gives what there is, so a list is one question and not two.
+- The kit's letters are as many bytes as all the rest. What is shared is shown
+  first in the reader's own, and changes to the kit's when they are here. What
+  only a press needs (saving, adding, a password's field) comes after it too.
+- The package (`app/links-site.nix`) leaves out the kit's styles that this page
+  has nothing for, and comments and long names: 24 KB before the content and
+  not 42, or 85 with the letters.
 - A photo is shown by its small picture until the large one is here, in the
   same place. The next photo is fetched meanwhile.
 - A film's picture comes first, then 256 KiB of the film, then twice as much
