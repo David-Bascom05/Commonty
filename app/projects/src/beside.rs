@@ -41,6 +41,12 @@ pub trait Beside: Send + Sync {
     fn titles(&self, device: &Device, of: &BTreeSet<Thing>) -> Result<BTreeMap<Thing, String>, String>;
     /// Those whose title holds `text`, the best to offer first
     fn offer(&self, device: &Device, text: &str) -> Result<Vec<(Thing, String)>, String>;
+    /// The id a link to this one keeps: one that stays its own, whatever
+    /// becomes of what was offered
+    fn lasting(&self, device: &Device, of: &Thing) -> Result<String, String> {
+        let _ = device;
+        Ok(of.1.clone())
+    }
     /// Every repository, and what those with these ids hold
     fn repositories(&self, device: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String>;
     /// The id of the repository of this name, made if it has none
@@ -261,6 +267,12 @@ pub(crate) fn before<'a>(device: &Device, who: &str, action: &'a Value) -> Resul
     if let Some(name) = action["to"]["repo"].as_str().and_then(|r| r.strip_prefix(NAMED)) {
         let id = BESIDE.get().ok_or("nothing to link")?.identify(device, name)?;
         action.to_mut()["to"]["repo"] = json!(id);
+    }
+    if action["to"]["kind"] == "file" && action["to"]["photo"] != true {
+        if let Some(file) = action["to"]["file"].as_str() {
+            let id = BESIDE.get().ok_or("nothing to link")?.lasting(device, &("file", file.into()))?;
+            action.to_mut()["to"]["file"] = json!(id);
+        }
     }
     let Ok(to) = serde_json::from_value::<To>(action["to"].clone()) else { return Ok(action) };
     with(device, who, |_| ())?;

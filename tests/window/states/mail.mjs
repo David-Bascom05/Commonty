@@ -38,8 +38,9 @@ const APP = `(() => {
       // the first word of its password is what comes of it
       bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
+      pictures: a.do === "pictures" && { html: window.__html.replace("Words", "Drawn"), blocked: 1, came: window.__came ?? 2 },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob", unsubscribe: 0,
-        token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
+        token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : a.id === "30" ? window.__pictures ?? 0 : 0, pictures: a.id === "30" ? window.__pictures ?? 0 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
         answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
@@ -111,6 +112,7 @@ const APP = `(() => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
+    if (a.do === "saveAll") return { files: 2 };
     if (a.do === "star") { for (const e of [...all, ...older].filter((x) => a.ids.includes(x.id))) e.starred = a.on; return { ok: true }; }
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends, goes: Boolean(window.__sends) } : was(a) ?? { ok: true };
@@ -153,7 +155,7 @@ await look({
   also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
-    const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
+    const until = async (is) => { let said = await items(); for (const end = Date.now() + 10000; Date.now() < end && !is(said);) { await p.run("new Promise(requestAnimationFrame)"); said = await items(); } return is(said) ? null : said; };
     const expect = async (is, words) => { const said = await until(is); if (said !== null) found.push(`${words}: ${JSON.stringify(said.slice(0, 60))}`); return said === null; };
     const press = (name) => p.run(PRESS(name));
     const mail = async () => { await p.run(`import("./app.js").then((m) => { m.go("mail"); })`); await press("Inbox"); };
@@ -166,8 +168,8 @@ await look({
       }
     }
     if (mode === "full") {
-      const see = async (is, words) => { for (let i = 0; i < 50; i++) { if (await p.run(is)) return; await p.run("new Promise((r) => setTimeout(r, 100))"); } found.push(words); };
-      const pause = () => p.run("new Promise((r) => setTimeout(r, 300))");
+      const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
+      const pause = () => p.settled();
       const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "${name}").click()`);
       const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
       const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
@@ -226,6 +228,16 @@ await look({
       await row("2");
       await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
       if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");
+      // on paper, by the menu and by its key: the message that is open, and it alone
+      const printed = (n) => `((all) => all.length === ${n} && all.every((a) => a.id === "2" && /\\d/.test(a.when)))(window.__mail.filter((a) => a.do === "print"))`;
+      if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
+      else await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`);
+      await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "Print")`, "a message cannot be printed");
+      await picksIn("Print");
+      await see(printed(1), "Print does not print the open message");
+      await see(`!document.querySelector(".c-menu")`, "the menu stays after Print");
+      if (await p.run(`(() => { const ev = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return !ev.defaultPrevented; })()`)) found.push("Ctrl + P prints the window");
+      await see(printed(2), "Ctrl + P does not print the open message");
       // exactly that address goes to the Trash from now on, and Undo or the same menu ends it
       const sender = async (item) => {
         if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
@@ -299,6 +311,9 @@ await look({
       await row("2");
       const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;
       await see(`${views} === "View,View"`, "the PDF and the picture, and only they, do not offer View");
+      // both at once, by one press; it says how many there were
+      await p.run(`document.querySelector(".files .save-all button").click()`);
+      await see(`window.__mail.filter((a) => a.do === "saveAll" && a.id === "2").length === 1 && document.querySelector(".c-toasts, .c-toast")?.textContent.includes("Saved 2 files")`, "Save all does not save the message's files");
       const over = `Boolean(document.querySelector(".file-over"))`, bar = (l) => `document.querySelector('.fv-bar [aria-label="${l}"]')`;
       const view = (name) => p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("${name}")).querySelector("c-button button").click()`);
       await view("roof.png");
@@ -529,8 +544,10 @@ await look({
       const fill = (password) => p.run(`(() => { const f = document.querySelectorAll(".mailbox-form input"); f[0].value = "ann.with.a.long.name@old.example"; f[1].value = "${password}"; f[1].dispatchEvent(new Event("input", { bubbles: true })); document.querySelector(".mailbox-form").requestSubmit(); })()`);
       await fill("wrong");
       await see(`document.querySelector(".c-popup .wrong:not([hidden])")?.textContent.includes("Invalid credentials")`, "a mailbox that refuses says nothing");
+      // asked how far it is every 300 ms, so the page has no rest: twice asked, and the form stays
+      const asked = `window.__mail.filter((a) => a.do === "oldState").length`, already = await p.run(asked);
       await fill("right");
-      await pause();
+      await see(`${asked} >= ${already + 2}`, "nobody asks how far another mailbox is");
       if (!(await p.run(`Boolean(document.querySelector(".mailbox-form"))`))) found.push("the form goes before the mailbox let this in");
       await p.run(`window.__old = { ...window.__old, connecting: false, percent: 7, new: 200 }`);
       await see(`!document.querySelector(".mailbox-form") && document.querySelector("c-settings").innerText.includes("ann.with.a.long.name@old.example: 7% read, 200 added")`, "another mailbox does not say how far it is");
@@ -688,7 +705,8 @@ await look({
           await see(there("1"), "the first message is not listed");
           await push("1", by, 0, async () => {
             if (process.argv[4]) writeFileSync(`${process.argv[4]}/pushed${by}-${width}.png`, await p.shot());
-            if (!await p.run(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === innerWidth + ${by}); })()`)) found.push("what a pushed message uncovers is not beside it");
+            // the finger is still down: the last move is waited for
+            await see(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === document.querySelector(".items").clientWidth + ${by}); })()`, "what a pushed message uncovers is not beside it");
           });
           await see(`!${there("1")} && !${opened} && window.__mail.some((a) => a.do === "markAll" && a.archived === true && a.ids.join() === "41,40,1")`, "a message pushed aside is not archived");
           await undo();
@@ -882,6 +900,9 @@ await look({
         const loads = await p.run("window.__loads");
         if (loads !== 1) found.push(`an HTML message is loaded ${loads} times as it opens, not once`);
         const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
+        // the frame is being shown: a click into one that was loaded and not
+        // drawn yet goes nowhere, and Chromium may never say it was taken
+        await p.drawn("Words");
         await p.click(x, y);
         await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
         // not waited for: the frame it is pressed in goes with it, and Chromium
@@ -889,6 +910,32 @@ await look({
         p.key("k", 75, "k").catch(() => {});
         await see(`document.querySelector(".reader h2")?.textContent === "What Ann wrote"`, "after a click into an HTML message the keys do nothing");
         const key = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
+        // pictures on other servers: only by the press, for this message
+        const asked = `window.__mail.filter((a) => a.do === "pictures").length`;
+        const load = async (came) => { await p.run(`window.__pictures = 3; window.__came = ${came}`); await mail(); await row("30"); await see(`document.querySelector(".mail-pictures c-button")?.checkVisibility()`, "no Show pictures"); };
+        await load(0);
+        if (await p.run(asked)) found.push("pictures are asked for without a press");
+        if (!await p.run(`document.querySelector(".mail-pictures").textContent.includes("The sender can see that you opened it.")`)) found.push("Show pictures does not say what the sender sees");
+        const showThem = `document.querySelector(".mail-pictures c-button").click()`;
+        await p.run(showThem);
+        await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("The pictures did not load"))`, "pictures that did not come are not said");
+        if (!await p.run(`Boolean(document.querySelector(".mail-pictures"))`)) found.push("Show pictures is gone though none came");
+        await load(2);
+        await p.run(showThem);
+        await see(`document.getElementById("mail-html").srcdoc.includes("Drawn") && !document.querySelector(".mail-pictures") && document.querySelector(".pictures-left")?.textContent === "1 remote image not loaded"`, "Show pictures does not draw them");
+        // on paper as it stands: with them now, without them once it is opened again
+        const paper = async (shown) => {
+          const n = await p.run(`window.__mail.filter((a) => a.do === "print").length`);
+          await p.run(`document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true, cancelable: true }))`);
+          await see(`((all) => all.length === ${n + 1} && all.at(-1).id === "30" && all.at(-1).pictures === ${shown})(window.__mail.filter((a) => a.do === "print"))`, `printed ${shown ? "without the pictures shown" : "with pictures that are not shown"}`);
+        };
+        await paper(true);
+        await p.run("window.__pictures = 0");
+        await mail();
+        await row("30");
+        await see(`document.getElementById("mail-html")?.checkVisibility()`, "no HTML message");
+        if (await p.run(`Boolean(document.querySelector(".mail-pictures"))`)) found.push("Show pictures stands where there are none");
+        await paper(false);
         await mail();
         await see(there("1"), "the first message is not listed");
         await p.run("document.activeElement?.blur()");
@@ -1178,7 +1225,7 @@ await look({
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
       if (await p.run(`document.querySelector(".items").innerText.includes("Waiting to send")`)) found.push("a draft nobody sent says that it waits");
       // no key acts on the inbox behind the drafts
-      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
+      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await window.__settled(); } })()`);
       const before = await p.run("window.__mail.length");
       for (const k of ["e", "!", "u"]) await keys("a", k);
       await pause();
@@ -1339,6 +1386,25 @@ await look({
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // it speaks of a file and has none: asked once, and not once there is one or it speaks of none
+      const forgets = `document.querySelector(".compose").innerText.includes("there is none")`, bodyIs = (t) => p.run(`(() => { const b = document.querySelector(".compose textarea"); b.value = ${JSON.stringify(t)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const sendsIt = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`, wentTo = `window.__mail.some((a) => (a.do === "send" || a.do === "checkSend") && a.to === "carol" && a.body.includes("plan"))`;
+      await p.run(`document.querySelector("#compose-to").value = "carol"`);
+      await bodyIs("The plan is attached.");
+      await p.run(sendsIt);
+      await see(`${forgets} && !${wentTo}`, "a mail that speaks of a file goes without one, and nothing is asked");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/forgotten-${width}.png`, await p.shot());
+      await bodyIs("The plan is attached. Or not");
+      if (await p.run(forgets)) found.push("what was asked of other words stays");
+      await p.run(sendsIt);
+      await see(forgets, "it is not asked again");
+      await clicksIn(".compose .confirm", "Send without a file");
+      await see(wentTo, "a mail does not go without the file it speaks of");
+      await see(tells("Sending"), "it does not say that it sends without the file");
+      await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-to")?.value === "carol"`, "it is not taken back");
+      await bodyIs("");
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"`);
       // where mail to people outside can be sent: said once that it can be read on its way, then sent
       await p.run(`window.__outside = { on: true, stopped: null, most: 2, known: false, mails: [] }`);
       const sends = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`;
@@ -1459,12 +1525,12 @@ await look({
       if (!await expect(list, "the list is not there")) return found;
       await p.run(`window.__asked = 0; window.__mode = "refused"; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       if (!list(await items())) found.push("the list that stood is gone");
       // Drafts asks for the inbox's list beside its own: neither stands for the other
       await press("Drafts");
       await expect((d) => d.includes("Half a letter"), "Drafts, read before and refused now, shows");
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       await press("Inbox");
       await expect((said) => said.includes(why) && !said.includes("Half a letter"), "the inbox after Drafts, refused, shows");
       await press("Sent");

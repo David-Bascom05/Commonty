@@ -8,6 +8,7 @@
 
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
@@ -19,6 +20,7 @@ import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
+import { watched } from "../../shared/take/watched.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -812,8 +814,8 @@ export const photos = {
     // and what is on screen made ready again: another size of window is
     // another viewer, and maybe other photos on screen (the first open after
     // a resize found its picture neither fitted nor decoded, 2026-12-20)
-    const ro = new ResizeObserver(() => {
-      if (sizer.clientWidth === builtFor) drawSoon(); else build();
+    const ro = watchSizes(() => {
+      if (sizer.clientWidth === builtFor) draw(); else build();
       window.__photos.resizedAt = performance.now();
       clearTimeout(settle);
       settle = setTimeout(onScreen, 80);
@@ -1259,25 +1261,14 @@ export const photoSettings = {
     }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
-    const folders = el("div", { className: "ph-folders" });
-    const state = el("p", { className: "ph-status" });
-    let polling = 0;
-    const show = (b) => {
-      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
-        el("c-button", { variant: "secondary", size: "small", label: "Stop", says: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
-        : [el("p", { className: "ph-status", text: "No folders yet" })]));
-      state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
-        : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
-      clearTimeout(polling);
-      if (b.running) polling = setTimeout(() => ask("backupView"), 1000);
-    };
-    const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
-    ready().then(() => ask("backupView"));
-    photoSettings.leave = () => clearTimeout(polling);
-    const backup = card("Backup from this computer", folders, state,
-      el("div", { className: "ph-tools" },
-        el("c-button", { size: "small", label: "Add a folder", onclick: () => ask("backupAdd") }),
-        el("c-button", { variant: "secondary", size: "small", label: "Back up now", onclick: () => ask("backupNow") })));
+    const ask = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
+    const folders = watched({ look: "ph", when, fail,
+      button: (label, onclick, { primary, ariaLabel }) => el("c-button", { size: "small", ...(primary ? {} : { variant: "secondary" }), label, ...(ariaLabel ? { says: ariaLabel } : {}), onclick }),
+      stopping: (name) => `Stop backing up ${name}`,
+      ask: (what, more) => invoke("photos", { action: { do: ask[what], ...more } }) });
+    ready().then(folders.start);
+    photoSettings.leave = folders.leave;
+    const backup = card("Backup from this computer", ...folders.parts);
     backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),

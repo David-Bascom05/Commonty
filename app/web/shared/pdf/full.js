@@ -10,6 +10,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 
 const REST = 2500;         // the pointer and the button go once nothing moved for so long (ms)
 
@@ -27,7 +28,7 @@ export function pdfFull(root, pages, { row, first, count, onEnter, onLeave }) {
     place();
   }
   // the pages have another size once they fill the screen, and when a second screen has another
-  const sized = new ResizeObserver(() => { if (is) place(); });
+  const sized = watchSizes(() => { if (is) place(); });
 
   function stir() {
     root.classList.remove("pdfv-still");

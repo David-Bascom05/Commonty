@@ -8,6 +8,8 @@ import { docx } from "../../app/web/shared/preview/read/docx.js";
 import { format, general } from "../../app/web/shared/preview/read/format.js";
 import { ods } from "../../app/web/shared/preview/read/ods.js";
 import { odt } from "../../app/web/shared/preview/read/odt.js";
+import { filtered, values } from "../../app/web/shared/preview/read/filter.js";
+import { closed, fixes, takes } from "../../app/web/shared/preview/read/typed.js";
 import { xlsx } from "../../app/web/shared/preview/read/xlsx.js";
 import * as made from "./preview/office.mjs";
 import { png, wrapped } from "./preview/pictures.mjs";
@@ -227,11 +229,66 @@ test("cells changed since a sheet was read stand among the others, and are copie
   grid.put([[3, 2, 8, 1, 0]]);
   assert.equal(grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2).kept, undefined);
   // a style made since
-  book.style(99, 0, 9);
+  book.style(99, 0, { format: 9 });
   // and one with a format of the file's own: money
-  book.style(98, 0, [...book.looks.codes].find(([, c]) => c.includes("$"))[0]);
+  book.style(98, 0, { format: [...book.looks.codes].find(([, c]) => c.includes("$"))[0] });
   grid.put([[43, 0, 2.5, 98, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 43, 0), "$2.50");
   grid.put([[42, 0, 0.5, 99, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 42, 0), "50%");
+  // like another but for what is said; null takes it off, and the numbers stay as they were
+  book.style(97, 98, { bold: true, ground: "#fff2b3", across: "right" });
+  book.style(96, 97, { ground: null, across: null, format: 170, code: '"€"#,##0.0' });
+  const { bold, ground, across, seen } = book.looks[97];
+  assert.deepEqual([bold, ground, across, seen, book.looks[96].bold, book.looks[96].ground, book.looks[96].across, book.looks[96].seen], [true, "#fff2b3", "right", true, true, undefined, undefined, false]);
+  grid.put([[44, 0, 2.5, 97, 0], [45, 0, 2.5, 96, 0]]);
+  assert.deepEqual([at(grid.block(0, 64, 0, 32), 44, 0), at(grid.block(0, 64, 0, 32), 45, 0)], ["$2.50", "€2.5"]);
+});
+
+test("a filter wants what cells read as, days by the day, and goes with those of other columns", async () => {
+  const text = (at, t) => `<c r="${at}" t="inlineStr"><is><t>${t}</t></is></c>`;
+  const inside = `<sheetData><row r="1">${text("A1", "Who")}${text("B1", "When")}</row><row r="2">${text("A2", "Ann")}<c r="B2" s="2"><v>46023.5</v></c></row><row r="3">${text("A3", "ann ")}<c r="B3" s="2"><v>46030</v></c></row>`
+    + `<row r="4"><c r="B4"><v>12</v></c></row><row r="5" hidden="1">${text("A5", "Bob")}<c r="B5" s="2"><v>46023</v></c></row></sheetData>`;
+  const by = (columns) => `${inside}<autoFilter ref="A1:B5">${columns}</autoFilter><customSheetViews><customSheetView><autoFilter ref="A1:B2"/></customSheetView></customSheetViews>`;
+  const area = [0, 0, 4, 1], seen = (l) => l.map((v) => `${v.text}*${v.n}${v.on ? "+" : ""}`).join();
+  let { grid } = await one(by('<filterColumn colId="0"><filters blank="1"><filter val="ANN"/></filters></filterColumn>'));
+  assert.equal(grid.filters.length, 1);
+  assert.equal(seen(values(grid, area, 0, false)), "Ann*2+,Bob*1,*1+");
+  // the other column offers what the first lets through
+  const days = values(grid, area, 1, false);
+  assert.equal(days.map((v) => [v.n, v.on, v.days.join("/")].join(" ")).join(), "1 true ,1 true 2026,1,1,1 true 2026,1,8");
+  const ask = filtered(grid, area, 1, [days[1]], false);
+  assert.deepEqual(ask, { area, column: 1, keep: { texts: [], blank: false, days: [[2026, 1, 1]] }, hidden: [[2, 4]] });
+  assert.deepEqual(filtered(grid, area, 0, null, false).hidden, []);
+  assert.deepEqual(filtered(grid, area, null, null, false), { area, column: null, keep: null, hidden: [] });
+  // a year as Excel groups days, and what is not known
+  ({ grid } = await one(by('<filterColumn colId="1"><filters><dateGroupItem year="2026" month="1" dateTimeGrouping="month"/></filters></filterColumn>')));
+  assert.equal(seen(values(grid, area, 0, false)), "Ann*2+,Bob*1+");
+  ({ grid } = await one(by('<filterColumn colId="1"><top10 val="2"/></filterColumn>')));
+  assert.throws(() => values(grid, area, 0, false), /Show all rows first/);
+  assert.deepEqual(filtered(grid, area, null, null, false).hidden, []);
+  grid.edit = true;
+  grid.put([[1, 0, null, 0, 1]]);
+  assert.throws(() => filtered(grid, area, 0, [], false), /not worked out|kind/);
+});
+
+test("cells go into a formula where they can stand, brackets left open are closed, F4 fixes what is at the caret", () => {
+  const at = (t) => takes(t.replace("|", ""), t.indexOf("|"));
+  for (const yes of ["=|", "=SUM(|", "=A1+ |", "=IF(A1>|", "=A1:|", "=1*|2", "+|", '="a"&|']) assert.equal(at(yes), true, yes);
+  for (const no of ["=A1|", "=|SUM(".replace("=|", "|="), "a+|", '="a+|"', "=SUM(A1)|", "|"]) assert.equal(at(no), false, no);
+  assert.deepEqual(["=SUM(A1:A3", "=IF(A1,(2+3", '=LEN("(")', "='a(b'!A1+(1", "=1)", "sum(", '="a('].map(closed), ["=SUM(A1:A3)", "=IF(A1,(2+3))", '=LEN("(")', "='a(b'!A1+(1)", "=1)", "sum(", '="a(']);
+  const f4 = (t) => { const i = t.indexOf("|"), s = t.replace("|", ""), f = fixes(s, i); return f && s.slice(0, f[0]) + f[2] + s.slice(f[1]); };
+  assert.equal(f4("=A1|+B2"), "=$A$1+B2");
+  assert.deepEqual(["$A$1|", "A$1|", "$A1|"].map((t) => f4(`=${t}`)), ["=A$1", "=$A1", "=A1"]);
+  assert.equal(f4("=SUM(b2:c|9)"), "=SUM($b$2:$c$9)");
+  assert.equal(f4("=S!A1|"), "=S!$A$1");
+  for (const no of ['="A1|"', "=LOG10|(2)", "=1|"]) assert.equal(f4(no), null, no);
+});
+
+test("how wide a column must be is told by the longest it says in each look, but for joined cells and those that go on to the next line", async () => {
+  const book = await xlsx(made.budget(), DAY), { grid } = await book.sheet(0), all = new Map(grid.longest(0, 3));
+  assert.ok(all.get(0).some(([t]) => t === "Savings") && all.get(2).some(([t]) => t.startsWith("$1,250")), JSON.stringify([...all]));
+  assert.ok(![...all.keys()].some((c) => c > 3));
+  const joined = await one('<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a title over them all</t></is></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>');
+  assert.deepEqual(joined.grid.longest(0, 5), [[0, [["5", 0]]]]);
 });

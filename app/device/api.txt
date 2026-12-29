@@ -33,6 +33,7 @@ crate: pub mod notify
 crate: pub mod on_tv
 crate: pub mod online
 crate: pub mod openfiles
+crate: pub mod outside
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
@@ -113,11 +114,13 @@ crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, Strin
 crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
-crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>)
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, lost: jboolean, of: jlong)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint)
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_held<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, of: jlong, on: jboolean)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
+crate::android: pub fn app_settings() -> Result<(), String>
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
@@ -129,6 +132,9 @@ crate::android: pub fn is_tv() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
 crate::android: pub fn lock_settings() -> Result<(), String>
+crate::android: pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String>
+crate::android: pub fn media_look() -> bool
+crate::android: pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String>
 crate::android: pub fn memory() -> Option<u64>
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
@@ -144,7 +150,8 @@ crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
-crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
+crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
@@ -152,8 +159,9 @@ crate::android: pub fn scan(prompt: &str) -> Result<String, String>
 crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn test_run() -> bool
 crate::android: pub fn testing() -> bool
+crate::android: pub fn translate_ask() -> Result<(), String>
 crate::android: pub fn translate_folder(wanted: &Value) -> Result<bool, String>
-crate::android: pub fn translate_mic(mode: &str) -> Result<(), String>
+crate::android: pub fn translate_mic(open: Option<(bool, u64)>) -> Result<(), String>
 crate::android: pub fn translate_tell(to: &Arc<dyn Told>)
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn voice_hush()
@@ -163,10 +171,15 @@ crate::android: pub fn voice_settings() -> Result<(), String>
 crate::android: pub fn voice_state() -> Result<Value, String>
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
+crate::android: pub trait MediaKeys
+crate::android: pub trait MediaKeys :: fn now() -> String
+crate::android: pub trait MediaKeys :: fn press(op: &str, ms: u64)
 crate::android: pub trait Told: Send + Sync
 crate::android: pub trait Told: Send + Sync :: fn earbuds_gone(&self)
 crate::android: pub trait Told: Send + Sync :: fn ended(self: Arc<Self>)
 crate::android: pub trait Told: Send + Sync :: fn heard(&self, sound: &[i16])
+crate::android: pub trait Told: Send + Sync :: fn held(self: Arc<Self>, of: u64, on: bool)
+crate::android: pub trait Told: Send + Sync :: fn lost(self: Arc<Self>, of: u64)
 crate::android: pub trait Told: Send + Sync :: fn playing(&self, speaker: bool, on: bool)
 crate::android: pub trait Told: Send + Sync :: fn said(self: Arc<Self>, id: u64)
 crate::apps: impl Device
@@ -489,16 +502,34 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub across: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub bold: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub colour: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub ground: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub italic: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub numbers: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub under: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub blank: bool
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub texts: Vec<String>
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Close { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Dress { session: u64, sheet: String, area: [u32; 4], look: Dress }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Open { name: String, sum: u32 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Redo { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Save { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Undo { session: u64 }
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub content: [u8; 32]
@@ -842,6 +873,10 @@ crate::online: pub const USERS: &str
 crate::online: pub fn answers(base: &str) -> bool
 crate::openfiles: #[cfg(not(target_os = "linux"))] pub fn raise()
 crate::openfiles: #[cfg(target_os = "linux")] pub fn raise()
+crate::outside: pub fn asked() -> Vec<String>
+crate::outside: pub fn is_shut() -> bool
+crate::outside: pub fn may_ask(url: &str) -> Result<(), String>
+crate::outside: pub fn shut()
 crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>
@@ -1087,7 +1122,9 @@ crate::shared: impl Drop for PendingFile
 crate::shared: impl Going
 crate::shared: impl Speaker for Way
 crate::shared: impl crate::sitting::OfSitting for Going
+crate::shared: pub const MUSIC: commonty_accounts_core::access::Service
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service>
 crate::shared: pub type Readers = (String, Vec<(String, bool)>)
 crate::shared: pub use names::Rename
 crate::shared: pub use placed::To

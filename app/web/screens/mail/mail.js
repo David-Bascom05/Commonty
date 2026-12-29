@@ -4,6 +4,7 @@
 // after the person says yes to its real host
 "use strict";
 
+import { speaksOfFile } from "./forgotten.js";
 import { el, icon } from "../../kit/dom.js";
 import { copyDetails, failure } from "../../kit/failure.js";
 import { drawn, ownEmoji, ownImage } from "../../shared/emoji/own.js";
@@ -908,6 +909,14 @@ async function saveFile(m, a) {
   } catch (err) { fail(err); }
 }
 
+// all of a message's files at once, into a folder; on a phone as one zip
+async function saveFiles(m) {
+  try {
+    const { files } = await mailDo({ do: "saveAll", id: m.entry.id });
+    if (files) toast(`Saved ${files} files`);
+  } catch (err) { fail(err); }
+}
+
 // a message's files are looked at over the mail, in the one viewer every app
 // opens a file in; the others with a viewer are a key away
 // files pasted into a mail, as the app takes them; more than a mail holds is
@@ -953,7 +962,8 @@ function filesOf(m) {
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
     viewed(a) ? btn("View", () => look(m, a)) : null,
-    btn("Save", (ev) => atWork(ev, () => saveFile(m, a))))));
+    btn("Save", (ev) => atWork(ev, () => saveFile(m, a))))),
+    m.attachments.length > 1 ? el("c-button", { className: "save-all", label: "Save all", icon: "download", variant: "secondary", size: "small", onclick: (ev) => atWork(ev, () => saveFiles(m)) }) : "");
 }
 
 // the messages before the open one: of a long conversation the first and the
@@ -1077,7 +1087,7 @@ function drawMessage() {
       el("span", { className: "names" },
         el("span", { className: "line" }, el("b", { text: e.sent ? `To ${e.to}` : name }), ...badges),
         el("span", { className: "route", text: route })),
-      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent ? [] : [about(e)])),
+      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent && !PRINTS ? [] : [about(e)])),
   ];
   // a display name dressed as another address: the real one, first
   if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${within(e.snoozed)}` }));
@@ -1094,12 +1104,13 @@ function drawMessage() {
   if (m.attachments.length) parts.push(filesOf(m));
   // HTML only in the mail frame, as the app cleaned it; else the text
   if (m.html !== null) {
+    if (m.pictures) parts.push(picturesOf(m));
     parts.push(el("div", { className: "html-body" }));
   } else {
     parts.push(textOf(m));
   }
   const notes = [];
-  if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
+  parts.push(...notLoaded(m));
   if (m.note) notes.push(m.note);
   // why Reply is off, said on the page and not only in the button's tip
   if (!canAnswer(m) && !e.sent && m.noReply) notes.push(m.noReply);
@@ -1117,6 +1128,7 @@ function drawMessage() {
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(canSpam(e) ? [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }] : []),
+      ...paper(e),
       ...(e.sent ? [] : [{ label: "The sender", icon: "person", onpick: () => aboutMenu(r.querySelector(".phone-acts"), e) }]),
       ...(trashed(e) ? [] : [{ label: "Delete", icon: "trash", onpick: () => throwAway(e) }]),
     ], { label: "More", align: "end" }));
@@ -1131,15 +1143,42 @@ function drawMessage() {
   }
 }
 
-// what is done about who sent it. On a phone it stands in the one menu there
+// pictures on other servers come only by this press, for this message as it is
+// open: who has them there sees it (app/mail/src/pictures.rs)
+function picturesOf(m) {
+  const mine = screen, show = el("c-button", { label: "Show pictures", variant: "secondary", size: "small", onclick: async () => {
+    show.busy = true;
+    try {
+      const got = await invoke("mail", { action: { do: "pictures", id: m.entry.id } });
+      if (!got.came) { toast("The pictures did not load"); return; }
+      // the message as it is by then: it may have been drawn again meanwhile
+      if (!still(mine, m.entry)) return;
+      Object.assign(mine.message, { html: got.html, blocked: got.blocked, pictures: 0, picturesShown: true });
+      $("mail-html").srcdoc = got.html;
+      const on = mine.reader.querySelector(".mail-pictures"), left = mine.reader.querySelector(".pictures-left");
+      on?.remove();
+      if (left) left.replaceWith(...notLoaded(mine.message));
+    } catch (e) { fail(e); } finally { show.busy = false; }
+  } });
+  return el("div", { className: "mail-pictures" }, show, el("span", { className: "quiet", text: "The sender can see that you opened it." }));
+}
+const notLoaded = (m) => (m.blocked ? [el("span", { className: "quiet pictures-left", text: `${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded` })] : []);
+
+// The message on paper: the app makes the page, and the system's own dialog asks
+// which printer. A phone's window has no printing
+const PRINTS = !/Android/.test(navigator.userAgent);
+const paper = (e) => (PRINTS ? [{ label: "Print", icon: "print", onpick: () => print(e) }] : []);
+const print = (e) => mailDo({ do: "print", id: e.id, pictures: Boolean(screen.message?.picturesShown && screen.message.entry.id === e.id), when: new Date(e.received * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) }).catch(fail);
+
+// print it, and what is done about who sent it. On a phone it stands in the one menu there
 function about(e) {
-  const more = el("c-iconbutton", { className: "about", icon: "more", label: "More about the sender", onclick: () => aboutMenu(more, e) });
+  const more = el("c-iconbutton", { className: "about", icon: "more", label: e.sent ? "More" : "More about the sender", onclick: () => aboutMenu(more, e, paper(e)) });
   return more;
 }
-async function aboutMenu(anchor, e) {
+async function aboutMenu(anchor, e, first = []) {
   try {
-    const block = await blocking(e);
-    if (still(screen, e)) own.opens(anchor, [{ label: "Filter mail like this", icon: "filter", onpick: () => own.always(e) }, ...block], { label: "The sender", align: "end" });
+    const sender = e.sent ? [] : [{ label: "Filter mail like this", icon: "filter", onpick: () => own.always(e) }, ...await blocking(e)];
+    if (still(screen, e)) own.opens(anchor, [...first, ...sender], { label: first.length ? "More" : "The sender", align: "end" });
   } catch (err) { fail(err); }
 }
 
@@ -1408,7 +1447,7 @@ function step(by) {
 
 const KEYS = [
   ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["S", "Star"], ["E", "Archive"], ["B", "Snooze"], ["V", "Move"], ["#", "Delete"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
-  ["C", "New email"], ["Ctrl + Enter", "Send"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
+  ["C", "New email"], ["Ctrl + Enter", "Send"], ...(PRINTS ? [["Ctrl + P", "Print"]] : []), ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
 // the messages' rows are on the screen: not under Drafts, where the inbox is
@@ -1418,7 +1457,14 @@ const listShows = () => view.folder !== "drafts" && Boolean(screen.items.querySe
 // no key acts on a message that is not on the screen
 function onKey(ev) {
   // a key a popup or a menu took, or one typed into a field, is not the list's
-  if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (!screen?.root.isConnected || ev.defaultPrevented) return;
+  // the open message, never the window around it
+  if (PRINTS && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "p" && screen.message && !over && !document.querySelector(".c-veil, .c-menu")) {
+    ev.preventDefault();
+    if (!ev.repeat) print(screen.message.entry);
+    return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
   // a file covers the mail: nothing behind it is acted on
   if (over) {
@@ -1795,6 +1841,9 @@ function writer(p, over, under = null) {
     // what was said of the people before is not so of these
     for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
     body.addEventListener("input", drawOwn);
+    // it was asked whether a file was forgotten: not said of other words
+    let forgot = false;
+    body.addEventListener("input", () => { if (forgot && !busy) forgot = !(problem.hidden = confirm.hidden = true); });
 
     const drawAttached = () => {
       attached.replaceChildren(...files.map((f, i) => el("span", { className: "chip" }, `${f.name} (${size(f.size)})`,
@@ -2003,8 +2052,16 @@ function writer(p, over, under = null) {
       // said once, before the first such mail
       if (outside.length && !outward.known) {
         say(`${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside Commonty. Mail to other providers can be read on its way, and by them.`, "wait");
-        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; sendAs({}, then); } }));
+        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; press(then); } }));
         confirm.hidden = false;
+        return;
+      }
+      // "I've attached the plan", and nothing is
+      if (!files.length && !adding && !filesOf && speaksOfFile(body.value, signature)) {
+        say("You wrote that a file is attached, and there is none.", "wait");
+        confirm.replaceChildren(el("c-button", { label: "Send without a file", size: "tiny", onclick: () => sendAs({}, then) }));
+        confirm.hidden = false;
+        forgot = true;
         return;
       }
       sendAs({}, then);
@@ -2035,6 +2092,8 @@ function writer(p, over, under = null) {
       }
     };
     const addFiles = (how, from, pasted) => {
+      // there is one now
+      if (forgot) forgot = !(problem.hidden = confirm.hidden = true);
       const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files };
       const these = adding = Promise.all([adding, adds(ask, from ? 0 : files.length, from)]).then((all) => {
         if (adding === these) adding = null;

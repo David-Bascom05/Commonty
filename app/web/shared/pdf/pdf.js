@@ -30,6 +30,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { says } from "../../kit/failure.js";
 import { confirmPopup } from "../../kit/popup.js";
 import "../../kit/toolbar.js";
@@ -41,6 +42,7 @@ import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
 import { pdfLayers } from "./layers.js";
 import { pdfLinks } from "./linked.js";
+import { pdfMeasure } from "./measure.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
@@ -155,6 +157,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ...(sizes.length > 1 && two ? [{ label: "First page by itself", icon: "file", checked: two === "cover", many: true, onpick: () => beside(two === "cover" ? "pair" : "cover") }] : []),
     ...(sizes.length > 1 ? [{ label: "Small pages at the side", icon: "all", checked: listed === "small", many: true, disabled: Boolean(mode), onpick: () => listTo(listed === "small" ? null : "small") }] : []),
     ...(layered ? [{ label: "Layers", icon: "copy", disabled: Boolean(mode), onpick: () => openLayers() }] : []),
+    { label: "Measure", icon: "line", checked: mode?.key === "measure", many: true, disabled: !sizes.length, onpick: () => choose({ key: "measure", open: openMeasure }) },
     ...(document.fullscreenEnabled ? [{ label: "Full screen", icon: "full", hint: "Ctrl+L", disabled: !sizes.length || Boolean(mode), onpick: fullOn }] : [])];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
@@ -243,14 +246,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
 
   // a point of a page in the screen's pixels, for its text layer
-  const widths = new ResizeObserver((all) => {
+  const widths = watchSizes((all) => {
     for (const { target } of all) target.style.setProperty("--pt", `${target.clientWidth / sizes[Number(target.dataset.page) - 1].w}px`);
   });
 
   // the pages are another size: --tall for a whole page, and pictures as sharp as that, once it is still
   let still = 0;
   let breadth = 0;
-  const room = new ResizeObserver(() => {
+  const room = watchSizes(() => {
     pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
     // what was at the top stays there
     const other = pages.clientWidth !== breadth;
@@ -259,7 +262,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     sharpen();
   });
   room.observe(pages);
-  const row = new ResizeObserver(fit);
+  const row = watchSizes(fit);
   row.observe(root);
   function sharpen() {
     clearTimeout(still);
@@ -552,7 +555,10 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   // what lies over the pages waits for it, but not for one that takes long
   const seen = early ? Promise.race([early.there, new Promise((done) => setTimeout(done, 1000))]) : Promise.resolve();
-  const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc) + looked());
+  const picture = (i, sc) => {
+    const bare = marks.bare(i);
+    return tile(tileUrl(draft ?? session, i, bare.length ? `${sc}/bare/${bare.join("-")}` : sc) + looked());
+  };
   function draw() {
     if (closed || flying || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
@@ -579,6 +585,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.load(box, i, sizes[i]);
     make.load(box, i, sizes[i]);
     linked.load(box, i, sizes[i]);
+    measure.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     shift.load(box, i, sizes[i]);
     if (!tileUrl) return;
@@ -664,6 +671,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.unload(i);
     make.unload(i);
     linked.unload(i);
+    measure.unload(i);
     retype.unload(i);
     shift.unload(i);
     waits.delete(i);
@@ -833,6 +841,15 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ask,
     // a picture on a page: one chosen now, or one the file has
     picture: (m) => m.picture === undefined ? tileUrl(session, m.page, `mark${m.at ?? m.was.at}`) : tileUrl(session, "photo", m.picture),
+    redraw: (i) => new Promise((done) => {
+      const st = state.get(i);
+      if (!st) { done(); return; }
+      st.scale = 0;
+      st.drawn = done;
+      // one that never comes holds nothing up
+      setTimeout(done, 4000);
+      load(pages.children[i], i);
+    }),
     onSaved: (id) => {
       session = id;
       // a picture asked of the session before is asked for again
@@ -842,7 +859,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     },
     onDone: () => reading(),
     // its kind is the tool it was made with
-    onAnswer: arrange ? (m) => begin(() => { reading(m.kind, marks); marks.open(m.kind, m); }) : null,
+    onAnswer: arrange ? (m) => begin(() => { const kind = m.kind === "kept" ? "note" : m.kind; reading(kind, marks); marks.open(kind, m); }) : null,
   });
   const form = pdfForm(root, pages, {
     ask,
@@ -867,6 +884,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     onSaved: (id, form) => { session = id; fills.none = !form; fit(); again(); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
+  const measure = pdfMeasure(root, pages, { onDone: () => reading() });
   const linked = pdfLinks(root, pages, {
     ask, sizes: () => sizes,
     onSaved: (id) => {
@@ -1014,6 +1032,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       linked.open();
       state.forEach((_, i) => linked.load(pages.children[i], i, sizes[i]));
     });
+  }
+  // it changes nothing, so it needs no leave to change the PDF
+  function openMeasure() {
+    why.replaceChildren();
+    whole();
+    reading("measure", measure);
+    measure.open();
+    state.forEach((_, i) => measure.load(pages.children[i], i, sizes[i]));
   }
   function openForm() {
     begin(async () => {
@@ -1172,6 +1198,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.close();
     make.close();
     linked.close();
+    measure.close();
     retype.close();
     shift.close();
     outline.close();

@@ -61,10 +61,18 @@ impl Whole {
             b.people.check_due(&self.w.url, &b.key, &entry).unwrap();
         }
     }
-    // the post runs behind: it has its time before the clock moves on
+    // one round of the post, done when this returns: a clock that moves on by a day in the
+    // middle of it locks the device, and on a slow machine nothing would ever be sent
+    fn post(&self, d: &Device) {
+        let Some(sitting) = d.this_sitting() else { return };
+        crate::post::run(&sitting);
+        let busy = || sitting.memory(|h: &mut crate::Held| h.post.busy) == Some(true);
+        assert!((0..3000).any(|_| !busy() || { std::thread::sleep(Duration::from_millis(10)); false }), "the post ends");
+    }
     fn round(&self, on: &[&Device]) {
         for _ in 0..2 {
-            for d in on { d.people_post(); }
+            for d in on { self.post(d); }
+            // what else runs behind has its time too
             std::thread::sleep(Duration::from_millis(130));
             self.boxes();
         }
@@ -102,7 +110,9 @@ impl Whole {
     fn learns(&self, on: &[&Device], who: &Device, of: &Device) {
         let (to, over) = (of.account_key().unwrap(), || friends(who).is_empty());
         let since = || crate::kept::read(who).unwrap().mine.out.iter().filter(|o| o.send.item.to == to).find_map(|o| o.unknown_since);
-        self.until_days(on, "no box knows the key", 40, || since().is_some() || over());
+        // a friend is told once a month that nothing is shown (people.md), the last time perhaps
+        // a minute before the other was back; a lost one would be made up for after 34 days
+        self.until_days(on, "no box knows the key", 31, || since().is_some() || over());
         let since = since().filter(|_| !over());
         self.until_days(on, "the end is learnt of", 40, over);
         assert!(since.is_none_or(|t| now() >= t + commonty_people::list::ASK_LIFE), "not before its time");

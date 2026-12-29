@@ -55,9 +55,12 @@ const said = {};
 const check = (what, ok) => { if (!ok) bad.push(what); };
 const all = (q) => [...document.querySelectorAll(q)];
 const frame = () => new Promise((d) => requestAnimationFrame(() => setTimeout(d, 0)));
+// waited for in frames, not by the clock: a busy machine draws fewer of them.
+// It says where it is, and lists-test.sh gives up on a page that says no more
 async function until(what, ready) {
-  for (const end = performance.now() + 60_000; !ready();) {
-    if (performance.now() > end) throw new Error(`never: ${what}`);
+  for (let frames = 0; !ready(); frames++) {
+    if (frames % 60 === 0) console.log(`AT ${what}, frame ${frames}`);
+    if (frames === 3600) throw new Error(`never: ${what}`);
     await frame();
   }
 }
@@ -470,4 +473,33 @@ async function whileSizesAreTold() {
   await frame(); await frame();
   removeEventListener("error", note);
 }
-addEventListener("load", () => run().then(typedWhileRead).then(measuredGone).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+// On a slow machine a frame costs many times what the rows of one turn do: the
+// rows grow with it, or a long list brings one part a frame and takes minutes.
+// And how high a row is, is not asked for every part, which lays out the page
+// By a clock of its own, so that it says the same on any machine
+async function slowFrames() {
+  const { rows } = await import("/kit/rows.js");
+  const host = document.createElement("div"), PARTS = 80;
+  host.style.cssText = "position: fixed; inset: 0; overflow: auto";
+  document.body.append(host);
+  let at = performance.now(), turns = 0, asked = 0;
+  performance.now = () => at;
+  const make = (i) => {
+    at += .2; // a part takes 10 ms, more than a short turn
+    const r = Object.assign(document.createElement("div"), { textContent: i });
+    r.dataset.id = i;
+    r.style.height = "20px";
+    return r;
+  };
+  const items = Array.from({ length: PARTS * 50 }, (_, i) => i);
+  rows(host, items, make);
+  new MutationObserver(() => { turns++; at += 120; }).observe(host, { childList: true, subtree: true });
+  for (const r of host.querySelectorAll("[data-id]")) r.getBoundingClientRect = function () { asked++; return Element.prototype.getBoundingClientRect.call(this); };
+  await until("a slow page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
+  delete performance.now;
+  check(`a slow page: ${turns} turns for ${PARTS} parts of a list`, turns < PARTS / 2);
+  check(`a slow page: the first rows measured ${asked} times in ${turns} turns`, asked > 0 && asked <= turns + 3);
+  host.remove();
+  await frame();
+}
+addEventListener("load", () => run().then(typedWhileRead).then(measuredGone).then(slowFrames).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

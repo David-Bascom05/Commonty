@@ -277,6 +277,8 @@ async function openNote() {
   if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
 }
 window.addEventListener("commonty-note", openNote);
+// a text was taken from another app by Dictation's command shortcut
+window.addEventListener("commonty-selected", () => { if (status?.unlocked) go("dictationSelected"); });
 // a phone's list of them drawn over the app and one pressed there
 window.addEventListener("focus", openNote);
 
@@ -298,7 +300,7 @@ function spaceBar(screen) {
 }
 
 // the spaces read: a screen that shows one space's things is drawn again in it
-const scoped = ["home", "search", "files", "file", "git", "movies", "pages"];
+const scoped = ["home", "search", "files", "file", "git", "movies", "music", "pages"];
 onSpaces(() => {
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);

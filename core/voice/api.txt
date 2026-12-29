@@ -18,6 +18,8 @@ crate: pub mod pauses
 crate: pub mod pipeline
 crate: pub mod power
 crate: pub mod recording
+crate: pub mod rewrite
+crate: pub mod select
 crate: pub mod session
 crate: pub mod settings
 crate: pub mod spoken
@@ -381,6 +383,35 @@ crate::recording: pub struct Transcribed :: pub language: Option<String>
 crate::recording: pub struct Transcribed :: pub segments: Vec<Segment>
 crate::recording: pub struct Transcribed :: pub text: String
 crate::recording: pub struct Transcribed :: pub vtt: String
+crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Empty
+crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Same
+crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooLong
+crate::rewrite: impl std::error::Error for Refused
+crate::rewrite: impl std::fmt::Display for Refused
+crate::rewrite: pub const EXPECTED: [&str; 4]
+crate::rewrite: pub fn asked(text: &str, command: Command) -> Option<(String, String)>
+crate::rewrite: pub fn command(said: &str) -> Option<Command>
+crate::rewrite: pub fn most(text: &str) -> usize
+crate::rewrite: pub fn shown(text: &str, answer: &str, command: Command) -> Result<String, Refused>
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: No
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Send
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Show
+crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread
+crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: Failed(String)
+crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: Nothing
+crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: Silent
+crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: TooLong
+crate::select: impl std::error::Error for Unread
+crate::select: impl std::fmt::Display for Unread
+crate::select: pub const LARGE: &str
+crate::select: pub const MOST: usize
+crate::select: pub const UNREAD: &str
+crate::select: pub const UNTAKEN: &str
+crate::select: pub fn allowed(account: &Account, app: Option<&str>) -> May
+crate::select: pub fn takes_text(words_only_read: Option<bool>, field_only_read: Option<bool>) -> bool
+crate::select: pub fn text(read: String) -> Result<String, Unread>
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Finishing
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Idle

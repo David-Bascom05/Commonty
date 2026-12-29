@@ -16,6 +16,23 @@ pub fn plain(e: &std::io::Error) -> String {
     }
 }
 
+/// `name` for the `n`th try at a name nothing has: "plan.pdf", "plan (2).pdf"
+pub fn numbered(name: &str, n: usize) -> String {
+    match (n, name.rsplit_once('.')) {
+        (0 | 1, _) => name.into(),
+        (_, Some((stem, ext))) if !stem.is_empty() => format!("{stem} ({n}).{ext}"),
+        _ => format!("{name} ({n})"),
+    }
+}
+
+/// `bytes` in `dir` as `name`, or as the next name nothing there has: no file
+/// that is there is written over
+pub fn add_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let to = (1..).map(|n| dir.join(numbered(name, n))).find(|p| p.symlink_metadata().is_err()).ok_or("no name is free")?;
+    replace_file(&to, |f| f.write_all(bytes).map_err(|e| format!("{}: {}", to.display(), plain(&e))))?;
+    Ok(to)
+}
+
 /// What `fill` writes, at `to`, whole or not at all: written beside it and
 /// renamed over it once all of it is on the disk, so a full disk or a source
 /// that stops leaves what `to` held, and nothing half written

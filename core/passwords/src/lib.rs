@@ -24,6 +24,7 @@ pub mod sharing;
 pub mod keys;
 pub mod leaks;
 pub mod passkey;
+pub mod qr;
 pub mod recent;
 pub mod sso;
 pub mod tokens;

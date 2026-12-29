@@ -4,6 +4,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
@@ -28,7 +29,7 @@ export function fitTurned(stage, v, deg) {
     v.style.width = `${w * s}px`;
     v.style.height = `${h * s}px`;
   };
-  const seen = new ResizeObserver(fit);
+  const seen = watchSizes(fit);
   v.style.width = v.style.height = "0";
   v.style.maxWidth = v.style.maxHeight = "none";
   fit();
