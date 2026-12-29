@@ -243,6 +243,14 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             l["refused"] = if REFUSED.load(Ordering::SeqCst) { json!([{ "title": "Charade", "typed": "Charade in Paris", "room": false }]) } else { json!([]) };
             Ok(l)
         }
+        "find" => {
+            let q = action["query"].as_str().unwrap_or_default().to_lowercase();
+            let mut hits: Vec<Value> = library()["titles"].as_object().into_iter().flatten().map(|(_, t)| t)
+                .filter(|t| t["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&q)))
+                .map(|t| json!({ "id": t["id"], "kind": t["kind"], "name": t["name"], "year": t["year"], "video": null })).collect();
+            if q == "half loop" { hits.push(json!({ "id": id(SHOW), "kind": "show", "name": "Severance", "year": 2022, "video": { "id": episodes()[1]["id"], "season": 1, "episode": 2, "name": "Half Loop" } })); }
+            Ok(json!({ "hits": hits }))
+        }
         "named" => Ok(json!([{ "id": "v1", "title": library()["films"][0], "name": "Movies/Arrival (2016)/arrival.mkv", "size": 4_200_000_000u64, "time": 1_764_000_000 },
             { "id": "v2", "title": library()["shows"][0], "name": "Movies/Otters/Season 1/otters 1x02.mkv", "size": 900_000_000u64, "time": 1_764_100_000 }])),
         // TMDB away: slow, then refused

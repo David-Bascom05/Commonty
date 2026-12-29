@@ -455,6 +455,22 @@ impl MoviesExt for Device {
         // screen is this device's copy, and what needs the client waits there
         self.unlocked_here()?;
         let space = space_of(action)?;
+        // for Home's search, of what this device knows of a library. Movies shows
+        // the space it did
+        if action["do"] == "find" {
+            if !self.dir.join("movies").exists() { return Ok(json!({ "hits": [] })); }
+            let o = opened(self, &space)?;
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let now = commonty_app_device::device::now() as i64;
+            let name = |v: &str| m.library().videos.get(v).map_or(String::new(), |v| video_json(&m, v, now)["name"].as_str().unwrap_or_default().to_string());
+            let hits = commonty_movies_core::find::find(m.library(), action["query"].as_str().unwrap_or_default(), |t| shown_as(&m, t, now), name);
+            return Ok(json!({ "hits": hits.into_iter().map(|h| {
+                let (called, year) = shown_as(&m, h.title, now);
+                let v = h.video.and_then(|v| m.library().videos.get(v));
+                json!({ "id": h.title.id, "kind": h.title.kind, "name": called, "year": year,
+                    "video": v.map(|v| json!({ "id": v.id, "season": v.season, "episode": v.episode, "name": name(&v.id) })) })
+            }).collect::<Vec<_>>() }));
+        }
         // for Files: every film and episode by a name a person reads. Movies shows
         // the space it did
         if action["do"] == "named" {

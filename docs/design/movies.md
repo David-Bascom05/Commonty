@@ -431,7 +431,7 @@ tried, in tests or with the real converter):
 
 | They | What happens | Missing |
 |---|---|---|
-| look for a film | Movies shows rows; Home's search finds mail, photos, pages, people, files and games | **films and shows are not found by any search** |
+| look for a film | Movies shows rows; Home's search finds films and shows by name or year, and an episode by its name, in their own library and their families' | |
 | start it on the TV | cast to it, or the app for Android TV; a film the TV cannot play is converted by the device that casts | |
 | start it in a browser | | there is no Movies in a browser |
 | want subtitles in another language | every language the file or its neighbours hold, the last one chosen by itself | a subtitle file added later; a language found online |

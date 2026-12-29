@@ -134,7 +134,7 @@ const button = (label, variant, onclick, more = {}) => el("c-button", { label, v
 
 let tab = "all";
 // a title a place asked to open (`title` route parameter), opened once the library is
-let wantTitle = null;
+let wantTitle = null, wantVideo = null; // and the episode of it (`video`)
 
 function draw(page, l) {
   const t0 = page.__t0;
@@ -205,7 +205,7 @@ export const movies = {
   render(p) {
     // a place can open the Films or Shows tab (`tab`); anything else keeps the person's own
     if (["all", "films", "shows"].includes(p?.tab)) tab = p.tab;
-    if (typeof p?.title === "string" && p.title) wantTitle = p.title;
+    if (typeof p?.title === "string" && p.title) [wantTitle, wantVideo] = [p.title, typeof p.video === "string" ? { id: p.video } : null];
     const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
     page.__t0 = performance.now();
     const here = spaceId();
@@ -311,7 +311,7 @@ function load(page, here) {
     page.__note = "";
     page.__retry = null;
     show(page, l);
-    if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
+    if (wantTitle) { const id = wantTitle, at = wantVideo; wantTitle = wantVideo = null; openTitle(id, at ?? undefined); }
     // an upload under way since the page was last open
     ask({ do: "importState" }).then((s) => { if (s.running || s.waiting || s.unsaid) followAdding(); }, () => {});
     refreshed(page, again, 0);

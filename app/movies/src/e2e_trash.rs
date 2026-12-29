@@ -15,8 +15,12 @@ fn a_removed_film_is_listed_and_comes_back() {
     let id = films()[0].clone();
     assert!(trash().is_empty());
 
+    let found = |q: &str| d.movies(&json!({ "do": "find", "query": q })).unwrap()["hits"].clone();
+    assert_eq!(found("test 2024"), json!([{ "id": id, "kind": "film", "name": "Quiet Test", "year": 2024, "video": null }]));
+
     d.movies(&json!({ "do": "trash", "id": id })).unwrap();
     assert!(films().is_empty());
+    assert_eq!(found("quiet"), json!([]), "in Trash it is not found");
     let there = trash();
     assert_eq!(there.len(), 1);
     assert_eq!((&there[0]["id"], &there[0]["name"], &there[0]["year"]), (&id, &json!("Quiet Test"), &json!(2024)));

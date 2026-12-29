@@ -222,6 +222,18 @@ export const search = {
         if (n) show("Photos", [hit(own ?? selected[0], "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view, query: q }))]);
       }));
     }
+    // films and shows of theirs and of the families they are in; an episode by its name
+    for (const space of selected.filter((s) => looks(s, "movies"))) {
+      jobs.push(invoke("movies", { action: { do: "find", space: space.id ?? null, query: q } }).then((answer) => {
+        show("Movies", answer.hits.map((h) => {
+          const v = h.video;
+          return hit(space, "film", h.name, v ? [v.season && v.episode ? `S${v.season} E${v.episode}` : "", v.name].filter(Boolean).join(" · ")
+            : [h.kind === "show" ? "Show" : "Film", h.year].filter(Boolean).join(" · "), "", async () => {
+            await pickSpace(space.id); go("movies", { title: h.id, video: v?.id });
+          });
+        }));
+      }));
+    }
     // Pages looks through every page there is, of all spaces, at once
     if (selected.some((s) => !s.id) && appOn("pages", null)) {
       jobs.push(invoke("pages", { action: { do: "search", query: q } }).then((answer) => {
