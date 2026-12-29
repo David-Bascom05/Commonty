@@ -107,6 +107,11 @@ pub(crate) fn sent_at(d: &Device, id: &str, of: &str) -> Option<(u64, BTreeMap<S
     Some((t.when?, t.confirm.clone()))
 }
 
+/// When a time was last given to a draft that says `of`, or taken back
+pub(crate) fn chosen(d: &Device, id: &str, of: &str) -> Option<u64> {
+    records::here::<Later>(d, LATER).sends.get(id).filter(|t| t.of == of).map(|t| t.at)
+}
+
 /// Every draft that goes by itself: which, when, and what it said
 pub(crate) fn sends(d: &Device) -> Vec<(String, u64, String)> {
     let later = records::here::<Later>(d, LATER);

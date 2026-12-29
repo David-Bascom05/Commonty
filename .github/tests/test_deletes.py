@@ -435,7 +435,7 @@ COMING = {
     "app/device/src/downloads.rs": {OWN: "drop save"},
     "app/dictation/src/lib.rs": {ASKED: "remove"},
     "app/git/src/gitworld.rs": {OWN: "push_site"},
-    "app/mail/src/drafts.rs": {SPENT: "waits_no_more"},
+    "app/mail/src/drafts.rs": {SPENT: "no_note"},
     "app/mail/src/send.rs": {"the message went, or was deleted by its writer: its draft's files": "go send"},
     "app/people/src/post.rs": {SPENT: "give look"},
     "app/tauri/src/files_pictures.rs": {OWN: "keep open"},
