@@ -270,7 +270,8 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send",
+        # a person made one entry of the two versions; what it was made from stays in storage's history
+        ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {

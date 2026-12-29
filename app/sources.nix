@@ -34,6 +34,8 @@
   ../core/pdf/fonts
   # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
   ../core/passwords/pages
+  # the made-up 1Password export the window walk brings in (walk_passwords.rs)
+  ../core/passwords/tests/1password
   # the translator's list of model files, compiled in (core/translate pack.rs)
   ../core/translate/pack
   # named by the storage crate's manifest, so cargo wants the file

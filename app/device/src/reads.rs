@@ -42,6 +42,16 @@ pub const KEPT: &[&str] = &[
     "projects/you",
 ];
 
+/// Those of them that no other app's files push out: every record of an app
+/// that opens whole or not at all. What an attachment is stays out of it
+pub const ALWAYS: &[&str] = &[
+    ".commonty/passwords/items/",
+    ".commonty/passwords/folders/",
+    ".commonty/passwords/sends/",
+    ".commonty/passwords/emergency/",
+    ".commonty/passwords/trash/",
+];
+
 /// The files a save may leave in the inbox while a sync has the client:
 /// plain state a screen keeps (what is shown, preferences), whose loss in a
 /// crash costs nothing but the change itself. Never keys, counters, grants

@@ -8290,6 +8290,10 @@ rec {
         libName = "commonty_app_passwords";
         dependencies = [
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
