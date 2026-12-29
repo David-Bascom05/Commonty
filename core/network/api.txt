@@ -80,6 +80,7 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Access { id: String, from: u64, changes: Vec<Stored> }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Chain { chain: String }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Guests { body: String, sig: String }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: GuestsAt { body: String, sig: String }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Head { head: SignedHead }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Invites { body: String, by: String, sig: String }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Log { from: u64, records: Vec<Record> }
@@ -112,8 +113,10 @@ crate::kept: impl Keeper :: pub fn early_held_from(&self, from: &Sender) -> usiz
 crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
 crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
-crate::kept: impl Keeper :: pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool>
+crate::kept: impl Keeper :: pub fn guest_devices(&self, now: u64) -> std::collections::HashSet<Key>
+crate::kept: impl Keeper :: pub fn guest_servers(&self, device: &Key, now: u64) -> Vec<GuestServer>
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
+crate::kept: impl Keeper :: pub fn is_guests(&self, chain: &Account) -> bool
 crate::kept: impl Keeper :: pub fn join_only(&self, joins: Joins)
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
 crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)>
@@ -121,6 +124,8 @@ crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules
 crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
 crate::kept: impl Keeper :: pub fn rule_changed(&self)
+crate::kept: impl Keeper :: pub fn server_records(&self, guest: &Key) -> Vec<(String, u64, bool, Vec<u8>)>
+crate::kept: impl Keeper :: pub fn set_given(&self, nets: Option<Vec<(u64, crate::rules::Network)>>)
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
 crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool)
@@ -148,11 +153,18 @@ crate::kept: pub const MOST_NAMES_PER_OWNER: usize
 crate::kept: pub const PAGE: usize
 crate::kept: pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>>
 crate::kept: pub fn chain_record(a: &Account) -> Vec<u8>
+crate::kept: pub fn guest_records(answer: &serde_json::Value) -> Vec<Vec<u8>>
 crate::kept: pub fn log_pages(records: &[Record]) -> Vec<Vec<u8>>
 crate::kept: pub fn log_records(records: &[Record], head: Option<SignedHead>) -> Vec<Vec<u8>>
 crate::kept: pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec
 crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
 crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
+crate::kept: pub fn sign_server_guests(names: &SigningKey, s: &ServerGuests) -> Rec
+crate::kept: pub struct GuestServer
+crate::kept: pub struct GuestServer :: pub device: crate::rules::Node
+crate::kept: pub struct GuestServer :: pub placement: Signed
+crate::kept: pub struct GuestServer :: pub server: crate::rules::Node
+crate::kept: pub struct GuestServer :: pub thing: String
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
 crate::kept: pub type Joins = Box<dyn Fn(&crate::records::Facts, Joining) -> bool + Send + Sync>
@@ -169,8 +181,13 @@ crate::marks: impl<K: Ord> Marks<K> :: pub fn outdates(&self, key: &K, number: u
 crate::marks: impl<K: Ord> Marks<K> :: pub fn passes(&self, key: &K, number: u64, held: Option<(u64, bool)>) -> bool
 crate::marks: impl<K: Ord> Marks<K> :: pub fn raise(&mut self, key: K, number: u64)
 crate::marks: impl<K: Ord> Marks<K> :: pub fn room(&self, key: &K, from: &K, theirs: impl Fn(&K) -> bool, most: usize) -> bool
+crate::packet: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Flow
+crate::packet: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Flow :: Later
+crate::packet: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Flow :: Tcp { from: u16, to: u16 }
+crate::packet: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Flow :: Udp { from: u16, to: u16 }
 crate::packet: pub const MTU: usize
 crate::packet: pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)>
+crate::packet: pub fn flow(p: &[u8]) -> Option<Flow>
 crate::packet: pub fn icmp6_sum(src: &Ipv6Addr, dst: &Ipv6Addr, msg: &[u8]) -> u16
 crate::packet: pub fn make_udp(src: IpAddr, sport: u16, dst: IpAddr, dport: u16, payload: &[u8]) -> Option<Vec<u8>>
 crate::packet: pub fn udp(p: &[u8]) -> Option<(u16, u16, &[u8])>
@@ -225,6 +242,7 @@ crate::router: impl Router :: pub fn local_nodes(&self) -> Vec<(NetId, String)>
 crate::router: impl Router :: pub fn names(&self, net: &NetId, node: &str) -> Names
 crate::router: impl Router :: pub fn networks(&self) -> Vec<Network>
 crate::router: impl Router :: pub fn new(transport: Arc<dyn Transport>) -> Arc<Router>
+crate::router: impl Router :: pub fn open(&self, net: &NetId, node: &str, ports: Open) -> bool
 crate::router: impl Router :: pub fn send(self: &Arc<Self>, net: &NetId, node: &str, p: Bytes)
 crate::router: impl Router :: pub fn set(&self, nets: Vec<Network>)
 crate::router: impl Router :: pub fn set_hints(&self, hints: HashMap<NodeKey, NodeAddr>)
@@ -255,8 +273,12 @@ crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Org
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Full
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Guest
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Hub
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Spoke
+crate::rules: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Open
+crate::rules: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Open :: pub tcp: Vec<u16>
+crate::rules: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Open :: pub udp: Vec<u16>
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub carrier: NodeKey
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub hosted: bool
@@ -283,7 +305,10 @@ crate::rules: impl Network :: pub fn new(id: NetId, kind: Kind, label: &str, mut
 crate::rules: impl Node
 crate::rules: impl Node :: pub fn has(&self, ip: IpAddr) -> bool
 crate::rules: impl Node :: pub fn key(&self) -> String
+crate::rules: impl Role
+crate::rules: impl Role :: pub fn plays(self) -> bool
 crate::rules: pub fn admit(net: &Network, from: &NodeKey, src: IpAddr, dst: IpAddr) -> Option<(usize, usize)>
+crate::rules: pub fn guest_may(open: Option<&Open>, p: &[u8], answer: bool) -> bool
 crate::rules: pub fn may(net: &Network, a: usize, b: usize) -> bool
 crate::rules: pub fn peers(nets: &[Network], me: &NodeKey, key: &NodeKey) -> bool
 crate::rules: pub fn route(net: &Network, a: usize, src: IpAddr, dst: IpAddr) -> Option<usize>
@@ -318,6 +343,12 @@ crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub st
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub network: String
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub node: String
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Opened
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Opened :: pub network: String
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Opened :: pub node: String
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Opened :: pub ports: crate::rules::Open
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Opens
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Opens :: pub open: Opened
 crate::vm: impl Link
 crate::vm: pub async fn run(router: Arc<Router>, mut port: Port, s: UnixStream)
 crate::vm: pub async fn serve_attach(router: Arc<Router>, listener: UnixListener)
