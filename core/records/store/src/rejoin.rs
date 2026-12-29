@@ -705,25 +705,37 @@ impl Store {
         // what a damaged journal lost of that is still where it was sent, and so
         // is what was sent before the folder was put back. Not past where a copy
         // of this device went its own way: it makes that again itself
-        let here: Vec<(u64, Vec<u8>)> = old.batches().filter(|x| x.0 == log).map(|x| (x.1, x.2.to_vec())).collect();
-        let held = |n: u64| here.iter().any(|x| x.0 == n);
-        let apart = back.iter().find(|(n, there)| held(**n) && !there.iter().any(|s| here.contains(&(**n, s.clone())))).map_or(u64::MAX, |x| *x.0);
+        // But where what that copy wrote can never count, it may be gone too: the
+        // folder may have been put back from it
+        let here: BTreeMap<u64, bool> = old.batches().filter(|x| x.0 == log).fold(BTreeMap::new(), |mut here, (_, n, sealed)| {
+            *here.entry(n).or_default() |= old.wrote(&log, n, sealed);
+            here
+        });
+        let mine = |n: u64, sealed: &[u8]| old.wrote(&log, n, sealed);
+        let wrote = |n: u64| here.get(&n).copied().unwrap_or(false);
+        let apart = back.iter().find(|(n, there)| wrote(**n) && !there.iter().any(|s| mine(**n, s)));
+        let gone = apart.is_some_and(|(n, there)| there.iter().all(|s| self.replica.never_counts(&log, *n, s)));
+        let apart = apart.filter(|_| !gone).map_or(u64::MAX, |x| *x.0);
         // once: the log may have to be gone over again
         let mut done = self.read_local("back");
         let again = done.chunks_exact(16).any(|l| l == log);
-        let back: Vec<_> = back.iter().filter(|(n, _)| !again && !held(**n) && **n < apart).collect();
-        if cut < sent || !back.is_empty() {
-            old.drop_own_from(sent);
-            let lost = !back.is_empty() || (cut..sent).any(|n| !held(n));
-            for (n, sealed) in back {
-                // of two, one is a copy's, which makes it again itself
-                if let [sealed] = sealed.as_slice() {
-                    old.take_back(*n, sealed);
-                }
+        // what was written here is made again already, or below
+        let back: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| !again && **n < apart && (gone || !wrote(**n))).filter_map(|(n, there)| {
+            // of two, one is a copy's, which makes it again itself
+            let others: Vec<&Vec<u8>> = there.iter().filter(|s| !mine(*n, s)).collect();
+            match others.as_slice() {
+                [one] => Some((*n, (*one).clone())),
+                _ => None,
             }
-            let some = lost;
-            self.remake(&old, end, listed && !lost, true)?;
-            if some {
+        }).collect();
+        if cut < sent || !back.is_empty() {
+            let missing = back.iter().any(|x| !here.contains_key(&x.0)) || (cut..sent).any(|n| !here.contains_key(&n));
+            old.drop_own_from(sent);
+            for (n, sealed) in &back {
+                old.take_back(*n, sealed);
+            }
+            self.remake(&old, end, listed && !missing && !gone, true)?;
+            if !back.is_empty() || missing {
                 done.extend_from_slice(&log);
                 self.keep_local("back", &done)?;
             }

@@ -624,10 +624,19 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Whether the batch of `(log, n)` had not seen what is first to be seen:
     /// what its writer's joining and the floor ask of it
     fn is_shut(&self, log: &LogId, n: u64) -> bool {
-        let Some(held) = self.chosen(log, n) else { return false };
+        self.chosen(log, n).is_some_and(|held| self.misses_first(&held.batch))
+    }
+
+    fn misses_first(&self, b: &Batch) -> bool {
         let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
-        let needs: Vec<Need> = floor.chain(self.access.start(log).iter().copied()).filter(|(of, _)| of != log).map(|(of, c)| Need { seen: held.batch.saw(&of), need: c, upto: self.open_to(&of) }).collect();
+        let needs: Vec<Need> = floor.chain(self.access.start(&b.log).iter().copied()).filter(|(of, _)| *of != b.log).map(|(of, c)| Need { seen: b.saw(&of), need: c, upto: self.open_to(&of) }).collect();
         !rules::saw_all(&needs)
+    }
+
+    /// Whether this batch can never count, wherever its log ends: its writer had
+    /// not seen what was first to be seen
+    pub fn never_counts(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool {
+        self.seal.open(log, n, sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && self.misses_first(&b))
     }
 
     fn note_shut(&mut self, log: &LogId, n: u64) {
@@ -690,7 +699,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// Where a log is two from its next number on: the end of the longest run of
     /// batches held that goes on from what is applied of it, by count and last.
-    /// None that `mine` says yes to is in it. None where the log is not two there
+    /// None that `mine` says yes to is in it, nor one that can never count. None
+    /// where the log is not two there
     pub fn branch(&self, log: &LogId, mine: impl Fn(u64, &[u8]) -> bool) -> Option<Head> {
         let from = self.fold.applied.get(log).copied().unwrap_or_default();
         if self.held.get(&(*log, from.count)).is_none_or(|v| v.len() < 2) {
@@ -699,7 +709,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let mut ends = vec![from];
         let mut longest = None;
         while let Some(at) = ends.pop() {
-            let next = self.held.get(&(*log, at.count)).into_iter().flatten().filter(|h| h.batch.prev == at.last && h.batch.num > at.num && !mine(at.count, &h.sealed));
+            let next = self.held.get(&(*log, at.count)).into_iter().flatten().filter(|h| h.batch.prev == at.last && h.batch.num > at.num && !self.misses_first(&h.batch) && !mine(at.count, &h.sealed));
             ends.extend(next.map(|h| Head { count: at.count + 1, last: h.hash, num: h.batch.num }));
             if at.count > longest.map_or(from.count, |l: Head| l.count) {
                 longest = Some(at);
