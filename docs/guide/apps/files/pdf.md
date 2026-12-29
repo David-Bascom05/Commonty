@@ -287,6 +287,8 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 - The PDF is signed. Deleting a page breaks the signature, and Commonty says so first. Marks, and pages moved or turned, leave the signed part as it is.
 - A letter cannot be written. Text on a page has the letters of Western Europe only, so far. A note takes any letter.
 - A page cannot be redacted. Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
+- The search finds nothing in a scan. A scan is a picture of its words. When a PDF has no text at all, the search says so. Some scanners add the text, and then it can be searched.
+- The PDF does not open. It can be up to 256 MB large.
 - The PDF cannot be changed. A damaged PDF can be read, and changed once you have [a mended copy](#mend-a-damaged-pdf). A PDF you open from a mail or a page can only be read.
 - The colours, lines and words of some marks from other programs cannot be changed. You can move or delete those marks.
 

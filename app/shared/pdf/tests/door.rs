@@ -1,4 +1,4 @@
-use commonty_pdf::Cancel;
+use commonty_pdf::{Cancel, Limits};
 use commonty_shared_pdf::{asked, placed, Failure, Sessions, Viewer, Which, MAX_OPEN};
 use serde_json::{json, Value};
 
@@ -103,8 +103,15 @@ fn the_text_of_a_page_with_where_it_is_and_a_search() {
     assert!(s.handle(&json!({ "do": "text", "session": id, "page": 9 })).is_err());
     // from another page on: none, past the last too
     for page in [1, 9] {
-        assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "revenue", "page": page })).unwrap(), json!({ "hits": [], "next": null }));
+        assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "revenue", "page": page })).unwrap(), json!({ "hits": [], "next": null, "mute": 0 }));
     }
+}
+
+#[test]
+fn a_file_too_large_says_how_large_one_can_be() {
+    let e = Sessions::new().open(vec![0; Limits::default().file_bytes + 1], &Cancel::new()).unwrap_err();
+    assert_eq!(e.to_string(), "This PDF is larger than 256 MB, the most that can be shown.");
+    assert_eq!(Limits::default().file_bytes, 256 << 20);
 }
 
 #[test]
