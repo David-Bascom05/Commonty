@@ -42,6 +42,7 @@ pub mod openfiles;
 pub mod ownership;
 pub mod plans;
 pub mod played;
+pub mod presses;
 pub mod privnet;
 pub mod reads;
 pub mod recovery_test;
