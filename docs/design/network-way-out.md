@@ -239,6 +239,18 @@ apart: to the networks' addresses as today, all else to the box.
   Wi-Fi or by the carrier it is on, at the name servers it got there, with the
   person's "Private DNS". Never at a server we chose, and with no network there is
   no answer. `.internal` never leaves the phone.
+  - Which network that is, Android says: the one it would use itself, so a Wi-Fi
+    before the carrier's, also one that costs (a hotspot).
+  - What a private address is called (`1.1.168.192.in-addr.arpa`) is answered here:
+    by the networks' own names, else that there is none. Through home, the home's
+    own ranges are the box's to answer (when that is built); ours never.
+  - An answer that leads to an address of the networks is refused, also beside
+    others and in the records browsers ask for services (`HTTPS`): else a stranger's
+    page could talk to what runs there under a name of its own. Addresses of the
+    Wi-Fi's own network pass, as they do without us. No exceptions, as none is known.
+  - Android 9 gives an app no way to pass a question on whole. Where it asks
+    encrypted ("Private DNS"), the system is asked for addresses, and questions of
+    any other kind fail; nothing goes out in the open.
 - **Apps cannot go round it**: we never allow Android's bypass. Our service's own
   connections go directly, and only those of that process. The app itself goes
   through home, as on a computer.
@@ -437,6 +449,9 @@ to a nearer place than the device's, which favours it.
 | the way out reaches the home, the router, the box or the fleet's addresses | `tests/network/way-out-box.py`: program and firewall together, and the firewall alone |
 | data from outside takes over the program, which then asks the storage authority to read, write or delete | `tests/network/way-out.py`: from inside this unit and the one that looks at the home, the authority's socket refuses, also after the authority restarts |
 | a name that resolves to an address at home | the same: every address is judged when it is connected to |
+| on a phone: a stranger's name leads to a node of the networks | `an_answer_from_elsewhere_leads_to_none_of_our_own_addresses` (`core/network/src/dns.rs`) |
+| on a phone: the Wi-Fi or the carrier hears which private addresses are asked for | `whose_a_private_address_is_is_never_asked_elsewhere`, there too |
+| on a phone: a name goes to another network than the phone's own, in the open where the phone encrypts, or round in a circle | `tests/android/vpn.sh`, on Android 9 and 13, by hand |
 | the box keeps a history | after a day of use no file and no log line on it names a site |
 | the box's own work starves | a repair and an open film keep their speed beside a full download |
 
