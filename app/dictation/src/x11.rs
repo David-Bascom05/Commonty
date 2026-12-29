@@ -50,6 +50,14 @@ impl There for X<'_> {
         self.typer.as_mut().is_some_and(|t| t.go_to(window, Duration::from_millis(1500)))
     }
 
+    // X does not say whether a place takes text: letters are never pressed there
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        if !working(self.sitting) {
+            return Err("locked".into());
+        }
+        self.typer.as_mut().ok_or("There is no X display to write into")?.paste(None, text)
+    }
+
     fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
         let t = self.typer.as_mut().ok_or(TypeError::Unsuitable)?;
         t.select_back(n, &|| working(self.sitting)).map_err(|e| TypeError::Refused(e.to_string()))

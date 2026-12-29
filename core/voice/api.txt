@@ -407,6 +407,7 @@ crate::select: impl std::error::Error for Unread
 crate::select: impl std::fmt::Display for Unread
 crate::select: pub const MOST: usize
 crate::select: pub fn allowed(account: &Account, app: Option<&str>) -> May
+crate::select: pub fn takes_text(words_only_read: Option<bool>, field_only_read: Option<bool>) -> bool
 crate::select: pub fn text(read: String) -> Result<String, Unread>
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Finishing

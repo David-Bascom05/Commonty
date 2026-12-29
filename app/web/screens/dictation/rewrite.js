@@ -4,7 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail } from "../../app.js";
+import { invoke, fail, toast } from "../../app.js";
 import { canTalk, talk } from "./talk.js";
 import { over, selected } from "./over.js";
 
@@ -24,13 +24,15 @@ export function rewritePage() {
   const said = el("p", { className: "dic-hint", role: "status" });
   const answer = el("p", { className: "dic-say" });
   const replace = small("Replace", async () => {
+    const words = answer.textContent;
     if (from) return inThere(replace, { do: "writeTaken", text: answer.textContent }, (r) => {
       show("");
       undo.hidden = false;
       from.written = true;
       paint();
-      tell(r.lines ? "" : "Written on one line: a line break could send it there");
-    });
+      tell(r.stays ?? (r.lines ? "" : "Written on one line: a line break could send it there"));
+      if (r.stays) copies("Copy the answer", words);
+    }, () => copies("Copy the answer", words));
     back = over(text, was, answer.textContent);
     if (!back) return tell("Other words are selected now, so nothing was replaced");
     show("");
@@ -39,7 +41,7 @@ export function rewritePage() {
   }, "primary");
   const card = el("div", { className: "dic-row dic-answer", hidden: true }, el("div", { className: "dic-text" }, answer), replace, small("Discard", () => show("")));
   const undo = small("Undo", () => {
-    if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; from.written = false; paint(); tell(""); });
+    if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; from.written = false; paint(); tell(""); }, () => copies("Copy the old text", from.text));
     if (!back()) tell("The text was changed since, so it stays");
     undo.hidden = true;
     text.focus();
@@ -49,11 +51,14 @@ export function rewritePage() {
   const given = el("div", { className: "dic-row", hidden: true }, el("div", { className: "dic-text" }, app, words),
     small("Close", () => { there({ do: "leaveTaken", id: from.id }).catch(fail); turn++; waits(false); from = null; show(""); tell(""); again.replaceChildren(); undo.hidden = given.hidden = true; text.hidden = false; paint(); }));
   // does it in the other app; what goes wrong is said here, and this window comes back for it
-  async function inThere(button, action, done) {
+  async function inThere(button, action, done, not) {
     button.update({ disabled: true });
-    try { done(await there({ ...action, id: from.id })); } catch (e) { tell(String(e?.message ?? e)); }
+    again.replaceChildren();
+    try { done(await there({ ...action, id: from.id })); } catch (e) { tell(String(e?.message ?? e)); not(); }
     button.update({ disabled: false });
   }
+  // the way out where it cannot be written there
+  const copies = (label, words) => again.replaceChildren(small(label, () => navigator.clipboard.writeText(words).then(() => toast("Copied")).catch(fail)));
   const chosen = () => (from ? { text: from.text } : selected(text));
 
   const tell = (words) => { said.textContent = words; };
