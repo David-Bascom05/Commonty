@@ -8,7 +8,6 @@ import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace, inOrg } from "../../space.js";
-import { el } from "../../kit/dom.js";
 import * as device from "../../here.js";
 import { changed } from "../../shared/preview/preview.js";
 import { fileViewer } from "../../shared/file/file.js";
