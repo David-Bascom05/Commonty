@@ -136,6 +136,7 @@ crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Dev
 crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
 crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
+crate::commands: pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
 crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
 crate::copying: #[cfg(not(target_os = "linux"))] pub fn walk_clipboard(_: &AppHandle, _: Option<&str>) -> Result<serde_json::Value, String>
@@ -244,6 +245,7 @@ crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), Strin
 crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open
 crate::pdf: pub const PICTURES: [&str; 3]
+crate::pdf: pub const WRITES: [&str; 14]
 crate::pdf: pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
@@ -359,6 +361,10 @@ crate::walk_save: pub fn save(name: &str, bytes: &[u8], picture: &'static str) -
 crate::walk_save: pub fn saved() -> Result<Value, String>
 crate::walk_ssh: impl Backend for App
 crate::walk_ssh: impl Way
+crate::walk_translate: impl Host for Phone
+crate::walk_translate: impl Voice for Phone
+crate::walk_translate: pub fn locked()
+crate::walk_translate: pub fn translate(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)
 crate::webprocess: #[cfg(target_os = "linux")] impl Answers
