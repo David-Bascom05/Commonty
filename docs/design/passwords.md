@@ -253,18 +253,16 @@ pages (ours, static, served from the app)
 
 ### Records in storage
 
-Personal passwords live in a namespace of the member's own access record
-(accounts.md: a personal account works like a one-person organisation),
+Personal passwords were first designed as a namespace of the member's own
+access record (accounts.md: a personal account works like a one-person organisation),
 service `passwords`, thing `vault`: `s/<member>/passwords/vault/`. Its keys
 follow grants as any namespace's do, which today means the member's own
-devices only. A namespace of its own, not the personal space, so emergency
-access can hand over this key set alone and nothing else of the member's.
+devices only.
 
 Built so far (the first pull request): the records are files under
 `.commonty/passwords/` in the member's own storage, sealed by its keys,
-which today are the member's devices' alone. They move into the `vault`
-namespace with the sharing and emergency-access pull request, which is
-where a key set of their own is first needed.
+which are the member's devices' alone. They stay there: emergency access
+hands over the key of a copy, never of the person's storage.
 
 A shared folder is a thing of its own in the sharer's access record (a
 person's or an organisation's), `s/<record>/passwords/<folder>/`, holding
@@ -281,7 +279,7 @@ passwords/vault/                     (and the same in each shared folder)
   settings.json           equivalent domains, generator defaults, timer
   sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
   trash/<uuid>.json       entries first seen in Trash, and when
-  emergency/<grant>.json  a grant the member made (Emergency access)
+  emergency/<grant>.json  whom the member named (Emergency access)
   files/<item>/<att>      attachments, ordinary storage files
 ```
 
@@ -554,37 +552,60 @@ Commonty decides; Bitwarden displays.
 
 ### Emergency access
 
-A member names someone (another member) who may see their passwords after
-a wait the member picks (1 to 90 days, default 7), unless the member
-refuses in time. Bitwarden's takeover kind does not exist here (there is no
-master password to reset): access is view and copy.
+A person names someone (another member, the contact) who may see their
+passwords after a wait of 1 to 90 days (7 unless changed), if the person does
+not refuse in time. To view and copy, never to change. Designed 2026-12-29,
+not built; it stays switched off until a second reader has read the design.
 
-- The grant, made in the Passwords screen: the member's device puts an
-  emergency grant in the member's access record (grantee, wait, made at),
-  and escrows the `vault` namespace's current epoch key for the grantee as
-  two shares, each sealed to the grantee's devices' keys from their signed
-  chain: one share held by the boxes beside the namespace, one by the users
-  Worker beside the access record. Each new epoch of the vault is escrowed
-  again by whichever of the member's devices moves it.
-- The request: the grantee's device signs a request into the access record.
-  The member's devices hear it on the feed (topic `passwords`) and show "Ana
-  asked for emergency access to your passwords. Refuse?" at once and at
-  every unlock.
-- The wait is by signed time, as the recovery key's waits are: the users
-  Worker's log time for its share, Roughtime from the pinned operators for
-  the boxes' (two fresh challenges, the second's earliest bound past the
-  wait from the first's latest, as for closing an account, storage.md).
-  A refusal signed by any of the member's devices, at any point before
-  both shares are out, ends the request.
-- After the wait each holder releases its share to the grantee's devices.
-  The grantee's device joins them, reads the vault namespace and shows the
-  items in the Passwords screen, and to the grantee's Bitwarden apps as a
-  read-only organisation named "<member> (emergency)".
-- The member can end a grant at any time; access already given ends with a
-  new epoch, as for any removal.
-- What it rests on: skipping the wait takes the grantee together with a box
-  and the users Worker (Cloudflare). Neither alone can, and neither holds
-  anything it can read.
+1. **In the copy**: a second, sealed copy of the person's own entries, without
+   Trash. Passkeys, attachments, older passwords and what lies in shared
+   folders are not in it; the copy says where an entry has one.
+2. **Where it is**: in a space of its own beside the person's storage, with a
+   key of its own that opens nothing else. Only the person's devices are in
+   it. It exists only while somebody is named.
+3. **Sealed to whom**: that key is split in two halves, each sealed to the
+   contact's emergency key. A device of the contact makes it when they accept;
+   its secret half lies in the contact's own storage, so that their later
+   devices have it, and the recovery key brings it back. The person's device
+   seals only to a public half signed by a way in the contact's signed chain.
+4. **Renewed**: when the contact removes a device they make a new one, and the
+   person's devices seal both halves again as soon as one is on. Until then
+   the old one opens them, but only a device the contact has now is answered.
+5. **Who holds back**: the users service has one half, the person's boxes the
+   other. Each waits by itself, and either half alone is random bytes.
+6. **By whose clock**: the service by its own; a box by signed time from the
+   pinned operators (two fresh answers, the second's earliest past the first's
+   latest by the whole wait). Never a device's. No answer: it waits on.
+7. **What the person sees**: "Ana asked for your passwords. They open on 5
+   January", on every device at once and at each unlock, and a mail to their
+   outside address. The devices ask both holders, so that one alone cannot
+   keep a request quiet.
+8. **One press refuses**: "Refuse", without the PIN, on any device, or the
+   link in the mail. One holder that hears it is enough. The contact cannot
+   ask again until the person allows it, so nobody is worn down.
+9. **After the wait**: each holder gives its half to the contact's device that
+   asks, a box the sealed copy too, and the person is told.
+10. **After each change**: the device that saves an entry writes it into the
+    copy in the same sync. Once a week a device compares the whole.
+11. **When it is old**: the copy bears the day it was last whole. The person's
+    settings say so after a week; the contact reads "As of 3 December". An old
+    one is still given out, never held back for its age.
+12. **A contact removed before it opened** has nothing they can read: both
+    halves are deleted and the copy gets a new key.
+13. **Removed after it opened**: what they saw or kept stays theirs. Nothing
+    newer opens, and the person gets the list of passwords to change.
+14. **Who could hand it out early**: the users service (run by Commonty, on
+    Cloudflare) and a box. Neither can read anything, and neither alone gives
+    the contact anything. Both together with the contact skip the wait, and
+    both together can hide a request. Where the contact runs the box, as in a
+    family, the service alone holds back: the app says so when they are named.
+    Whoever takes over the contact's account can ask as they can; the wait and
+    the refusal are what stands against that.
+15. **Order**: the users service, then the boxes, then the app, which offers it
+    only where both say that they know it. Tests: early, after a refusal, by a
+    removed device, with the operators apart, by one holder, by a new device
+    of the contact, after an entry was changed offline; the release rule as a
+    Lean model too.
 
 ### Sends
 
@@ -1190,9 +1211,10 @@ no one can open):
 - `Shared` (the `vault` namespace and grants, through MLS): the folders the
   member's grants reach, with their items; a write is checked by the storage
   edge and on every device again.
-- `Emergency` (the boxes and the users Worker as holders, the vault's key,
-  the grantee's devices, the feed's requests): the two holders keep the rules
-  in `emergency.rs` (`MemoryHolder` is their reference form).
+- `Emergency` (the boxes and the users Worker as holders, the copy's key, the
+  contact's emergency key, the requests): the two holders keep the rules in
+  `emergency.rs` (`MemoryHolder` is their reference form), which still seals
+  to the contact's devices.
 
 A mismatch found when each lands is fixed then.
 
