@@ -630,6 +630,7 @@ function repoPage(p, host, root, active, fill) {
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();
     if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
+    if (r.coming?.again && active !== "settings") main.append(el("div", { className: "again" }, el("c-notice", { text: askedAgain(r) }), linkBtn(to.settings(p.owner, p.repo, "access"), "Choose")));
     fill(main, r, ref);
     host.beside?.(p, main, r, ref);
     if (!r.saving) host.data.prefetch?.(p.owner, p.repo, ref);
@@ -1832,6 +1833,9 @@ const askWithout = (e, yes, onyes) => {
 // What waits for the rest of a repository another device made private
 // (commonty_git's later.rs), or why it could not be made
 const comes = (what, repo) => el("p", { className: "note", text: repo.coming.said ? `Not yet ${what}: ${repo.coming.said}` : `Becomes ${what} once your other device has sent the rest.` });
+// Going public that waited more than a day is asked again
+const added = ({ commits }) => (commits == null ? "" : commits === 0 ? " No commits were added since." : ` ${commits} ${commits === 1 ? "commit was" : "commits were"} added since.`);
+const askedAgain = (repo) => `You asked to make this repository public more than a day ago. It is still private.${added(repo.coming)}`;
 
 function general(p, host, repo, root) {
   const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
@@ -1893,23 +1897,26 @@ function general(p, host, repo, root) {
 
 function access(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
+  const waits = repo.coming?.public, again = waits && repo.coming.again;
   const change = async (open, without = false) => {
     flip.disabled = true;
+    if (not) not.disabled = true;
     try {
       const r = await host.data.setPublic(p.repo, open, without);
-      if (r.public || !open) host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
+      if (r.public || !open) host.toast(r.public ? "Now public" : waits ? "Stays private" : "Now private. Copies already fetched stay where they are.");
       host.go(to.settings(p.owner, p.repo, "access"));
     } catch (e) {
       flip.disabled = false;
+      if (not) not.disabled = false;
       if (without || !askWithout(e, "Make private without them", () => change(open, true))) host.fail(e);
     }
   };
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
     onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
-      text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
-  const waits = repo.coming?.public;
+      text: `${again ? `${added(repo.coming).trim()} ` : ""}The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
   const not = waits && el("c-button", { variant: "secondary", icon: "lock", label: "Keep it private", onclick: () => change(false) });
-  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), waits ? not : flip, waits ? comes("public", repo) : ""))];
+  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), waits ? not : flip, again ? flip : "",
+    again ? el("p", { className: "note", text: askedAgain(repo) }) : waits ? comes("public", repo) : ""))];
 }
 
 function danger(p, host, repo) {

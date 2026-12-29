@@ -107,6 +107,20 @@ const TESTS = {
     must(box.textContent.includes("Becomes public once") && !button("Make public"), box.textContent);
     await press("Keep it private");
     must(p.asked("setPublic")[0]?.[2] === false, "not taken back");
+    must(p.toasts[0] === "Stays private", `said ${p.toasts}`);
+  },
+  async "going public that waited too long is asked again"() {
+    const coming = { name: null, public: true, said: null, again: true, commits: 2 };
+    let p = await page("access", { repo: { coming } });
+    must(box.textContent.includes("still private. 2 commits were added since.") && button("Keep it private"), box.textContent);
+    await press("Make public");
+    must(p.asked("setPublic").length === 0, "made public without asking");
+    const popup = document.querySelector(".c-popup");
+    must(popup.textContent.includes("2 commits were added since. The whole history"), popup.textContent);
+    await press("Make public", popup);
+    must(p.asked("setPublic")[0]?.[2] === true, "not made public after yes");
+    p = await page("access", { repo: { coming: { ...coming, commits: null } } });
+    must(!box.textContent.includes("added since"), box.textContent);
   },
   async "rename is sent once while it runs"() {
     let done;

@@ -83,6 +83,14 @@ leave the boxes once the encrypted copy is safe.
   later.rs) and shown as made, a new name and going public as still to come;
   it is written once the record is there. What cannot be written then stays,
   with the reason.
+- What the person takes back or says otherwise meanwhile is dropped before
+  anything else is done, also before the request waits for the storage: what
+  is taken back never happens, not even for a moment. Each part that waits
+  is read again right before it is written.
+- Going public is not done by itself more than 24 hours after the person
+  asked for it (or when the clock is set to before then). The repository
+  stays private and its pages ask again, with the number of commits its
+  branches and tags got since; only a new yes makes it public.
 - The purge names the owner, `git/pub/<repo>/` and the sequence number of
   the private record, signed by a device of the owner's account. A box
   checks the signature against the account it holds for the owner and

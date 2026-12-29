@@ -382,6 +382,8 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
+        // before it waits for the storage: what is taken back is not begun meanwhile
+        local.replaced(&action)?;
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;
