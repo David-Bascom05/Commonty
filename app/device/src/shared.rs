@@ -611,7 +611,9 @@ impl Device {
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
                 for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS, MUSIC] {
-                    if !sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                    // a later kind has items only where its key set was made (`Op::Open`)
+                    let made = chain.access.keys.iter().any(|set| matches!(set.at, Where::Service(s) | Where::Thing(s, _) if access::same_service(s, service)));
+                    if !made || !access::reaches_service(&chain.access, &account, service) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
                         let namespace=receipt.request.namespace;
