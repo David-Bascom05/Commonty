@@ -50,7 +50,10 @@ fn a_chat_in_a_project_has_its_instructions_and_files_and_one_deleted_leaves_the
     let (m, r) = ask(json!({ "text": "How wide?", "project": p }));
     assert_eq!(m[0], json!({ "role": "system", "content": "Answer in centimetres" }));
     assert!(m[1].to_string().contains("SECRET-PLAN") && !m.to_string().contains("SECRET-OLD"), "{m}");
+    let used = |r: &Value| ok(json!({ "do": "open", "chat": r["chat"] }))["records"].as_array().unwrap().iter().find(|x| x["id"] == r["answer"]).unwrap()["projects"].clone();
+    assert_eq!(used(&r), json!([{ "id": p, "name": "Shelf", "told": true, "files": true }]));
     let alone = ask(json!({ "text": "How wide?" }));
+    assert_eq!(used(&alone.1), Value::Null);
     assert!(!alone.0.to_string().contains("SECRET") && alone.0[0]["role"] == "user");
     // changed: from the next question, also of a chat already begun, and after a lock
     ok(json!({ "do": "projectSet", "id": p, "told": "Answer in inches" }));

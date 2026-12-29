@@ -7,6 +7,7 @@ import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { fail, go, toast } from "../../app.js";
 import { loadSpaces, pickSpace, spaceList } from "../../space.js";
+import { givenOf } from "./project.js";
 import { APPS, ai, ask } from "./state.js";
 
 const spaces = () => spaceList().filter((s) => s.id && s.sections.includes("files"));
@@ -17,9 +18,9 @@ const list = (all) => (all.length > 5 ? `${all.slice(0, 5).join(", ")} and ${all
 
 // the lines that say it all
 function said(s) {
-  const { messages, files, pictures, from } = s.holds;
+  const { messages, files, pictures, from, projects } = s.holds;
   const only = s.readers.filter((n) => !s.change.includes(n));
-  const mine = from.map((a) => (a === "memory" ? "what is remembered about you" : `your ${APPS[a]?.name ?? a}`));
+  const mine = [...from.map((a) => (a === "memory" ? "what is remembered about you" : `your ${APPS[a]?.name ?? a}`)), ...projects.map((p) => givenOf(p))];
   return [
     s.state === "update" ? (s.same ? "The shared copy has everything in this chat." : `Shared on ${new Date(s.at * 1000).toLocaleDateString()}. What came since is not in it yet.`)
       : s.state === "changed" ? "Somebody changed the shared copy, so it stays as it is and a new one is made."
@@ -28,7 +29,7 @@ function said(s) {
     only.length ? `Can only open it: ${only.join(", ")}` : null,
     `In it: ${some(messages, "message")}${files.length ? ` and the words of ${some(files.length, "file")}: ${list(files)}` : ""}`,
     pictures ? `Not in it: ${some(pictures, "picture")}` : null,
-    mine.length ? `Answers in it were made from ${mine.join(" and ")}. Read them first.` : null,
+    mine.length ? `Answers in it were made from ${mine.length > 1 ? `${mine.slice(0, -1).join(", ")} and ${mine.at(-1)}` : mine[0]}. Read them first.` : null,
     "Later messages are not added by themselves. Who opened it may keep a copy.",
   ].filter(Boolean);
 }
