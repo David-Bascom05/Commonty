@@ -249,7 +249,7 @@ impl Router {
     }
 
     /// Where the system asks this node's name server for every name: who
-    /// knows those that are not under `.internal`. Without it they are refused.
+    /// knows those that are neither under `.internal` nor a private address's. Without it they are refused.
     pub fn set_elsewhere(&self, to: Elsewhere) {
         *self.elsewhere.write().unwrap_or_else(|e| e.into_inner()) = Some(to);
     }
@@ -269,7 +269,10 @@ impl Router {
         tokio::spawn(async move {
             let _permit = permit;
             let a = to(q.clone()).await;
-            if let Some(r) = dns::from_elsewhere(&q, a).and_then(|a| packet::make_udp(dst, 53, from.0, from.1, &a)) {
+            // the networks as they are now, all of them
+            let v = me.view();
+            let own = |a: IpAddr| v.nets.iter().any(|n| n.id.contains(a) && (a.is_ipv6() || n.nodes.iter().any(|x| x.v4.is_some())));
+            if let Some(r) = dns::from_elsewhere(&q, a, &own).and_then(|a| packet::make_udp(dst, 53, from.0, from.1, &a)) {
                 me.deliver(&tag, &node, r.into());
             }
         });
@@ -705,6 +708,25 @@ mod tests {
         }
         assert_eq!(*heard.lock().unwrap(), [2, 3]);
         until(|| router.asked.available_permits() == ASKED).await;
+    }
+
+    #[tokio::test]
+    async fn a_strangers_name_leads_to_no_node_of_ours() {
+        let (router, _peer, _conn, _remote) = connected_pair().await;
+        let net = router.view().nets[0].clone();
+        let me = net.nodes.iter().find(|n| n.carrier == router.key()).unwrap().clone();
+        let other = net.nodes.iter().find(|n| n.carrier != router.key()).unwrap().v6;
+        let mut port = router.attach(&net.id, &me.key()).unwrap();
+        for (a, code) in [("2606:2800::14".parse().unwrap(), 0), (other, 5)] {
+            router.set_elsewhere(Arc::new(move |q| {
+                let a = [&[0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0][..], &q[12..], &[0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 1, 0, 16], &a.octets()].concat();
+                Box::pin(async move { Some(a) })
+            }));
+            let q = [&[7, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0][..], b"\x04shop\x04test\0\0\x1c\0\x01"].concat();
+            router.send(&net.id, &me.key(), packet::make_udp(me.v6.into(), 4000, net.id.dns6().into(), 53, &q).unwrap().into());
+            let p = tokio::time::timeout(Duration::from_secs(5), port.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(packet::udp(&p).unwrap().2[3] & 15, code, "{a}");
+        }
     }
 
     #[tokio::test]
