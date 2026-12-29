@@ -34,8 +34,7 @@ fn world(limits: Limits) -> World {
 impl World {
     /// The folder of a VM run by whoever runs this test.
     fn folder(&self, n: u8) -> std::path::PathBuf {
-        let me = fs::metadata(self.dir.path()).unwrap();
-        self.channels.make(&id(n), me.gid()).unwrap()
+        self.channels.make(&id(n)).unwrap()
     }
     async fn fails(&self, n: u8) -> io::ErrorKind {
         self.channels.connect(&id(n)).await.err().expect("refused").kind()
@@ -101,9 +100,10 @@ async fn only_the_vms_user_and_the_sites_program_get_to_the_socket() {
     assert_eq!(fs::metadata(folder.join(SOCKET)).unwrap().gid(), made.gid());
     assert!(w.channels.connect(&id(1)).await.is_ok());
     // never one made over another's
-    assert_eq!(w.channels.make(&id(1), made.gid()).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(w.channels.make(&id(1)).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     // and none that would not be the sites program's to reach
-    assert_eq!(w.channels.make(&id(2), made.gid() + 1).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    fs::set_permissions(w.dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(w.channels.make(&id(2)).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     assert!(!w.dir.path().join(id(2)).exists());
     // a folder others can get into is not used at all
     for mode in [0o2751, 0o2754, 0o2757] {

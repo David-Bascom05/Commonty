@@ -15,6 +15,8 @@ struct Made {
     broken: Mutex<HashSet<String>>,
     /// The other ends, kept so that a connection stays open.
     ends: Mutex<Vec<tokio::io::DuplexStream>>,
+    /// How much longer one takes to be gone.
+    slow: Mutex<Duration>,
 }
 
 struct Box_(Arc<Made>);
@@ -41,7 +43,8 @@ impl Machine for Box_ {
     fn stop(&self, id: &str) -> Doing<()> {
         let (made, id) = (self.0.clone(), id.to_string());
         Box::pin(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            let slow = *made.slow.lock().unwrap();
+            tokio::time::sleep(Duration::from_millis(10) + slow).await;
             made.did.lock().unwrap().push(format!("stop {id}"));
         })
     }
@@ -149,6 +152,22 @@ async fn a_site_takes_no_other_sites_room() {
     drop(one);
     assert!(waits.await.unwrap());
     assert_eq!(awake.running(), ids(&["three", "blog", "news"]));
+}
+
+#[tokio::test]
+async fn one_new_visitor_ends_one_server_however_long_it_takes_to_go() {
+    let (made, awake) = world(limits());
+    *made.slow.lock().unwrap() = Duration::from_millis(400);
+    for (label, id) in [("a--ann", "one"), ("b--ann", "two"), ("c--ann", "three")] {
+        drop(awake.connect(&to(label, id)).await.unwrap());
+    }
+    awake.connect(&to("d--ann", "four")).await.unwrap();
+    assert_eq!(made.did()[3..], ["stop one", "start four"]);
+    // nor of the site's own, when it has its share
+    drop(awake.connect(&to("d--ann", "five")).await.unwrap());
+    awake.connect(&to("d--ann", "six")).await.unwrap();
+    assert_eq!(made.did()[5..], ["stop two", "start five", "stop four", "start six"]);
+    assert_eq!(awake.running(), ids(&["three", "five", "six"]));
 }
 
 #[tokio::test]

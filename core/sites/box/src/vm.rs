@@ -75,16 +75,18 @@ pub struct Config {
     /// The guest's system, the same for all and never written: `kernel`,
     /// `first` (its first program) and `system` (its disk).
     pub guest: PathBuf,
-    /// Where the VMs' folders are, for the sites program's `group` to reach: a
+    /// Where the VMs' folders are, for the sites program's group to reach: a
     /// folder that gives its group to what is made in it.
     pub within: PathBuf,
-    pub group: u32,
     /// Where the archive waits until the VM has it open, and a link says which
     /// folder is this server's: whoever clears up after one that was killed
     /// goes by it.
     pub disks: PathBuf,
     pub cpus: u64,
     pub memory_mib: u64,
+    /// Free on the box beside that, or it is not started: a site's visitors take
+    /// nothing from what the box is there for.
+    pub spare_mib: u64,
     /// How long the archive may take to arrive, and then the server to answer.
     pub arrives_ms: u64,
     pub boots_ms: u64,
@@ -138,11 +140,18 @@ fn place(config: &Config, channels: &Channels, id: &str) -> io::Result<Left> {
     let mark = config.disks.join(format!("{id}.folder"));
     gone(&mark)?;
     symlink(&folder, &mark)?;
-    channels.make(id, config.group)?;
+    channels.make(id)?;
     let held = File::open(&folder)?;
     hold(&held)?;
     gone(&disk)?;
     Ok(Left { folder, disk, mark, _held: held })
+}
+
+/// Whether the box has `mib` to give, by the kernel's own estimate.
+fn free(mib: u64) -> io::Result<()> {
+    let all = fs::read_to_string("/proc/meminfo")?;
+    let kib = all.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+    if kib.is_some_and(|k| k >> 10 >= mib) { Ok(()) } else { Err(io::Error::new(io::ErrorKind::OutOfMemory, "the box has no memory free for it")) }
 }
 
 async fn take(asked: &mut UnixStream, head: &[u8], size: u64, disk: &Path) -> io::Result<()> {
@@ -201,6 +210,7 @@ async fn one(config: &Config, asked: &mut UnixStream) -> io::Result<()> {
         let mut head = vec![0; HEAD];
         asked.read_exact(&mut head).await?;
         let ask = Ask::read(&head)?;
+        free(config.memory_mib + config.spare_mib)?;
         let left = place(config, &channels, &ask.deployment)?;
         take(asked, &head, ask.size, &left.disk).await?;
         let vm = machine(config, &left)?.spawn()?;

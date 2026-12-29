@@ -57,10 +57,10 @@ impl World {
             hypervisor: at("hypervisor"),
             guest: at("guest"),
             within: at("vms"),
-            group: fs::metadata(dir.path()).unwrap().gid(),
             disks: at("disks"),
             cpus: 1,
             memory_mib: 512,
+            spare_mib: 0,
             arrives_ms: 5_000,
             boots_ms: 5_000,
         };
@@ -157,6 +157,16 @@ async fn a_server_runs_from_its_first_word_to_its_last_and_leaves_nothing() {
     vms.stop(&id(1)).await;
     assert!(!w.runs() && w.nothing_left());
     guest.abort();
+}
+
+#[tokio::test]
+async fn none_starts_where_the_box_has_no_memory_free() {
+    let mut w = World::lasting();
+    w.config.spare_mib = 1 << 40;
+    let vms = w.vms();
+    assert!(vms.start(&id(1)).await.unwrap_err().to_string().contains("no memory free"));
+    vms.stop(&id(1)).await;
+    assert!(w.number().is_none() && w.nothing_left());
 }
 
 #[tokio::test]

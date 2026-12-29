@@ -40,7 +40,7 @@ crate::channel: impl Channels
 crate::channel: impl Channels :: pub async fn connect(&self, deployment: &str) -> io::Result<Box<dyn Stream>>
 crate::channel: impl Channels :: pub fn folder(&self, deployment: &str) -> io::Result<PathBuf>
 crate::channel: impl Channels :: pub fn lend(&self, deployment: &str) -> io::Result<()>
-crate::channel: impl Channels :: pub fn make(&self, deployment: &str, group: u32) -> io::Result<PathBuf>
+crate::channel: impl Channels :: pub fn make(&self, deployment: &str) -> io::Result<PathBuf>
 crate::channel: impl Channels :: pub fn new(within: PathBuf, limits: Limits) -> Channels
 crate::channel: impl Default for Limits
 crate::channel: impl Held
@@ -112,10 +112,10 @@ crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub arrives
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boots_ms: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cpus: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub disks: PathBuf
-crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub group: u32
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub guest: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub hypervisor: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub memory_mib: u64
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub spare_mib: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub within: PathBuf
 crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask
 crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask :: pub deployment: String
