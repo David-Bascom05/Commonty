@@ -125,6 +125,7 @@
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
 .earlier { align-self: center; }
+.save-all { align-self: center; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip > :not(.about) { flex: none; }
 .file-chip .about { min-width: 0; display: flex; flex-direction: column; }
@@ -308,7 +309,7 @@
 }
 /* room for a finger */
 @media (pointer: coarse) {
-  .file-chip c-button button, .reply c-button button, .compose-bar c-button button, .compose-form c-button button { min-width: 44px; height: 44px; }
+  .file-chip c-button button, .save-all button, .reply c-button button, .compose-bar c-button button, .compose-form c-button button { min-width: 44px; height: 44px; }
   .pick-bar c-button button { height: 44px; }
   .pick-bar c-iconbutton { flex: 0 1 44px; min-width: 32px; }
   .pick-bar c-iconbutton button { width: 100%; height: 44px; }

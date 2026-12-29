@@ -908,6 +908,14 @@ async function saveFile(m, a) {
   } catch (err) { fail(err); }
 }
 
+// all of a message's files at once, into a folder; on a phone as one zip
+async function saveFiles(m) {
+  try {
+    const { files } = await mailDo({ do: "saveAll", id: m.entry.id });
+    if (files) toast(`Saved ${files} files`);
+  } catch (err) { fail(err); }
+}
+
 // a message's files are looked at over the mail, in the one viewer every app
 // opens a file in; the others with a viewer are a key away
 // files pasted into a mail, as the app takes them; more than a mail holds is
@@ -953,7 +961,8 @@ function filesOf(m) {
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
     viewed(a) ? btn("View", () => look(m, a)) : null,
-    btn("Save", (ev) => atWork(ev, () => saveFile(m, a))))));
+    btn("Save", (ev) => atWork(ev, () => saveFile(m, a))))),
+    m.attachments.length > 1 ? el("c-button", { className: "save-all", label: "Save all", icon: "download", variant: "secondary", size: "small", onclick: (ev) => atWork(ev, () => saveFiles(m)) }) : "");
 }
 
 // the messages before the open one: of a long conversation the first and the
