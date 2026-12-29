@@ -82,6 +82,27 @@ class Plan(unittest.TestCase):
         with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
             self.machine(m, tests)
 
+    def test_a_check_with_no_driver_is_built_from_what_it_needs_and_then_run(self):
+        m = load()
+        t = {"test": "/nix/store/x.drv", "drv": "/nix/store/x.drv", "driver": f"/nix/store/{'x' * 32}-tv", "whole": True}
+        shown = {"derivations": {"x.drv": {"inputs": {"drvs": {"a-app.drv": {"outputs": ["out"]}}}}}, "version": 4}
+        clean = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
+        # evaluated with app/ there, which no VM test reads
+        asked, seen = [{"name": "android-tv-vm", "check": "android-tv-vm", "part": "", "same": [], "passed": []}], []
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {**clean, "RUNNER_TEMP": d, "GITHUB_OUTPUT": f"{d}/out"}, clear=True), \
+                mock.patch.object(m, "flake", lambda: "whole"), mock.patch.object(m, "read_alone", lambda *a: "alone"), \
+                mock.patch.object(m, "evaluated", lambda ref, check: seen.append(ref) or t):
+            m.share(asked)
+            (machine,) = json.loads(pathlib.Path(d, "out").read_text().partition("=")[2])
+            self.assertEqual(seen, ["whole"])
+            with mock.patch.object(m, "sh", lambda *a: "" if a[1] == "config" else json.dumps(shown)), \
+                    mock.patch.object(m.subprocess, "run") as built, mock.patch.object(m.os, "execvp") as ran:
+                m.make(machine["tests"])
+                self.assertEqual([c.args[0][-1] for c in built.call_args_list], ["/nix/store/a-app.drv^out"])
+                ran.assert_not_called()
+                m.run("0")
+                self.assertEqual(ran.call_args.args[1][-1], "/nix/store/x.drv^*")
+
     def test_a_test_that_would_see_the_token_does_not_run(self):
         m = load()
         with mock.patch.object(m, "sh", lambda *a: "github.com=x\n"), mock.patch.object(m.os, "execvp") as ran, self.assertRaises(SystemExit):

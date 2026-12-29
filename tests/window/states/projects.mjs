@@ -10,16 +10,16 @@ const APP = `(() => {
   const statuses = [["s0", "Triage", "triage"], ["s1", "Backlog", "backlog"], ["s2", "Todo", "unstarted"], ["s3", "In progress", "started"], ["s4", "Done", "completed"]].map(([id, name, kind]) => ({ id, name, kind, wip: null }));
   const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
-  const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
-    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
-  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
+  const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, archiveMonths: full() ? 4 : 3, cycleStart: full() ? day(-30) : null, guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
+    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15) }, { id: "c2", number: 2, start: day(-14), end: day(0) }]), views: [], templates: [], projectTemplates: some([{ id: "pt", name: "A move", icon: "", issues: 12, milestones: 1, target: 60 }]), issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {}, ...(window.__shared ?? {}) });
+  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
   const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
   const nothing = (title) => ({ title, chart: { x: [], series: [] }, table: { columns: [], rows: [] }, facts: [] });
   const sched = (n, more) => issue(n, { mode: "automatic", duration: 3, notBefore: null, start: day(n * 2 - 6), finish: day(n * 2 - 1), spans: false, earliest: null, depth: 0, ...more });
   const list = (a) => {
-    const all = window.__many ? Array.from({ length: window.__many }, (_, i) => issue(i + 1, { title: "Issue number " + (i + 1) + (i % 7 ? "" : ", with a title that is a good deal longer than the others are"), status: statuses[1 + i % 4].id, kind: statuses[1 + i % 4].kind, due: i % 3 ? day(i % 28) : null, labels: i % 2 ? ["l1"] : ["l1", "l2"] })) : some(issues);
+    const all = window.__many ? Array.from({ length: window.__many }, (_, i) => issue(i + 1, { title: "Issue number " + (i + 1) + (i % 7 ? "" : ", with a title that is a good deal longer than the others are"), status: statuses[1 + i % 4].id, kind: statuses[1 + i % 4].kind, due: i % 3 ? day(i % 28) : null, labels: i % 2 ? ["l1"] : ["l1", "l2"] })) : some(issues).filter((i) => a.scope !== "planned" && a.scope !== "backlog" || (a.scope === "backlog" ? ["s1"] : ["s2", "s3"]).includes(i.status));
     const cols = statuses.map((s) => ({ key: s.id, name: s.name, rows: all.filter((i) => i.status === s.id).map((i) => [i.id, 0]) })).map((g) => ({ ...g, count: g.rows.length }));
     return { rows: Object.fromEntries(all.map((i) => [i.id, i])), groups: cols, board: a.layout === "board" ? { columns: cols, lanes: [["", "", cols.map((c) => c.rows.map((r) => r[0]))]] } : null, count: all.length };
   };
@@ -36,9 +36,10 @@ const APP = `(() => {
     { id: "c2", text: "Which colour was it in the end?", by: "bo", name: "Bo", at: now - 40, mine: false, to: "c", reactions: [] }];
   const pictures = {};
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
-    apps: () => ({ apps: {}, running: {} }), org: () => [],
-    projects: (a) => ({ home, team,
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
+    apps: () => ({ apps: {}, running: {} }), org: (a) => window.__org?.(a) ?? window.__spaces ?? [],
+    here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "projects", id: "all", title: "Projects", files: 2, bytes: 1300, have: 1300 }]), busy: false }),
+    projects: (a) => ({ home, team, moveTeam: () => ({ id: "T" }),
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
       pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
@@ -47,15 +48,19 @@ const APP = `(() => {
       comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
-      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
-      issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
-      project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
+      setTeam: () => team(),
+      issue: () => ({ issue: issues[1], description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: some([{ repo: "ann/a-repository-of-the-house", number: 14, title: "Paint the door in the colour of the wall beside it, twice", state: "open" }]), rung: "owner", subscribed: true }),
+      project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
-      cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, carried: 0 }]), today: day(0) }),
+      cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, started: 1, carried: 0, people: [["ann", 1, 3], ["bo", 1, 2], [null, 0, 1]] }]), today: day(0) }),
       inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
+      guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
       create: () => ({ id: "i99", key: "HM-99" }),
+      saveView: () => { const v = window.__views?.find((x) => x.id === a.id); if (v) Object.assign(v, { name: a.name, mine: a.mine, filter: a.filter, group: a.group, swimlane: a.lanes, order: a.order, layout: a.layout, hide: a.hide }); return {}; },
       gitFollow: () => ({ pushed: true, review: true, merged: true }),
     })[a.do]?.(),
   };
@@ -65,6 +70,7 @@ const APP = `(() => {
       // "part": the teams are known, and nothing else is answered
       if (window.__mode === "refused" || (window.__mode === "part" && args.action.do !== "home")) return Promise.reject("the disk does not answer");
       if (window.__no && args.action.kind === window.__no) return Promise.reject("the disk does not answer");
+      if (window.__gone && args.action.id === window.__gone) return Promise.reject("no such " + args.action.do);
       if (window.__mode === "waiting") return new Promise(() => {});
     }
     return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
@@ -91,13 +97,15 @@ const views = [
   at("inbox", { kind: "inbox" }, ["commented"]),
   at("notify", { kind: "notify" }, ["Assigned to me"]),
   at("settings", { kind: "settings", team: "T" }, ["Statuses"]),
+  // one's own settings wait for no team
+  ((v) => [...v.slice(0, 4), { ...v[4], empty: [["All of Projects", true], ["Start a team", false]] }])(at("mine", { kind: "settings" }, ["All of Projects", "Assigned to me"])),
   at("board", { kind: "list", team: "T", scope: "" }, ["In progress"], "Board"),
   at("calendar", { kind: "list", team: "T", scope: "" }, ["Paint the door"], "Calendar"),
   at("gantt", { kind: "gantt", team: "T" }, ["Set a start"]),
   at("time", { kind: "time", team: "T" }, ["First coat"]),
   at("money", { kind: "time", team: "T", tab: "money" }, ["40.00 an hour"]),
   at("workload", { kind: "time", team: "T", tab: "workload" }, ["6 / 30"]),
-  at("reports", { kind: "reports", team: "T" }, ["BURNDOWN"]),
+  at("reports", { kind: "reports", team: "T" }, ["burndown"]),
   at("import", { kind: "import", team: "T" }, ["Nothing read yet"]),
 ];
 // a card with a long title leaves the columns under their heads
@@ -120,24 +128,85 @@ async function board(p, mode) {
     const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
     if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
     return said; })()`);
+  // a card dropped in another column is there in the list too, at once: not
+  // only when the app has answered
+  const dropped = await p.run(`(() => { const go = (t) => [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click();
+    const d = new DataTransfer(), at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 }));
+    const card = document.querySelector('.pj-cell-col[data-key="s3"] .pj-card'), id = card.dataset.id;
+    at(card, "dragstart"); at(document.querySelector('.pj-cell-col[data-key="s2"]'), "drop");
+    go("List");
+    const names = [...document.querySelectorAll(".pj-list:not(.away) .pj-group")].map((g) => [g.dataset.g, g.querySelector(".name").textContent]);
+    const inList = [...document.querySelectorAll('.pj-list:not(.away) .pj-row[data-id="' + id + '"]')].map((r) => names.find((n) => n[0] === r.dataset.g)[1]).join();
+    go("Board");
+    return inList === "Todo" ? [] : ["a card dropped in Todo stands in the list under " + inList]; })()`);
+  // and a row dragged in the list is in its column of the board, at once
+  const moved = await p.run(`(() => { const go = (t) => [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click();
+    const d = new DataTransfer(), at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 }));
+    const where = (id) => [...document.querySelectorAll('.pj-board:not(.away) .pj-card[data-id="' + id + '"]')].map((c) => c.closest(".pj-cell-col").dataset.key).join();
+    const count = (name) => Number([...document.querySelectorAll(".pj-board:not(.away) .pj-colhead")].find((h) => h.querySelector(".name").textContent === name).querySelector(".n").textContent);
+    const had = [count("Todo"), count("Done")], todo = [...document.querySelectorAll('.pj-board:not(.away) .pj-cell-col[data-key="s2"] .pj-card')].map((c) => c.dataset.id);
+    go("List");
+    const group = (name) => [...document.querySelectorAll(".pj-list:not(.away) .pj-group")].find((g) => g.querySelector(".name").textContent === name);
+    const row = [...document.querySelectorAll('.pj-list:not(.away) .pj-row[data-g="' + group("Todo").dataset.g + '"]')].find((r) => todo.includes(r.dataset.id)), id = row.dataset.id;
+    at(row, "dragstart"); at(group("Done"), "drop");
+    go("Board");
+    const said = [];
+    if (where(id) !== "s4") said.push("a row dropped in Done stands on the board under " + where(id));
+    if (count("Todo") !== had[0] - 1 || count("Done") !== had[1] + 1) said.push("the board's columns do not count a row dropped in the list");
+    return said; })()`);
   const whole = await p.run(`(async () => { const $ = (q) => document.querySelector(q), said = [];
     if ([...document.querySelectorAll(".pj-colhead .name")].some((n) => n.textContent === "Triage")) said.push("the board has an empty Triage");
     if (innerWidth > 1000 && $(".pj-cell-col").getBoundingClientRect().bottom < innerHeight - 60) said.push("the board's columns end before the window does");
     $(".pj-colhead .pj-add").click(); await new Promise((r) => setTimeout(r, 300));
     if (!$(".pj-create [data-prop=Status]")?.ariaLabel.includes("Backlog")) said.push("a column's + makes no issue in it");
     $(".c-popup-x").click(); await new Promise((r) => setTimeout(r, 200)); return said; })()`);
-  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...whole];
+  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...dropped, ...moved, ...whole];
 }
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {
   const found = [];
-  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
+  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "Rates"],
     ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
     await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
     const said = await p.run("document.querySelector('.pj-main').innerText");
     if (!said.includes(words)) found.push(`${name} of a new team says ${JSON.stringify(said.slice(0, 200))}`);
   }
-  return found;
+  // an empty list offers its first issue; one a filter emptied, the way back
+  return [...found, ...await p.run(`window.__bare = true; import("./app.js").then(async (m) => { const found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), list = () => document.querySelector(".pj-list:not(.away)"), b = (t) => [...(list()?.querySelectorAll(".pj-none button, c-empty button") ?? [])].find((x) => x.textContent === t);
+    m.go("projects", { place: { team: "T", kind: "list", scope: "" } }); await wait(200); b("New issue")?.click(); await wait(100);
+    if (!document.querySelector(".pj-in-title")) found.push("an empty list does not offer its first issue"); document.querySelector(".c-popup-x")?.click(); await wait(60);
+    const f = document.querySelector(".pj-filter"); f.value = "priority:urgent"; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await wait(200);
+    if (!list().innerText.includes("No issues match") || b("New issue")) found.push("a list a filter emptied says " + JSON.stringify(list().innerText.slice(-80)));
+    b("Clear filter")?.click(); await wait(200); if (document.querySelector(".pj-chips") || !list().innerText.includes("No issues here")) found.push("the filter is not cleared from the empty list");
+    m.go("projects", { place: { kind: "mine" } }); await wait(200); if (b("New issue")) found.push("My issues offers one that would not be in it");
+    return found; })`)];
+}
+// Somebody new: the first team, project and cycle, and the first other person
+async function newcomer(p, width) {
+  const said = await p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("newcomer: " + what); };
+    const b = (t, e = $(".pj-main")) => [...e.querySelectorAll("button")].find((x) => x.checkVisibility() && x.textContent.trim() === t), go = async (place) => { m.go("projects", { place: { team: "T", ...place } }); await wait(200); };
+    const forget = async () => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); };
+    window.__bare = false; await forget(); await go({ kind: "mine" });
+    no("the first team is offered " + Math.round(b("New team").getBoundingClientRect().top) + " px down", b("New team").getBoundingClientRect().top < innerHeight / 2);
+    await go({ kind: "settings", team: undefined }); no("one's own settings wait for a team", $(".pj-main").innerText.includes("On this device"));
+    no("no switch for a team shared with them", $(".pj-main").innerText.includes("A team shared with me"));
+    window.__bare = true; await forget(); await go({ kind: "projects" });
+    b("New project", $(".pj-projects"))?.click(); await wait(100); no("no first project offered in the empty list", $(".pj-in-title")?.placeholder === "Project name"); $(".c-popup-x")?.click(); await wait(60);
+    // somebody who just joined: nothing is theirs yet, and the team's issues are a press away
+    await go({ kind: "mine", team: undefined }); no("nothing assigned says " + $(".pj-main c-empty")?.innerText, $(".pj-main c-empty")?.innerText.includes("Nothing assigned to you"));
+    b("House issues")?.click(); await wait(200); no("no way from there to the team's issues", $(".pj-title")?.textContent === "House · Issues");
+    await go({ kind: "cycles" }); no("a browser's own date field", !$(".pj-main input[type=date]"));
+    window.__sent.length = 0; b("Turn on cycles").click(); await wait(200);
+    const sent = window.__sent.filter((a) => a.do === "setTeam"), first = new Date(sent[0]?.value + "T12:00"), ago = (Date.now() - first) / 864e5;
+    no("cycles are turned on by " + JSON.stringify(sent), sent.length === 2 && sent[0].field === "cycleStart" && first.getDay() === 1 && ago > -1 && ago < 7 && sent[1].field === "cycleWeeks" && sent[1].value === 2);
+    await forget(); await go({ kind: "settings" }); window.__sent.length = 0;
+    $("[data-choice='Cycle length']").click(); await wait(100); [...document.querySelectorAll(".c-picker [role=option]")].find((x) => x.textContent.includes("One week")).click(); await wait(200);
+    no("a length alone sends " + JSON.stringify(window.__sent), window.__sent.filter((a) => a.do === "setTeam").map((a) => a.field).join() === "cycleStart,cycleWeeks");
+    b("Add people")?.click(); await wait(200); no("no way to add people to a team of one's own", document.querySelector(".settings, c-settings") && !$(".pj-page"));
+    return found; })()`);
+  await p.run('import("./app.js").then((m) => m.go("projects"))');
+  return said;
 }
 // An issue's properties, by symbol: in a row, on a card, in New issue and on
 // the issue's page each has a name and a tooltip, and opens a list of its own
@@ -190,6 +259,8 @@ async function symbols(p, width) {
     key("Enter", document.querySelector(".pj-in-title")); await wait(60);
     const made = window.__sent.find((a) => a.do === "create"), want = { title: "Hang the door", team: "T", status: "s0", priority: 1, assignee: "ann", labels: ["l1"], project: "P", estimate: 1, cycle: "c1" };
     for (const [k, v] of Object.entries(want)) if (JSON.stringify(made?.[k]) !== JSON.stringify(v)) found.push("New issue sends " + k + " " + JSON.stringify(made?.[k]));
+    { const made = [...document.querySelectorAll(".c-toast")].at(-1), open = [...(made?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Open"); if (!made?.querySelector(".words").textContent.endsWith(" made")) found.push("a new issue's notice says " + made?.textContent);
+      if (!open) found.push("a new issue's notice does not open it"); else { open.click(); await wait(200); if (!document.querySelector(".pj-issue") || made.isConnected) found.push("Open on a new issue's notice does not open it, or the notice stays"); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200); } }
     key("c"); await wait(60);
     if (document.querySelector(".pj-in-title").value) found.push("an issue that was made is offered again");
     document.querySelector('.pj-create [data-prop="Template"]').click(); await wait(60); document.querySelector(".c-picker [role=option]").click(); await wait(30);
@@ -217,6 +288,11 @@ async function picked(p, width) {
     row("i3").querySelector(".pj-pick-box").click(); await wait(30);
     no("they agree: " + say("Status"), say("Status") === "Status: Todo");
     no("they agree: " + say("Project"), say("Project") === "Project: Move");
+    { const strong = () => panel().querySelector("strong").textContent, fold = () => { const f = all(".pj-list:not(.away) .pj-group").find((h) => h.dataset.key === row0).querySelector(".pj-fold"); f.click(); };
+      const row0 = [...all(".pj-list:not(.away) .pj-group")].filter((h) => h.compareDocumentPosition(row("i1")) & 4).at(-1).dataset.key, out = () => panel().querySelector(".head .out")?.textContent;
+      no("issues in view are said to be out of it", strong() === "2 issues" && !out());
+      fold(); await wait(40); no("picked issues out of view are not told: " + strong() + ", " + out(), !row("i1") && strong() === "2 issues" && out() === "2 out of view");
+      fold(); await wait(40); no("they are told still, back in view", row("i1") && !out()); document.activeElement.blur(); }
     no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
     no("some labels: " + say("Labels"), say("Labels") === "Labels: home (some)" && document.querySelector(".pj-picked .pj-label.some"));
     const r = panel().getBoundingClientRect(), list = document.querySelector(".pj-list:not(.away)").getBoundingClientRect();
@@ -245,11 +321,23 @@ async function reading(p) {
     const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
     const key = (k, more = {}, to = document) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); to.dispatchEvent(e); return e; };
     const no = (what, ok) => { if (!ok) found.push("reading: " + what); };
-    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250);
+    (await import("./screens/projects/projects.js")).forgetSession(); // none is read yet
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(200);
     const rows = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")].map((r) => r.dataset.id), main = $(".pj-main");
     no("too few rows to go through", rows.length > 2);
     const low = new CSSStyleSheet(); low.replaceSync(".pj-main { height: 500px !important; align-self: start; } .pj-main .pj-list { min-height: 1500px; }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, low];
     main.scrollTop = 40; const top = main.scrollTop; no("the list does not scroll", top === 40);
+    // left at an issue that is gone when Projects is opened again: back where it was opened from; one pressed says that it is gone
+    for (const at of [{ kind: "issue", id: "i9", from: { kind: "list", team: "T", scope: "" } }, { kind: "project", team: "T", project: "Z", from: { kind: "list", team: "T", scope: "" } }]) {
+      window.__gone = at.id ?? at.project; m.go("projects", { place: at }); await wait(250); no("a gone " + at.kind + " that was pressed is not said", $(".pj-broken") || $(".c-toast")); document.querySelectorAll(".c-toast").forEach((t) => t.remove());
+      m.go("home"); await wait(60); m.go("projects"); await wait(300); no("Projects opens at a gone " + at.kind, !$(".pj-broken") && !$(".c-toast") && $(".pj-list:not(.away) .pj-row")); window.__gone = null; } $(".pj-main").scrollTop = top;
+    { const view = () => $(".pj-peek"), name = () => view()?.querySelector("h3")?.textContent, title = (id) => [...document.querySelectorAll('.pj-list:not(.away) .pj-row')].find((r) => r.dataset.id === id)?.querySelector('.title .t')?.textContent, at = () => $(".pj-row.cursor")?.dataset.id;
+      key("ArrowDown"); const first = at(), e = key(" ");
+      no("Space shows no issue, or scrolls", view() && e.defaultPrevented && name() === title(first)); await wait(200); no("its text and symbols are not in it", view()?.querySelector(".pj-written") && view().querySelectorAll(".pj-sym").length > 1);
+      key("ArrowDown", {}, document.activeElement); no("an arrow does not go to the next in it", at() !== first && name() === title(at())); await wait(200);
+      key(" ", {}, document.activeElement); await wait(60); no("Space does not close it", !view() && $(".pj-list:not(.away)"));
+      key(" "); await wait(200); $(".c-popup-foot button")?.click(); await wait(200); no("Open does not open it", !view() && $(".pj-issue-title")); (await import("./screens/projects/projects.js")).forgetSession();
+      m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(200); $(".pj-main").scrollTop = 40; }
     document.querySelectorAll(".pj-list:not(.away) .pj-row")[0].click(); await wait(200);
     const asked = () => window.__sent.filter((a) => a.do === "issue").at(-1)?.id, n = () => $(".pj-walk .n")?.textContent;
     no("where it is in the list: " + n(), n() === "1 of " + rows.length && $(".pj-walk .before button").disabled);
@@ -313,13 +401,16 @@ async function document_(p) {
     const no = (what, ok) => { if (!ok) found.push("project page: " + what + " " + JSON.stringify(window.__sent.at(-1))); };
     const sent = (want) => window.__sent.some((a) => Object.entries(want).every(([k, v]) => JSON.stringify(a[k]) === JSON.stringify(v)));
     m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(250); window.__sent.length = 0;
-    const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
+    const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].filter((q) => q !== ".pj-miles" || innerWidth < 1200).map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
     no("is not in its order: " + order, order.every((t, i) => !i || t > order[i - 1]));
     const say = (q, t) => { const e = $(q); e.focus(); e.textContent = t; key("Enter", e); };
     say(".pj-doc h1", "The garden"); await wait(30); no("the name is not saved", sent({ do: "setProject", field: "name", value: "The garden" }));
     const named = $(".pj-doc h1").textContent; window.__sent.length = 0; say(".pj-doc h1", " "); await wait(30); no("an empty name is taken", $(".pj-doc h1").textContent === named && !window.__sent.length);
     say(".pj-summary", "Green by June"); await wait(30); no("the summary is not saved", sent({ do: "setProject", field: "summary", value: "Green by June" }));
     const e = $(".pj-summary"); was = e.textContent; window.__sent.length = 0; e.focus(); e.textContent = "x"; key("Escape", e); no("Esc keeps what was typed", $(".pj-summary").textContent === was && !window.__sent.length);
+    { const b = $(".pj-doc-syms [data-prop=Members]"); no("the members are not shown by their faces and named", b.querySelector(".pj-avatar") && !b.textContent.includes("member") && b.title.includes("Ann")); }
+    { const bar = $(".pj-project .pj-bar"), kids = [...bar.children].map((x) => x.getBoundingClientRect()).filter((x) => x.width); no("the bar of a project's page is more than one line", Math.max(...kids.map((x) => x.top)) < Math.min(...kids.map((x) => x.bottom))); }
+    { const g = $(".pj-doc-syms [data-prop=Health]"); no("the head does not say how the project goes", g?.textContent.includes("On track")); g?.click(); await wait(30); no("a press on it does not begin an update", document.activeElement.closest(".pj-update-new")); document.activeElement.blur(); }
     for (const [name, digit, want] of [["State", "4", { field: "state", value: "completed" }], ["Lead", "0", { field: "lead", value: null }], ["Members", "1", { field: "member:ann", value: false }], ["Target", "0", { field: "target", value: null }]]) {
       const b = $('.pj-doc-syms [data-prop="' + name + '"]'); no(name + " is called " + b?.ariaLabel, b?.ariaLabel.startsWith(name + ": ") && b.title);
       b.click(); await wait(60); key(digit, $(".c-picker input")); await wait(30); no(name + " is not set", sent(want));
@@ -329,10 +420,39 @@ async function document_(p) {
     const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
     await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".pj-link-icon button").click(); await wait(120); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent === "Folder").click(); await wait(60); $(".c-popup-foot button").click(); } await wait(60);
     no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint", icon: "folder" }) && !$(".c-veil"));
+    // a page, a file or a photo: found as it is typed, and called by its last name
+    { const o = () => [...document.querySelectorAll(".pj-opt")]; $(".pj-resources .pj-addline button").click(); await wait(60); o().find((x) => x.textContent.includes("Page, file or photo")).click(); await wait(80); no("not offered: " + o().length, o().length === 3);
+      const f = $(".pj-pick-find"); f.value = "zebra"; f.dispatchEvent(new Event("input")); await wait(200); no("a word nothing has says nothing", !o().length && $(".pj-pick").textContent === "Nothing found");
+      f.value = "deed"; f.dispatchEvent(new Event("input")); await wait(200); no("it is not found by what is typed", sent({ do: "library", text: "deed" }) && o().length === 1); o()[0].click();
+      const c = $('.pj-linkchip[data-kind="file"]'); no("a file is not linked, or not by its name", sent({ do: "link", from: { on: "project", id: "Q" }, to: { kind: "file", file: "7:1", photo: false } }) && c?.textContent.includes("deed.pdf") && !c.textContent.includes("Papers")); await wait(60); }
     const box = () => $(".pj-update-new .etext").text.me; box().focus(); document.execCommand("insertText", false, "Dug over");
     $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
-    $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);
+    $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value); await wait(80);
+    // the project kept for new ones to start from: a name there is already is replaced, and said so
+    { $(".pj-project-more button").click(); await wait(80); [...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Save as template"))?.click(); await wait(80);
+      const n = $(".c-popup input"), b = () => $(".c-popup-foot c-button"); no("a template is not named after its project", n?.value && b().textContent.trim() === "Save template");
+      n.value = "a move"; n.dispatchEvent(new Event("input", { bubbles: true })); await wait(30); no("it is not said that one is replaced: " + b().textContent, b().textContent.trim() === "Replace template");
+      b().querySelector("button").click(); await wait(60); no("the template is not saved", sent({ do: "projectTemplate", team: "T", name: "a move", id: "pt", project: "Q" }) && !$(".c-popup")); }
+    // one changed where it stands, answered, and taken away
+    { const u = (id) => $('.pj-update[data-id="' + id + '"]'), put = (q, words) => { const t = $(q + " .etext").text.me; t.focus(); t.select?.(); document.execCommand("selectAll"); document.execCommand("insertText", false, words); }, press = (q) => $(q + " button").click();
+      no("another's update can be changed", !u("v").querySelector(".pj-edit") && u("v").querySelector(".pj-drop-it")); { const tops = [...u("u").querySelectorAll(":scope > .who > c-iconbutton")].map((x) => Math.round(x.getBoundingClientRect().top)); no("an update's buttons are not on one line: " + tops, tops.length === 4 && new Set(tops).size === 1); }
+      no("it is not said that one was changed", u("u").textContent.includes("edited"));
+      { const own = () => u("u").querySelector(":scope > .pj-reacts button"); no("a reaction to an update is not shown", own()?.title === "Bo" && own().ariaPressed === "false"); own().click(); await wait(20);
+        no("a reaction to an update is not given", sent({ do: "react", update: "u", id: "u", emoji: "🎉", on: true }) && own().ariaPressed === "true"); await wait(80);
+        const chip = () => u("u").querySelector('.pj-comment[data-id="a"] > .pj-reacts button'); chip().click(); await wait(20); no("a reaction to an answer is not taken back", sent({ do: "react", update: "u", id: "a", emoji: "👍", on: false }) && !chip()); await wait(80);
+        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(900); no("no emoji can be chosen for an update", $(".icopick")); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(100); }
+      u("u").querySelector(".who > .pj-edit button").click(); await wait(80); no("a change does not begin with what it says", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "On the way");
+      put('.pj-update[data-id="u"] .pj-update-new', "Half way"); u("u").querySelector("[data-prop=Health]").click(); await wait(60); key("2", $(".c-picker input")); await wait(60);
+      no("half a change is lost with its health", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "Half way");
+      [...u("u").querySelectorAll(".pj-update-new .foot c-button")].at(-1).querySelector("button").click(); await wait(100); no("the change is not saved", sent({ do: "editUpdate", id: "u", health: "atRisk", text: "Half way" }) && !u("u").querySelector(".pj-update-new"));
+      u("u").querySelector(".who > .pj-edit button").click(); await wait(60); key("Escape", $('.pj-update[data-id="u"] .pj-update-new .etext')); await wait(60); no("Esc does not leave a change", !u("u").querySelector(".pj-update-new"));
+      u("v").querySelector(".pj-answer button").click(); await wait(80); put('.pj-update[data-id="v"] .pj-comment-box', "How late?"); [...u("v").querySelectorAll(".pj-comment-box .foot c-button")].at(-1).querySelector("button").click(); await wait(100);
+      no("an answer is not sent", sent({ do: "answerUpdate", id: "v", text: "How late?" }) && !u("v").querySelector(".pj-comment-box"));
+      const mine = () => u("u").querySelector('.pj-comment[data-id="b"]'); no("another's answer can be changed", !u("u").querySelector('.pj-comment[data-id="a"] .pj-edit'));
+      mine().querySelector(".pj-edit button").click(); await wait(60); put('.pj-comment[data-id="b"]', "Tuesday"); [...mine().querySelectorAll(".pj-comment-box c-button")].at(-1).querySelector("button").click(); await wait(100); no("an answer is not changed", sent({ do: "editComment", update: "u", id: "b", text: "Tuesday" }));
+      mine().querySelector(".pj-drop-it button").click(); await wait(20); no("an answer is not taken away", sent({ do: "deleteComment", update: "u", id: "b" })); await wait(80);
+      u("v").querySelector(".pj-drop-it button").click(); await wait(20); no("an update is not taken away", sent({ do: "deleteUpdate", id: "v" })); }
     return found; })()`);
 }
 // How a list is shown is behind one symbol: Shift V opens it, what is set there
@@ -344,14 +464,138 @@ async function displayed(p) {
     [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(100);
     no("the bar has a list of its own", !$(".pj-bar select"));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true })); await wait(150);
-    const g = $('.pj-display-body select[aria-label="Group"]'); if (!g) return [...found, "Shift V opens nothing"];
+    const g = $('.pj-display-body [data-choice="Group"]'); if (!g) return [...found, "Shift V opens nothing"];
+    const group = async (name) => { g.click(); await wait(100); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent.startsWith(name))?.click(); await wait(150); };
     const r = $(".c-popover").getBoundingClientRect(); no("it is not in the window", r.left >= 0 && r.right <= innerWidth);
-    g.value = "assignee"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(150);
+    await group("Assignee"); no("the panel goes with the list it opened", $(".c-popover") && !$(".c-picker") && g.textContent === "Assignee");
     no("the group is not asked for", window.__sent.some((a) => a.do === "list" && a.group === "assignee"));
+    no("a property in Display has no symbol", [...document.querySelectorAll(".pj-shown button")].every((b) => b.querySelector(".icon")));
     const chip = [...document.querySelectorAll(".pj-shown button")].find((b) => b.textContent === "Priority"); chip.click(); await wait(60);
     no("what a row has does not change", $(".c-popover") && chip.ariaPressed === "false" && getComputedStyle($(".pj-row .prio")).visibility === "hidden");
-    chip.click(); g.value = "status"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(60);
+    chip.click(); await group("Status");
     $(".pj-display button").click(); await wait(60); no("the symbol does not shut it", !$(".c-popover"));
+    // F: the filter's list beside its symbol, a symbol on every line, then the
+    // values, picked one after the other while the page behind is drawn anew
+    const press = (k, at = document) => at.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })), list = () => $(".c-picker"), lines = () => [...document.querySelectorAll(".c-picker [role=option]")];
+    const marked = () => lines().every((o) => [...o.children].some((c) => c.matches(".icon, .pj-avatar, .pj-swatch")));
+    document.activeElement?.blur(); press("f"); await wait(150);
+    no("F opens no list, or over the whole page", list()?.ariaLabel === "Filter by" && !$(".c-veil") && list().getBoundingClientRect().right <= innerWidth); no("a line of the filter has no symbol", lines().length > 5 && marked());
+    press("Enter", $(".c-picker input")); await wait(150); no("a status has no symbol", list()?.ariaLabel === "Status" && marked());
+    for (const n of ["Todo", "Done"]) { lines().find((o) => o.textContent.includes(n)).click(); await wait(150); }
+    no("two values are not picked in one go", list() && $(".pj-by")?.textContent === "StatusisTodo or Done"); press("Escape", $(".c-picker input")); await wait(60);
+    $(".pj-by .v").click(); await wait(150); no("the values pressed do not open their list", list()?.ariaLabel === "Status" && document.querySelectorAll(".c-picker [aria-selected=true]").length === 2);
+    press("Escape", $(".c-picker input")); await wait(60); $(".pj-chips-clear button").click(); await wait(100); no("the filter is not cleared", !$(".pj-chips"));
+    // Find: a symbol on every line; a related issue shows its status; time is logged on an issue picked by its symbol
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })); await wait(200); const all = [...document.querySelectorAll(".pj-find .pj-opt")];
+    no("a line of Find has no symbol", all.length > 15 && all.every((o) => o.querySelector(".icon, .pj-avatar"))); $(".c-popup-x").click(); await wait(100);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(300); no("a related issue shows no status", $(".pj-rel .pj-link .pj-dot"));
+    m.go("projects", { place: { kind: "time", team: "T" } }); await wait(300); [...document.querySelectorAll(".pj-tm c-button button")].find((b) => b.textContent === "Log time").click(); await wait(200);
+    no("time asks with a browser's list", $('.c-popup [data-choice="Issue"] .pj-dot') && !$(".c-popup select")); $('.c-popup [data-choice="Issue"]').click(); await wait(100);
+    const second = lines()[1], said = second?.querySelector(".pick-words").textContent; second?.click(); await wait(60); no("the issue picked is not shown", said && $('.c-popup [data-choice="Issue"]')?.textContent === said); $(".c-popup-x").click(); await wait(100);
+    m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(400); { const r = $(".pj-pull"), at = (e) => e?.getBoundingClientRect(), [i, n, b] = [...(r?.children ?? [])].map(at);
+      no("a pull request of a project is not one line", r && i.width <= 16 && n.left - i.right < 24 && b.top < n.bottom && b.width < 140 && at(r).height < 48); }
+    // A text: a link has a symbol and no "https://", an issue's key its status and title; the line written in is as it is kept, and what is saved is what was written
+    window.__said = "See [the plan](https://example.com/plan) and https://github.com/a/b/pull/12, it waits for HM-3 not XX-3 or \\x60HM-3\\x60"; m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(400); const line = $(".pj-desc .txt"), webs = () => [...line.querySelectorAll(".pj-web")], shows = (e) => Boolean(e?.getClientRects().length);
+    no("a link in a text has no symbol", webs().length === 2 && webs().every((a) => shows(a.querySelector(".icon"))) && webs()[1].querySelector(".i-pull") && !shows(webs()[1].querySelector(".scheme")));
+    no("an issue in a text is not shown by its status and title", line.querySelectorAll(".pj-named").length === 1 && line.querySelector(".pj-named .pj-dot") && line.querySelector(".pj-named").title);
+    no("code in a line has no ground of its own", line.querySelector("code") && getComputedStyle(line.querySelector("code")).backgroundColor !== "rgba(0, 0, 0, 0)");
+    line.focus(); await wait(60); no("the line written in is not as it is kept", shows(webs()[1].querySelector(".scheme")) && !shows(webs()[0].querySelector(".icon")) && !shows(line.querySelector(".pj-named .icon")));
+    window.__sent.length = 0; getSelection().selectAllChildren(line); getSelection().collapseToEnd(); document.execCommand("insertText", false, " now"); await wait(100); line.blur(); await wait(400);
+    no("a text saved is not what was written: " + JSON.stringify(window.__sent.find((a) => a.field === "description")?.value), window.__sent.some((a) => a.do === "set" && a.field === "description" && a.value === window.__said + " now"));
+    no("a line left has no symbols again", shows($(".pj-desc .pj-web .icon")) && $(".pj-desc .pj-named .pj-dot"));
+    m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(400); const named = $(".pj-update .pj-named.known"); no("an issue in an update is not shown, or not reached by keyboard", named?.tabIndex === 0 && named.role === "link");
+    $(".pj-linkchip .x").click(); await wait(60); no("a resource's symbol does not offer Change and Remove", [...document.querySelectorAll(".c-menu button")].map((b) => b.textContent).join() === "Change,Remove"); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(60);
+    getSelection().removeAllRanges(); named?.click(); await wait(300); no("an issue in a text does not open", $(".pj-issue")); delete window.__said;
+    // the keys where no list is: a calendar's and a chart's issues, the inbox; Caps Lock; Ctrl K over a menu and pressed again; a comment keeps its letters
+    { const press = async (k, more = {}) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more })); await wait(160); }, menu = () => $(".c-picker")?.ariaLabel, to = async (place) => { m.go("projects", { place }); await wait(300); document.activeElement?.blur?.(); };
+      await to({ kind: "list", team: "T", scope: "" }); await press("S", { modifierCapsLock: true }); no("S with Caps Lock on opens nothing", menu() === "Status"); await press("k", { ctrlKey: true }); await wait(100); no("Ctrl K over a menu is not Find", !menu() && $(".c-veil .pj-find")); await press("k", { metaKey: true }); no("Ctrl K again leaves Find", !$(".c-veil"));
+      await press("c"); await press("k", { ctrlKey: true }); no("Ctrl K takes a new issue away", $(".pj-create") && !$(".pj-find")); await press("Escape"); no("Esc leaves New issue open", !$(".c-veil"));
+      $('.pj-layout button:nth-of-type(3)').click(); await wait(250); await press("ArrowDown"); const day = document.activeElement; no("an arrow goes to no issue of the calendar", day.matches(".pj-day-issue"));
+      for (const [k, name] of [["s", "Status"], ["p", "Priority"], ["a", "Assignee"], ["l", "Labels"]]) { await press(k); no(k + " sets nothing in the calendar", menu() === name); await press("Escape"); no("Esc does not go back to the calendar's issue after " + k, !menu() && document.activeElement.dataset.id === day.dataset.id); }
+      day.isConnected ? day.click() : document.activeElement.click(); await wait(250); no("a day's issue does not open", $(".pj-issue")); document.activeElement?.blur?.(); await press("Escape"); await wait(150); no("Esc from an issue is not back at it in the calendar", $(".pj-cal") && document.activeElement.dataset.id === day.dataset.id);
+      $('.pj-layout button').click(); await wait(200); await to({ kind: "gantt", team: "T" }); await press("ArrowDown"); await press("s"); no("s sets nothing in the Gantt chart", menu() === "Status"); await press("Escape");
+      await to({ kind: "inbox" }); await press("ArrowDown"); no("an arrow in the inbox opens nothing", $(".pj-issue") && (innerWidth < 900 || $(".pj-note-row.on"))); await press("Escape"); no("Esc does not go back to the inbox", $(".pj-title")?.textContent === "Inbox");
+      await to({ kind: "issue", id: "i2" }); const said = $(".pj-comment-in .txt"); said.focus(); for (const k of ["s", "c", "x", "ArrowDown"]) await press(k); no("a key in a comment is taken for the page's", !menu() && !$(".c-veil") && $(".pj-issue") && document.activeElement === said); said.blur(); }
+    // the find field while issues are picked in a narrow window: a symbol, a field again once it is pressed
+    if (innerWidth > 860 && innerWidth <= 1000) { m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); $(".pj-row .pj-pick-box").click(); await wait(120); const f = $(".pj-filter"), wide = () => f.getBoundingClientRect().width; no("the find field goes away", wide() === 32 && getComputedStyle(f).backgroundImage.includes("search.svg")); f.focus(); await wait(60); no("the find field stays a symbol when it is written in", wide() >= 60); f.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(100); }
+    // the parts of a team's issues a press away, shown as the list was; the bar on one line; the layouts symbols with their names
+    { const all = (q) => [...document.querySelectorAll(q)]; m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); const part = async (word) => { all(".pj-which button").find((b) => b.textContent === word).click(); await wait(200); }, layout = async (word) => { all(".pj-layout button").find((b) => b.textContent === word).click(); await wait(200); }, keys = () => all(".pj-list:not(.away) .pj-row, .pj-board:not(.away) .pj-card").map((r) => r.dataset.id).sort().join();
+      no("a layout is a word", all(".pj-layout button").every((b) => b.title && b.querySelector(".icon") && b.getBoundingClientRect().width < 40));
+      if (innerWidth > 720) no("the list's bar takes two lines", $(".pj-bar").getBoundingClientRect().height < 70);
+      const whole = keys(); await layout("Board"); await part("Active"); no("Active is not the board it was pressed on", $(".pj-board:not(.away)") && keys() === whole && $(".pj-which [aria-selected=true]").textContent === "Active");
+      no("the sidebar loses the place in a part of the issues", $(".pj-nav-item.on")?.textContent === "Issues");
+      await part("Backlog"); no("Backlog shows what is begun", keys() === ""); await part("All"); await layout("List"); no("All is not all", keys() === whole); no("what the other parts show stays hidden in the page", all(".pj-main .pj-list, .pj-main .pj-board").length <= 2); }
+    // a group folds to its head and opens again, by a press or T, and the arrows pass it by
+    { const list = () => $(".pj-list:not(.away)"), head = (w) => [...list().querySelectorAll(".pj-group")].find((g) => g.querySelector(".name").textContent === w), rows = () => list().querySelectorAll(".pj-row").length, press = async (k) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(80); };
+      m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); const had = rows(), todo = Number(head("Todo").querySelector(".n").textContent);
+      head("Todo").click(); await wait(80); no("a press on a group's head does not fold it", rows() === had - todo && head("Todo").querySelector(".pj-fold").ariaExpanded === "false" && head("Todo").querySelector(".n").textContent === String(todo));
+      no("the keyboard is not at the folded group", document.activeElement === head("Todo").querySelector(".pj-fold")); await press("t"); no("T does not unfold it", rows() === had);
+      document.activeElement.blur(); await press("ArrowDown"); const g = list().querySelector(".cursor").dataset.of; await press("t"); no("T folds no group", rows() < had && ![...list().querySelectorAll(".pj-row")].some((r) => r.dataset.of === g)); await press("t");
+      head("Todo").querySelector(".pj-add").click(); await wait(200); no("a group's + folds it", rows() === had && $(".pj-create")); $(".c-popup-x").click(); await wait(100); }
+    // an issue's menus: every line with a symbol, in the window; its key, a list of keys and another like it
+    { const list = () => $(".pj-list:not(.away)"), took = [], was = Object.getOwnPropertyDescriptor(navigator, "clipboard"); Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { took.push(t); } } });
+      const menu = async (row) => { row.dispatchEvent(new MouseEvent("contextmenu", { button: 2, clientX: innerWidth / 2, clientY: 300, bubbles: true, cancelable: true })); await wait(150); }, line = async (w) => { [...document.querySelectorAll(".c-menu button")].find((b) => b.querySelector(".words").textContent === w)?.click(); await wait(250); }, press = async (k, o = {}) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...o })); await wait(100); };
+      m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); const row = list().querySelector('.pj-row[data-id="i2"]'); await menu(row);
+      const box = $(".c-menu")?.getBoundingClientRect(); no("a line of an issue's menu has no symbol", box && [...document.querySelectorAll(".c-menu button")].every((b) => b.querySelector(".icon"))); no("an issue's menu leaves the window", box && box.top >= 0 && box.bottom <= innerHeight + 1);
+      await line("Copy key"); no("its key is not copied", took.at(-1) === "HM-2");
+      await menu(list().querySelector('.pj-row[data-id="i2"]')); await line("Make a copy"); no("a copy is not filled in as the issue is", $(".pj-in-title")?.value === row.querySelector(".title").textContent && $(".pj-create [data-prop=Status]")?.ariaLabel.includes("In progress") && $(".pj-create [data-prop=Priority]")); $(".c-popup-x").click(); await wait(100);
+      await press("c"); no("a copy that was not made comes back in a new issue", $(".pj-in-title")?.value === ""); $(".c-popup-x").click(); await wait(100);
+      list().querySelector('.pj-row[data-id="i1"] .pj-pick-box').click(); list().querySelector('.pj-row[data-id="i3"] .pj-pick-box').click(); await wait(100); await press(".", { ctrlKey: true }); no("picked issues are not copied as a list", /^- HM-1 .+\\n- HM-3 .+$/.test(took.at(-1))); await press("Escape");
+      m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(250); $(".pj-issue-more button").click(); await wait(200); no("an issue's page cannot delete it", [...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.includes("Delete"))); await line("Copy key"); no("its page copies no key", took.at(-1) === "HM-2");
+      if (was) Object.defineProperty(navigator, "clipboard", was); else delete navigator.clipboard; }
+    // sub-issues written one after another under their parent, or pasted, one a line
+    { m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(250); const rows = () => document.querySelectorAll(".pj-kids .pj-row").length, field = () => $(".pj-sub-in"), press = async (k) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); }, had = rows();
+      $(".pj-kids .pj-addline button").click(); await wait(60); no("a sub-issue is not written where it stands", field() && document.activeElement === field());
+      field().value = "Oil the hinge"; field().dispatchEvent(new Event("input", { bubbles: true })); await press("Enter"); no("a sub-issue is not there at once", rows() === had + 1 && [...document.querySelectorAll(".pj-kids .title")].at(-1).textContent === "Oil the hinge");
+      await wait(20); no("the next cannot be begun", document.activeElement === field() && field().value === ""); field().value = "Tighten"; field().dispatchEvent(new Event("input", { bubbles: true })); await wait(250); no("what is being written is lost as the page is drawn", field()?.value === "Tighten" && document.activeElement === field());
+      const now = rows(), d = new DataTransfer(); d.setData("text/plain", "- [ ] Sand it\\n2. Prime it\\n\\n* Paint it"); field().dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+      no("pasted lines do not make one each", rows() === now + 3 && [...document.querySelectorAll(".pj-kids .title")].slice(-3).map((t) => t.textContent).join() === "Sand it,Prime it,Paint it"); await wait(250);
+      const r = $(".pj-sub-new").getBoundingClientRect(); no("the line for a sub-issue leaves the page", r.left >= 0 && r.right <= innerWidth); await press("Escape"); await wait(60); no("Esc does not end it, or leaves the page", !field() && $(".pj-issue")); }
+    // a saved view: its name changed alone, and what is shown otherwise saved or put back
+    { window.__views = [{ id: "v1", name: "Mine to do", mine: true, filter: "", group: "status", swimlane: "", order: "manual", layout: "list", hide: [] }]; window.__sent = []; const sent = () => window.__sent.filter((a) => a.do === "saveView"), oneLine = () => { const t = [...$(".pj-bar").children].map((x) => x.getBoundingClientRect()).filter((r) => r.width); return Math.max(...t.map((r) => r.top)) < Math.min(...t.map((r) => r.bottom)); };
+      m.go("projects"); await wait(200); m.go("projects", { place: { kind: "list", team: "T", scope: "", view: "v1" } }); await wait(300); no("a view as it is saved says it is changed", !$(".pj-view-changed") && $(".pj-view-more"));
+      $(".pj-layout button:nth-child(2)").click(); await wait(200); no("a view shown otherwise does not say so", $(".pj-view-changed")); no("the bar of a changed view takes more than a line", innerWidth < 900 || oneLine());
+      $(".pj-view-back button").click(); await wait(200); no("a view is not put back", !$(".pj-view-changed") && $(".pj-list:not(.away) .pj-row") && !sent().length);
+      $(".pj-layout button:nth-child(2)").click(); await wait(200); $(".pj-view-more button").click(); await wait(200); [...document.querySelectorAll(".c-menu button")].find((b) => b.textContent === "Rename").click(); await wait(200); $(".c-veil input").value = "To do"; [...document.querySelectorAll(".c-veil c-button button")].find((b) => b.textContent === "Rename").click(); await wait(250);
+      no("a view renamed is saved as it is shown", sent().at(-1)?.name === "To do" && sent().at(-1).layout === "list" && sent().at(-1).mine === true && $(".pj-view-changed"));
+      $(".pj-view-save button").click(); await wait(250); no("a view is not saved as it is shown", sent().at(-1)?.layout === "board" && sent().at(-1).id === "v1" && !$(".pj-view-changed")); delete window.__views; m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200); }
+    // a cycle's page says how it goes, and shows one person's part
+    { m.go("projects", { place: { kind: "list", team: "T", scope: "cycle:c2" } }); await wait(350); const h = $(".pj-cycle-head"), within = () => [...h.querySelectorAll(".who button, .pj-progress")].every((x) => x.getBoundingClientRect().right <= innerWidth), who = () => [...document.querySelectorAll(".pj-cycle-head .who button")];
+      no("a cycle's page does not say how it goes", h?.querySelector(".left")?.textContent === "1 day left" && h.querySelector(".pj-progress").title === "2 of 6 done" && who().length === 3);
+      no("what a cycle's page says takes more than a line", innerWidth < 721 || h.getBoundingClientRect().height < 60); no("a part of what it says is out of sight", within()); no("the cycle after the last can be gone to", h.querySelectorAll("c-iconbutton")[1].disabled && !h.querySelectorAll("c-iconbutton")[0].disabled);
+      who()[2].click(); await wait(250); no("a press does not show what nobody has", $(".pj-chips")?.textContent.includes("No assignee") && who()[2].ariaPressed === "true"); who()[2].click(); await wait(250); no("a second press does not show all again", !$(".pj-chips") && who()[2].ariaPressed === "false");
+      $(".pj-cycle-head c-iconbutton button").click(); await wait(300); no("the cycle before is not gone to", $(".pj-title").textContent.endsWith("Cycle 1") && $(".pj-cycle-head .left").textContent === "Ended"); }
+    // triage by the digit keys: at a row, and nowhere else
+    { const press = async (k) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(200); }, shut = async () => { $(".c-popup-x")?.click(); await wait(100); };
+      m.go("projects", { place: { kind: "list", team: "T", scope: "triage" } }); await wait(300); document.activeElement.blur(); window.__sent = [];
+      await press("1"); no("1 does not ask what to accept it to", $(".c-veil")?.textContent.includes("Accept to")); await shut(); await press("2"); no("2 does not ask why it is declined", $(".c-veil")?.textContent.includes("Decline HM-")); await shut();
+      await press("4"); no("4 does not snooze it", window.__sent.some((a) => a.do === "triage" && a.action === "snooze")); no("a triage symbol does not name its key", [...document.querySelectorAll(".pj-row.cursor .acts button")].every((b, i) => b.dataset.tip === b.ariaLabel && b.dataset.keys === String(i + 1) && b.ariaKeyShortcuts === String(i + 1)));
+      m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); window.__sent = []; await press("1"); no("a digit does something outside triage", !$(".c-veil") && !window.__sent.length); }
+    // a team's projects by how far they are, each group folding to its head
+    { m.go("projects", { place: { kind: "projects", team: "T" } }); await wait(300); const rows = () => document.querySelectorAll(".pj-project-row").length, heads = () => [...document.querySelectorAll(".pj-projects .pj-group")], had = rows();
+      no("projects are not counted by how far they are", heads().length && heads().reduce((n, h) => n + Number(h.querySelector(".n").textContent), 0) === had && heads().every((h) => h.querySelector(".icon, svg") && h.querySelector(".name").textContent));
+      const n = Number(heads()[0].querySelector(".n").textContent); heads()[0].click(); await wait(80); no("a group of projects does not fold", rows() === had - n && document.activeElement === heads()[0].querySelector(".pj-fold")); document.activeElement.click(); await wait(80); no("a group of projects does not open again", rows() === had); }
+    // Settings: what a thing of a list has done to it is a symbol, a label wears its colour, and taking one away asks first
+    m.go("projects", { place: { kind: "settings", team: "T" } }); await wait(300); const things = [...document.querySelectorAll(".pj-settings .pj-item")], home1 = things.find((x) => x.querySelector(".title").textContent === "home");
+    no("a thing in settings has words for buttons", things.length > 3 && things.every((x) => !x.querySelector("button")?.textContent) && !$(".pj-settings c-row") && !$('.pj-settings .pj-set-row c-button:not(.pj-addline)'));
+    no("a label in settings does not wear its colour", home1?.querySelector(".pj-swatch")); window.__sent.length = 0; home1.querySelector("[aria-label^=Remove]").click(); await wait(60);
+    no("a label goes without being asked", !window.__sent.length && $(".c-popup-text")?.textContent.includes("every issue")); document.querySelector(".c-popup-foot .danger").click(); await wait(100); no("a label is not taken away", window.__sent.some((a) => a.do === "setTeam" && a.field === "removeLabel") && !$(".c-popup"));
+    [...document.querySelectorAll(".pj-settings .pj-addline button")].find((b) => b.textContent === "New label").click(); await wait(100); window.__sent.length = 0; { const f = $(".c-popup input"); f.value = "roof"; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); } await wait(100);
+    { const press = (q, w) => [...document.querySelectorAll(q)].find((b) => b.textContent.trim() === w || b.ariaLabel === w), menu = async (w, l) => { press(".pj-status-set button", w).click(); await wait(200); const b = press(".c-menu button", l); if (b) b.click(); await wait(150); return b; }, last = () => window.__sent.at(-1) ?? {}, had = window.__sent.length;
+      press(".pj-settings .pj-item button", "Change " + document.querySelector(".pj-settings .pj-item:has(.pj-swatch) .title").textContent).click(); await wait(150); no("a label's colour is not shown as it is", document.querySelectorAll(".pj-colour").length >= 10 && document.querySelectorAll(".pj-colour[aria-checked=true]").length === 1);
+      press(".pj-colour", "Teal").click(); press(".c-popup-foot button", "Save").click(); await wait(150); no("a label's colour is not changed", last().field === "labelColor" && last().value === "#0F766E" && window.__sent.filter((a) => a.field === "labelName").length === 0);
+      await menu("Change Todo", "Rename"); $(".c-popup input").value = "To do"; press(".c-popup-foot button", "Rename").click(); await wait(150); no("a status is not renamed", last().field === "statusName" && last().value === "To do");
+      press(".pj-settings .pj-addline button", "New status").click(); await wait(150); $(".c-popup input").value = "Waiting"; press(".c-popup-foot button", "Add").click(); await wait(150); no("a status is not added", last().field === "addStatus" && last().kind === "started" && last().value === "Waiting"); window.__sent.length = had; }
+    no("a new label is not made by Enter", window.__sent.some((a) => a.do === "addLabel" && a.name === "roof") && !$(".c-popup"));
+    // Settings: no list of the browser's own, one picked is sent and shown
+    for (const place of [{ kind: "settings" }, { kind: "settings", team: "T" }]) { m.go("projects", { place }); await wait(300); no("settings have a browser's list", $("[data-choice]") && !$(".pj-settings-page select")); }
+    window.__sent.length = 0; const size = $('[data-choice="Estimates"]'); size.click(); await wait(100); lines().find((o) => o.textContent.startsWith("Hours")).click(); await wait(100);
+    no("what is picked in settings is not sent", window.__sent.some((a) => a.do === "setTeam" && a.field === "estimates" && a.value === "hours"));
+    const add = (label) => [...document.querySelectorAll(".pj-settings .pj-addline button")].find((b) => b.textContent === label).click();
+    no("settings have a form standing open", !$(".pj-settings :is(.pj-rec, input[type=date])")); add("New recurring issue"); await wait(150); const every = $('.c-popup [data-choice="Repeats"]'); every.click(); await wait(100); lines().at(-1).click(); await wait(60); no("a day of the month asks for a weekday", $('[data-choice="Weekday"]').hidden); $(".c-popup-x").click(); await wait(100);
+    add("New field"); await wait(150); no("a text field asks for options", $('.c-popup [data-choice="Kind"]').textContent === "Text" && [...document.querySelectorAll(".c-popup c-field")].filter((f) => !f.hidden).length === 1); $(".c-popup-x").click(); await wait(100);
+    add("Holiday"); await wait(150); $(".c-popup input[type=date]").value = "2027-01-06"; $(".c-popup input[type=date]").dispatchEvent(new Event("input", { bubbles: true })); $(".c-popup-foot button").click(); await wait(100); no("a holiday is not sent", window.__sent.some((a) => a.do === "setCalendar" && a.holidays?.includes("2027-01-06")));
     return found; })()`);
 }
 // The inbox and the issue open beside it: J and K go on through the inbox, what
@@ -513,6 +757,24 @@ async function pictured(p) {
     const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
     return found; })()`);
 }
+// a project's page fills the window as an issue's does; on a phone a page
+// begins with its title, a list has one symbol to make something, and a name
+// has room; a section's heading looks the same on every page
+async function shaped(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("shape: " + what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(350); }, box = (q) => $(q).getBoundingClientRect(), phone = innerWidth <= 720;
+    const looks = (q) => { const c = getComputedStyle($(q)); return [c.fontSize, c.fontWeight, c.textTransform, c.color].join(); };
+    await go({ kind: "project", team: "T", project: "Q" }); const main = box(".pj-main"), of = main.width - 2 * parseFloat(getComputedStyle($(".pj-doc")).paddingLeft);
+    no("a project's page leaves its sides empty: " + Math.round(box(".pj-project-issues").width) + " of " + main.width, box(".pj-project-issues").width > of - 24);
+    no("a project's milestones are not beside its text", innerWidth < 1200 || (box(".pj-miles").left > box(".pj-updates").right && box(".pj-miles").top < box(".pj-updates").top));
+    const head = looks(".pj-updates h2"); no("its headings differ", looks(".pj-miles h2") === head && looks(".pj-resources h2") === head);
+    await go({ kind: "issue", id: "i2" }); no("an issue's headings are not a project's: " + looks(".pj-subs h3") + " and " + head, looks(".pj-subs h3") === head);
+    if (phone) no("an issue's properties stand over its title", box(".pj-issue-title").bottom <= box(".pj-props").top + 1 && box(".pj-props").bottom <= box(".pj-issue .pj-desc").top + 1);
+    if (phone) for (const kind of ["projects", "initiatives"]) { await go({ kind, team: "T" }); no(kind + ": more than one plus in its bar", [...document.querySelectorAll(".pj-bar.first c-button, .pj-bar.first c-iconbutton")].filter((e) => e.checkVisibility() && (e.icon ?? e.getAttribute("icon")) === "plus").length === 1); }
+    if (phone) { await go({ kind: "projects", team: "T" }); const n = [...document.querySelectorAll(".pj-project-row .name")].at(-1).getBoundingClientRect(); no("a project's name has " + Math.round(n.width) + " px, " + Math.round(n.height) + " high", n.width > 220 && n.height < 48); }
+    return found; })()`);
+}
 // A team's settings reach from one side of the page to the other, in two
 // columns that hold as much on a wide window and in one on a narrow one
 async function wideSettings(p, width) {
@@ -550,10 +812,73 @@ async function polished(p, width) {
     all(".c-popup input")[0].value = "12"; window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); no("a cost is not sent: " + JSON.stringify(window.__sent), window.__sent.find((a) => a.do === "addCost")?.amount === 12);
     await go({ kind: "inbox" }); no("the inbox has a raw date", all(".pj-due-row time").length && all(".pj-due-row time").every((t) => !/\\d{4}-/.test(t.textContent)));
     await go({ kind: "projects", team: "T" }); $(".pj-make button").click(); await wait(200);
-    no("New project is a form: " + all(".c-popup .pj-sym").map((b) => b.dataset.prop), !$('.c-popup input[type="date"]') && all(".c-popup .pj-sym").map((b) => b.dataset.prop).join() === "Lead,Start,Target");
+    no("New project is a form: " + all(".c-popup .pj-sym").map((b) => b.dataset.prop), !$('.c-popup input[type="date"]') && all(".c-popup .pj-sym").map((b) => b.dataset.prop).join() === "Lead,Start,Target,Template");
     $(".c-popup input").value = "Shed"; $('.c-popup [data-prop="Target"]').click(); await wait(200); all(".pj-opt, [role=option]").find((o) => o.textContent.includes("Tomorrow"))?.click(); await wait(200);
+    $('.c-popup [data-prop="Template"]').click(); await wait(150); all("[role=option]").find((o) => o.textContent.includes("A move"))?.click(); await wait(100); no("the template chosen is not said", $('.c-popup [data-prop="Template"]').textContent.includes("A move"));
     window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); const made = window.__sent.find((a) => a.do === "newProject");
-    no("a new project is sent as " + JSON.stringify(made), made?.name === "Shed" && made.lead === "ann" && made.start === "" && /^\\d{4}-/.test(made.target));
+    no("a new project is sent as " + JSON.stringify(made), made?.name === "Shed" && made.lead === "ann" && made.start === "" && /^\\d{4}-/.test(made.target) && made.template === "pt");
+    // Settings: a project's template says what it holds, and is renamed
+    await go({ kind: "settings", team: "T" }); { const c = $('[data-choice="Archive closed issues after"]'); no("a team's own months are not said", c?.textContent.includes("4 months")); c?.click(); await wait(200);
+      all("[role=option]").find((o) => o.textContent.trim() === "6 months")?.click(); await wait(200); no("how long closed issues stay out is not saved", window.__sent.some((a) => a.do === "setTeam" && a.field === "archiveMonths" && a.value === 6)); }
+    no("what a template holds is not said", $(".pj-settings").textContent.includes("12 issues, 1 milestone"));
+    $('.pj-settings [aria-label="Rename A move"], .pj-settings [label="Rename A move"] button')?.click(); await wait(150); const word = $(".c-popup input"); if (!word) return [...found, "a template is not renamed"];
+    word.value = "Moving"; all(".c-popup-foot button").at(-1).click(); await wait(100); no("a template's new name is not saved", window.__sent.some((a) => a.do === "projectTemplate" && a.id === "pt" && a.name === "Moving" && !a.project));
+    return found; })()`);
+}
+// A team for a family: asked who sees it only where there is one, and in it
+// everyone is named by their account's key
+async function together(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), space = await import("./space.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)];
+    const no = (what, ok) => { if (!ok) found.push(what); }, go = async (place) => { m.go("projects", { place }); await wait(300); };
+    const asked = async () => { all(".pj-nav-item").find((b) => b.textContent === "New team").click(); await wait(200); return $(".c-popup c-select"); };
+    await go({ kind: "list", team: "T", scope: "" });
+    no("asked who sees a team with nobody to share it with", !(await asked())); $(".c-popup").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(200);
+    const family = "f0".repeat(32), ravi = "a1".repeat(32), me = "b2".repeat(32);
+    window.__spaces = { current: null, spaces: [{ id: null, name: "ann", title: "ann", kind: "person", sections: ["files"] }, { id: family, name: "family", title: "Our family", kind: "family", sections: ["files"] }] };
+    await space.loadSpaces(); await wait(200);
+    const where = await asked(); no("not asked who sees it", where && where.value === "");
+    if (where) { where.value = family; const n = $(".c-popup input"); n.value = "Garden"; n.dispatchEvent(new Event("input", { bubbles: true })); }
+    window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(300);
+    const made = window.__sent.find((a) => a.do === "newTeam"); no("the team is sent as " + JSON.stringify(made), made?.space === family && made.name === "Garden");
+    // the team there is, shared from its settings: asked first, and sent once
+    await go({ kind: "settings", team: "T" }); await wait(300);
+    const alone = () => all(".pj-set").find((s) => s.querySelector("h2").textContent === "People")?.querySelector(".name").textContent.endsWith("Only you"), sees = () => $(".pj-add-people button"); no("a team of one's own does not say who sees it", alone() && sees());
+    if (sees()) {
+      window.__sent.length = 0; sees().click(); await wait(300);
+      all("[role=option]").find((o) => o.textContent.includes("Our family"))?.click(); await wait(300);
+      no("sharing a team is not asked first", $(".c-popup-text")?.textContent.includes("Everyone in Our family") && !window.__sent.some((a) => a.do === "moveTeam") && alone());
+      all(".c-popup-foot button").at(-1)?.click(); await wait(400);
+      const sent = window.__sent.filter((a) => a.do === "moveTeam"); no("a team is shared as " + JSON.stringify(sent), sent.length === 1 && sent[0].team === "T" && sent[0].space === family && !$(".c-popup"));
+    }
+    window.__shared = { space: family, me, people: [{ account: me, name: "ann", kind: "person" }, { account: ravi, name: "ravi", kind: "person" }] };
+    await go({ kind: "projects", team: "T" }); await go({ kind: "settings", team: "T" }); await wait(300);
+    no("the people are not in the settings: " + all(".pj-set h2").map((h) => h.textContent), all(".pj-set").find((s) => s.querySelector("h2").textContent === "People")?.textContent.includes("ravi"));
+    const { whom } = await import("./screens/projects/written.js");
+    no("@ names a key", whom(window.__shared.people, "@ra", 3)?.hits[0]?.link === "ravi");
+    await go({ kind: "list", team: "T", scope: "" });
+    window.__sent.length = 0; document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })); document.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true })); await wait(200);
+    no("I gives it to " + JSON.stringify(window.__sent.find((a) => a.do === "set")), window.__sent.find((a) => a.do === "set" && a.field === "assignee")?.value === me);
+    // a guest on one project: added to its own place, by whoever manages the team, and taken out again
+    const bo = "c3".repeat(32), at = { thing: ["files", "d4".repeat(32)] }, orgs = [], place = { kind: "project", team: "T", project: "Q" };
+    window.__guests = { guests: [{ key: bo, name: "bo" }], space: family, at, can: true };
+    window.__org = (a) => { if (a.do === "spaces" || a.do === "list") return null; orgs.push(a); return { id: family, people: [{ key: me, username: "ann", role: "owner" }, { key: bo, username: "bo", role: null }] }; };
+    await go(place); await wait(300);
+    const button = $(".pj-guests"); no("a project's guests are not on its page", button?.ariaLabel === "Guests: bo" && button.querySelector(".pj-avatar"));
+    if (button) {
+      button.click(); await wait(200);
+      const field = $(".c-popup c-field"), type = async (v) => { field.value = v; $(".c-popup form").requestSubmit(); await wait(300); };
+      no("the guests' popup lists " + $(".pj-guest-list")?.textContent, all(".pj-guest").length === 1);
+      await type("ann"); no("someone of the space is made a guest", !orgs.some((a) => a.do !== "read"));
+      await type("Cleo"); const put = orgs.find((a) => a.do === "add");
+      no("a guest is added as " + JSON.stringify(put), put?.username === "cleo" && put.rung === "write" && put.id === family && JSON.stringify(put.at) === JSON.stringify(at) && !("role" in put));
+      no("the guest added is not shown", all(".pj-guest").length === 2 && $(".pj-guests").ariaLabel === "Guests: bo, cleo");
+      all(".pj-guest c-iconbutton")[0].click(); await wait(300); const out = orgs.find((a) => a.do === "ungrant");
+      no("a guest is taken out as " + JSON.stringify(out), out?.who.person === bo && JSON.stringify(out.at) === JSON.stringify(at) && $(".pj-guests").ariaLabel === "Guests: cleo");
+      $(".c-popup").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(100);
+    }
+    delete window.__spaces; delete window.__shared; delete window.__guests; delete window.__org; await space.loadSpaces(); await go({ kind: "list", team: "T", scope: "" });
+    no("a team of one's own offers guests", (await go(place), !$(".pj-guests")));
     return found; })()`);
 }
 // Every long text says that "/" has commands, and has them: an update, a
@@ -659,19 +984,66 @@ async function remembered(p) {
     m.go("projects", { place: list }); await wait(50);
     await go({ kind: "mine" }); await go(list); no("a later choice made elsewhere is not taken", !board());
     no("what was only taken was stored again", sent().length === 1);
-    window.__shapes = {};
+    // the groups folded are kept with it: after a lock, and as another device has them; a team's projects too
+    const head = (key) => document.querySelector('.pj-list:not(.away) .pj-group[data-key="' + key + '"], .pj-projects .pj-group[data-key="' + key + '"]'), shut = (key) => head(key)?.querySelector(".pj-fold").ariaExpanded === "false";
+    head("s2")?.click(); await wait(150); no("a folded group is not stored", JSON.stringify(sent().at(-1).shape.folded) === '{"status":["s2"]}');
+    const said = sent().length; window.__shapes = { [by]: [9.1e9, { ...shape("list"), folded: { status: ["s3"] } }], "projects T": [9e9, { layout: "", group: "", lanes: "", order: "", filter: "", hide: [], folded: { state: ["started"] } }] };
+    m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); await go(list); await wait(200); no("after a lock the groups are not as they were kept", shut("s3") && !shut("s2")); no("folds only taken were stored again", sent().length === said);
+    await go({ kind: "projects", team: "T" }); await wait(200); no("a team's projects are not folded as they were kept", shut("started")); head("started")?.click(); await wait(150);
+    no("a team's projects opened again are not stored", JSON.stringify(window.__sent.findLast((a) => a.do === "shape" && a.place === "projects T")?.shape.folded) === "{}");
+    window.__shapes = {}; m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); await go(list);
+    return found; })()`);
+}
+// On a phone every page has the window to itself, the menu is one of them, and
+// the phone's own back goes one page back, not out of Projects
+async function onPhone(p, width) {
+  if (width > 720) return [];
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push("on a phone, " + what); };
+    const $ = (q) => document.querySelector(q), seen = (q) => Boolean($(q)?.offsetHeight), header = () => $("c-header").sub;
+    m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); window.__shapes = {};
+    // a page's name is read whole beside its symbols, what it is of under it, and no symbol on a line of its own
+    for (const kind of ["reports", "time", "gantt"]) { m.go("projects", { place: { kind, team: "T" } }); await wait(400); const t = $(".pj-bar .pj-title"), one = $(".pj-create-one").getBoundingClientRect(), at = t.getBoundingClientRect(), of = $(".pj-bar > .pj-chooser");
+      no("the name of " + kind + " is cut", t.scrollWidth <= t.clientWidth + 1); no("New issue is not beside the name of " + kind, one.top < at.bottom && one.bottom > at.top); no("what " + kind + " is of is not under its name", !of || of.getBoundingClientRect().top >= at.bottom - 1); }
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(400);
+    document.querySelectorAll('.pj-layout button')[0]?.click(); await wait(300);
+    no("the menu stands over a list", !seen(".pj-nav") && seen(".pj-list"));
+    no("a list's first row starts at " + Math.round($(".pj-row").getBoundingClientRect().top) + " px", $(".pj-row").getBoundingClientRect().top < 230);
+    no("the first group stands over its first row", [...document.querySelectorAll(".pj-group")].every((g) => { const r = g.getBoundingClientRect(), n = g.nextElementSibling?.getBoundingClientRect(); return !n || n.top >= r.bottom - 1; }));
+    no("the page's end shows what is behind it", $(".pj-page").getBoundingClientRect().bottom >= innerHeight - 1);
+    ($(".pj-menu button") ?? $(".pj-menu")).click(); await wait(100);
+    no("the menu does not take the window", seen(".pj-nav") && !seen(".pj-main") && header());
+    no("a team is not named in the menu", [...document.querySelectorAll(".pj-nav .pj-team")].some((e) => e.offsetHeight && e.textContent === "House"));
+    no("back from the menu does not close it", window.__back() && !seen(".pj-nav") && seen(".pj-list") && !header());
+    ($(".pj-menu button") ?? $(".pj-menu")).click(); await wait(100);
+    [...document.querySelectorAll(".pj-nav-item")].find((b) => b.textContent.startsWith("My issues")).click(); await wait(300);
+    no("the menu stays after a press", !seen(".pj-nav") && $(".pj-title")?.textContent === "My issues");
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(400);
+    $('.pj-row[data-id="i2"] .title, .pj-row[data-id="i2"]').click(); await wait(400);
+    no("an issue does not have the window", seen(".pj-issue-title") && !seen(".pj-nav") && header());
+    const kids = [...$(".pj-issue-head").children].filter((e) => e.offsetHeight).map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+    no("an issue's head is on two lines", Math.max(...kids) - Math.min(...kids) < 6);
+    no("back from an issue does not show its list", window.__back() && await wait(300).then(() => seen(".pj-list") && !header()));
+    no("back from a list does not leave Projects", !window.__back());
+    ($(".pj-create-one button") ?? $(".pj-create-one")).click(); await wait(400);
+    no("+ makes no issue", seen(".pj-create")); window.__back(); await wait(300);
+    // a long page goes down to its end, clear of Monty
+    window.__many = 60; m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(500);
+    const view = $("#view"), last = [...document.querySelectorAll(".pj-list .pj-row, .pj-list .pj-group")].at(-1); view.scrollTop = 1e6; await wait(100);
+    const end = last.getBoundingClientRect(); no("a list of 60 does not go down to its end: " + [view.scrollHeight, Math.round(end.bottom)], view.scrollHeight > 2000 && end.bottom <= innerHeight - 80 && end.bottom > 200);
+    window.__many = 0; (await import("./screens/projects/projects.js")).forgetSession();
     return found; })()`);
 }
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
-    if (mode === "empty") return bare(p);
+    if (mode === "empty") return [...await bare(p), ...await newcomer(p, width)];
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it
-    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
+    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "mine", "board", "calendar", "import"].includes(v[0]))) {
       await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);
       const said = await read();
       if (!said.includes(why) || !said.includes("Try again")) found.push(`${name}, with the teams known, says ${JSON.stringify(said.slice(0, 80))}`);
@@ -682,7 +1054,7 @@ await look({
     // one report refused is not a team without cycles, nor money kept from it
     await p.run(`window.__mode = "full"; window.__no = "cycle"; import("./app.js").then(async (m) => { (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "reports", team: "T" } }); return ${wait}; })`);
     const reports = await read();
-    if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("PROGRESS")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
+    if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("progress")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
     // a long list of hours starts with the newest and shows the rest when asked
     const hours = await p.run(`window.__no = ""; window.__times = 700; import("./app.js").then(async (m) => {
       m.go("projects", { place: { kind: "time", team: "T" } }); await ${wait};

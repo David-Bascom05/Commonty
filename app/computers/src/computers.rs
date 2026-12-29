@@ -7,6 +7,7 @@
 use crate::prelude::*;
 pub use commonty_app_device::ask_pace::openssh_public;
 use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY, LIST_MOST_WAIT};
+use commonty_app_device::away;
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, OfSitting, Sitting};
@@ -177,42 +178,8 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     })
 }
 
-/// What an AppImage's own launcher sets for the app's libraries, Python,
-/// Perl, GTK and GStreamer, and which would break any program started from
-/// it: Ubuntu's gnome-terminal is a Python script, and with the AppImage's
-/// PYTHONHOME it dies before it draws (2026-12-19, Open terminal did
-/// nothing). Path lists keep their entries outside the AppImage
 #[cfg(target_os = "linux")]
-const APPIMAGE_ONLY: &[&str] = &[
-    "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "GTK_MODULES", "GDK_BACKEND", "GST_REGISTRY_REUSE_PLUGIN_SCANNER", "PYTHONDONTWRITEBYTECODE",
-];
-
-/// The environment for a program the app starts for the person, as the
-/// desktop would give it: without what an AppImage set for the app alone
-#[cfg(target_os = "linux")]
-pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>) {
-    let vars: Vec<(String, String)> = vars.into_iter().collect();
-    let Some(dir) = vars.iter().find(|(k, _)| k == "APPDIR").map(|(_, v)| v.trim_end_matches('/').to_string()).filter(|d| d.len() > 1) else {
-        return (vars, vec![]);
-    };
-    let (mut keep, mut drop) = (vec![], vec![]);
-    for (k, v) in vars {
-        if APPIMAGE_ONLY.contains(&k.as_str()) {
-            drop.push(k);
-        } else if v.contains(&dir) {
-            let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(&dir)).collect();
-            // a list, of which some was the system's
-            if v.contains(':') && !rest.is_empty() {
-                keep.push((k, rest.join(":")));
-            } else {
-                drop.push(k);
-            }
-        } else {
-            keep.push((k, v));
-        }
-    }
-    (keep, drop)
-}
+pub use commonty_app_device::desktop_env::desktop_env;
 
 /// how long a terminal has to fail before it counts as opened: a terminal
 /// that hands the window to its server (gnome-terminal) has left by then,
@@ -706,19 +673,19 @@ impl ComputersExt for Device {
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
-        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
+        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| away::no_answer("not connected to the fleet")))?;
         let ask = json!({ "node": node }).to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(NOW_WAIT, async {
-                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
-                let mut s = conn.open().await.map_err(|e| e.to_string())?;
+                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(away::no_answer)?;
+                let mut s = conn.open().await.map_err(away::no_answer)?;
                 s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
                 s.send.shutdown().await.map_err(|e| e.to_string())?;
                 let mut out = Vec::new();
                 (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
                 Ok::<_, String>(out)
-            }).await.map_err(|_| "its box did not answer".to_string())?
+            }).await.map_err(|_| away::no_answer("its box did not answer"))?
         }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         if let Some(e) = v.get("error") {
@@ -1250,10 +1217,10 @@ mod tests {
             assert!(t.elapsed() < std::time::Duration::from_secs(5));
             std::thread::yield_now();
         }
-        let t = std::time::Instant::now();
         let (v, _) = paced_list(&list, || Some(0), "david", start + LIST_EVERY + 1, || panic!("asked twice at once")).unwrap();
         assert_eq!(v, one);
-        assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
+        // the slow ask ends only now: the look answered while it was out
+        assert!(!slow.is_finished() && list.with(|| Some(0), |p| p.asking).unwrap());
         tx.send(()).unwrap();
         slow.join().unwrap();
         assert!(!list.with(|| Some(0), |p| p.asking).unwrap());

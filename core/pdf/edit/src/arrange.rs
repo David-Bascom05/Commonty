@@ -87,7 +87,7 @@ pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Documen
         return Err(Refused::Unchanged);
     }
     cancel.check()?;
-    let new = Document::open(append(doc, &changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &changed)?, cancel)?;
     check(doc, &new, &changed)?;
     let got = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?.1;
     let same = got.len() == to.pages.len() && got.iter().zip(&to.pages).all(|(g, p)| same_page(g, &pages[p.page], p.quarters));

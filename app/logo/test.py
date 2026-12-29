@@ -77,6 +77,18 @@ class Taken(unittest.TestCase):
         self.assertIn(f"\nIcon={generate.APP_ID}\n", read("app/tauri/linux.desktop"))
         self.assertIn(f'icon = "{generate.APP_ID}";', read("app/package.nix"))
 
+    def test_the_desktop_knows_the_installed_app_by_its_name(self):
+        """a portal takes the name Dictation gives it only where a desktop file of that name is installed; the packages' own is Commonty.desktop"""
+        self.assertIn(f'pub const APP_ID: &str = "{generate.APP_ID}";', read("app/dictation/src/wayland.rs"))
+        linux = json.loads(read("app/tauri/tauri.conf.json"))["bundle"]["linux"]
+        for kind in ("deb", "rpm"):
+            self.assertEqual(linux[kind]["files"].get(f"/usr/share/applications/{generate.APP_ID}.desktop"), "known.desktop", kind)
+        known = read("app/tauri/known.desktop").splitlines()
+        # no second entry in the menu
+        for line in ("[Desktop Entry]", "Type=Application", "Name=Commonty", "Exec=commonty-app", f"Icon={generate.APP_ID}", "NoDisplay=true"):
+            self.assertIn(line, known)
+        self.assertIn(f'name = "{generate.APP_ID}";', read("app/package.nix"))
+
     def test_the_bundles_name_made_files(self):
         conf = json.loads(read("app/tauri/tauri.conf.json"))["bundle"]
         nsis, wix = conf["windows"]["nsis"], conf["windows"]["wix"]
