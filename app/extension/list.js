@@ -15,6 +15,7 @@ export const STATES = {
   locked: ["Commonty is locked", "Unlock", { do: "unlock" }],
   closed: ["Passwords is closed", "Open", { do: "open" }],
   away: ["The Commonty app is not running"],
+  quiet: ["Turned off in the settings of this extension"],
 };
 
 // the way to be left alone on this site; taken back in the popup's settings
@@ -40,7 +41,7 @@ export function draw(at, v, pressed, copies = false) {
     const another = (symbols) => (e) => pressed(e, { do: "another", symbols });
     const plain = !/[^A-Za-z0-9]/.test(v.ok.password);
     return at.replaceChildren(
-      el("button", { className: "row", onclick: (e) => pressed(e, { do: "use" }) }, el("span", { className: "words" }, el("span", { className: "name", textContent: "Use a strong password" }), el("span", { className: "sub made", textContent: v.ok.password }))),
+      el("button", { className: "row", onclick: (e) => { if (!v.frame || e.detail) pressed(e, { do: "use" }); } }, el("span", { className: "words" }, el("span", { className: "name", textContent: "Use a strong password" }), el("span", { className: "sub made", textContent: v.ok.password }))),
       el("div", { className: "more" }, el("button", { textContent: "Another", onclick: another(!plain) }), el("button", { textContent: plain ? "With symbols" : "Without symbols", onclick: another(plain) })));
   }
   // cards or addresses: the first, and the others after a press, so that
@@ -69,15 +70,18 @@ export function draw(at, v, pressed, copies = false) {
           el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), el("span", { className: "sub", textContent: [l.user, where].filter(Boolean).join(" · ") })),
           el("span", { className: "does", textContent: !l.site ? "Open app" : l.site.startsWith("https:") ? "Open and fill" : "Open site" })));
       }
-      // what is said before a second press: another host of the site, or a site without encryption
-      const twice = [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
-      const sub = el("span", { className: "sub", textContent: twice || (l.asks ? `${l.user ? `${l.user} · ` : ""}Asks for your PIN` : l.user) });
+      // what is said before a second press: another host of the site, or a site without encryption.
+      // In a frame of another address than the page's, that address, whole: the page's own says nothing of it
+      const twice = l.frame ? `This part of the page belongs to ${l.frame}` : [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
+      const sub = el("span", { className: l.frame ? "sub whole" : "sub", textContent: l.frame ? [l.user, twice].filter(Boolean).join(" · ") : twice || (l.asks ? `${l.user ? `${l.user} · ` : ""}Asks for your PIN` : l.user) });
       const row = el("button", { className: "row" }, tile(l.name), el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), sub));
       row.onclick = (e) => {
+        // there no key fills, neither the field's nor the menu's: a click has a count, a key none
+        if (l.frame && !e.detail) { sub.textContent = `Click to fill. ${twice}`; return; }
         if (twice && !row.dataset.sure) { row.dataset.sure = "1"; sub.textContent = `Press again. ${twice}`; return; }
         // asked for in Commonty's own window, never here
         if (l.asks) sub.textContent = "Enter your PIN in Commonty";
-        pressed(e, { do: "fill", id: l.id, near: Boolean(twice), code: l.code === true });
+        pressed(e, { do: "fill", id: l.id, near: Boolean(l.near || l.open), code: l.code === true });
       };
       return whole(row);
     }));

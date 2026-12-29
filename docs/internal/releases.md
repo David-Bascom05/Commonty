@@ -65,6 +65,9 @@ below).
 `.github/release/workers.py deploy --rev <commit>` deploys every Worker of
 `fleet/workers.json` whose code or declared settings changed, then checks all
 of them; `verify` checks only, `deploy --dry-run` says what would change.
+An older commit does not replace a newer one: the deploy fails and says which
+one is live. To go back on purpose, give `--repo` a plain copy of the older
+commit (`git archive`) and `--rev` its full id.
 The token is `CLOUDFLARE_API_TOKEN` or `--token-file`. A Worker's first
 deploy, and setting a secret, are by hand: its deploy script
 (`workers/*/deploy.sh`, `core/*/worker/deploy.sh`, `commonty alerts|storage|unlock
@@ -78,7 +81,8 @@ takes no list without them (docs/design/transport.md). Put back a version from
 before (0.46 is one), and 24 hours later no box accepts any other box: repair,
 copies and the boxes' own sync stop, until a version that dates its list is
 deployed again. `workers.py` and `commonty storage deploy` refuse such a
-version and say so; `wrangler rollback` and Cloudflare's dashboard do not ask.
+version and say so (`workers.py` judges a live Worker that does not answer by
+the code it runs); `wrangler rollback` and Cloudflare's dashboard do not ask.
 Fix forward. If it did happen, deploy the current version: boxes take its list
 at their next read, within the hour, and nothing on them needs repair by hand.
 
@@ -90,6 +94,12 @@ the older controller runs, the new copy can land in the same home as the
 other. It says "reduced redundancy: every instance in one home" the whole
 time. Go forward again as soon as it can be done. A state with a game server
 does not open in 0.46.
+
+**Every controller deploy ends with its pin**: `controller.url` in `flake.nix`,
+and its entry in `flake.lock`, name the commit that is live now, in a pull
+request of their own with `control-way-back` green, before anything else is
+released. Until it is in main, that check proves the way back to the wrong
+controller.
 
 ### The app on David's laptop
 
@@ -176,6 +186,11 @@ the file. It refuses an index older than the release it keeps. Then it reads
 source's address among `releaseCaches` stands for that release's files. During
 a trial, "a release can still be fetched" means that release's own
 `release.json`, never the index.
+
+**Every box release ends with its pin**, once the boxes have it:
+`python3 .github/release/released.py`, in a pull request of its own. It moves the
+release that the tests of mixed releases and of going back run beside main's code
+(`released` in `flake.nix`, its lock, and its storage programs).
 
 ### In two steps, with build provenance
 

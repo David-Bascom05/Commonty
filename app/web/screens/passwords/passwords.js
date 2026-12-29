@@ -20,13 +20,14 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import "../../kit/field.js";
 import { strength, ageWords, tileTone } from "../../kit/strength.js";
-import { unreadLine, sections, firstScreen, emptyList, passwordCheck } from "./views.js";
+import { unreadLine, sections, firstScreen, emptyList, notHere, passwordCheck } from "./views.js";
+import { parts, kept, startsWith } from "./versions.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
 import { newFolder, people, moveInto } from "./shared.js";
 import { within } from "../../kit/within.js";
-import { lockCancel, escCancels } from "./settings.js";
+import { lockCancel, escCancels, sayRenewed, openWith } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -242,7 +243,8 @@ function listPane(page) {
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
   const top = el("div", { className: "pw-top" }, search, openShared() ? el("c-button", { label: "People", variant: "secondary", onclick: () => people(openShared()) }) : null, kind === "trash" || (openShared() && !openShared().write) ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
   const left = openShared()?.unread ?? 0;
-  return [top, left ? el("c-notice", { className: "pw-unread", tone: "warn", text: unreadLine(left) }) : null, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))].filter(Boolean);
+  const away = notHere(data?.away, day);
+  return [top, away ? el("c-notice", { className: "pw-away", text: away }) : null, left ? el("c-notice", { className: "pw-unread", tone: "warn", text: unreadLine(left) }) : null, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))].filter(Boolean);
 }
 
 function listRows(page) {
@@ -391,17 +393,21 @@ async function doSaveEntry(page, r) {
     const { _shared, _was, _gone, ...plain } = sent;
     saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain, revisionDate: plain.revisionDate ?? null }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
-  picked = saved.id;
-  if (editing === r && snap(r) !== snap(sent)) {
+  picked = saved.beside ?? saved.id;
+  if (editing === r && !saved.beside && snap(r) !== snap(sent)) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
     dropDraft(editName);
     r.id = saved.id;
     delete r._was; delete r._gone;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
-    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate });
+    // the version it is now, which the next save is made on
+    if (saved.version) r.version = saved.version;
+    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate, ...(saved.version && { version: r.version }) });
   } else if (editing === r) endEdit("item");
   // somebody else changed it since it was opened: theirs stayed, and this one stands beside it
-  toast(sent._shared && sent.id && saved.id !== sent.id ? "Somebody else changed it meanwhile: yours is kept beside it" : "Saved");
+  if (sent._shared && sent.id && saved.id !== sent.id) toast("Somebody else changed it meanwhile: yours is kept beside it");
+  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", { ms: 15000 });
+  else toast("Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;
 }
@@ -493,7 +499,7 @@ function detail(page, r) {
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" }, toList(page, () => { picked = null; }),
     el("div", { className: "pw-ihead" }, tile(r),
-      el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
+      el("div", { className: "pw-it" }, el("h1", { text: r.name, title: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
       r.editable && !r._shared && !trashed && (data.shared ?? []).some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = r.id; await load(page); toast("Moved to the shared folder"); }) }) : null,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
@@ -505,11 +511,60 @@ function detail(page, r) {
 
 const day = (at) => (at ? new Date(at).toLocaleDateString() : "");
 
+// an entry beside another version of it: each part that differs is chosen, passkeys and attachments of both stay unless
+// unticked, and one entry is made of it. What is not chosen stays in the entry's earlier versions
+async function choose(page, id, version) {
+  let c;
+  try { c = await ask({ do: "compare", id, version }); } catch (e) { fail(e); return load(page).catch(fail); }
+  const theirs = `from ${c.device || day(c.at)}`;
+  const list = parts(c, data?.folders), all = kept(c, theirs), take = startsWith(list), out = new Set();
+  const rows = el("div", { className: "pw-parts" });
+  const draw = (open) => rows.replaceChildren(...list.map((p) => {
+    const line = (v) => p.secret && !open && v !== "Empty" && v !== "None" ? "•".repeat(8) : v;
+    const pick = el("c-choice", { options: [{ value: "now", label: "As it is now", line: line(p.now) }, { value: "other", label: `F${theirs.slice(1)}`, line: line(p.other) }], value: take.has(p.field) ? "other" : "now", cols: 2 });
+    pick.addEventListener("change", (e) => { if (e.detail === "other") take.add(p.field); else take.delete(p.field); });
+    return el("section", { ariaLabel: p.label }, el("h3", { text: p.label }), pick);
+  }));
+  draw(false);
+  const show = list.some((p) => p.secret) ? el("c-check", { label: "Show what is hidden" }) : null;
+  show?.addEventListener("change", (e) => draw(e.detail));
+  const tick = (x) => { const box = el("c-check", { label: x.label, line: x.line, checked: true }); box.addEventListener("change", (e) => { if (e.detail) out.delete(x.id); else out.add(x.id); }); return box; };
+  const both = [...all.passkeys, ...all.attachments].map(tick);
+  const ids = (of) => of.filter((x) => !out.has(x.id)).map((x) => x.id);
+  const save = el("c-button", { label: "Save this entry", onclick: async () => {
+    try {
+      const made = await ask({ do: "settle", id, version, take: [...take], passkeys: ids(all.passkeys), attachments: ids(all.attachments) });
+      box.close();
+      picked = made.id;
+      toast("Saved. The other version stays under Earlier versions");
+    } catch (e) { box.close(); fail(e); }
+    await load(page).catch(fail);
+  } });
+  const box = popup({ title: `Which ${c.now.name}?`, className: "pw-choose",
+    body: el("div", {}, show, rows, both.length ? el("section", {}, el("h3", { text: "Kept from both" }), ...both) : null),
+    foot: el("div", { className: "pw-ask" }, el("c-button", { label: "Cancel", variant: "secondary", onclick: () => box.close() }), save) });
+}
+
+// what the entry was before, by day: one is compared and, if wanted, put back
+async function earlier(page, r) {
+  let versions;
+  try { ({ versions } = await ask({ do: "earlier", id: r.id })); } catch (e) { return fail(e); }
+  const box = popup({ title: `${r.name}, earlier`, body: versions.length
+    ? el("div", { className: "rows" }, ...versions.map((v) => { const row = el("c-row", { icon: "clock", title: new Date(v.at).toLocaleString(), action: "Compare" }); row.onaction = () => { box.close(); choose(page, r.id, v.version); }; return row; }))
+    : el("c-empty", { quiet: true, title: "There is no earlier version" }),
+    foot: el("div", { className: "pw-ask" }, el("c-button", { label: "Close", variant: "secondary", onclick: () => box.close() })) });
+}
+
 // an entry in Trash: back out of it, or gone for good (by itself on the day it says; not while another device's version
-// of it is there too). A second version of an entry, which another device wrote meanwhile: deleted by a person only,
-// once what is wanted of it is taken over
+// of it is there too). A second version of an entry, which another device wrote meanwhile: made into one with the
+// other, or deleted, by a person only. Any other entry: what it was before
 function leaving(page, r) {
-  if (!r.deletedDate && (r._shared || r.editable)) return null;
+  if (r._shared && !r.deletedDate) return null;
+  if (!r._shared && r.editable && !r.deletedDate) {
+    const row = el("c-row", { icon: "clock", title: "Earlier versions", action: "Show" });
+    row.onaction = () => earlier(page, r);
+    return el("div", { className: "rows" }, row);
+  }
   const does = (action, said) => async () => {
     // refused as it changed elsewhere meanwhile: said, and shown as it is now
     try { await ask(action); picked = null; toast(said); } catch (e) { fail(e); }
@@ -522,7 +577,11 @@ function leaving(page, r) {
     kept.onaction = does({ do: "sharedTrash", folder: r._shared.folder, id: r.id, on: false, revisionDate: r.revisionDate ?? null }, "Restored");
     return el("div", { className: "rows" }, kept, r.editable ? gone("Delete now", "For everyone in the folder", "Delete forever", "It cannot be brought back.") : null);
   }
-  if (!r.editable) return el("div", { className: "rows" }, gone("Two devices changed this entry", "Copy what you need into the other one first", "Delete this version", "Delete this version? The other one stays."));
+  if (!r.editable) {
+    const pick = el("c-row", { icon: "clock", title: "Two devices changed this entry", meta: "Choose what to keep of each", action: "Choose" });
+    pick.onaction = () => choose(page, r.id);
+    return el("div", { className: "rows" }, pick, gone("Keep only the other one", "", "Delete this version", "Delete this version? The other one stays."));
+  }
   const back = el("c-row", { icon: "clock", title: "In Trash", meta: r.goes ? `Deleted for good on ${day(r.goes)}` : "Stays until you delete it", action: "Restore" });
   back.onaction = does({ do: "trash", id: r.id, on: false }, "Restored");
   return el("div", { className: "rows" }, back, gone("Delete now", "", "Delete forever", "It cannot be brought back."));
@@ -633,7 +692,7 @@ function firstView(page) {
 
 // nothing to list in this section, and nothing being typed
 const bare = () => data ? !editing && !sendEditing && !query && !starts() && (kind === "links" ? Boolean(sends) && !sends.sends?.length : !inView().length && (kind === "trash" || !drafts.length)) : failed !== null && !editing && !sendEditing;
-const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
+const starts = () => Boolean(data) && !data.away?.length && !editing && !live().length && !query && kind === "all";
 
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
@@ -699,6 +758,7 @@ async function load(page) {
   data = d;
   // Shared links are in the sidebar only where the link page exists
   sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
+  if (kind === "links" && !sends?.available && !sendEditing) kind = "all";
   if (!picked && !editing) picked = first();
   redraw(page);
   await readDrafts(page);
@@ -758,11 +818,10 @@ function unlockOver(page, first = false) {
     state: first ? "Set up Passwords" : "Passwords",
     action: first ? "Set up" : "Unlock",
     below: [cancel],
-    unlock: async (pin) => {
-      await ask({ do: first ? "start" : "unlock", pin });
-      veil.remove();
+    unlock: (pin) => openWith(veil, cancel, { do: first ? "start" : "unlock", pin }, async (s) => {
+      sayRenewed(s);
       await load(page);
-    },
+    }),
   }));
   if (isOpen()) { escCancels(veil, cancel); document.body.append(veil); }
 }
@@ -797,7 +856,9 @@ export const passwords = {
   settings: "passwordsSettings",
   frame: "app",
   service: "Passwords",
-  render() {
+  render(p) {
+    // a place can open one of its lists (`list`); a link being typed keeps its own
+    if (["all", "links"].includes(p?.list) && !sendEditing) kind = p.list;
     const page = el("div", { className: "pw" });
     document.removeEventListener("keydown", keys);
     document.addEventListener("keydown", keys);

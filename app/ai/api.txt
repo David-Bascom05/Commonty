@@ -1,17 +1,25 @@
 # commonty-app-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl AiDevice for Device
 crate: impl Begun
+crate: impl Http for Brief
 crate: impl Http for Https
+crate: impl Http for Timed
 crate: impl Runner for AppRunner<'_>
 crate: impl Service for Told
+crate: impl Timed
 crate: impl Writing
 crate: pub const APPS: &str
 crate: pub const KEYS: &str
 crate: pub const SETTINGS: &str
 crate: pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate>
 crate: pub fn handle(d: &Device, action: &Value) -> Result<Value, String>
+crate: pub fn on_this_device(d: &Device) -> Option<String>
 crate: pub fn register()
+crate: pub fn run_on_this_device(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate: pub fn tell_through(tell: Tell)
+crate: pub mod boxes
+crate: pub mod by
+crate: pub mod chatgpt
 crate: pub mod endpoint
 crate: pub struct AppRunner<'a>
 crate: pub struct AppRunner<'a> :: pub device: &'a Device
@@ -21,6 +29,48 @@ crate: pub struct AppRunner<'a> :: pub remember: bool
 crate: pub struct Https
 crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
 crate: pub use local::
+crate::boxes: impl Mine
+crate::boxes: impl OfSitting for Known
+crate::boxes: pub fn ask_own(s: &Sitting, id: &str, what: &Value, line: &mut dyn FnMut(&Value) -> Flow) -> Result<Value, String>
+crate::boxes: pub fn candidates(d: &Device) -> Vec<Candidate>
+crate::boxes: pub fn known_own(d: &Device) -> Option<String>
+crate::boxes: pub fn model(d: &Device, id: &str, what: &str) -> Result<Value, String>
+crate::boxes: pub fn own(s: &Sitting) -> Option<String>
+crate::boxes: pub fn run(d: &Device, on: &Candidate, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
+crate::boxes: pub fn state(d: &Device) -> Value
+crate::boxes: pub fn wait_for(s: &Sitting, go: &dyn Fn() -> bool)
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Device(Option<String>)
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Own { sure: bool }
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Provider(Limit, String)
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Unread
+crate::by: impl By
+crate::by: impl By :: pub fn away(&self) -> bool
+crate::by: impl By :: pub fn id(&self) -> String
+crate::by: impl By :: pub fn name(&self) -> String
+crate::by: impl By :: pub fn view(&self) -> Value
+crate::by: pub const CHOICE: &str
+crate::by: pub const UNREAD: &str
+crate::by: pub fn ask_away(d: &Device, pin: &Limit, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
+crate::by: pub fn by(d: &Device) -> By
+crate::by: pub fn choice(d: &Device) -> Loaded<Option<Limit>>
+crate::by: pub fn choice_view(d: &Device) -> Value
+crate::by: pub fn choose(d: &Device, pin: Option<Limit>) -> Result<(), String>
+crate::by: pub fn chosen(v: &Value) -> Result<Option<Limit>, String>
+crate::chatgpt: impl Kept
+crate::chatgpt: impl OfSitting for Now
+crate::chatgpt: pub fn accept(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn cancel(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn clear(d: &Device)
+crate::chatgpt: pub fn end_all(d: &Device) -> Option<String>
+crate::chatgpt: pub fn end_over(d: &Device)
+crate::chatgpt: pub fn models(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn ready(d: &Device) -> Result<(), String>
+crate::chatgpt: pub fn run(d: &Device, http: &dyn Http, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), String>
+crate::chatgpt: pub fn seen(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn sign_in(d: &Device) -> Result<String, String>
+crate::chatgpt: pub fn sign_out(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn state(d: &Device) -> Value
 crate::endpoint: impl Drop for Running
 crate::endpoint: pub const OFFERED: bool
 crate::endpoint: pub const PORT: u16
@@ -42,9 +92,11 @@ crate::local::here: pub fn engine_process() -> i32
 crate::local::here: pub fn get(d: &Device, id: &str) -> Result<Value, String>
 crate::local::here: pub fn go_on(d: &Device)
 crate::local::here: pub fn pause() -> Result<Value, String>
+crate::local::here: pub fn read(d: &Device, messages: Vec<Message>, limits: Limits, told: impl Fn(Option<(u32, u32)>) + Send + 'static) -> Result<Value, String>
 crate::local::here: pub fn remove(d: &Device, id: &str) -> Result<Value, String>
 crate::local::here: pub fn run(d: &Device, id: &str, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
 crate::local::here: pub fn state(d: &Device) -> Value
+crate::local::here: pub fn stop_reading()
 crate::local::here: pub fn warm(d: &Device) -> Result<Value, String>
 crate::local::nowhere: pub fn candidates(_: &Device) -> Vec<Candidate>
 crate::local::nowhere: pub fn end(_: &Device, _: u64)
@@ -52,7 +104,9 @@ crate::local::nowhere: pub fn engine_process() -> i32
 crate::local::nowhere: pub fn get(_: &Device, _: &str) -> Result<Value, String>
 crate::local::nowhere: pub fn go_on(_: &Device)
 crate::local::nowhere: pub fn pause() -> Result<Value, String>
+crate::local::nowhere: pub fn read(_: &Device, _: Vec<Message>, _: Limits, _: impl Fn(Option<(u32, u32)>) + Send + 'static) -> Result<Value, String>
 crate::local::nowhere: pub fn remove(_: &Device, _: &str) -> Result<Value, String>
 crate::local::nowhere: pub fn run(_: &Device, _: &str, _: &Job, _: bool, _: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
 crate::local::nowhere: pub fn state(_: &Device) -> Value
+crate::local::nowhere: pub fn stop_reading()
 crate::local::nowhere: pub fn warm(_: &Device) -> Result<Value, String>

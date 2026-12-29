@@ -55,7 +55,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         group: "git", verb: "private", usage: "<repo> [--lose-missing]", note: "",
         about: "Makes a repository private again.",
-        opts: &[flag("lose-missing", "Go on even if no box gives back some of its Git LFS objects. Those are lost for good, so the app asks first.")],
+        opts: &[flag("lose-missing", "Go on even if a box does not answer or no box gives back some of the repository. Pushes, releases, packages, CI runs, issues, pull requests, comments and Git LFS objects that are missing are lost for good, so the app asks first.")],
         does: Does::Changes, prints: REPO_LINE,
     },
     Command {

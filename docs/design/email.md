@@ -149,7 +149,7 @@ where the list's one file allows:
 - A search reads the texts this device keeps for it: in small letters, the
   first 64 KB of each message, compressed and sealed to a key of this
   device's, in a file of the app's (`mail-search-<account>`), which is never
-  synced. They are taken when a message is read anyway, and behind the window
+  synced: the index every app's search uses (search.md). They are taken when a message is read anyway, and behind the window
   from those still on this device; none is fetched for it. A deleted
   message's text goes with it, and the file lost or damaged is made again.
   Messages it does not have are read themselves, at most 300 a page, newest
@@ -162,6 +162,24 @@ where the list's one file allows:
 - A look for new mail that finds none, with the list unchanged, reads nothing
   of it. The boxes and the mail service are asked with the client lent, so
   reads and locking go on meanwhile.
+
+## Mail kept on this device
+
+- "All mail", under the folders (on a phone in the list's menu),
+  keeps every message with its attachments here, to be read with no
+  connection: inbox, archive and sent, no spam. It is the shared piece
+  (storage.md, Kept on this device), its one id `all`; Mail says which files
+  the messages are (`app/mail/src/mail_here.rs`).
+- New mail follows by itself. A message marked as spam or deleted is let go of
+  here, and one marked as not spam comes back.
+- Off until a person turns it on, with its size said first.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Spam and its attachments are brought to the disk unasked | spam is no part of `all` | `all_mail_is_read_with_the_box_away_and_spam_is_not_kept` |
+| A list that cannot be read yet lacks messages, and they are thrown out | an error, on which nothing goes | `a_list_not_read_yet_lets_go_of_no_mail` |
+
+## What grows
 
 Still growing with the mailbox: a change to one message (read, spam, a label,
 new mail) rewrites the whole list, behind what the screen shows, and a search
@@ -444,7 +462,9 @@ unchanged; the table carries the time it was signed.
   account, or a banned one before its export deadline.
 - On a table older than fifteen minutes the mail Worker allows reading only,
   so keeping the users Worker away does not keep a ban or a removed device
-  out.
+  out. Mail from outside is then told to come again later, as is mail to a
+  member whose mail key is not published: the sender's server tries again. It
+  bounces only where the table states a ban, or at an alias nobody holds.
 - External mail to a banned account is refused, so it cannot keep filling
   the account's storage; a banned member's device cannot send to others.
 - A purge in the table makes the account's hold drop what it keeps, record

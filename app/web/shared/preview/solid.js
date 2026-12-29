@@ -19,7 +19,7 @@ adopt("preview-3d", `
 .pv-canvas.held { cursor: grabbing; }
 .pv-cube { position: absolute; top: var(--s1); right: var(--s1); width: 92px; height: 92px; }
 @media (max-width: 640px) { .pv-3d { height: min(62vh, 460px); } }
-.pv.change .pv-3d { height: 100%; }
+:is(.pv.change, .pv.fill) .pv-3d { height: 100%; }
 `);
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {

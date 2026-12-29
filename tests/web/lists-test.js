@@ -24,7 +24,7 @@ const mail = {
 };
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
-  files: () => ({ things: files, folders: [], apps: [] }),
+  files: ({ action }) => (action.do === "search" ? { hits: [], more: false, left: 0 } : { things: files, folders: [], apps: [] }),
   mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
@@ -90,6 +90,21 @@ async function list(name, { row, scroller, count, open, last, change }) {
   await frame(); await frame();
   check(`${name}: a far row does not take the focus`, document.activeElement === far && inView(far, box));
   check(`${name}: rows out of the keyboard's order`, rows.every((r) => r.tabIndex === 0 && !r.closest("[hidden], [inert], [aria-hidden=true]")));
+
+  // the scroll bar dragged: each frame is somewhere else, and none is painted
+  // empty. Looked at after the scroll is told, before its frame is painted
+  const empty = [];
+  for (let i = 1; i <= 12; i++) {
+    box.scrollTop = (box.scrollHeight * ((i * 5) % 13)) / 13;
+    await new Promise((d) => requestAnimationFrame(d));
+    if (!all(row).some((r) => drawnNow(r) && inView(r, box))) empty.push(i);
+  }
+  check(`${name}: ${empty.length} of 12 frames empty while the scroll bar is dragged`, !empty.length);
+  far.focus({ preventScroll: true });
+  far.scrollIntoView({ block: "center" });
+  await frame(); await frame();
+  const still = all(row).filter(drawnNow).length;
+  check(`${name}: ${still} rows laid out after the drag`, still < 1000);
 
   // changed elsewhere: drawn again where it was, the focus kept
   const at = box.scrollTop, focused = far.dataset.id;
@@ -224,32 +239,48 @@ async function pages() {
 }
 
 // a list drawn before its screen's styles came (a slow start): its rows are
-// measured too low, then grow. A far row focused and the list changed: the
-// focused row and every row in view are there in the frame the change is
-// drawn in, whatever the first guess was
+// measured too low, then grow under someone who scrolled down. The row at the
+// top of the view stays, whatever sees the new heights first: a frame, a
+// scroll or the next rows being made; and with every row made, or few rows
+const LATE = {
+  "a frame first": {},
+  "a scroll first": { meanwhile: (box) => { box.getBoundingClientRect(); box.dispatchEvent(new Event("scroll")); } },
+  "a scroll some frames on": { meanwhile: async (box) => { await frame(); box.dispatchEvent(new Event("scroll")); } },
+  "less than a pixel of a row above": { sliver: .5 },
+  "every row made": { count: 1000, all: true },
+  "one part of rows": { count: 80, all: true },
+};
 async function lateStyles() {
   const { go } = await import("/app.js");
-  go("files", { folder: "Work" });
-  await until("away from Mail", () => !document.querySelector(".items"));
-  const late = Object.assign(document.createElement("style"), {
-    textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
-  document.head.append(late);
-  go("mail");
-  await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
-  const box = document.querySelector(".items");
-  const short = all(".msg")[1].getBoundingClientRect().height;
-  // someone scrolled down when the styles come: the row at the top of the view stays
-  box.scrollTop = box.scrollHeight / 3;
-  await frame(); await frame();
-  const pinned = all(".msg").find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 1);
-  const stood = pinned.getBoundingClientRect().top;
-  late.remove();
-  await frame(); await frame();
-  check(`Mail: the row at the top of the view moved by ${Math.round(pinned.getBoundingClientRect().top - stood)} when the styles came`,
-    pinned.isConnected && Math.abs(pinned.getBoundingClientRect().top - stood) < 2);
-  const tall = all(".msg")[1].getBoundingClientRect().height;
-  said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
-  check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  const every = mails;
+  const place = (r) => r.getBoundingClientRect().top;
+  let box;
+  for (const [order, { meanwhile, sliver, count = MAILS, all: whole }] of Object.entries({ ...LATE, "a frame first, again": {} })) {
+    go("files", { folder: "Work" });
+    await until("away from Mail", () => !document.querySelector(".items"));
+    const late = Object.assign(document.createElement("style"), {
+      textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
+    document.head.append(late);
+    mails = every.slice(0, count);
+    go("mail");
+    await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
+    if (whole) { await until(`Mail: every row, ${order}`, () => all(".msg").length === count); await frame(); await frame(); }
+    box = document.querySelector(".items");
+    const short = all(".msg")[1].getBoundingClientRect().height;
+    box.scrollTop = box.scrollHeight / 3;
+    await frame(); await frame();
+    const topmost = () => all(".msg").find((r) => r.getBoundingClientRect().bottom > place(box) + 1);
+    if (sliver) { box.scrollTop += topmost().getBoundingClientRect().bottom - place(box) - sliver; await frame(); await frame(); }
+    const pinned = topmost(), stood = place(pinned);
+    late.remove();
+    await meanwhile?.(box);
+    await frame(); await frame();
+    const moved = place(pinned) - stood;
+    check(`Mail: the row at the top of the view moved by ${Math.round(moved)} when the styles came, ${order}`, pinned.isConnected && Math.abs(moved) < 2);
+    const tall = all(".msg")[1].getBoundingClientRect().height;
+    said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
+    check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  }
   await until("Mail: every row after the styles came", () => all(".msg").length >= MAILS);
   const far = all(".msg")[Math.floor(MAILS / 2)];
   far.focus();

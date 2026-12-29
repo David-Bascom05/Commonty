@@ -7,6 +7,9 @@ pub mod checks;
 pub mod folders;
 pub mod icons;
 pub mod passwords;
+mod passwords_here;
+/// Reading other managers' files, as the server does (the window walk reads one with it)
+pub use commonty_passwords::import;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -41,6 +44,14 @@ impl Service for Passwords {
             passwords::folders_read(device, Some(ns));
             Ok(())
         })
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        passwords_here::kept_files(device, id)
+    }
+    // after a sync: the files of attachments no entry names any more
+    fn client_synced(&self, device: &Device, _: &Client) {
+        passwords::let_files_go(device);
+        passwords::bring_away(device);
     }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {

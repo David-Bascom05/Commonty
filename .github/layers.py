@@ -32,12 +32,15 @@ LAYERS = {
     "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
+    "core/records/rules": RULES,
     # whether this machine is on its battery: one rule, read from /sys
     "core/power": RULES,
     "core/storage": CORE,
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # friends: who said yes to whom, and what travels between them
+    "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
     "core/network": CORE,
@@ -47,9 +50,12 @@ LAYERS = {
     "core/held": CORE,
     # what a STEP file looks like, for the viewers of every app that holds files
     "core/shapes": CORE,
+    "core/records": CORE,
     "core/loopback": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
+    # the words in a file, for every app's search (docs/design/search.md)
+    "core/words": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
     # what every app's Monty tools are written against
@@ -87,8 +93,10 @@ LAYERS = {
     "core/music": "music",
     "core/pages": "pages",
     "core/passwords": "passwords",
+    "core/backup": "backup",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/translate": "translate",
 }
 
 

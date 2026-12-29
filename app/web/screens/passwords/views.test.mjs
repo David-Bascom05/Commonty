@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sections, firstScreen, emptyList, passwordCheck, movesAlong, unreadLine } from "./views.js";
+import { sections, firstScreen, emptyList, notHere, passwordCheck, movesAlong, unreadLine } from "./views.js";
 
 test("the sidebar names the kinds, with counts, and no tab says Items, Sends or Emergency", () => {
   const s = sections({ counts: { all: 9, login: 7, passkey: 2 }, folders: [{ id: "f1", name: "Family", count: 4 }], trash: 0, links: null });
@@ -61,4 +61,13 @@ test("what goes along into a shared folder is named", () => {
   assert.equal(movesAlong({ type: 2, notes: "n" }), "with everything in it");
   assert.match(unreadLine(1), /^1 entry in this folder is left out: it /);
   assert.match(unreadLine(3), /^3 entries in this folder are left out: they /);
+});
+
+test("what is not on this device yet is named", () => {
+  const day = () => "3 May";
+  assert.equal(notHere([], day), null);
+  assert.equal(notHere(undefined, day), null);
+  assert.match(notHere([{ name: "Bank" }], day), /^The newest of this is not on this device yet: Bank\. /);
+  assert.match(notHere([{ name: "Bank" }, { name: null, at: 1 }, { folder: true, name: null, at: 1 }], day), /: Bank, one from 3 May and a folder from 3 May\./);
+  assert.match(notHere(["a", "b", "c", "d"].map((name) => ({ name })), day), /: a, b and 2 more\./);
 });
