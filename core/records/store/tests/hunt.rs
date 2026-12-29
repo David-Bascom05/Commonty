@@ -5483,3 +5483,65 @@ fn a_play_made_again_is_not_made_again_for_a_checkpoint_of_others() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A page and then a note went up joined into one, in a sync that broke off once
+/// a box had them. The folder is put back from between the two, and its next two
+/// syncs break off, the last with the second box away. What a box has is there
+/// again in the end or is asked about
+#[test]
+fn a_note_a_box_has_outlasts_a_folder_put_back_and_syncs_broken_off() {
+    let mut wrong = Vec::new();
+    for (sent, first, second) in [20i64, 999].into_iter().flat_map(|s| (12..24i64).step_by(4).flat_map(move |a| (26..50i64).step_by(2).map(move |b| (s, a, b)))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let other = DirStore::create_local(&d.path().join("second")).unwrap();
+        let there: &[&dyn PieceStore] = &[&place, &other];
+        let home = |n: &str| d.path().join(n);
+        let (mut b, mut c) = (open(&home("b"), 12), open(&home("c"), 13));
+        let mut a = open(&home("a"), 11);
+        add(&mut b, "of b");
+        for db in [&mut b, &mut a] {
+            sync(db, there, days(0));
+        }
+        // a checkpoint has settled that knows nothing of the third
+        b.checkpoint(there).unwrap();
+        for _ in 0..2 {
+            sync(&mut a, there, days(0));
+            sync(&mut b, there, days(0));
+        }
+        add(&mut c, "page");
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        let mut c = open(&home("c"), 13);
+        add(&mut c, "note");
+        let done = c.syncer().unwrap().sync_at(&[&Going(&place, sent.into()), &other], days(0)).is_ok();
+        // whether a box has it: one who reads both sees it
+        copy_dir(&d.path().join("box"), &home("box2"));
+        copy_dir(&d.path().join("second"), &home("second2"));
+        copy_dir(&home("b"), &home("w"));
+        let (x, y) = (DirStore::create_local(&home("box2")).unwrap(), DirStore::create_local(&home("second2")).unwrap());
+        let mut w = open(&home("w"), 12);
+        let _ = w.syncer().unwrap().sync_at(&[&x, &y], days(0));
+        w.refresh().unwrap();
+        let reached = w.list(&T, 30).into_iter().any(|id| w.text(&T, id, A).as_deref() == Some("note"));
+        drop(c);
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open(&home("c"), 13);
+        for calls in [first, second] {
+            let _ = c.syncer().unwrap().sync_at(&[&Going(&place, calls.into()), &Going(&other, if calls == first { 999 } else { 0 }.into())], days(0));
+            c.refresh().unwrap();
+        }
+        for _ in 0..4 {
+            sync(&mut c, there, days(0));
+            sync(&mut b, there, days(0));
+        }
+        for text in ["page", "note"] {
+            let shown = [&b, &c].map(|db| db.list(&T, 30).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some(text)));
+            if (done || reached) && shown != [true; 2] && !c.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes())) {
+                wrong.push(format!("sent {sent} ok {done} reached {reached}, broken off at {first} and {second}: {text} shown {shown:?}, not asked"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {:#?}", wrong.len(), &wrong);
+}

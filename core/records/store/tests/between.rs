@@ -704,6 +704,15 @@ fn the_apps_copy_counts_as_the_records_do_after_a_folder_is_put_back() {
     found(712182, &[("BETWEEN_DAYS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0)]);
 }
 
+/// Folders put back, whose plays are made again in new logs more than once: each
+/// counts once, also where only the checkpoint they stood on tells what counts
+#[test]
+fn plays_made_again_over_and_over_count_once() {
+    let of = |keys, days| [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", keys), ("BETWEEN_DAYS", days)];
+    found(800533, &of(1, 0));
+    found(830982, &of(0, 1));
+}
+
 fn env(name: &str, or: u64) -> u64 {
     if let Some(set) = SET.with(|s| s.borrow().iter().find(|x| x.0 == name).map(|x| x.1)) {
         return set;
