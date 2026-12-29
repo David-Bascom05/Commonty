@@ -159,12 +159,13 @@ pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Va
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use commonty_app_device::testing::{again, alone, PIN};
+    use commonty_app_device::testing::{again, alone, hold_client, PIN};
     use commonty_app_photos::prelude::*;
     use commonty_app_projects::Beside as _;
 
     #[test]
     fn a_page_a_file_and_a_photo_are_offered_and_found_again() {
+        crate::services::register();
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
@@ -186,11 +187,21 @@ mod tests {
         assert_eq!(of("SPEC gate"), [("page", "Gate spec".to_string())]);
         assert!(of("").contains(&("page", "Untitled".into())));
 
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([90, 140, 60]))).unwrap();
-        d.photos_add(vec![("hinge.jpg".into(), jpeg, 1_700_000_000)]).unwrap();
-        let photo = offered("hinge").remove(0).0;
-        assert_eq!(photo.0, "photo");
+        let add = |name: &str, shade: u8| {
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([shade, 140, 60]))).unwrap();
+            let added = d.photos_add(vec![(name.into(), jpeg, 1_700_000_000)]).unwrap();
+            (("photo", added[0]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string()), name.to_string())
+        };
+        let photo = add("hinge.jpg", 90);
+        assert_eq!(offered("hinge"), [photo.clone()]);
+        let photo = photo.0;
+        // linked at once, also when a sync takes the storage just then
+        let latch = add("latch.jpg", 200);
+        let sync = hold_client(&d);
+        assert_eq!(offered("latch"), [latch.clone()]);
+        assert_eq!(Beside.titles(&d, &[latch.0.clone()].into()).unwrap(), [latch].into());
+        drop(sync);
 
         let file = offered("timings").remove(0).0;
         let all: BTreeSet<Thing> = [("page", spec.clone()), file.clone(), photo.clone(), ("page", "0".repeat(32)), ("file", "ff:9".into()), ("file", "no version".into())].into();
