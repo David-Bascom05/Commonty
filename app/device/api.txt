@@ -927,6 +927,7 @@ crate::shared::names: impl Device :: pub fn space_unbin(&self, space: &str, item
 crate::shared::names: impl OfSitting for Known
 crate::shared::opened: impl Device
 crate::shared::opened: impl Index
+crate::shared::opened: impl Pin
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Again
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Mine
