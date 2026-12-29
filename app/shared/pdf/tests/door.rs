@@ -429,6 +429,12 @@ fn a_form_is_made_and_adds_up() {
     assert_eq!((list.len(), &read["sums"], &list[2]["total"], &list[0]["total"]), (4, &json!(false), &json!(true), &json!(false)));
     let of = |i: usize| list[i]["of"].clone();
     assert_eq!(new.totals(&json!({ "fields": [[of(0), "2"], [of(1), "3.5"]] })).unwrap(), json!([[of(2), "5.5"]]));
+    let dressed = |l: Value| save(&new, json!({ "make": [one("E", 140, json!({ "letters": l }))], "off": [] }));
+    let e = dressed(json!({ "face": "serif-bold", "size": 14, "color": "#1d4ed8" })).unwrap().fields().unwrap()["pages"][0][4].clone();
+    assert_eq!([&e["face"], &e["size"], &e["color"]], [&json!("serif-bold"), &json!(14.0), &json!("#1d4ed8")]);
+    for bad in [json!({ "face": "comic", "size": 14, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 1e9, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 14, "color": "blue" }), json!(7)] {
+        assert!(dressed(bad.clone()).is_err(), "{bad}");
+    }
     let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
     assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
     for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),

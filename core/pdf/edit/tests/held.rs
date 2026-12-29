@@ -24,7 +24,7 @@ fn has(f: &[u8], what: &str) -> bool {
 /// A form, a note, a contents list, a title and an attached file: strings and streams of every kind
 fn base(f: Vec<u8>) -> Document {
     let c = Cancel::new();
-    let field = Made { page: 0, bounds: [20.0, 20.0, 140.0, 40.0], name: "Zebra field".into(), required: false, kind: Making::Text { lines: false } };
+    let field = Made { page: 0, bounds: [20.0, 20.0, 140.0, 40.0], name: "Zebra field".into(), required: false, kind: Making::Text { lines: false }, letters: None };
     let d = make(&open(f), &[field], &[], &c).unwrap();
     let d = mark(&d, &[(1, Change::On(note("Zebra note")))], &c).unwrap();
     let d = contents(&d, &[Entry { title: "Zebra line".into(), depth: 0, to: To::Page(1, 0.0) }], &c).unwrap();
@@ -70,7 +70,7 @@ const TOOLS: [Tool; 19] = [
         let id = marks(d, page)[0].at;
         mark(d, &[(1, Change::Off(id))], &Cancel::new())
     }),
-    ("make", |d| make(d, &[Made { page: 2, bounds: [20.0, 20.0, 40.0, 40.0], name: "Zebra box".into(), required: true, kind: Making::Text { lines: true } }], &[], &Cancel::new())),
+    ("make", |d| make(d, &[Made { page: 2, bounds: [20.0, 20.0, 40.0, 40.0], name: "Zebra box".into(), required: true, kind: Making::Text { lines: true }, letters: None }], &[], &Cancel::new())),
     ("fill", |d| {
         let of = fields(d, &d.pages(&Cancel::new()).unwrap()[0])[0].of;
         fill(d, &[(of, "Zebra answer".into())], &Cancel::new())

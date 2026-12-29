@@ -24,6 +24,7 @@ crate: pub mod raster
 crate: pub mod render
 crate: pub mod text
 crate: pub mod type1
+crate: pub mod widths
 crate: pub mod xref
 crate: pub use cancel::Cancel
 crate: pub use document::

@@ -57,7 +57,7 @@ pub use join::join;
 pub use layered::keep_layers;
 pub use lighter::{lighter, Detail};
 pub use lock::{lock, unlock, MOST_PASSWORD, SEAL_RANDOM};
-pub use made::{make, Made, Making, Of, LEAST_FIELD};
+pub use made::{make, Letters, Made, Making, Of, LEAST_FIELD, SIZES};
 pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
 pub use parted::{parted, Part};
 pub use photo::{pictured, Photo, MOST_FILE};
