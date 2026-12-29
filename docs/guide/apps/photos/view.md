@@ -5,6 +5,16 @@ description: Open a picture, read its details, mark favourites and add a caption
 
 ![One photo, large, with its details beside it](photo.png)
 
+## Find a photo
+
+Type in **Search photos**, at the top. What is found shows as you type, by month.
+
+You can type a date (`2025`, `December 2025`, `24 December`), a larger town near where it was taken, an album, a camera, a word of its caption or its name, or a kind: `videos`, `screenshots`, `RAW`, `favourites`, `heic`. More words find only photos that fit all of them, such as `boston videos 2025`.
+
+Under the title are guesses at the word you are typing, each with how many photos it has. Click one to use it.
+
+It works without a network. Hidden photos and Trash are not searched, nor albums others share with you. A photo without a place in its file is not found by town, and small towns are not known: use [the map](map.md). It does not know what is in a picture.
+
 ## See one
 
 1. Click a picture. The arrow keys move to the one before or after.
@@ -30,8 +40,19 @@ A video plays when you open it.
 
 With your edits it is saved as a new JPEG, without the camera and place the original has. A phone has no **Download** yet.
 
+## Keep photos on this device
+
+What you keep opens without a connection, as it was added.
+
+1. Open the photo.
+2. Click **Keep on this device** at the top. The button turns green once all of it is here.
+3. To undo it, click the button again. The photo stays on your boxes.
+
+To keep all your photos or your favourites, open **Backup and Trash** and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
+
 ## If something goes wrong
 
+- A photo does not open without a connection: it was not kept on this device. It opens once you are online.
 - A video says it cannot play here yet: click **Download** to save the original, and play it with another program.
 
 ## Related

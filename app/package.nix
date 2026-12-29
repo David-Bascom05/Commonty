@@ -138,6 +138,8 @@ let
       "-p"
       "commonty-app-games"
       "-p"
+      "commonty-app-translate"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;
@@ -311,6 +313,9 @@ if runTests then
         ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart walk-pixel.mp4
         ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart walk-iphone.mov
         export WALK_VIDEO=$PWD/walk-pixel.mp4 WALK_VIDEO_HEVC=$PWD/walk-iphone.mov
+        # a sound for Files, as long as a song
+        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -f lavfi -i sine=frequency=220:duration=240 -c:a aac -b:a 96k -movflags +faststart walk-sound.m4a
+        export WALK_SOUND=$PWD/walk-sound.m4a
         # a film as films come, for Movies' player, rewrapped by the ffmpeg on the path
         bash ${../tests/movies/walk-film.sh} ${ffmpeg-headless}/bin/ffmpeg walk-film.mkv
         export WALK_MOVIE=$PWD/walk-film.mkv PATH=${ffmpeg-headless}/bin:$PATH

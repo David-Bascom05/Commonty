@@ -13,6 +13,7 @@
     "allow-lock",
     "allow-leave",
     "allow-activity",
+    "allow-notices",
     "allow-sign-in",
     "allow-manage",
     "allow-mail",
@@ -48,10 +49,14 @@
     "allow-buckets",
     "allow-git-keys",
     "allow-git-save",
+    "allow-open-git-pdf",
+    "allow-file-token",
     "allow-projects",
     "allow-passwords",
     "allow-people",
     "allow-explain",
-    "allow-files"
+    "allow-files",
+    "allow-translate",
+    "allow-here"
   ]
 }

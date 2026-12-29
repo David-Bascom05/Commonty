@@ -264,6 +264,10 @@ fn connect(
                     // devices on the box's feed (feed.md); the first look
                     // only notes it
                     feed::tell_owner_change(Path::new(feed::SOCKET), &kept, owner_state.as_deref(), state, owner.as_deref(), owner_checked);
+                    let mine = (state != "box-left").then(|| feed::owner_space(&kept, owner.as_deref())).flatten();
+                    if let Err(e) = feed::say_owner(Path::new(feed::AI_OWNER), mine.as_deref()) {
+                        eprintln!("whose AI this is not said: {e}");
+                    }
                     if owner_state.as_deref() != Some(state) {
                         let _ = commonty_control_agent::save_value(&state_file, &state);
                         owner_state = Some(state.to_string());
