@@ -11,7 +11,7 @@ const read = async (path) => {
   return r.text();
 };
 // the order and every page, read once, at the same time as the screen's code
-function guides() {
+export function guides() {
   files ??= Promise.all([read("guide/order.json"), read("guide/pages.txt")]);
   files.catch(() => { files = null; });
   return files;

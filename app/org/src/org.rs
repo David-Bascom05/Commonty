@@ -213,8 +213,9 @@ const SERVICES: [Service; 4] = [Service::Files, Service::Git, Service::Photos, S
 // someone not in the organisation, for asking the rules what a newcomer may be given
 const NEWCOMER: Key = [0xee; 32];
 
-/// One organisation in the list: its name and what the person is in it
-pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
+/// One organisation in the list: its name and what the person is in it;
+/// `founded`: by them
+pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key, founded: bool) -> Value {
     json!({
         "id": hex::encode(id),
         "name": name,
@@ -224,10 +225,24 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
+        // whether they may add files
+        "adds": allows(a, me, &Where::Service(Service::Files), Rung::Write),
         // the apps hidden in its space, and whether this person may change them
         "hidden": hidden_names(a.org.settings.hidden),
         "canHide": may(a, me, &Op::Hide(a.org.settings.hidden)),
+        // somebody added them to all of it: `ask_first`
+        "added": !founded && allows(a, me, &Where::Everything, Rung::Read),
     })
+}
+
+/// In what `List` or `Spaces` gave: `asked`, whether an organisation still
+/// waits for this person's own yes, by those they said yes to
+pub fn ask_first(v: &mut Value, yes: &dyn Fn(&str) -> bool) {
+    let all = if v.is_array() { v.as_array_mut() } else { v["spaces"].as_array_mut() };
+    for o in all.into_iter().flatten() {
+        let waits = o["added"] == true && !o["id"].as_str().is_some_and(yes);
+        o["asked"] = json!(waits);
+    }
 }
 
 /// The spaces to switch between: the person's own (every service), then
@@ -240,7 +255,7 @@ pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
         "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
-        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "hidden": o["hidden"], "canHide": o["canHide"] })))
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "adds": o["adds"], "hidden": o["hidden"], "canHide": o["canHide"], "added": o["added"] })))
         .collect();
     let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
     json!({ "current": current, "spaces": list })
@@ -627,6 +642,10 @@ impl OrgExt for Device {
         // what was read stands only once it is remembered; a change made at
         // the users service is made, whatever this disk says
         let kept = self.save_access_seen(&users);
+        let out = match action {
+            Org::Spaces => self.spaces_or_last(out),
+            _ => out,
+        };
         let mut value = out?;
         match kept {
             Err(e) if value.is_object() => value["syncError"] = json!(e),
@@ -710,7 +729,14 @@ impl OrgExt for Device {
                         if r.whose == *whose && pin(&mut pins, whose, id).is_err() {
                             return None;
                         }
-                        shown.then(|| summary_view(id, &named(whose), &r.access, &account))
+                        let founded = names_log::account_of(&st.names.accounts, whose)
+                            .is_some_and(|i| matches!(st.names.accounts[i].kind, names_log::Kind::Organisation(f) if f == account));
+                        shown.then(|| {
+                            let mut o = summary_view(id, &named(whose), &r.access, &account, founded);
+                            // the window offers what adds or takes back only with it
+                            if !self.space_writes() { o["adds"] = json!(false); }
+                            o
+                        })
                     })
                     .collect();
                 self.save_org_pins(&pins)?;
@@ -959,8 +985,8 @@ mod tests {
         assert_eq!(view(&ID, "acme", &mem.read(&ID).unwrap().access, &SAM, &names)["can"]["hide"], false);
         hide(&DAVID, json!(["git", "photos"])).unwrap();
         let a = mem.read(&ID).unwrap().access;
-        assert_eq!(summary_view(&ID, "acme", &a, &SAM)["hidden"], json!(["photos", "git"]));
-        assert_eq!(summary_view(&ID, "acme", &a, &DAVID)["canHide"], true);
+        assert_eq!(summary_view(&ID, "acme", &a, &SAM, false)["hidden"], json!(["photos", "git"]));
+        assert_eq!(summary_view(&ID, "acme", &a, &DAVID, true)["canHide"], true);
         // the other settings leave them hidden
         change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &mem, &DAVID, &names, &ok).unwrap();
         assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0b110);
@@ -1066,7 +1092,7 @@ mod tests {
     #[test]
     fn spaces_are_ones_own_then_each_organisation() {
         let a = new_access(DAVID, Kind::Work, now());
-        let acme = summary_view(&ID, "acme", &a, &DAVID);
+        let acme = summary_view(&ID, "acme", &a, &DAVID, true);
         let id = hex::encode(ID);
         let s = spaces("david", &[acme], Some(&id));
         assert_eq!(s["current"], id);
@@ -1076,8 +1102,8 @@ mod tests {
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
         // families before the rest
-        let fam = summary_view(&[8; 32], "ourfamily", &new_access(DAVID, Kind::Family, now()), &DAVID);
-        let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID), fam], None);
+        let fam = summary_view(&[8; 32], "ourfamily", &new_access(DAVID, Kind::Family, now()), &DAVID, true);
+        let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID, true), fam], None);
         assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "ourfamily", "acme"]);
     }
 
