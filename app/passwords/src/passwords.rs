@@ -313,7 +313,7 @@ fn earlier_of(c: &Client, name: &str, most: usize, over: Option<VersionId>) -> R
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn write_from(c: &mut Client, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
     c.put_reader(&path(name)?, reader).map_err(|e| e.to_string())?;
     c.save().map_err(|e| e.to_string())
