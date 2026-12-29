@@ -316,10 +316,12 @@ crate::rewrite: pub struct Rewrite<'a> :: pub over: HashMap<u32, Object>
 crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs
 crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Numbers
 crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Watermark
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Words
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Numbers { text: String, top: bool, side: u8, size: f64, from: usize, first: u32}
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Picture { photo: Arc<Photo> }
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Watermark { text: String }
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Words { text: String, top: bool, side: u8, size: f64, from: usize }
 crate::running: impl Running
 crate::running: impl Runs
 crate::running: pub const MOST_RUNNING: usize

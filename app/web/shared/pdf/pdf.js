@@ -50,7 +50,7 @@ import { pdfDetails } from "./details.js";
 import { pagesAsPictures } from "./pictures.js";
 import { sheetCopy } from "./sheets.js";
 import { splitPdf } from "./split.js";
-import { pageNumbers, pageWatermark } from "./running.js";
+import { pageNumbers, pageWatermark, pageWords } from "./running.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 import { pdfShift } from "./shift.js";
@@ -132,6 +132,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Several pages on a sheet", icon: "grid", many: true, open: () => sheetCopy({ ask, onSaved: saved }) },
     { label: "Change the contents list", icon: "list", open: () => openContents() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
+    { label: "Words on every page", icon: "text", open: () => openRuns("words") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
     { label: "Attached files", icon: "file", open: () => openAttached() },
     { label: "Details", icon: "info", open: () => openDetails() },
@@ -953,7 +954,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. A line on its pages would break the signature." })); return; }
       const had = (await ask({ do: "runs" }))[kind];
       if (closed) return;
-      (kind === "numbers" ? pageNumbers : pageWatermark)({ ask, count: sizes.length, had, picture: (n) => tileUrl(session, "photo", n), onSaved: resaved });
+      ({ numbers: pageNumbers, words: pageWords, watermark: pageWatermark })[kind]({ ask, count: sizes.length, had, picture: (n) => tileUrl(session, "photo", n), onSaved: resaved });
     } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   function openMake() {

@@ -1,8 +1,9 @@
-// What runs over a PDF's pages: their numbers, or a watermark. They go into the
+// What runs over a PDF's pages: their numbers, words at the top or the bottom, or a watermark. They go into the
 // PDF itself, so other programs show them too, and can be changed and taken off
 // here again.
 //
 //   pageNumbers({ ask, count, had, onSaved })
+//   pageWords({ ask, count, had, onSaved })
 //   pageWatermark({ ask, had, picture, onSaved })
 //
 // - count: how many pages there are
@@ -19,6 +20,12 @@ const SAYS = [["{n}", "1"], ["Page {n}", "Page 1"], ["{n} of {of}", "1 of 9"], [
 const PLACES = ["Bottom left", "Bottom middle", "Bottom right", "Top left", "Top middle", "Top right"];
 const SIZES = [8, 10, 12, 16];
 const MOST = 120;          // letters a person types
+const placed = (value) => el("c-select", { label: "Place", options: PLACES.map((label, i) => ({ value: String(i), label })), value });
+const lettered = () => el("c-select", { label: "Letters", options: SIZES.map((n) => ({ value: String(n), label: `${n} points` })), value: "10" });
+const begins = () => el("c-field", { label: "Begin on page", inputmode: "numeric", value: "1" });
+const whole = (f, least, most) => /^[0-9]{1,9}$/.test(f.value.trim()) && Number(f.value) >= least && Number(f.value) <= most ? Number(f.value) : null;
+// what the shell is told of a place, and the first page
+const where = (place, size, from) => ({ top: Number(place.value) > 2, side: Number(place.value) % 3, size: Number(size.value), from: from - 1 });
 
 // the popup of either: `text()` is what is to be put on, or null where something is not right yet
 function asked({ title, kind, body, first, had, text, offs, ask, onSaved, says }) {
@@ -51,12 +58,9 @@ function asked({ title, kind, body, first, had, text, offs, ask, onSaved, says }
 export function pageNumbers({ ask, count, had, onSaved }) {
   const how = el("c-select", { label: "What they say", options: SAYS.map(([value, label]) => ({ value, label })), value: "{n}" });
   const words = el("c-field", { label: "Words before the number", placeholder: "None", maxlength: MOST });
-  const place = el("c-select", { label: "Place", options: PLACES.map((label, i) => ({ value: String(i), label })), value: "1" });
-  const size = el("c-select", { label: "Letters", options: SIZES.map((n) => ({ value: String(n), label: `${n} points` })), value: "10" });
-  const from = el("c-field", { label: "Begin on page", inputmode: "numeric", value: "1" });
+  const place = placed("1"), size = lettered(), from = begins();
   const first = el("c-field", { label: "With number", inputmode: "numeric", value: "1" });
   const looks = el("p", { className: "c-popup-text", role: "status" });
-  const whole = (f, least, most) => /^[0-9]{1,9}$/.test(f.value.trim()) && Number(f.value) >= least && Number(f.value) <= most ? Number(f.value) : null;
   const said = () => [words.value.trim(), how.value].filter(Boolean).join(" ");
   // what the first and the last page to have one will say
   function show() {
@@ -74,9 +78,23 @@ export function pageNumbers({ ask, count, had, onSaved }) {
       const a = whole(from, 1, count), n = whole(first, 0, 999999999);
       if (a === null) { from.error = `Type a page from 1 to ${count}.`; from.focus(); return null; }
       if (n === null) { first.error = "Type a whole number."; first.focus(); return null; }
-      return { text: said(), top: Number(place.value) > 2, side: Number(place.value) % 3, size: Number(size.value), from: a - 1, first: n };
+      return { text: said(), ...where(place, size, a), first: n };
     } });
   for (const f of [words, from, first]) enter(f);
+}
+
+export function pageWords({ ask, count, had, onSaved }) {
+  const words = el("c-field", { label: "Words", placeholder: "Rental contract", maxlength: MOST });
+  const place = placed("3"), size = lettered(), from = begins();
+  const { enter } = asked({ title: "Words on every page", kind: "words", had, ask, onSaved, says: "The words are on the pages.", offs: "The words are taken off.", first: words,
+    body: el("div", { className: "pdfv-ask" }, words, el("div", { className: "pdfv-two" }, place, size), from),
+    text() {
+      const a = whole(from, 1, count);
+      if (!words.value.trim()) { words.error = "Type the words."; words.focus(); return null; }
+      if (a === null) { from.error = `Type a page from 1 to ${count}.`; from.focus(); return null; }
+      return { text: words.value.trim(), ...where(place, size, a) };
+    } });
+  for (const f of [words, from]) { f.addEventListener("input", () => { f.error = ""; }); enter(f); }
 }
 
 export function pageWatermark({ ask, had, picture, onSaved }) {
