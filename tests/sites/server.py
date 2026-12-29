@@ -4,14 +4,20 @@ import json
 SERVER = """
 const http = require('http'), fs = require('fs'), os = require('os');
 const tries = (f) => { try { return String(f()); } catch (e) { return e.code; } };
-http.createServer((q, r) => {
+setTimeout(() => http.createServer((q, r) => {
   if (q.url === '/end') process.exit(0);
+  if (q.url === '/big') return r.end(Buffer.alloc(20e6, 'x'));
   const t = require('net').connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
   const say = (net) => { t.destroy(); r.end(JSON.stringify({ url: q.url, word: process.env.WORD, net,
     nets: Object.keys(os.networkInterfaces()), memory: os.totalmem(), cpus: os.cpus().length,
+    user: os.userInfo().username, folder: process.cwd(), port: process.env.PORT, node: process.version.split('.')[0],
+    disks: ['vda', 'vdb'].map((d) => tries(() => fs.openSync('/dev/' + d))), system: tries(() => fs.writeFileSync('/etc/passwd', '')),
+    seen: fs.readdirSync('/proc').filter((p) => +p && tries(() => fs.readFileSync(`/proc/${p}/cmdline`)).includes('socat')).length,
+    rights: fs.readFileSync('/proc/self/status', 'utf8').match(/(?<=CapBnd:\\t|CapEff:\\t)\\w+/g).map((x) => parseInt(x, 16)),
+    tool: tries(() => require('child_process').execFileSync('./tool')),
     kept: tries(() => { const was = fs.existsSync('kept'); fs.writeFileSync('kept', 'x'); return was; }) })); };
   t.on('connect', () => say('open')); t.on('timeout', () => say('silent')); t.on('error', (e) => say(e.code));
-}).listen(process.env.PORT);
+}).listen(process.env.PORT, 'localhost'), process.env.WORD === 'late' ? 3000 : 0);
 """
 
 # the sites program's part: asks for a server, holds the connection, and asks
@@ -21,12 +27,14 @@ import io, json, os, socket, sys, tarfile, time
 one, word = sys.argv[1:3]
 packed = io.BytesIO()
 with tarfile.open(fileobj=packed, mode='w:gz') as t:
-    text = open('/etc/site-server.js', 'rb').read()
-    i = tarfile.TarInfo('server.js'); i.size = len(text)
-    t.addfile(i, io.BytesIO(text))
+    # started as most are, by npm, with a program of a package's beside it
+    for name, text in {'server.js': open('/etc/site-server.js').read(), 'package.json': json.dumps(dict(scripts=dict(start='node server.js'))),
+                       'tool': "#!/usr/bin/env node\\nprocess.stdout.write('a tool')"}.items():
+        i = tarfile.TarInfo('web app/' + name); i.size = len(text.encode()); i.mode = 0o755
+        t.addfile(i, io.BytesIO(text.encode()))
 archive = packed.getvalue()
-command = word if word.startswith('exit') else f'WORD={word} node server.js'
-head = json.dumps(dict(deployment=one * 64, start=dict(folder='', command=command), size=len(archive))).encode()
+command = word if word.startswith('exit') else f'WORD={word} ' + ('npm start' if one == 'a' else 'node server.js')
+head = json.dumps(dict(deployment=one * 64, start=dict(folder='web app', command=command), size=len(archive))).encode()
 asked = socket.socket(socket.AF_UNIX); asked.settimeout(100)
 began = time.monotonic()
 asked.connect('/run/commonty-site-server.sock')
@@ -52,7 +60,7 @@ while True:
     f = s.makefile('rb'); f.readline()
     s.sendall(f'GET {path} HTTP/1.0\\r\\nhost: a\\r\\n\\r\\n'.encode())
     b = f.read()
-    if b: print(b.split(b'\\r\\n\\r\\n', 1)[1].decode(), flush=True)
+    if b: b = b.split(b'\\r\\n\\r\\n', 1)[1].decode(); print(len(b) if path == '/big' else b, flush=True)
 """
 WITHIN = "/run/commonty-site-servers"
 KEPT = "/var/tmp/systemd-private-*-commonty-site-server*/tmp"
@@ -97,6 +105,14 @@ with subtest("a server starts, answers, and reaches nothing"):
     t.assertNotIn(is_["net"], ("open", "silent"))
     t.assertEqual((is_["nets"], is_["cpus"]), (["lo"], 1))
     t.assertLess(is_["memory"], 512 << 20)
+    t.assertEqual((is_["user"], is_["folder"], is_["port"], is_["node"], is_["tool"]), ("site", "/srv/site/web app", "3000", "v24", "a tool"))
+
+with subtest("in its VM it is an ordinary user's, and reaches what is its own"):
+    t.assertEqual((is_["disks"], is_["system"], is_["seen"], is_["rights"]), (["EACCES", "EACCES"], "EROFS", 0, [0, 0]))
+
+with subtest("a long answer comes whole"):
+    tell("a", "/big")
+    t.assertEqual(said("a", 3), "20000000")
 
 with subtest("the box opened no port, and the archive's space is free"):
     t.assertEqual(box.succeed("ss -Htuln | sort"), ports)
@@ -128,7 +144,7 @@ with subtest("a second runs beside it, a third is not taken"):
     tell("b", "/")
     tell("a", "/")
     t.assertEqual(json.loads(said("b", 2))["word"], "second")
-    again = json.loads(said("a", 3))
+    again = json.loads(said("a", 4))
     t.assertEqual((again["word"], again["kept"]), ("first", "true"))
 
 with subtest("each is a user of its own, who gets to no other's"):
@@ -144,11 +160,16 @@ with subtest("each is a user of its own, who gets to no other's"):
 with subtest("one that is killed leaves nothing either"):
     tell("b", "close")
     nothing_left("b")
-    begin("e", "third")
-    t.assertEqual(json.loads(said("e", 1))[0], "up")
+    # up is said once it listens, not before
+    begin("e", "late")
+    up, took = json.loads(said("e", 1))
+    t.assertEqual(up, "up")
+    t.assertGreater(took, 3)
+    tell("e", "/")
+    t.assertEqual(json.loads(said("e", 2))["word"], "late")
     owner = box.succeed(f"stat -c %u {WITHIN}/{'e' * 64}").strip()
     box.succeed(f"pkill -KILL -U {owner}")
-    t.assertEqual(said("e", 2), "ended")
+    t.assertEqual(said("e", 3), "ended")
     nothing_left("e")
     begin("b", "second")
     t.assertEqual(json.loads(said("b", 1))[0], "up")
@@ -157,7 +178,7 @@ with subtest("it is gone with whoever asked, and with itself"):
     tell("b", "close")
     nothing_left("b")
     tell("a", "/end")
-    t.assertEqual(said("a", 4), "ended")
+    t.assertEqual(said("a", 5), "ended")
     nothing_left("a")
     box.wait_until_fails("pgrep cloud-hyperviso", timeout=20)
 

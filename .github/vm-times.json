@@ -49,7 +49,6 @@
  "secrets": [45, 44],
  "sha1": [247, 367],
  "site-ci-vm": [60, 905],
- "sites-guest": [45, 260],
  "sites-server": [90, 300],
  "sites-speed": [45, 260],
  "sites-whole": [114, 1270],

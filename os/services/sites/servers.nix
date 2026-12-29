@@ -21,8 +21,7 @@ let
   file = pkgs.writeText "${name}.json" (
     builtins.toJSON {
       hypervisor = lib.getExe' pkgs.cloud-hypervisor "cloud-hypervisor";
-      firmware = "${pkgs.OVMF-cloud-hypervisor.fd}/FV/CLOUDHV.fd";
-      image = "${cfg.image}/commonty-site-guest.raw";
+      guest = cfg.guest;
       inherit within;
       group = cfg.gid;
       disks = kept;
@@ -36,11 +35,11 @@ in
 {
   options.commonty.sites.servers = {
     enable = lib.mkEnableOption "running the servers of members' sites";
-    image = lib.mkOption {
+    guest = lib.mkOption {
       type = lib.types.package;
       default = import ../../../core/sites/image.nix { inherit pkgs inputs; };
       defaultText = lib.literalExpression "core/sites/image.nix";
-      description = "The disk every server's VM boots from.";
+      description = "The system every server's VM runs: its kernel, first program and disk.";
     };
     socket = lib.mkOption {
       type = lib.types.str;

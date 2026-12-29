@@ -158,16 +158,18 @@ say so. The others need nothing.
   and 512 MB; the program that holds its VM is stopped past 256 MB more. What
   one leaves behind, also one that was killed, goes with its unit.
 
-- **Inside** (`core/sites/guest.nix`; its disk is `image.nix`): one system for
-  all servers, read-only and booted anew each time, with Node 24 as the workflow
-  has. It takes as many bytes of its disk as were packed, unpacks them as an
-  ordinary user, and starts the command as that user, who cannot read the disk.
-  What the server writes is in the VM's memory and gone with it. The VM takes no
-  connection before the server listens, which is how the box knows that it is
-  up, and ends when the server does. What the server prints is kept nowhere yet.
-- **How large**: 380 MB, compressed, of which Node and its libraries are about
-  95 MB. Left out is what a server has no use for: tools for a person, ways to
-  become another user, and the kernel's modules for what such a VM has not.
+- **Inside** (`core/sites/image.nix`, `guest/`): one system for all servers,
+  never written and started anew each time, with Node 24 as the workflow has. A
+  visitor waits for it, so the box starts the kernel itself, without firmware,
+  and nothing runs but three scripts' worth of steps: five modules, the archive,
+  the server, and the VM's vsock port passed on to it. It takes as many bytes of
+  its disk as were packed, unpacks them as an ordinary user, and starts the
+  command as that user, who can become no other, cannot read the disk and sees
+  no process but its own. What the server writes is in the VM's memory and gone
+  with it. The VM takes no connection before the server listens, which is how
+  the box knows that it is up, and ends when the server does. What the server
+  prints is kept nowhere yet.
+- **How large**: 131 MB, most of it Node and its libraries, compressed.
 
 Tried on small apps of all five kinds: the workflow's own steps, the archive
 unpacked elsewhere, the server started from it alone. First answers came within

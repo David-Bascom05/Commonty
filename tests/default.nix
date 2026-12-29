@@ -1437,8 +1437,6 @@ in
   sites-speed = vm "sites" "speed" { };
   # a site from a push to being taken down, on two boxes
   sites-whole = vm "sites" "whole" { };
-  # the system a site's server runs in, with the disk the box writes for it
-  sites-guest = vm "sites" "guest" { };
   # a box that starts such servers, each in its VM, with real KVM
   sites-server = vm "sites" "server" { };
   # a member's private network across two homes: VMs, a database standby,

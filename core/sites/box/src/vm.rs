@@ -30,6 +30,10 @@ use tokio::time::{sleep, timeout};
 pub const HEAD: usize = 8 << 10;
 /// What the guest finds that disk by.
 pub const SERIAL: &str = "commonty-site";
+/// Nobody reads what the kernel says. One that fails starts anew, until the
+/// starter has waited long enough. localhost is one address: a server that
+/// listens there is found.
+const LINE: &str = "quiet loglevel=0 panic=-1 ipv6.disable=1 rdinit=/init";
 /// The most said of why one did not start.
 const MOST_WHY: u64 = 300;
 
@@ -68,9 +72,9 @@ impl Ask {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub hypervisor: PathBuf,
-    pub firmware: PathBuf,
-    /// The guest's system, the same for all and never written.
-    pub image: PathBuf,
+    /// The guest's system, the same for all and never written: `kernel`,
+    /// `first` (its first program) and `system` (its disk).
+    pub guest: PathBuf,
     /// Where the VMs' folders are, for the sites program's `group` to reach: a
     /// folder that gives its group to what is made in it.
     pub within: PathBuf,
@@ -154,13 +158,15 @@ async fn take(asked: &mut UnixStream, head: &[u8], size: u64, disk: &Path) -> io
 }
 
 fn machine(config: &Config, left: &Left) -> io::Result<Command> {
+    let of = |name: &str| config.guest.join(name);
+    let (kernel, first, system) = (of("kernel"), of("first"), of("system"));
     let args = ch::Machine {
-        firmware: &config.firmware,
+        boot: ch::Boot::Kernel { kernel: &kernel, initramfs: &first, line: LINE },
         cpus: config.cpus,
         nested: false,
         memory_mib: config.memory_mib,
         disks: vec![
-            ch::Disk { path: &config.image, format: ch::Format::Raw, readonly: true, serial: None },
+            ch::Disk { path: &system, format: ch::Format::Raw, readonly: true, serial: None },
             ch::Disk { path: &left.disk, format: ch::Format::Raw, readonly: true, serial: Some(SERIAL) },
         ],
         // no way out yet: it answers, and reaches nothing

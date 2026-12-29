@@ -36,8 +36,17 @@ pub struct Vsock<'a> {
     pub socket: &'a Path,
 }
 
+/// What a VM starts with
+pub enum Boot<'a> {
+    /// the firmware, which starts what the first disk holds
+    Firmware(&'a Path),
+    /// a kernel of the box's own, never one from outside; no firmware, whose
+    /// seconds a visitor would wait for
+    Kernel { kernel: &'a Path, initramfs: &'a Path, line: &'a str },
+}
+
 pub struct Machine<'a> {
-    pub firmware: &'a Path,
+    pub boot: Boot<'a>,
     pub cpus: u64,
     pub nested: bool,
     pub memory_mib: u64,
@@ -90,8 +99,12 @@ impl Machine<'_> {
             a.push("--landlock-rules".into());
             a.push(format!("path={},access=r", safe(r)?));
         }
-        a.push("--firmware".into());
-        a.push(safe(self.firmware)?.into());
+        match &self.boot {
+            Boot::Firmware(f) => a.extend(["--firmware".into(), safe(f)?.into()]),
+            Boot::Kernel { kernel, initramfs, line } => {
+                a.extend(["--kernel".into(), safe(kernel)?.into(), "--initramfs".into(), safe(initramfs)?.into(), "--cmdline".into(), line.to_string()])
+            }
+        }
         a.push("--cpus".into());
         a.push(format!("boot={},nested={}", self.cpus, if self.nested { "on" } else { "off" }));
         a.push("--memory".into());
@@ -150,7 +163,7 @@ impl Machine<'_> {
             a.push("--api-socket".into());
             a.push(format!("path={}", safe(p)?));
         }
-        check(&a, self.api.is_some(), self.serial.is_some())?;
+        checked(&a, self.api.is_some(), self.serial.is_some(), matches!(self.boot, Boot::Kernel { .. }))?;
         Ok(a)
     }
 }
@@ -161,6 +174,11 @@ impl Machine<'_> {
 /// the VM is one the box talks to (`api`); no device beyond disks, one NIC,
 /// vsock, balloon and entropy; no kernel given from outside the image
 pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String> {
+    checked(args, api, serial, false)
+}
+
+// `kernel`: the box starts one of its own, and then no firmware
+fn checked(args: &[String], api: bool, serial: bool, kernel: bool) -> Result<(), String> {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let value = |flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| w[1].as_str());
     if value("--seccomp") != Some("true") {
@@ -187,11 +205,15 @@ pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String> {
         return Err("more than one NIC at boot".into());
     }
     let allowed = [
-        "--seccomp", "--landlock", "--landlock-rules", "--console", "--serial", "--rng", "--firmware", "--cpus", "--memory", "--disk", "--net",
-        "--vsock", "--balloon", "--api-socket",
+        "--seccomp", "--landlock", "--landlock-rules", "--console", "--serial", "--rng", "--cpus", "--memory", "--disk", "--net", "--vsock", "--balloon",
+        "--api-socket",
     ];
+    let starts: &[&str] = if kernel { &["--kernel", "--initramfs", "--cmdline"] } else { &["--firmware"] };
+    if !starts.iter().all(|a| has(a)) {
+        return Err("nothing to start with".into());
+    }
     for a in args.iter().filter(|a| a.starts_with("--")) {
-        if !allowed.contains(&a.as_str()) {
+        if !allowed.contains(&a.as_str()) && !starts.contains(&a.as_str()) {
             return Err(format!("{a} is not something a Commonty VM has"));
         }
     }
@@ -214,7 +236,7 @@ mod tests {
 
     fn machine<'a>(p: &'a Path) -> Machine<'a> {
         Machine {
-            firmware: p,
+            boot: Boot::Firmware(p),
             cpus: 2,
             nested: false,
             memory_mib: 1024,
@@ -273,10 +295,26 @@ mod tests {
         assert!(check(&file, false, true).is_err(), "a console file");
     }
 
+    // a VM that starts from an image is never given a kernel; one that is given
+    // one keeps every other rule
+    #[test]
+    fn a_kernel_changes_nothing_else() {
+        let p = Path::new("/run/x/disk");
+        let k = Machine { boot: Boot::Kernel { kernel: p, initramfs: p, line: "quiet panic=-1" }, ..machine(p) }.args().unwrap();
+        assert!(check(&k, false, false).is_err());
+        assert!(checked(&machine(p).args().unwrap(), false, false, true).is_err());
+        let at = k.iter().position(|a| a == "--kernel").unwrap();
+        assert_eq!(k[at..at + 6], ["--kernel", "/run/x/disk", "--initramfs", "/run/x/disk", "--cmdline", "quiet panic=-1"]);
+        let mut rest = k.clone();
+        rest.splice(at..at + 6, ["--firmware".to_string(), "/run/x/disk".to_string()]);
+        assert_eq!(rest, machine(p).args().unwrap());
+    }
+
     #[test]
     fn odd_input_is_refused() {
         let p = Path::new("/run/x/disk");
-        assert!(Machine { firmware: Path::new("/a,b"), ..machine(p) }.args().is_err());
+        assert!(Machine { boot: Boot::Firmware(Path::new("/a,b")), ..machine(p) }.args().is_err());
+        assert!(Machine { boot: Boot::Kernel { kernel: p, initramfs: Path::new("/a,b"), line: "" }, ..machine(p) }.args().is_err());
         assert!(Machine { net: Some(Net { socket: p, mac: "52:54:00:00:00:01,x" }), ..machine(p) }.args().is_err());
         assert!(Machine { vsock: Some(Vsock { cid: 2, socket: p }), ..machine(p) }.args().is_err());
         assert!(Machine { cpus: 0, ..machine(p) }.args().is_err());
