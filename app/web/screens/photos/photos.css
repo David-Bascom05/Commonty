@@ -5,7 +5,7 @@
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-head h1 { font-size: 22px; }
 /* a photo's button, on the page's light ground */
-.ph-head .ph-act { color: inherit; }
+.ph-head :is(.ph-act, c-iconbutton button) { color: inherit; }
 .ph-head .ph-act:hover { background: var(--picked); }
 .ph-count { color: var(--ink-4); font-size: 14px; }
 .grow { flex: 1; }
@@ -149,6 +149,12 @@
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
 .ph-line > c-button, .ph-tools > c-button { flex: none; }
+/* two cards side by side are narrower than their buttons here */
+@media (max-width: 960px) {
+  .ph-page.ph-full:has(.import) { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
+  .ph-full .ph-main:has(.import) { height: auto; }
+  .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-content: start; }
+}
 /* its tools are in rows here: a line between two is no line between them */
 @media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
 @media (max-width: 720px) {
