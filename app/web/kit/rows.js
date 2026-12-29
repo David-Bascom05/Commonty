@@ -134,9 +134,9 @@ export function rows(host, items, make) {
     if (!sample.isConnected) {
       const next = sampleIn(host) ?? [...host.children].map(sampleIn).find(Boolean);
       if (!next) return false; // no row is left to go by
-      restyled.disconnect();
+      restyled.unobserve(sample);
       sample = next;
-      restyled.observe(sample);
+      watched();
     }
     const now = sample.getBoundingClientRect().height;
     if (!(now > 0 && Math.abs(now - high) >= 1)) return false;
@@ -146,15 +146,22 @@ export function rows(host, items, make) {
     return true;
   };
   const show = showInView(host, scroller);
-  const stop = () => { left = []; scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
-  // only parts' room changes here, never the sample: it cannot call itself
-  // again. Once the sample is gone another is looked for in the next frame: one
-  // first watched in here would be told of as an error
-  const restyled = new ResizeObserver(() => {
-    if (!host.isConnected) stop();
-    else if (sample.isConnected) settled();
-    else requestAnimationFrame(() => { if (drawn.get(host) === stop) settled(); });
-  });
+  const stop = () => { left = []; cancelAnimationFrame(soon); scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
+  // only parts' room changes here, never the sample: it cannot call itself again
+  const restyled = new ResizeObserver(() => { if (host.isConnected) settled(); else stop(); });
+  // Begun in the next frame, before sizes are told in it: a list may be drawn
+  // while they are (an answer is taken up between two watchers' calls), and a
+  // row watched from then on could not be told any more in that frame, which the
+  // browser reports as an error of the page. A row taken off the list by then
+  // tells nothing: another is looked for
+  let soon = 0;
+  const watched = () => {
+    cancelAnimationFrame(soon);
+    soon = requestAnimationFrame(() => {
+      if (drawn.get(host) !== stop) return;
+      if (sample.isConnected || !host.isConnected) restyled.observe(sample); else settled();
+    });
+  };
   const near = () => {
     if (!settled()) pinned();
     const view = scroller.getBoundingClientRect();
@@ -181,7 +188,7 @@ export function rows(host, items, make) {
   const watch = () => {
     pinned();
     drawn.set(host, stop);
-    restyled.observe(sample);
+    watched();
     scroller.addEventListener("scroll", near, { passive: true });
   };
 

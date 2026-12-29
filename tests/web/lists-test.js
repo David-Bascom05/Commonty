@@ -301,7 +301,7 @@ async function measuredGone() {
   let told = 0;
   const loops = (e) => { if (/ResizeObserver/u.test(e.message)) told++; };
   addEventListener("error", loops);
-  for (const count of [30, 400]) {
+  for (const [count, early] of [[30], [400], [400, true]]) { // early: gone before the first frame
     const host = document.createElement("div");
     const box = Object.assign(document.createElement("div"), { style: "position: fixed; inset: 0; overflow: auto; z-index: 99" });
     box.append(host);
@@ -311,10 +311,11 @@ async function measuredGone() {
       r.dataset.id = i;
       return r;
     });
-    await until(`${count} rows`, () => all(".row-x").length === count);
+    if (early) host.querySelector('[data-id="49"]').remove();
+    await until(`${count} rows`, () => all(".row-x").length === count - (early ? 1 : 0));
     await frame(); await frame();
     // the last of the first part (rows.js)
-    for (const id of [Math.min(count, 50) - 1, Math.min(count, 50) - 2]) {
+    for (const id of early ? [] : [Math.min(count, 50) - 1, Math.min(count, 50) - 2]) {
       told = 0;
       host.querySelector(`[data-id="${id}"]`).remove();
       for (let i = 0; i < 6; i++) await frame();
@@ -325,10 +326,50 @@ async function measuredGone() {
       const was = room();
       for (const r of all(".row-x")) r.style.height = "60px";
       for (let i = 0; i < 6; i++) await frame();
-      check(`a list of ${count}: the parts out of sight still take ${was} px after the rows grew (${room()})`, room() > was * 1.3);
+      check(`a list of ${count}${early ? ", its row gone at once" : ""}: the parts out of sight still take ${was} px after the rows grew (${room()})`, room() > was * 1.3);
     }
     box.remove();
   }
   removeEventListener("error", loops);
 }
-addEventListener("load", () => run().then(measuredGone).then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+
+// A list drawn while the page is telling sizes (an answer that came is taken up
+// between two watchers' calls) begins to watch its row in the next frame: begun
+// at once, the browser cannot tell that size any more in this one, and says so
+// as an error of the page. And it still sees its rows grow
+async function whileSizesAreTold() {
+  const { rows } = await import("/kit/rows.js");
+  const wrong = [];
+  const note = (e) => { if (String(e.message).includes("ResizeObserver")) wrong.push(e.message); };
+  addEventListener("error", note);
+  const row = (i) => Object.assign(document.createElement("button"), { textContent: `Row ${i}`, style: "display: block; height: 40px" });
+  for (const count of [3, 300]) {
+    const host = Object.assign(document.createElement("div"), { style: "position: fixed; inset: 0 auto auto 0; width: 200px; height: 300px; overflow-y: auto; z-index: 99" });
+    const beside = Object.assign(document.createElement("div"), { style: "width: 10px; height: 10px" });
+    // (as deep in the page as a row: a deeper one can still be told in the same frame)
+    const deep = Array.from({ length: 5 }, () => document.createElement("div"));
+    deep.reduce((a, b) => { a.append(b); return b; }).append(beside);
+    document.body.append(host, deep[0]);
+    const items = Array.from({ length: count }, (_, i) => i);
+    const make = (i) => { const r = row(i); r.dataset.id = `r${i}`; return r; };
+    let told = 0;
+    const watcher = new ResizeObserver(() => { told++; Promise.resolve().then(() => rows(host, items, make)); });
+    watcher.observe(beside);
+    await until(`a list of ${count} drawn while sizes are told`, () => told && host.querySelectorAll("[data-id]").length === count);
+    await frame(); await frame(); await frame();
+    watcher.disconnect();
+    check(`a list of ${count} drawn while sizes are told: ${wrong.length} errors of the page (${wrong[0]})`, !wrong.length);
+    wrong.length = 0;
+    // its rows grow in view, and nobody scrolls: the watched row tells it
+    host.scrollTop = 80;
+    await frame(); await frame();
+    const first = host.querySelector('[data-id="r2"]'), stood = first.getBoundingClientRect().top;
+    host.querySelectorAll("[data-id]").forEach((r) => { r.style.height = "60px"; });
+    await frame(); await frame();
+    if (count > 100) check(`a list of ${count} drawn while sizes are told: its top row moved by ${first.getBoundingClientRect().top - stood} when the rows grew`, Math.abs(first.getBoundingClientRect().top - stood) < 2);
+    host.remove(); deep[0].remove();
+  }
+  await frame(); await frame();
+  removeEventListener("error", note);
+}
+addEventListener("load", () => run().then(measuredGone).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
