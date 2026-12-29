@@ -554,7 +554,10 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   // what lies over the pages waits for it, but not for one that takes long
   const seen = early ? Promise.race([early.there, new Promise((done) => setTimeout(done, 1000))]) : Promise.resolve();
-  const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc) + looked());
+  const picture = (i, sc) => {
+    const bare = marks.bare(i);
+    return tile(tileUrl(draft ?? session, i, bare.length ? `${sc}/bare/${bare.join("-")}` : sc) + looked());
+  };
   function draw() {
     if (closed || flying || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
@@ -837,6 +840,15 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ask,
     // a picture on a page: one chosen now, or one the file has
     picture: (m) => m.picture === undefined ? tileUrl(session, m.page, `mark${m.at ?? m.was.at}`) : tileUrl(session, "photo", m.picture),
+    redraw: (i) => new Promise((done) => {
+      const st = state.get(i);
+      if (!st) { done(); return; }
+      st.scale = 0;
+      st.drawn = done;
+      // one that never comes holds nothing up
+      setTimeout(done, 4000);
+      load(pages.children[i], i);
+    }),
     onSaved: (id) => {
       session = id;
       // a picture asked of the session before is asked for again
@@ -846,7 +858,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     },
     onDone: () => reading(),
     // its kind is the tool it was made with
-    onAnswer: arrange ? (m) => begin(() => { reading(m.kind, marks); marks.open(m.kind, m); }) : null,
+    onAnswer: arrange ? (m) => begin(() => { const kind = m.kind === "kept" ? "note" : m.kind; reading(kind, marks); marks.open(kind, m); }) : null,
   });
   const form = pdfForm(root, pages, {
     ask,
