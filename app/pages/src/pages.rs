@@ -4231,7 +4231,7 @@ pub(crate) mod tests {
         edit(&mut p, &page, json!([{ "do": "set_icon", "own": icon }, { "do": "set_look", "key": "cover", "value": json!({ "file": cover, "y": 30 }).to_string() }]));
         let db = p.handle(&json!({ "do": "add_page", "section": "private", "parent": page, "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
         let cell = file_path(&db, "bill.pdf").unwrap();
-        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "f", "def": { "name": "Papers", "type": "text", "as": "files" } }, { "do": "add_row", "row": "r" }, { "do": "set_cell", "row": "r", "prop": "f", "value": [cell] }] })).unwrap();
+        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "f", "def": { "name": "Papers", "type": "text", "as": "files" } }, { "do": "add_row", "row": "r" }, { "do": "set_cell", "row": "r", "prop": "f", "value": [{ "id": cell, "name": "bill.pdf" }] }] })).unwrap();
         for id in [&page, "all"] {
             let kept: std::collections::BTreeSet<String> = p.kept_pages(id).unwrap().iter().flat_map(|n| p.all_files_of(n)).collect();
             for f in [&line, &icon, &cover, &cell] { assert!(kept.contains(f), "{id}: {f} of {kept:?}"); }
