@@ -4,7 +4,7 @@
 
 use crate::{
     Conn, Connection, Error, NodeAddr, NodeKey, Path, Peer, RecvHalf, RelaySpec, SendHalf, Stream,
-    Transport, Trust, REFUSED,
+    Transport, Trust, REFUSED, WITH_DATAGRAMS,
 };
 use ::iroh::endpoint::{
     presets, AfterHandshakeOutcome, BeforeConnectOutcome, EndpointHooks, QuicTransportConfig,
@@ -490,9 +490,15 @@ async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: tok
         conn.close(VarInt::from_u32(REFUSED), b"not in the signed records");
         return None;
     };
+    let alpn = conn.alpn().to_vec();
+    if alpn != WITH_DATAGRAMS {
+        // ends with the connection, which its owner closes
+        let c = conn.clone();
+        tokio::spawn(async move { while c.read_datagram().await.is_ok() {} });
+    }
     Some(Arc::new(IrohConn {
         _permit: permit,
-        alpn: conn.alpn().to_vec(),
+        alpn,
         conn,
         key,
         peer,
@@ -583,6 +589,10 @@ impl Drop for IrohConn {
     }
 }
 
+fn no_datagrams() -> Error {
+    Error::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, "this protocol has no datagrams"))
+}
+
 fn closed(e: impl std::fmt::Display) -> Error {
     Error::Closed(e.to_string())
 }
@@ -622,15 +632,23 @@ impl Connection for IrohConn {
     }
 
     fn send_datagram(&self, data: Bytes) -> Result<(), Error> {
+        if self.alpn != WITH_DATAGRAMS {
+            return Err(no_datagrams());
+        }
         self.conn.send_datagram(data).map_err(closed)
     }
 
     fn recv_datagram(&self) -> BoxFuture<'_, Result<Bytes, Error>> {
-        Box::pin(async move { self.conn.read_datagram().await.map_err(closed) })
+        Box::pin(async move {
+            if self.alpn != WITH_DATAGRAMS {
+                return Err(no_datagrams());
+            }
+            self.conn.read_datagram().await.map_err(closed)
+        })
     }
 
     fn max_datagram(&self) -> Option<usize> {
-        self.conn.max_datagram_size()
+        self.conn.max_datagram_size().filter(|_| self.alpn == WITH_DATAGRAMS)
     }
 
     fn heard(&self) -> Option<u64> {

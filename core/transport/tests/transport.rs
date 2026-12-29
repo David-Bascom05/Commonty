@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const ALPN: &[u8] = b"commonty/test/1";
+const ALPN: &[u8] = commonty_transport::WITH_DATAGRAMS;
 const WAIT: Duration = Duration::from_secs(30);
 
 fn secret(n: u8) -> [u8; 32] {

@@ -364,5 +364,9 @@ pub trait Transport: Send + Sync {
     fn close(&self) -> BoxFuture<'_, ()>;
 }
 
+/// The one protocol whose connections carry datagrams, the private networks'
+/// (commonty_network::ALPN). On any other they are thrown away as they come.
+pub const WITH_DATAGRAMS: &[u8] = b"commonty/net/1";
+
 /// The close code a node sends a key it refuses.
 pub const REFUSED: u32 = 403;

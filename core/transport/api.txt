@@ -57,6 +57,7 @@ crate: impl fmt::Display for NodeKey
 crate: impl fmt::Display for RelaySpec
 crate: impl std::error::Error for Error
 crate: pub const REFUSED: u32
+crate: pub const WITH_DATAGRAMS: &[u8]
 crate: pub mod iroh
 crate: pub mod mem
 crate: pub struct Stream
