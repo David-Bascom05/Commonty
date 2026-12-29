@@ -90,3 +90,61 @@ fn a_film_is_changed_beside_a_box_that_says_nothing() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+// Begun on a view of days ago and no sync has ended yet: a film added, renamed
+// or removed is taken and shown at once, and goes into the library by itself
+// after the first sync, the changes in their order
+#[test]
+fn a_change_before_the_first_sync_of_days_waits_for_it() {
+    use commonty_app_device::testing::{again, before_its_first_sync, with_slow_box, PIN};
+    use std::time::{Duration, Instant};
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let days_old = |d: commonty_app_device::device::Device| {
+        drop(d);
+        let d = again(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        before_its_first_sync(&d);
+        d
+    };
+    let films = |d: &commonty_app_device::device::Device| d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().clone();
+    let name = |d: &commonty_app_device::device::Device, id: &serde_json::Value| d.movies(&json!({ "do": "title", "id": id })).unwrap()["title"]["name"].clone();
+    let waits = |d: &commonty_app_device::device::Device| crate::movies_waits::of(d, crate::movies::ME).unwrap().len();
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        let t = Instant::now();
+        while !f() { assert!(t.elapsed() < Duration::from_secs(20), "{what}"); std::thread::sleep(Duration::from_millis(20)); }
+    };
+    let (d, _slow) = with_slow_box(tmp.path());
+    d.movies_import_picked(vec![film(tmp.path())], false).unwrap();
+    d.movies_import_run(&json!({ "titles": [{ "at": 0 }] })).unwrap();
+    let id = films(&d)[0].clone();
+
+    let d = days_old(d);
+    d.movies(&json!({ "do": "trash", "id": id })).unwrap();
+    assert!(films(&d).is_empty(), "removed at once");
+    d.movies(&json!({ "do": "restore", "id": id })).unwrap();
+    d.movies(&json!({ "do": "rename", "id": id, "name": "Another" })).unwrap();
+    assert_eq!((films(&d), name(&d, &id)), (vec![id.clone()], json!("Another")));
+    let second = tmp.path().join("Loud Test (2023).mp4");
+    std::fs::write(&second, [&std::fs::read(film(tmp.path())).unwrap()[..], &[8; 4096]].concat()).unwrap();
+    d.movies_import_picked(vec![second], false).unwrap();
+    d.movies_import_run(&json!({ "titles": [{ "at": 0 }] })).unwrap();
+    let st = d.movies_import_state();
+    assert_eq!((&st["errors"], &st["adding"][0]["name"]), (&json!([]), &json!("Loud Test")), "{st}");
+    assert_eq!(waits(&d), 3);
+
+    // closed before any sync: it all still waits, and shows
+    let d = days_old(d);
+    assert_eq!((name(&d, &id), waits(&d)), (json!("Another"), 3));
+    let _ = d.sync_whole();
+    // one made now, while some wait, goes after them
+    d.movies(&json!({ "do": "rename", "id": id, "name": "The last name" })).unwrap();
+    until("the changes are in the library", &|| waits(&d) == 0);
+    until("the film is added", &|| films(&d).len() == 2);
+    d.movies(&json!({ "do": "refresh" })).unwrap();
+    assert_eq!(name(&d, &id), json!("The last name"));
+    drop(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!((films(&d).len(), name(&d, &id)), (2, json!("The last name")));
+}

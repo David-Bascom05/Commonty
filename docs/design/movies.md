@@ -343,6 +343,10 @@ Always per person (M5), never shared, even in a shared library:
   library is no longer theirs to change (the change goes), or it has no room
   (it stays and goes in later). Starting a library makes keys, so that does
   wait for the service.
+- The person's own library takes the same way between a start of the app and
+  the end of its first sync, when what this device knows of storage is more
+  than a day old: a change shows at once, a film added waits on its cover, and
+  both go in after that sync. Later changes go behind those that still wait.
 - Who reads and writes is hidden from boxes as for all shared content
   (shared-content.md, Who reads and writes).
 - Removing someone from the family ends their reads (a new epoch they never

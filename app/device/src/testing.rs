@@ -682,6 +682,19 @@ pub fn that_knows(dir: &Path, how: Known) -> Device {
     d
 }
 
+/// An unlocked device as it is between its start and the end of its first
+/// sync, on a view of three days ago: the sync its unlock began is over first
+pub fn before_its_first_sync(d: &Device) {
+    let began = std::time::Instant::now();
+    while d.inner().ended == 0 {
+        assert!(began.elapsed().as_secs() < 20, "no sync ended after the unlock");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::fs::write(d.read_copy().unwrap().dir().join(crate::device::TAKEN_IN), (crate::device::now() - 3 * 86_400).to_string()).unwrap();
+    let mut inner = d.inner();
+    (inner.heard, inner.ended) = (0, 0);
+}
+
 /// Waits until a sync has the client and the box is asked. The box alone does
 /// not tell: a sync that ended has its keep records looked at behind it, which
 /// asks the box too, with nobody kept from the client

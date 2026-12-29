@@ -446,10 +446,13 @@ impl Movies {
     pub fn records(&self) -> &Records { &self.local.records }
     pub fn trash_days(&self) -> u32 { self.local.trash_days.unwrap_or(TRASH_DAYS) }
 
+    /// Whether this device's view of storage is new enough to change it
+    pub fn current(b: &dyn Blobs) -> bool { b.age().is_some_and(|a| a <= LAG) }
+
     fn writable(b: &dyn Blobs) -> Result<(), String> {
-        match b.age() {
-            Some(a) if a <= LAG => Ok(()),
-            _ => Err("Movies is catching up with your other devices; try again in a moment".into()),
+        match Self::current(b) {
+            true => Ok(()),
+            false => Err("Movies is catching up with your other devices; try again in a moment".into()),
         }
     }
 

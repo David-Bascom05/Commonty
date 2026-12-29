@@ -1306,6 +1306,7 @@ crate::testing: pub fn a_copy_stays_beside_a_write(app: &'static str, name: &str
 crate::testing: pub fn again(dir: &Path) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn arranging(device: &Device, on: bool)
+crate::testing: pub fn before_its_first_sync(d: &Device)
 crate::testing: pub fn between(reads: impl FnOnce(&Device))
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf

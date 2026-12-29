@@ -100,7 +100,7 @@ pub struct Inner {
     // device's catalog was read, and in which sitting (`heard_whole`)
     pub(crate) heard_whole: Option<(u64, std::time::Instant)>,
     // when a sync last ended, whatever it brought; 0 for none since the start
-    ended: u64,
+    pub(crate) ended: u64,
     // whether that one ended well
     network: Option<String>,
     // the sitting as last read (0: locked), shared with Device::session

@@ -1,5 +1,6 @@
 //! What a person changes in a shared library (docs/design/movies.md, Shared
-//! libraries): kept in the account's saves before the page is answered, shown
+//! libraries), and in their own while this device has not looked at storage
+//! yet: kept in the account's saves before the page is answered, shown
 //! at once, and carried into the library behind the window, asked again by
 //! itself until it is there, also after a lock or the app closed. Only a real
 //! refusal is told, once: the library is no longer theirs to change, or its
@@ -60,12 +61,28 @@ fn me(device: &Device) -> Result<String, String> {
     Ok(hex::encode(device.read_copy()?.device_key().public()))
 }
 
-// those of a space, or of all, in the order they were made; one that does not
+// where a space's lie: the person's own under a name no library has
+fn under(space: &str) -> String {
+    format!("{AT}{}", if space == ME { "0".repeat(64) } else { space.to_string() })
+}
+
+/// Whether a change to the person's own library waits: no sync has ended here
+/// for so long that storage is not known, or one before it waits still
+pub(crate) fn late(device: &Device) -> Result<bool, String> {
+    Ok(!current(device) || !kept(device, &under(ME))?.is_empty())
+}
+
+/// Whether storage is known well enough here to change the person's own library
+pub(crate) fn current(device: &Device) -> bool {
+    commonty_movies_store::Movies::current(device.movies_reader(ME).as_ref())
+}
+
+// those under a name, in the order they were made; one that does not
 // read stays, and hides no other
-fn kept(device: &Device, space: &str) -> Result<Vec<(String, Stamp, Waiting)>, String> {
+fn kept(device: &Device, at: &str) -> Result<Vec<(String, Stamp, Waiting)>, String> {
     let saves = device.saves("movies");
     let mut out = Vec::new();
-    for name in saves.names(&format!("{AT}{space}"))? {
+    for name in saves.names(at)? {
         let read = saves.read(&name).and_then(|t| t.map(|t| serde_json::from_slice::<Waiting>(&t.bytes).map(|w| (t.stamp, w)).map_err(|e| e.to_string())).transpose());
         match read {
             Ok(Some((stamp, w))) => out.push((name, stamp, w)),
@@ -79,7 +96,7 @@ fn kept(device: &Device, space: &str) -> Result<Vec<(String, Stamp, Waiting)>, S
 
 /// What waits for a library being opened
 pub(crate) fn of(device: &Device, space: &str) -> Result<Vec<Change>, String> {
-    Ok(kept(device, space)?.into_iter().map(|w| w.2.change).collect())
+    Ok(kept(device, &under(space))?.into_iter().map(|w| w.2.change).collect())
 }
 
 // the library shows what waits now
@@ -98,9 +115,9 @@ pub(crate) fn change(device: &Device, space: &str, o: &Opened, change: Change) -
     let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, ms);
     // after every one that waits, whatever the clock says
-    let at = kept(device, space)?.last().map_or(clock, |l| clock.max(l.2.at + 1));
+    let at = kept(device, &under(space))?.last().map_or(clock, |l| clock.max(l.2.at + 1));
     let id = commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?;
-    let name = format!("{AT}{space}/{}", hex::encode(id));
+    let name = format!("{}/{}", under(space), hex::encode(id));
     let w = Waiting { space: space.into(), device: me(device)?, at, title, change, told: false };
     device.saves("movies").save(&name, &serde_json::to_vec(&w).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
     show(device, o, space)?;
@@ -132,7 +149,7 @@ fn rounds(s: &Sitting, mut fresh: bool) {
     let mut pause = FIRST;
     while s.memory(|m: &mut Mem| m.waits.asked = false).is_some() {
         let left = round(s, std::mem::take(&mut fresh)).unwrap_or_else(|e| {
-            eprintln!("movies: what waits for a shared library stays for now: {e}");
+            eprintln!("movies: what waits for a library stays for now: {e}");
             true
         });
         let on = s.memory(|m: &mut Mem| {
@@ -190,10 +207,10 @@ fn round(s: &Sitting, fresh: bool) -> Result<bool, String> {
     if !device.dir.join("movies").exists() {
         return Ok(false);
     }
-    let (all, me) = (kept(device, "")?, me(device)?);
+    let (all, me) = (kept(device, AT)?, me(device)?);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let ours = |w: &Waiting| w.device == me || (fresh && now.saturating_sub(w.at) > LEFT);
-    let films: Vec<Job> = opened(device, ME).and_then(|o| pending(&o))?.into_iter().filter(|j| j.space() != ME).collect();
+    let films: Vec<Job> = opened(device, ME).and_then(|o| pending(&o))?.into_iter().collect();
     let spaces: BTreeSet<&str> = all.iter().filter(|w| ours(&w.2)).map(|w| w.2.space.as_str()).chain(films.iter().map(|j| j.space())).collect();
     let mut left = false;
     let mut films_go = false;
@@ -202,7 +219,12 @@ fn round(s: &Sitting, fresh: bool) -> Result<bool, String> {
             return Ok(true);
         }
         let mine: Vec<_> = all.iter().filter(|w| w.2.space == space && ours(&w.2)).collect();
-        let theirs = match may(device, space) {
+        // their own: once a sync has ended
+        if space == ME && !current(device) {
+            left = true;
+            continue;
+        }
+        let theirs = match if space == ME { Ok(true) } else { may(device, space) } {
             Ok(y) => y,
             Err(e) => {
                 eprintln!("movies: a shared library is asked again: {e}");
@@ -261,7 +283,7 @@ fn round(s: &Sitting, fresh: bool) -> Result<bool, String> {
                     }
                     Came::Not(e) => {
                         left = true;
-                        eprintln!("movies: a change to a shared library waits: {e}");
+                        eprintln!("movies: a change to a library waits: {e}");
                         if no_room(&e) && !w.2.told && !w.2.change.by_the_app() {
                             let told = serde_json::to_vec(&Waiting { told: true, ..w.2.clone() }).map_err(|e| e.to_string())?;
                             device.saves("movies").save(&w.0, &told, Some(w.1)).map_err(|e| e.to_string())?;

@@ -50,6 +50,7 @@ crate: impl Movies :: pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>
 crate: impl Movies :: pub fn art_missing(&self) -> Vec<String>
 crate: impl Movies :: pub fn art_object(name: &str) -> Result<String, String>
 crate: impl Movies :: pub fn change_title(&mut self, b: &dyn Blobs, id: &str, mut f: impl FnMut(&mut Title)) -> Result<(), String>
+crate: impl Movies :: pub fn current(b: &dyn Blobs) -> bool
 crate: impl Movies :: pub fn details(&self, title: &str) -> Option<&Details>
 crate: impl Movies :: pub fn download_done(&mut self, video: &str) -> Result<(), String>
 crate: impl Movies :: pub fn download_part(&self, b: &dyn Blobs, video: &str, i: u64) -> Result<bool, String>
