@@ -12,7 +12,7 @@ const APP = `(() => {
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, archiveMonths: full() ? 4 : 3, cycleStart: full() ? day(-30) : null, guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
     projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15) }, { id: "c2", number: 2, start: day(-14), end: day(0) }]), views: [], templates: [], projectTemplates: some([{ id: "pt", name: "A move", icon: "", issues: 12, milestones: 1, target: 60 }]), issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {}, ...(window.__shared ?? {}) });
-  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
+  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, drafts: window.__drafts ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
   const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
@@ -48,6 +48,7 @@ const APP = `(() => {
       comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
+      draft: () => { const at = ((window.__drafts ??= {})[a.of]?.[0] ?? 100) + 1; window.__drafts[a.of] = [at, a.words]; return { at }; },
       setTeam: () => team(),
       issue: () => ({ issue: issues[1], description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: some([{ repo: "ann/a-repository-of-the-house", number: 14, title: "Paint the door in the colour of the wall beside it, twice", state: "open" }]), rung: "owner", subscribed: true }),
@@ -1067,10 +1068,49 @@ async function onPhone(p, width) {
     window.__many = 0; (await import("./screens/projects/projects.js")).forgetSession();
     return found; })()`);
 }
+// What is begun and not sent is stored: at a pause, and with a key pressed just
+// before a lock too; it is there again afterwards, as is what another device
+// has, and nothing of it is once it is sent
+async function begun(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("begun: " + what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(); }, issue = { kind: "issue", id: "i2" }, list = { kind: "list", team: "T", scope: "" }, project = { kind: "project", team: "T", project: "Q" };
+    const sent = () => window.__sent.filter((a) => a.do === "draft"), last = () => JSON.stringify(sent().at(-1)?.words ?? null);
+    const key = (k, on = document.body) => on.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    // the app asks for the last words, and then forgets all of it
+    const lock = async () => { const d = []; dispatchEvent(new CustomEvent("commonty-finish", { detail: d })); await Promise.all(d); m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); await wait(); };
+    const put = async (q, words) => { const e = $(q + " .etext") ?? $(q); if (e.text) { e.text.me.focus(); document.execCommand("selectAll"); document.execCommand("insertText", false, words); } else { e.focus(); e.value = words; e.dispatchEvent(new Event("input", { bubbles: true })); } await Promise.resolve(); };
+    const box = ".pj-thread > .pj-comment-box", says = (q) => ($(q + " .etext") ?? $(q))?.text?.me.value;
+    window.__drafts = {}; await lock(); await go(issue);
+    await put(box, "Both hin"); await put(box, "Both hinges"); await lock();
+    no("a comment's last words before a lock are not stored: " + last(), last() === '"Both hinges"');
+    await go(issue); no("a comment begun is gone after a lock: " + says(box), says(box) === "Both hinges");
+    // a pause stores it, once
+    const n = sent().length; await put(box, "Both hinges, oiled"); no("each key is stored", sent().length === n);
+    await new Promise((ok) => setTimeout(ok, 1100)); await wait(); no("a pause stores nothing", sent().length === n + 1 && last() === '"Both hinges, oiled"');
+    [...$(box).querySelectorAll(".foot c-button")].at(-1).querySelector("button").click(); await wait(); await lock(); await go(issue);
+    no("a comment that was sent is there again: " + says(box), !says(box) && window.__drafts["say i2"][1] === null);
+    // refused, it is there again and stored
+    await put(box, "Not yet"); window.__gone = "i2"; [...$(box).querySelectorAll(".foot c-button")].at(-1).querySelector("button").click(); await wait(); window.__gone = null; await lock();
+    no("a comment that was refused is lost", window.__drafts["say i2"][1] === "Not yet");
+    // a new issue, with its properties; its team gone meanwhile it goes to this one
+    await go(list); key("c"); await wait(); await put(".pj-in-title", "Hang the door"); await put(".pj-create .pj-in-desc", "Two people"); await lock();
+    no("a new issue begun is not stored: " + last(), sent().at(-1)?.of === "new " && sent().at(-1).words.title === "Hang the door" && sent().at(-1).words.description === "Two people");
+    window.__drafts["new "] = [900, { ...window.__drafts["new "][1], title: "Hang both doors", team: "gone" }];
+    await go(list); key("c"); await wait(); no("a new issue begun is gone after a lock", $(".pj-in-title")?.value === "Hang both doors" && says(".pj-create .pj-in-desc") === "Two people");
+    // another device's words never come under the hands of somebody who writes
+    $(".pj-in-title").focus(); window.__drafts["new "] = [901, null]; dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["projects"] } })); await wait();
+    no("another device's change takes what is being written", $(".pj-in-title")?.value === "Hang both doors"); window.__back(); await wait();
+    // an answer and an update stand where they were begun
+    window.__drafts = { "say u": [950, "Which one?"], "update Q": [951, { health: "atRisk", text: "Two rooms left" }] }; await lock(); await go(project);
+    no("an answer begun is not shown", says('.pj-update[data-id="u"] > .pj-comment-box') === "Which one?"); no("an update begun is not shown", says(".pj-updates > .pj-update-new") === "Two rooms left");
+    window.__drafts = {}; await lock();
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

@@ -105,6 +105,16 @@ impl Workspace {
                 self.save_personal()?;
                 Ok(json!({ "at": at }))
             }
+            // words begun and not sent, kept until they are
+            "draft" => {
+                let (of, words) = (s(a, "of"), a.get("words").cloned().unwrap_or(Value::Null));
+                if of.is_empty() || of.len() > 200 || !(words.is_null() || words.is_string() || words.is_object()) {
+                    return Err("not a draft".into());
+                }
+                let at = self.personal.set_draft(&of, words, now)?;
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
             "mute" => self.mute(a, now),
             "setReach" => {
                 let kind: NoteKind = serde_json::from_value(a.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| "not a kind of notification")?;
