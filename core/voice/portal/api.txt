@@ -11,6 +11,8 @@ crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
 crate: impl Drop for Closer
 crate: impl Drop for FirstLayout
 crate: impl Drop for Sign
+crate: impl FirstLayout
+crate: impl FirstLayout :: pub fn through(&self) -> Result<(), Error>
 crate: impl Keyboard
 crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
 crate: impl Presses

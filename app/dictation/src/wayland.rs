@@ -101,8 +101,8 @@ impl Platform for Portal<'_> {
             Action::Text(t) => t.chars().map(|c| if c == '\n' { 0xff0d } else { keysym(c) }).collect(),
             Action::Return => vec![0xff0d],
         }).collect();
-        let _first = first_layout(None).map_err(|e| TypeError::Refused(format!("Your keyboard's layout could not be read ({e}), so nothing was typed. What you said is in your history.")))?;
-        press_all(&keys, &|| working(self.sitting), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(|e| {
+        let first = first_layout(None).map_err(|e| TypeError::Refused(format!("Your keyboard's layout could not be read ({e}), so nothing was typed. What you said is in your history.")))?;
+        press_all(&keys, &|| working(self.sitting), &mut |k| kb.key(k).and_then(|()| first.through()).map_err(|e| e.to_string())).map_err(|e| {
             if let Stopped::Desktop(why) = &e {
                 self.keyboard = Err(format!("The desktop ended Dictation's keyboard session: {why}. Restart Commonty to be asked again."));
             }

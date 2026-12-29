@@ -285,6 +285,7 @@ pub struct FirstLayout {
 }
 
 const LAYOUTS: &str = "org.kde.keyboard";
+const REMOTE_OF_KDE: &str = "org.freedesktop.impl.portal.RemoteDesktop";
 
 fn layouts(conn: &Connection, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Result<zbus::Message, Error> {
     conn.call_method(Some(LAYOUTS), "/Layouts", Some("org.kde.KeyboardLayouts"), method, body).map_err(failed)
@@ -302,15 +303,41 @@ pub fn first_layout(address: Option<&str>) -> Result<FirstLayout, Error> {
     Ok(first)
 }
 
+impl FirstLayout {
+    /// Waits until KWin has come as far as the last key; called after each. Nothing says of a key that it is through, but both that
+    /// it goes through, KDE's portal and then KWin, answer a question in the same loop as they pass keys on: once the second answer
+    /// is there, what came before the first is done. Without this KWin falls behind: for a character the layout lacks it makes two
+    /// keyboard maps, long after the portal has answered, and a lock or the person's own layout would come in the middle of the text.
+    pub fn through(&self) -> Result<(), Error> {
+        for _ in 0..2 {
+            // not Ping, which another thread of the portal's answers. An error is an answer too
+            let asked = (REMOTE_OF_KDE, "version");
+            match self.conn.call_method(Some("org.freedesktop.impl.portal.desktop.kde"), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &asked) {
+                Ok(_) | Err(zbus::Error::MethodError(..)) => {}
+                Err(e) => return Err(failed(e)),
+            }
+        }
+        for _ in 0..2 {
+            layouts(&self.conn, "getLayout", &())?;
+        }
+        Ok(())
+    }
+}
+
 impl Drop for FirstLayout {
     fn drop(&mut self) {
         if self.was == 0 {
             return;
         }
-        // the keys go through KDE's portal and the change does not: what the portal was given, it has sent on when it answers
-        let _ = self.conn.call_method(Some("org.freedesktop.impl.portal.desktop.kde"), PATH, Some("org.freedesktop.DBus.Peer"), "Ping", &());
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let _ = layouts(&self.conn, "setLayout", &self.was);
+        // a map that KWin made after all puts the person on the first layout again
+        for wait in [150, 100, 200] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let _ = self.through();
+            let now = layouts(&self.conn, "getLayout", &()).ok().and_then(|m| m.body().deserialize::<u32>().ok());
+            if now != Some(self.was) {
+                let _ = layouts(&self.conn, "setLayout", &self.was);
+            }
+        }
     }
 }
 
