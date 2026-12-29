@@ -654,6 +654,7 @@ Each was red before its mend.
 | 154 | C3 | A folder put back found its own first batch on a box and took it to be the one that counted. An earlier self had left it there; another, joined with more, had counted and was gone into a checkpoint. The play in that was made again. Where a checkpoint counted another, what lies on the box tells nothing now |
 | 155 | C1 | A line was written, the folder copied, and the line written anew: both went up as one. Put back from two copies in turn, the folder found on a box what the first had left there alone, the older line, and made it again: it replaced the newer on every device, and nobody was asked. An older line is not made again now where the same device has written a newer one |
 | 156 | C1 | A folder was put back empty after its password was sent and settled, and wrote another, having seen none: that went up under the next number of the same log. Put back once more, it made the second again from the box as if that had replaced the first, which was gone on every device, and nobody was asked. A batch that does not stand on the one that counts below it is no longer taken to have seen that one |
+| 157 | C1 | The same, where the batch that counts was still on the box and held the first one joined with the password. It was put beneath the second to make that again, and passed for what that had gone on from. What a batch goes on from is told by the name it gives, not by the number |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

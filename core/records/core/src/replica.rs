@@ -2036,12 +2036,19 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         // what stands on another batch than the one that counts below it is of
         // another copy: it need not have seen what counts under its own log's
         // earlier numbers
-        let mut aside = false;
+        // What it goes on from is told by its name
+        let (mut aside, mut line) = (false, std::collections::BTreeSet::new());
         let first_own = self.held.range((self.log, first)..=(self.log, u64::MAX)).find_map(|((_, n), v)| Some((*n, v.iter().find(|h| h.own)?)));
         if let Some((n, h)) = first_own.filter(|x| x.0 > 0) {
             let head = |at: &Frontier| at.get(&self.log).filter(|x| x.count == n).map(|x| x.last);
             let counts = head(&whole.base.checkpoint.frontier).or_else(|| head(&whole.fold.applied)).or_else(|| whole.chosen(&self.log, n - 1).filter(|_| n <= count(&whole.fold.applied, &self.log)).map(|x| x.hash));
             aside = counts.is_some_and(|last| last != h.batch.prev);
+            let mut prev = h.batch.prev;
+            for at in (0..n).rev() {
+                let Some(x) = self.held.get(&(self.log, at)).and_then(|v| v.iter().find(|x| x.hash == prev)) else { break };
+                line.insert(at);
+                prev = x.batch.prev;
+            }
         }
         // but where its own were joined into what counts, it saw those
         let to = if aside && along.to == (from, 0) { (0, 0) } else { along.to };
@@ -2051,7 +2058,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // past there a copy of this device may have written
             // its own there is the same cell: another copy may have written another
             // thing at that place
-            let seen = |k: &Key, v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log) && read(n, k, v)) || (v.at.log == self.log && ((v.at.n < from && !aside) || (v.at.n, v.at.index) < to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && (o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes)))))))));
+            let seen = |k: &Key, v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log) && read(n, k, v)) || (v.at.log == self.log && ((v.at.n < from && !aside) || (v.at.n, v.at.index) < to || (v.at.n <= n && (!aside || v.at.n >= first || line.contains(&v.at.n)) && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && (o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes)))))))));
             let before = if n == first { skip as u32 } else { 0 };
             for (index, mut op) in (before..).zip(left(n, h)) {
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };

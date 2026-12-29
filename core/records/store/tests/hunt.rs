@@ -7568,14 +7568,19 @@ fn a_password_of_another_self_is_not_taken_away_from_the_box() {
     const CODE: Kept = Kept::new("code");
     let id = [1; 16];
     let mut wrong = Vec::new();
-    for way in 0..32 {
+    for way in 0..128 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
         let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let open = |who: &str, id: u8| open_with_keys(&home(who), id, 0);
-        drop(open("c", 13));
+        let mut c = open("c", 13);
+        // its first batch, which goes up joined with the password
+        if on(5) {
+            add(&mut c, "of c");
+        }
+        drop(c);
         copy_dir(&home("c"), &home("copy"));
         let put_back = || {
             std::fs::remove_dir_all(home("c")).unwrap();
@@ -7591,21 +7596,25 @@ fn a_password_of_another_self_is_not_taken_away_from_the_box() {
         let mut c = open("c", 13);
         code(&mut c, "first");
         sync(&mut c, &boxes, days(0));
-        a.checkpoint(&boxes).unwrap();
+        // or nothing of it is settled, and all is still on the box
+        let settle = |db: &mut Db| if on(6) { sync(db, &boxes, days(0)) } else { db.checkpoint(&boxes).unwrap() };
+        settle(&mut a);
         // it agrees, and that is not settled with the rest
         if on(0) {
             add(&mut c, "gone on");
         }
-        c.checkpoint(&boxes).unwrap();
+        settle(&mut c);
         for _ in 0..if on(1) { 1 } else { 2 } {
             for db in [&mut a, &mut b] {
-                db.checkpoint(&boxes).unwrap();
+                settle(db);
                 sync(db, &boxes, days(0));
             }
         }
         drop(c);
         let mut c = put_back();
-        add(&mut c, "other");
+        if !on(5) {
+            add(&mut c, "other");
+        }
         if on(2) {
             drop(c);
             c = open("c", 13);
@@ -7632,7 +7641,7 @@ fn a_password_of_another_self_is_not_taken_away_from_the_box() {
         for text in ["first", "second"] {
             let shown = [&a, &b, &c].map(|db| db.kept(&T, id, CODE).iter().any(|v| v == text));
             if shown != [true; 3] && !asked(text) && !(text == "second" && told) {
-                wrong.push(format!("way {way:05b}: \"{text}\" shows to a, b and c {shown:?}, not asked; sent {sent}, held {held:?}"));
+                wrong.push(format!("way {way:07b}: \"{text}\" shows to a, b and c {shown:?}, not asked; sent {sent}, held {held:?}"));
             }
         }
     }
