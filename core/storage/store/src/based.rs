@@ -22,7 +22,7 @@ pub(super) enum Base {
 /// the same bytes
 #[derive(Clone, Copy, Debug)]
 pub struct Saved {
-    /// when it was made, in seconds: its version is no older
+    /// when it was made, in seconds: its version's time
     pub at: u64,
     /// the version an earlier save of the name became: its own came after
     pub after: Option<VersionId>,
@@ -63,6 +63,21 @@ impl Client {
                 .any(|v| v.id == b)
                 .then_some(b),
             Base::On(None) | Base::Beside(None) | Base::Saved(None, _) | Base::Late(_) => None,
+        }
+    }
+
+    // when a version was made: a save that waited, when it was typed, not when
+    // storage took it, or it would stand before what another device changed
+    // since. No earlier than what it was made from, and never ahead of now
+    pub(super) fn time_for(&self, path: &str, base: Base) -> u64 {
+        match base {
+            Base::Late(made) => made,
+            Base::Saved(on, s) => {
+                let of = self.cat.index.versions.of_path(path.as_bytes());
+                let before = of.iter().filter(|v| Some(v.id) == on || Some(v.id) == s.after).map(|v| v.time).max();
+                s.at.max(before.unwrap_or(0)).min(self.now())
+            }
+            _ => self.now(),
         }
     }
 
