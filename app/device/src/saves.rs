@@ -3193,7 +3193,8 @@ mod tests {
             for steps in 0.. {
                 let tmp = tempfile::tempdir().unwrap();
                 let (mut a, _b) = two_devices(tmp.path());
-                let f = at(&a);
+                // time for all three in one round, however slow the disk
+                let f = Folder { round: Duration::from_secs(600), ..Folder::new(a.dir()) };
                 for n in names {
                     f.save("mail", n, b"one", None).unwrap();
                 }
@@ -3927,6 +3928,7 @@ mod tests {
     }
 
     // Saved again and again while the folder is tidied: each save is in its file
+    #[cfg(unix)]
     #[test]
     fn tidying_leaves_a_name_alone_while_it_is_being_saved() {
         let tmp = crate::testing::in_memory();

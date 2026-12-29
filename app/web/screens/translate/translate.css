@@ -43,6 +43,9 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-newest { position: sticky; bottom: 0; height: 0; }
 .tr-newest c-button { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
 .tr-between { flex: none; display: flex; flex-direction: column; }
+.tr-tell { flex: none; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.tr-tell[hidden] { display: none; }
+.tr-tell .tr-acts { justify-content: flex-end; }
 .tr-pane.theirs { transform: rotate(180deg); }
 .tr-pane.theirs.beside { transform: none; }
 .tr-lines { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; gap: 10px; }

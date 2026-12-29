@@ -514,8 +514,12 @@ fn push(
             Some(replaces) => Risk::ForcePush { repo: repo.to_string(), branch: name, replaces },
             None => Risk::DeleteRef { repo: repo.to_string(), name },
         };
-        if confirm(risk)? {
-            allowed.insert((dst, n));
+        match confirm(risk) {
+            Ok(true) => { allowed.insert((dst, n)); }
+            Ok(false) => {}
+            // as a no: this one stays, the push's other refs go on
+            Err(e) if e == commonty_agent::server::UNANSWERED => {}
+            Err(e) => return Err(e),
         }
     }
     let answers = run(with, |c| {

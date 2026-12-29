@@ -372,7 +372,7 @@ function invite(i) {
     action2: i.accepted ? undefined : "Accept", action: "Decline", danger: true, confirm: `Decline ${i.title}?` });
   const say = (yes) => async () => {
     try {
-      await invoke("org", { action: { do: "answer", id: i.id, yes } });
+      await invoke("org", { action: { do: "answer", id: i.id, shown: i.shown, yes } });
       toast(yes ? `You accepted ${i.title}` : `You declined ${i.title}`);
     } catch (e) { fail(e); }
     await loadSpaces();

@@ -14,4 +14,4 @@ pub use front::*;
 #[cfg(windows)]
 pub use imp::*;
 #[cfg(windows)]
-pub use selected::{selected, takes_text};
+pub use selected::{secret, selected, takes_text};

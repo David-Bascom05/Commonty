@@ -35,7 +35,11 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   are understood, so that each sees being heard, and a word misheard; a tap
   shows what the other reads. Each half stays at its newest line until its reader goes back;
   then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
-  Save and Close. Start goes on under what was said, until Close or a lock;
+  Save and Close. Type opens a small box under it: what is typed there (500
+  characters at most) stands in the talk at once, translated and as typed, for
+  the other person to read; the talk goes on, and it is not said aloud unless
+  asked for (Say again). Start goes on under what was said, until Close or a lock;
+  in a place too loud for it the talk says to move the phone closer;
   while the phone speaks from its own speaker it does not listen, and both
   halves say so;
   a talk in which nobody speaks for 5 minutes ends and says so, for the screen
@@ -64,8 +68,11 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   thanks are a man's; Spanish as in Spain; no other line depends on who speaks.
   All were translated back into English by the app's own model (2026-12-29): no line
   meant something else, apart from slips of the model itself; four were reworded.
-- **Save** writes the text, never sound, to `Translations/<time>.txt` in the
-  person's own files, only when pressed.
+- **Save** writes the text, never sound, to `Translations/<time> <name>.txt` in the
+  person's own files, only when pressed. It asks once what the talk is called,
+  which can be left empty; said more after it, the same file gets all of it, and
+  Files keeps the version before. Close on a talk that is not saved asks first.
+  Saved talks, on Translate's first page, opens their folder in Files.
   It waits for no sync: while one has the storage, the text is kept sealed on
   the phone and taken in when it ends
   (`a_saved_talk_waits_for_no_sync` in `app/device/src/device.rs`).
@@ -166,16 +173,28 @@ talk is English and Mandarin; elsewhere it is typed text and phrases.
 
 | Situation | Works | Awkward | Missing |
 | --- | --- | --- | --- |
-| Taxi | Phrases for the address, stopping, the price, the card | An address to show is typed under Type text: during a talk that needs Stop and Close, and the talk is gone | Typing into a talk |
+| Taxi | Phrases for the address, stopping, the price, the card. New: an address typed into the talk (Type), shown translated and as typed | - | - |
 | Pharmacy | New: doctor, nearest pharmacy, "it hurts here", "I am allergic to this" | The translator does err; medicines are to be written down and checked | - |
 | Menu | "The menu, please", "I would like this one", the allergy; a dish typed or pasted | Chinese characters cannot be typed by who doesn't know them | The camera, which Google has: David's to decide |
 | Hotel desk | New: "I have a reservation"; else a talk or typed text | The desk's own language is a talk only in Mandarin or English | More spoken languages |
 | Called while talking | A call that is taken stops listening and the voice, says so, and the talk goes on after it | A call longer than the lock's time ends the talk with its words | - . Theirs: not said |
 | No network | Everything, once the 1.2 GB is there; phrases before it | The voice needs the phone's offline voice | - . Google offers live talk offline on Pixel 9 and later only; Apple with languages downloaded before |
-| 10% battery | About 34 minutes of talk, from the 764 mA measured on the Pixel 9 (translator-live.md). New: a talk nobody speaks in ends after 5 minutes, where it ran until the battery was empty | No notice of a low battery but the phone's own | - |
+| 10% battery | About 34 minutes of talk, from the 764 mA measured on the Pixel 9 (translator-live.md). New: a talk nobody speaks in ends after 5 minutes, where it ran until the battery was empty; at 10% the talk says so for a minute, once, and how to keep its words | - | - |
 | Sun on the screen | Near-black on white, 16.7 to 1; words not final yet 8.1 to 1; up to 37 px | - | The screen isn't made brighter: the phone's own automatic brightness does |
 | Old and slow | Pauses of 0.9 s after every third word: the words are heard nearly as well. Large words, Say again | The translation is rougher, since words are fixed before the sentence is known | A longer patience |
 | Somebody interrupts | New: an answer in the other language is a line of its own without a pause (translator-live.md) | An answer with no gap is partly not heard. While the phone speaks aloud nobody is heard: new, both halves say so; earbuds avoid it | Two voices at once told apart |
+
+### The end of a talk, and a week later
+
+| What a person does | Before (2026-12-29) | Now |
+| --- | --- | --- |
+| Presses Close, not having saved | The words were gone, without a question | Asked: Save, Don't save, or back to the talk |
+| Presses Save | A file named by date and time | The same, and a name if they type one ("2026-12-29 14.05.09 Hotel.txt") |
+| Saves, goes on, saves again | Two files, the second with all of the first | One file with all of it; Save shows only while something is not in it |
+| Looks for it at once | The toast named the folder | The toast has Open |
+| Looks for it a week later | Only from Files, by who knew the folder | Saved talks in Translate; in Files by its name, or by any word said in it, in either language (search.md) |
+| Renames, deletes, takes a deletion back | In Files, as any file | The same |
+| Locks the app before saving, or it locks itself | The words are gone | The same: nothing is kept that was not saved. Whether to have a history is David's |
 
 Also new: Start after Stop goes on under what was said; it wiped the talk
 without asking.

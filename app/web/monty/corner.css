@@ -8,7 +8,7 @@
 /* the ends of pages and lists: room to scroll the last row clear of him. A
    page that scrolls with the window gets it under its own padding, a box that
    scrolls by itself after its last row */
-:is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .compose-form, .ph-info, .results, .flow, .friends),
+:is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .compose-form, .ph-info, .results, .flow, .friends, .ai-set c-sections),
 :is(c-settings, .settings) > .page, .pages-screen :is(.psearch, .phist),
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
 :is(.items, .pdfv-sheet, .fs-body, .fs-pane, .fv-page, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> :is(.pj-listwrap, .pj-split))), .pj-split.open > .pj-split-open, .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .ai-side.open, .doc-list, .doc-main, .dic-column, .tr-screen:not(.talking))::after,
