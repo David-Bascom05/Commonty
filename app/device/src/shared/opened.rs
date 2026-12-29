@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn what_is_kept_is_not_let_go_of_for_room() {
         let mut x = Index::new([1; 32]);
-        x.pins = vec!["//aa/thing/a".into(), "//aa/thing/b".into()];
+        x.pins = vec!["//aa/t/a".into(), "//aa/t/b".into()];
         x.is_heard("aa", 0);
         for (i, n) in ["a", "b", "c", "d", "e"].iter().enumerate() {
             x.keep(copy("aa", n, 1, i as u64, KEPT_MOST / 2));
