@@ -5,6 +5,8 @@
 //   pageNumbers({ ask, count, had, onSaved })
 //   pageWords({ ask, count, had, onSaved })
 //   pageWatermark({ ask, had, picture, onSaved })
+//   numberPdfs({ call, names, onDone })   several PDFs of Files, the numbers of one going on in the next
+//     - call(action): the way to the shell's `pdf` command; onDone(says): so many copies are saved
 //
 // - count: how many pages there are
 // - had: whether the PDF has some already
@@ -125,4 +127,88 @@ export function pageWatermark({ ask, had, picture, onSaved }) {
     } });
   words.addEventListener("input", () => { words.error = ""; });
   enter(words);
+}
+
+// The numbers of the first go on in the second, and so on. Each is looked at
+// before any is written, and gets a copy beside it
+export function numberPdfs({ call, names, onDone }) {
+  const how = el("c-select", { label: "What they say", options: [["{n:6}", "000001"], ["{n}", "1"], ["Page {n}", "Page 1"]].map(([value, label]) => ({ value, label })), value: "{n:6}" });
+  const words = el("c-field", { label: "Words before the number", placeholder: "None", maxlength: MOST });
+  const place = placed("2"), size = lettered();
+  const first = el("c-field", { label: "Begin with number", inputmode: "numeric", value: "1" });
+  const list = el("ol", { className: "pdfv-runs", ariaLabel: "The PDFs, in this order" });
+  const looks = el("p", { className: "c-popup-text", role: "status" });
+  const wrong = el("div");
+  const saves = el("c-button", { label: "Save", variant: "primary", size: "tiny", disabled: true, onclick: save });
+  const pages = [];          // how many each has, once it was looked at
+  let gone = false, going = false;
+  const p = popup({ title: "Number the pages", className: "small", onclose: () => { gone = true; }, body: el("div", { className: "pdfv-ask" },
+    el("p", { className: "c-popup-text", text: "The numbers run on from one PDF to the next. Each is saved as a copy beside its original, which stays as it is." }),
+    how, words, el("div", { className: "pdfv-two" }, place, size), first, list, looks, wrong),
+  foot: [el("c-button", { label: "Cancel", variant: "secondary", size: "tiny", onclick: () => p.close() }), saves] });
+
+  const last = (name) => name.split("/").at(-1);
+  const said = () => [words.value.trim(), how.value].filter(Boolean).join(" ");
+  const one = (n) => said().replace("{n:6}", String(n).padStart(6, "0")).replace("{n}", String(n));
+  const ready = () => pages.length === names.length && !going;
+  function show() {
+    first.error = "";
+    let n = whole(first, 0, 999999999);
+    list.replaceChildren(...names.map((name, i) => {
+      let says = "";
+      if (n !== null && pages[i]) { says = pages[i] === 1 ? one(n) : `${one(n)} to ${one(n + pages[i] - 1)}`; n += pages[i]; }
+      return el("li", {}, el("b", { text: last(name), title: name }), el("span", { text: says }));
+    }));
+  }
+  for (const f of [how, words, first]) for (const type of ["input", "change"]) f.addEventListener(type, show);
+  for (const f of [words, first]) f.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+
+  async function look() {
+    show();
+    for (const [i, name] of names.entries()) {
+      looks.textContent = `Looking at ${i + 1} of ${names.length}…`;
+      try { pages.push((await call({ do: "numberable", name })).pages); } catch (e) {
+        if (gone) return;
+        looks.textContent = "";
+        wrong.replaceChildren(el("c-notice", { failure: `“${last(name)}” cannot be numbered, so none is. ${String(e)}` }));
+        return;
+      }
+      if (gone) return;
+      show();
+    }
+    looks.textContent = "";
+    saves.disabled = false;
+  }
+
+  async function save() {
+    if (!ready()) return;
+    let n = whole(first, 0, 999999999);
+    if (n === null) { first.error = "Type a whole number."; first.focus(); return; }
+    const how1 = { text: said(), ...where(place, size, 1) };
+    const fields = [how, words, place, size, first, saves];
+    going = true;
+    fields.forEach((f) => { f.disabled = true; });
+    wrong.replaceChildren();
+    let made = 0;
+    const says = () => made === 1 ? "One numbered copy is saved beside its original." : `${made} numbered copies are saved beside their originals.`;
+    try {
+      for (const name of names) {
+        // closed meanwhile, it stops after the one being saved
+        if (gone) { if (made) onDone(`Stopped. ${says()}`); return; }
+        looks.textContent = `Saving ${made + 1} of ${names.length}…`;
+        n = (await call({ do: "numbered", name, ...how1, first: n })).next;
+        made += 1;
+      }
+      if (!gone) p.close();
+      onDone(says());
+    } catch (e) {
+      if (gone) { if (made) onDone(`Stopped. ${says()}`); return; }
+      // what is saved is saved: the same again would make them twice
+      looks.textContent = "";
+      wrong.replaceChildren(el("c-notice", { failure: `${made ? `${says()} “${last(names[made])}” and what follows it are not.` : "Not saved."} ${String(e)}` }));
+      if (!made) { going = false; fields.forEach((f) => { f.disabled = false; }); }
+    }
+  }
+  look();
+  return p;
 }
