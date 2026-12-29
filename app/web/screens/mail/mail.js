@@ -15,6 +15,7 @@ import { barButton, fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
 import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
+import { swipes } from "./swipe.js";
 import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
 import { times, until, within } from "./snooze.js";
@@ -593,7 +594,7 @@ function drawList(from = 0) {
     const picked = screen.picked.has(e.id);
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${idsOf(e).includes(screen.open) ? " on" : ""}${picked ? " picked" : ""}`, ariaPressed: screen.picked.size ? String(picked) : null,
       onclick: (ev) => {
-        if (took()) return;
+        if (took() || pushed()) return;
         // on a phone, while some are picked, a tap picks
         if (ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.target.closest(".pick") || (phone.matches && screen.picked.size)) pickRow(e.id, ev.shiftKey);
         else open(e.id);
@@ -606,7 +607,9 @@ function drawList(from = 0) {
         el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
       standsOut(e),
       e.start ? el("span", { className: "start", text: e.start }) : null);
-    const took = held(row, e.id);
+    const { took, stop } = held(row, e.id);
+    // on a phone: only out of the inbox, and not while some are picked
+    const pushed = swipes(row, { may: () => phone.matches && !screen.picked.size && canArchive(e) && !archived(e), done: () => putAway(entryFor(e.id) ?? e), begins: stop });
     row.dataset.id = e.id;
     own.drags(row, () => (screen.picked.has(e.id) ? pickedOnes() : [entryFor(e.id) ?? e]).filter(canArchive), dropped);
     return row;
@@ -1236,7 +1239,7 @@ function held(row, id) {
   });
   for (const over of ["pointerup", "pointercancel", "pointerleave"]) row.addEventListener(over, stop);
   row.addEventListener("contextmenu", (ev) => { if (took) ev.preventDefault(); });
-  return () => took;
+  return { took: () => took, stop };
 }
 
 // messages to another folder, and Undo, wherever the person is by then. Out
