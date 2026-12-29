@@ -16,7 +16,7 @@ pub(crate) const SHEET: &str = "xl/worksheets/sheet1.xml";
 
 pub(crate) const OF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 /// a sheet with all that says where a cell is
-fn full() -> Vec<u8> {
+pub(crate) fn full() -> Vec<u8> {
     let sheet = r##"<dimension ref="A1:D10"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="2" width="20" customWidth="1"/><col min="4" max="4" width="9"/></cols><sheetData>
 <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Cost</t></is></c></row>
 <row r="2" spans="1:4"><c r="A2" s="1"><v>0.5</v></c><c r="B2"><v>10</v></c><c r="C2"><f t="shared" ref="C2:C4" si="0">B2*2</f><v>20</v></c><c r="D2"><f>SUM(B$2:B2)</f><v>10</v></c></row>

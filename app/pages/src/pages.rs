@@ -32,6 +32,9 @@ pub struct Pages {
     device: DeviceKey,
     // every device the account ever had, as storage's last read knew them: whose a comment is
     own: HashSet<DeviceKey>,
+    // the devices of the people here, each with its account, and the comments that count by that
+    whose: whose::People,
+    judged: HashMap<DocId, whose::Kept>,
     sidebars: BTreeMap<String, Doc>,
     pages: HashMap<DocId, Doc>,
     alias: HashMap<(DocId, String), String>,
@@ -46,6 +49,8 @@ pub struct Pages {
     pub prefs: Prefs,
     // each page's dates that remind, as of that version of it
     reminds: HashMap<DocId, (Vec<u8>, Vec<dates::Reminds>)>,
+    // when each table's rows were made and changed, as of that version of it
+    stamped: HashMap<DocId, stamps::Read>,
     last: Option<String>,
     // the lines copied last in the window, for one paste after another
     kept: Option<moving::Kept>,
@@ -135,7 +140,7 @@ struct View {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, reads_only: false, others: false, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), reminds: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
+            prefs: Prefs::default(), reminds: HashMap::new(), stamped: HashMap::new(), whose: Default::default(), judged: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -233,7 +238,7 @@ impl Pages {
             Some("import_page") => self.import_page(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
-            Some("comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete") => self.comment(action),
+            Some("comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete" | "comment_react") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("open_row") => self.open_row(action),
             Some("form_add") => self.form_add(action),
@@ -1267,6 +1272,10 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_kinds.rs"]
 mod kinds;
+#[path = "pages_stamps.rs"]
+mod stamps;
+#[path = "pages_whose.rs"]
+mod whose;
 #[path = "pages_stand.rs"]
 mod pictures;
 pub(crate) use pictures::a_language;
@@ -1282,6 +1291,7 @@ mod synced;
 mod views;
 #[path = "pages_comments.rs"]
 mod comments;
+pub(crate) use comments::Named;
 #[path = "pages_lines.rs"]
 mod lines;
 use lines::LINE;

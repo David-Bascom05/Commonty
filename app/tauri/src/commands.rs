@@ -18,8 +18,8 @@ use zeroize::Zeroizing;
 // A test below holds every command to it
 
 #[tauri::command(async)]
-pub fn status(device: State<'_, Device>) -> Status {
-    crate::smoke::seen_status();
+pub fn status(app: tauri::AppHandle, device: State<'_, Device>) -> Status {
+    crate::smoke::seen_status(&app);
     crate::frametest::seen_status();
     crate::agenttest::seen_status();
     crate::livecheck::seen_status();
@@ -1843,6 +1843,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
     }
     if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
     if let commonty_app_device::files::Action::Sheet { ask } = &action { return commonty_app_files::sheet(&device, ask); }
+    if let commonty_app_device::files::Action::NewSheet { name } = &action { return commonty_app_files::new_sheet(&device, name); }
     if let commonty_app_device::files::Action::Download { names } = &action {
         device.unlocked_here()?;
         let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));

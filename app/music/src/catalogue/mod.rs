@@ -352,16 +352,17 @@ pub(crate) mod tests {
         out
     }
 
-    type Asked = std::sync::Arc<std::sync::Mutex<Vec<(usize, usize)>>>;
+    // from, to, and of which file
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<(usize, usize, usize)>>>;
     // a server far away: `connect` ms before a connection's first answer, `answer` ms before each, then
-    // `speed` bytes a ms; with `stuck` on, a new request gets no answer at all
+    // `speed` bytes a ms; with `stuck` on, a new request gets no answer at all. A test that fails shows what was asked for, and when
     fn far_away(files: Vec<Vec<u8>>, connect: u64, answer: u64, speed: usize) -> (String, Asked, std::sync::Arc<std::sync::atomic::AtomicBool>) {
         use std::io::{BufRead, Write};
         use std::time::Duration;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let (asked, stuck) = (Asked::default(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
-        let (a, k, files) = (asked.clone(), stuck.clone(), std::sync::Arc::new(files));
+        let (a, k, files, began) = (asked.clone(), stuck.clone(), std::sync::Arc::new(files), std::time::Instant::now());
         std::thread::spawn(move || for c in l.incoming().flatten() {
             let (a, k, files) = (a.clone(), k.clone(), files.clone());
             std::thread::spawn(move || -> std::io::Result<()> {
@@ -378,7 +379,8 @@ pub(crate) mod tests {
                         if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { let (x, y) = v.trim().split_once('-').unwrap(); want = (x.parse().unwrap(), y.parse().unwrap()); }
                     }
                     let f = &files[file];
-                    a.lock().unwrap().push(want);
+                    eprintln!("asked at {} ms: file {file}, {}-{}", began.elapsed().as_millis(), want.0, want.1);
+                    a.lock().unwrap().push((want.0, want.1, file));
                     if k.load(SeqCst) { std::thread::sleep(Duration::from_secs(60)); return Ok(()); }
                     std::thread::sleep(Duration::from_millis(answer));
                     write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {}-{}/{}\r\ncontent-length: {}\r\n\r\n", want.0, want.1, f.len(), want.1 - want.0 + 1)?;
@@ -432,19 +434,22 @@ pub(crate) mod tests {
         assert!(h.press(&page, &songs, None) < 20_000);
         let first = settled();
         // the first 256 KB in one answer, played from its first 64 KB on (music_remote's own test holds the rest back)
-        assert_eq!(first[0], (0, 262_143), "{first:?}");
+        assert_eq!(first[0], (0, 262_143, 0), "{first:?}");
         assert!(first[1..].iter().all(|g| g.0 >= 262_144), "nothing of it is asked for twice: {first:?}");
         for part in [70, 20, 90, 49] {
             assert!(h.jump(240_000 * part / 100) < 20_000);
             let got = settled();
             let place = sizes[0] * part as usize / 100;
-            assert!(got.is_empty() || got[0].0 <= place + 4096 && got[0].1 > place && got[0].1 - got[0].0 < 131_072, "{part} %, near {place}: {got:?}");
+            // (the last place's reading ahead may end only now)
+            assert!(got.is_empty() || got.iter().any(|g| g.0 <= place + 4096 && g.1 > place && g.1 - g.0 < 131_072), "{part} %, near {place}: {got:?}");
             assert!(got.iter().map(|g| g.1 - g.0).sum::<usize>() < 600_000, "{part} %: {got:?}");
         }
         warm(&page, &songs, Some("1"), &*h.kept).unwrap();
-        assert_eq!(settled().len(), 2, "its head, and where its sound begins");
+        // (the first song may still be reading ahead)
+        let got = settled();
+        assert_eq!(got.iter().filter(|g| g.2 == 1).count(), 2, "its head, and where its sound begins: {got:?}");
         assert!(h.press(&page, &songs, Some("1")) < 20_000);
-        assert!(settled().iter().all(|g| g.0 >= 327_680), "only what follows is asked for");
+        assert!(settled().iter().all(|g| g.2 == 0 || g.0 >= 327_680), "only what follows is asked for");
     }
 
     // the song that plays waits for an answer that does not come: another press or a jump does not wait with it

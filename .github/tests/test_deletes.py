@@ -75,6 +75,11 @@ MAY = {
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/held.rs": {
+        "this storage had it and a box has it since, or it was deleted there; with the disk nearly full, storage alone has it": "let_stored_go",
+        "the person deletes it: the second copy storage has goes too": "held_let_go",
+        "the person let it go while it went from here into storage: its kept file is missing from a folder that reads, with the app still unlocked": "give_once",
+    },
     "app/device/src/on_tv.rs": {
         "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
         "a copy of a picture the TV's list no longer names": "keep_only",
@@ -87,6 +92,8 @@ MAY = {
         "the boxes have it; not known is no": "sent",
         "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
+        # (steps of an Excel file: app/files/src/kept.rs)
+        "what was kept for a crash is saved, undone or let go by the person": "let_go_here",
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
@@ -134,6 +141,8 @@ MAY = {
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
     "app/music/src/music.rs": {CARRIES: "delete"},
+    # copies of the person's own files, which stay where they were picked
+    "app/music/src/music_family.rs": {"this device's copy of a song added to a family: written into the shared content just before; or the family's record, just read, no longer lets the person write there, and they are told; or the add did not go through": "let_go"},
     "app/nas/src/nas.rs": {OWN: "save"},
     "app/network/src/drive/carrying.rs": {"the service's copy of the networks' records: the app holds them all, and writes them anew": "records_anew"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
@@ -285,6 +294,9 @@ MAY = {
     "core/movies/store/src/lib.rs": {
         "its days in Trash, on a library read just now": "purge",
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
+    },
+    "core/movies/store/src/outlived.rs": {
+        "a record another device had deleted, seen in a view of storage at most a day old: out of its Trash and changed since by the app alone, or its film's file known to be deleted too; a file only not listed, or a record not read, keeps it": "settle",
     },
     "core/music/store/src/lib.rs": {
         ASKED: "clear_history",

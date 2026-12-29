@@ -6,7 +6,21 @@
 // that is not known here is only read
 export const kindOf = (col) => (col.unknown ? "unknown" : ["text", "number"].includes(col.type) && col.as ? col.as : col.type);
 // whether a person writes its cells
-export const typed = (col) => !["formula", "rollup", "id", "button", "unknown"].includes(kindOf(col));
+export const typed = (col) => !["formula", "rollup", "id", "button", "unknown"].includes(kindOf(col)) && !stamped(col);
+// when a row was made or changed last, and by whom: said by the table's history, kept nowhere
+export const isTime = (col) => ["madeat", "changedat"].includes(kindOf(col));
+export const isWriter = (col) => ["madeby", "changedby"].includes(kindOf(col));
+export const stamped = (col) => isTime(col) || isWriter(col);
+// who wrote (`{ peer, page, mine }`) as a person in a cell. nameOf(page, peer): { name, me }, or nothing yet
+export function writersIn(d, nameOf) {
+  for (const c of d.columns.filter(isWriter)) for (const r of d.rows) {
+    const v = r.cells[c.id];
+    if (v?.peer == null) continue;
+    const who = nameOf(v.page, v.peer), me = v.mine || who?.me;
+    r.cells[c.id] = [{ id: me ? "me" : who?.name ?? "?", name: me ? "You" : who?.name ?? "Someone else" }];
+  }
+  return d;
+}
 export const numbered = (col, n) => (typeof n === "number" ? `${col.prefix ? `${col.prefix}-` : ""}${n}` : "");
 // A status is a select whose options stand in three groups (`groups`: of an option, "doing" or
 // "done"). One that is in none, or in one of a later version, is still to do

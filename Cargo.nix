@@ -7729,6 +7729,11 @@ rec {
             packageId = "hex";
           }
           {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
           }
@@ -8526,6 +8531,11 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -8808,7 +8818,9 @@ rec {
             packageId = "tempfile";
           }
         ];
-
+        features = {
+        };
+        resolvedDefaultFeatures = [ "testing" ];
       };
       "commonty-app-pages" = rec {
         crateName = "commonty-app-pages";
@@ -8860,6 +8872,10 @@ rec {
           {
             name = "commonty-pages-engine";
             packageId = "commonty-pages-engine";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -8916,6 +8932,11 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
           }
           {
             name = "commonty-storage-net";
@@ -9009,6 +9030,11 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
             features = [ "testing" ];
           }
           {
@@ -9254,6 +9280,11 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -9362,6 +9393,11 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
           }
           {
             name = "commonty-storage-net";

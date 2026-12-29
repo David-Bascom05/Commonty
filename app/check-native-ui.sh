@@ -245,6 +245,8 @@ if [[ $beside == *,window,* ]]; then
   SMOKE_WEB_PROCESS_ENDS=1 run_case smoke 180 1280x800
   grep -qF 'smoke: the page came back after its web process ended' "$ui_logs/smoke.log"
   grep -qF 'web process terminated: Crashed' "$ui_logs/smoke.log"
+  # a worker goes by the window's policy (tauri/src/policy.rs)
+  grep -qF 'tried what the policy forbids: refused, refused' "$ui_logs/smoke.log"
   # and the same for a page that stops answering while its process lives
   SMOKE_WEB_PROCESS_HANGS=1 run_case smoke 180 1280x800
   grep -qF 'web process: the page has not answered for 20 s' "$ui_logs/smoke.log"

@@ -88,6 +88,7 @@ crate::pages::lines: impl Pages
 crate::pages::links: impl Pages
 crate::pages::moving: impl Pages
 crate::pages::rows: impl Pages
+crate::pages::stamps: impl Pages
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64
@@ -155,6 +156,7 @@ crate::pages::whole: impl Pages :: pub fn versions(&self) -> Vec<(DocId, Vec<u8>
 crate::pages::whole: impl Pages :: pub fn whole(&self, page: &str) -> Result<Whole, String>
 crate::pages::whole: pub struct Late
 crate::pages::whole: pub struct Whole
+crate::pages::whose: impl Pages
 crate::pages::written: impl Pages
 crate::pages::written: impl Pages :: pub fn written_at_once(&mut self, db: &str, row: &str, column: &str, here: &Value, device: DeviceKey, there: &Value) -> Result<(), String>
 crate::pages_boxes: impl Objects for Boxes<'_>
@@ -224,3 +226,4 @@ crate::shared: impl Places
 crate::shared: impl Shelf for Content<'_>
 crate::shared: impl Stuck
 crate::shared::shared_files: impl Place
+crate::tell: impl Told

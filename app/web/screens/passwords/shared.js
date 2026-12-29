@@ -5,6 +5,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, take, status } from "../../app.js";
 import { popup } from "../../kit/popup.js";
+import { failure, keep } from "../../kit/failure.js";
 import { movesAlong } from "./views.js";
 import "../../kit/field.js";
 import "../../kit/row.js";
@@ -37,16 +38,24 @@ export function people(folder) {
   const pin = (id) => (status?.needsPin ? el("c-pin", { id, label: "Device PIN" }) : null);
   const send = async (what, person, id, rung, name) => {
     const v = await ask({ do: what, folder: folder.id, person, rung, pin: status?.needsPin ? take(id) : null });
-    if (v.unkept) fail(`Changed, but not everything could be read again: ${v.unkept}`);
+    // made: why the people could not be read again is for Recent errors, and they are shown as they are now
+    if (v.unkept) keep(failure(v.unkept));
     if (what === "sharedUninvite") off.push(name);
-    if (v.members) draw(v); else if (off.length && folder.items.length) body.prepend(change());
+    draw(v.members ? v : changed(what, person, rung));
   };
   // whoever was taken off keeps what they saw: those passwords are changed where they are used
   const off = [];
   const change = () => el("div", { className: "pw-off" },
     el("c-notice", { tone: "warn", text: `${off.join(" and ")} could see ${folder.items.length === 1 ? "this entry" : "these entries"}, and may have kept ${folder.items.length === 1 ? "it" : "them"}. Change the passwords where they are used:` }),
     el("div", { className: "rows" }, ...folder.items.map((r) => el("c-row", { title: r.name, meta: r.login?.username || "" }))));
+  let last;
+  const changed = (what, person, rung) => {
+    const x = [...last.members, ...last.others].find((m) => m.key === person);
+    const others = last.others.filter((m) => m !== x), members = last.members.filter((m) => m !== x);
+    return what === "sharedInvite" ? { ...last, others, members: [...members, { ...x, rung, invited: true, canRemove: true }] } : { ...last, members, others: [...others, { key: person, username: x.username }] };
+  };
   const draw = (v) => {
+    last = v;
     const row = (x) => {
       const r = el("c-row", { icon: "person", title: x.me ? `${x.username} (you)` : x.username, meta: `${may(x.rung)} · ${x.invited ? "added to this folder" : `in ${folder.accountName}`}`, action: x.canRemove ? "Remove" : undefined });
       r.onaction = () => {

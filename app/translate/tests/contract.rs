@@ -194,7 +194,7 @@ fn lines(t: &Arc<Translate>) -> Vec<Value> {
 }
 
 // sound, at several times the pace of speech, until `done`
-fn hear_until(t: &Arc<Translate>, what: &str, done: impl Fn() -> bool) {
+fn hear_until(t: &Arc<Translate>, what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < end, "never: {what}");
@@ -543,6 +543,36 @@ fn their_words_go_to_the_earbuds_and_yours_to_the_speaker_each_once() {
     assert_eq!(mine.matches("Hello, is there").count(), 1, "{mine}");
     assert!(!mine.contains('有'), "{mine}");
     assert!(p.said.lock().unwrap().iter().all(|u| (u.out == Out::Earbuds) == (u.lang == "en")));
+}
+
+#[test]
+fn the_voice_says_a_doubted_line_only_after_its_sign_was_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan { wrong: true, ..Plan::default() }, phone());
+    ask(&t, json!({ "do": "set", "speak": true }));
+    ask(&t, json!({ "do": "start" }));
+    let sign = || lines(&t).iter().find(|l| l["doubts"].as_array().unwrap().iter().any(|d| d["thing"] == "left")).map(|l| l["line"].clone());
+    let mut seen = None;
+    hear_until(&t, "the wrong word said", || {
+        let said = on(&p, Out::Speaker).contains('右');
+        if seen.is_none() && sign().is_some() {
+            assert!(!said, "before its sign");
+            seen = Some(Instant::now());
+        }
+        said
+    });
+    let waited = seen.expect("a sign").elapsed();
+    assert!((300..2000).contains(&waited.as_millis()), "{waited:?}");
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "clear" }));
+    // the phrase that is sure, pressed meanwhile: that is said, and not the line
+    p.said.lock().unwrap().clear();
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "its sign", || sign().is_some());
+    ask(&t, json!({ "do": "tell", "text": "Turn left.", "fixed": "请左转。", "of": sign().unwrap() }));
+    hear_until(&t, "the phrase said", || on(&p, Out::Speaker).contains("请左转"));
+    assert!(!on(&p, Out::Speaker).contains('右'), "{}", on(&p, Out::Speaker));
 }
 
 #[test]
@@ -1188,9 +1218,46 @@ fn every_language_of_typed_text_has_the_phrases_and_is_known_to_the_phones_voice
         assert!(known.contains(&format!("\"{}\"", t.code)), "{}", t.code);
         let line = phrases.lines().find_map(|l| l.trim().strip_prefix(&format!("{}: ", t.code))).expect(t.code);
         let all: Vec<String> = serde_json::from_str(line.trim_end_matches(',')).unwrap();
-        assert_eq!(all.len(), 25, "{}", t.code);
-        assert!(all.iter().all(|p| !p.trim().is_empty() && p.chars().count() <= 60), "{}", t.code);
+        assert_eq!(all.len(), 40, "{}", t.code);
+        assert!(all.iter().all(|p| !p.trim().is_empty() && p.chars().count() <= 80), "{}", t.code);
     }
+}
+
+// `code: [..]` of each language in a script of the window
+fn listed(script: &str, code: &str) -> Vec<String> {
+    let line = script.lines().find_map(|l| l.trim().strip_prefix(&format!("{code}: "))).expect(code);
+    serde_json::from_str(line.trim_end_matches(',')).unwrap()
+}
+
+/// One table a language, for a native speaker to go through. After a change:
+/// WRITE_PHRASES=1 cargo test -p commonty-app-translate one_table
+#[test]
+fn one_table_has_every_fixed_phrase_for_a_native_speaker_to_read() {
+    let parts = [include_str!("../../web/screens/translate/phrases.js"), include_str!("../../web/screens/translate/words.js")];
+    // and the words a wrong translation is found by, as the sign shows them
+    let shown = |code: &str| commonty_app_translate::careful::shown(commonty_translate::Tongue::of(code).unwrap());
+    let all = |code: &str| parts.iter().flat_map(|p| listed(p, code)).chain(shown(code)).collect::<Vec<_>>();
+    let mut table = String::from("# Every fixed phrase, for native speakers
+
+No native speaker has read these yet. They were written for the app, and are
+shown and said to people as they stand here. For your language: read each line,
+and say what is wrong or what one would say instead. Polite, to a stranger; the
+last lines are words on buttons, and single words that matter.
+
+Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
+");
+    let english = all("en");
+    for t in commonty_translate::tongues::TONGUES.iter().filter(|t| t.code != "en") {
+        table += &format!("\n## {}\n\n| | English | {} | Wrong? |\n| --- | --- | --- | --- |\n", t.english, t.name);
+        for (i, (en, it)) in english.iter().zip(all(t.code)).enumerate() {
+            table += &format!("| {} | {en} | {it} | |\n", i + 1);
+        }
+    }
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/translator-phrases.md");
+    if std::env::var_os("WRITE_PHRASES").is_some() {
+        std::fs::write(&file, &table).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap().replace("\r\n", "\n"), table);
 }
 
 #[test]
@@ -1407,4 +1474,71 @@ fn a_talk_is_saved_under_what_it_is_called_and_said_more_into_the_same_file() {
     ask(&t, json!({ "do": "start" }));
     hear_lines(&t, 1);
     assert_eq!(save("2026-12-23 16.00.00", "").0, "Translations/2026-12-23 16.00.00.txt");
+}
+
+#[test]
+fn a_translation_comes_back_to_the_one_who_typed_it_after_it_is_there_to_read() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "set", "into": "es" }));
+    ask(&t, json!({ "do": "write", "text": "Where is the station?" }));
+    soon("translated", || state(&t)["typed"]["said"] == "¿Dónde está la estación?");
+    let typed = state(&t)["typed"].clone();
+    assert_eq!((&typed["working"], &typed["checking"], &typed["back"]), (&json!(false), &json!(true), &Value::Null), "copied and shown without waiting");
+    soon("back", || state(&t)["typed"]["back"] == "Where is the station?" && state(&t)["typed"]["checking"] == false);
+    // what they answer is read by the person: it is in their language already
+    ask(&t, json!({ "do": "set", "into": "en" }));
+    assert_eq!(written(&t, "¿Dónde está la estación?")["back"], Value::Null);
+    ask(&t, json!({ "do": "clear" }));
+    // typed into a talk too
+    ask(&t, json!({ "do": "start" }));
+    ask(&t, json!({ "do": "tell", "text": "12 Garden Road" }));
+    let line = || state(&t)["lines"].as_array().unwrap().iter().find(|l| l["typed"] == true).unwrap().clone();
+    soon("the line's", || line()["back"] == "12 Garden Road");
+    assert_eq!(line()["said"], "花园路12号");
+}
+
+#[test]
+fn two_people_type_to_each_other_in_a_language_nobody_listens_for() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let tell = |side: &str, text: &str| t.handle(&json!({ "do": "tell", "side": side, "text": text }));
+    assert!(tell("yours", "no").is_err() && t.handle(&json!({ "do": "open", "with": "en" })).is_err());
+    ask(&t, json!({ "do": "set", "listenOnly": true }));
+    assert_eq!(ask(&t, json!({ "do": "open", "with": "es" }))["with"], "es");
+    tell("yours", "Where is the station?").unwrap();
+    let line = |i: usize| state(&t)["lines"][i].clone();
+    soon("theirs to read", || line(0)["back"] == "Where is the station?");
+    assert_eq!((&line(0)["side"], &line(0)["said"]), (&json!("yours"), &json!("¿Dónde está la estación?")));
+    tell("theirs", "¿Dónde está la estación?").unwrap();
+    soon("mine to read", || line(1)["said"] == "Where is the station?");
+    assert_eq!((&line(1)["side"], &line(1)["back"]), (&json!("theirs"), &Value::Null));
+    // said aloud in the language of the one who reads it
+    ask(&t, json!({ "do": "again", "line": line(0)["line"] }));
+    soon("said", || p.said.lock().unwrap().iter().any(|u| u.lang == "es" && u.text.contains("estación")));
+    // a word that would hurt was lost: it says so, with the phrase that is sure
+    assert_eq!(line(0)["doubts"], json!([]));
+    tell("yours", "Peanuts too.").unwrap();
+    let doubt = json!([{ "thing": "peanuts", "said": "peanuts", "meant": "cacahuetes", "not": false, "phrase": "allergic" }]);
+    soon("doubted", || line(2)["doubts"] == doubt);
+    assert_eq!(line(2)["said"], "Las manzanas también.");
+    ask(&t, json!({ "do": "tell", "text": "I am allergic to peanuts.", "fixed": "Tengo alergia a los cacahuetes." }));
+    assert_eq!((&line(3)["said"], &line(3)["doubts"]), (&json!("Tengo alergia a los cacahuetes."), &json!([])));
+    // and a time and a day
+    tell("yours", "The train leaves on Thursday at ten to eight.").unwrap();
+    let wrong = |i: usize| line(i)["doubts"].as_array().unwrap().iter().map(|d| (d["said"].clone(), d["meant"].clone())).collect::<Vec<_>>();
+    soon("doubted", || wrong(4) == [(json!("7:50"), json!("7:50")), (json!("Thursday"), json!("jueves"))]);
+    // nobody listens, and no talk that is listened to begins over it
+    assert!(t.handle(&json!({ "do": "start" })).is_err() && !p.mic.load(Ordering::SeqCst));
+    assert!(t.handle(&json!({ "do": "open", "with": "fr" })).is_err());
+    assert_eq!(state(&t)["unsaved"], true);
+    let closed = ask(&t, json!({ "do": "clear" }));
+    assert_eq!((&closed["with"], &closed["lines"]), (&Value::Null, &json!([])));
+    // a talk that is listened to: the other one speaks
+    ask(&t, json!({ "do": "start" }));
+    assert!(tell("theirs", "no").is_err());
+    t.over();
+    assert!(t.handle(&json!({ "do": "open", "with": "es" })).is_err());
 }

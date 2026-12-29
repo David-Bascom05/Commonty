@@ -40,9 +40,14 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub body: T
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub position: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub writer: String
+crate: impl Added
+crate: impl Added :: pub fn id(&self) -> &str
+crate: impl Added :: pub fn name(&self) -> Result<String, String>
 crate: impl Adder
 crate: impl Adder :: pub fn print(&self, bytes: &mut dyn Read) -> std::io::Result<String>
 crate: impl Adder :: pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags, small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64, same: &dyn Fn(&str) -> Option<String>) -> Result<Added, String>
+crate: impl Before
+crate: impl Before :: pub fn of(&self, name: &str) -> Option<String>
 crate: impl Default for LibrarySettings
 crate: impl LostFile
 crate: impl LostFile :: pub fn store(&self, b: &dyn Blobs) -> Result<(), String>
@@ -64,7 +69,9 @@ crate: impl Music :: pub fn cache_start(&mut self, b: &dyn Blobs, track: &str, q
 crate: impl Music :: pub fn cached(&self) -> &BTreeMap<String, Cached>
 crate: impl Music :: pub fn cached_bytes(&self) -> u64
 crate: impl Music :: pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String>
+crate: impl Music :: pub fn choose_covers(&mut self, mine: &Mine, on: bool, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn clear_history(&mut self, mine: &Mine, now: i64) -> Result<(), String>
+crate: impl Music :: pub fn covers_chosen(&self) -> Option<bool>
 crate: impl Music :: pub fn details(&self, mbid: &str) -> Option<&serde_json::Value>
 crate: impl Music :: pub fn download_done(&mut self, object: &str) -> Result<(), String>
 crate: impl Music :: pub fn download_part(&self, b: &dyn Blobs, object: &str, i: u64) -> Result<bool, String>
@@ -117,6 +124,7 @@ crate: impl Music :: pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Re
 crate: impl Music :: pub fn save_playlist(&mut self, mine: &Mine, p: Playlist) -> Result<(), String>
 crate: impl Music :: pub fn save_record(&mut self, mine: &Mine, mut r: Record) -> Result<(), String>
 crate: impl Music :: pub fn saved(&self) -> &Saved
+crate: impl Music :: pub fn send_late(&mut self, b: &dyn Blobs, name: &str, text: &str) -> Result<(), String>
 crate: impl Music :: pub fn servers(&self) -> &Servers
 crate: impl Music :: pub fn set_details(&mut self, b: &dyn Blobs, mbid: &str, d: serde_json::Value) -> Result<(), String>
 crate: impl Music :: pub fn set_library_settings(&mut self, b: &dyn Blobs, s: LibrarySettings) -> Result<(), String>
@@ -133,10 +141,12 @@ crate: impl Music :: pub fn state_writes(&self) -> u64
 crate: impl Music :: pub fn stored(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String>
 crate: impl Music :: pub fn subscribe(&mut self, mine: &Mine, url: &str, title: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn subscriptions(&self) -> &Subscriptions
+crate: impl Music :: pub fn take_late(&mut self, name: &str, text: &str) -> Result<bool, String>
 crate: impl Music :: pub fn track(&self, id: &str) -> Option<&Track>
 crate: impl Music :: pub fn track_range(&self, b: &dyn Blobs, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate: impl Music :: pub fn tracks(&self) -> impl Iterator<Item = &Track>
 crate: impl Music :: pub fn trash(&self) -> Vec<(&Track, i64)>
+crate: impl Music :: pub fn undo_late(&mut self, name: &str, was: Option<&str>) -> Result<(), String>
 crate: impl Music :: pub fn unsubscribe(&mut self, mine: &Mine, url: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn warm(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(), String>
 crate: impl OfflineFile
@@ -162,6 +172,7 @@ crate: pub fn open_change() -> serde_json::Value
 crate: pub mod mine
 crate: pub struct Added
 crate: pub struct Adder
+crate: pub struct Adder :: pub loud: Option<Loud>
 crate: pub struct Before(Local)
 crate: pub struct Fetched
 crate: pub struct LostFile
@@ -215,7 +226,6 @@ crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deseriali
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub cache_cap: Option<u64>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub changed: i64
-crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub covers: Option<bool>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub download_cap: Option<u64>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub history_from: i64
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub history_paused: bool
@@ -227,6 +237,9 @@ crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item :: Album(String)
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item :: Artist(String)
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item :: Track(String)
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Covers
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Covers :: pub changed: i64
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Covers :: pub on: bool
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub at: i64
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub name: String
@@ -286,6 +299,8 @@ crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct 
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub password: String
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub removed: bool
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub user: String
+crate::mine: impl Covers
+crate::mine: impl Covers :: pub fn merge(&self, other: &Covers) -> Covers
 crate::mine: impl Folders
 crate::mine: impl Folders :: pub fn active(&self) -> impl Iterator<Item = (&String, &Folder)>
 crate::mine: impl Folders :: pub fn merge(&self, other: &Folders) -> Folders
@@ -316,8 +331,6 @@ crate::mine: impl Servers :: pub fn active(&self) -> impl Iterator<Item = (&Stri
 crate::mine: impl Servers :: pub fn merge(&self, other: &Servers) -> Servers
 crate::mine: impl Servers :: pub fn valid(&self) -> bool
 crate::mine: impl Settings
-crate::mine: impl Settings :: pub fn covers_chosen(&self) -> Option<bool>
-crate::mine: impl Settings :: pub fn look_for_lyrics(&mut self, on: bool)
 crate::mine: impl Settings :: pub fn looks_up(&self) -> bool
 crate::mine: impl Settings :: pub fn merge(&self, other: &Settings) -> Settings
 crate::mine: impl Subscriptions

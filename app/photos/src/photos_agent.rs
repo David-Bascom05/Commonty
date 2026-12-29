@@ -284,7 +284,7 @@ impl PhotosAgentExt for Device {
                 let _ = size;
                 let len = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
                 let one = if len >= BIG { Bring::Big(Picked::at(file.to_path_buf()), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
-                let (mut added, _) = self.photos_bring(vec![one])?;
+                let (mut added, _) = self.photos_bring(vec![one], true)?;
                 let (id, shared) = match added.pop().ok_or("nothing was added")?.0 {
                     Added::Entry { id, shared } => (id, shared),
                     Added::Failed(e) => return Err(e),

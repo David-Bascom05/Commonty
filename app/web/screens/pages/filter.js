@@ -5,7 +5,7 @@
 // which have a colour, is chosen here as well
 "use strict";
 
-import { kindOf } from "./grid.js";
+import { isTime, isWriter, kindOf, typed } from "./grid.js";
 
 const EMPTY = [["empty", "is empty"], ["filled", "is not empty"]];
 const HOWS = {
@@ -21,6 +21,11 @@ const HOWS = {
 HOWS.rollup = HOWS.formula;
 HOWS.choices = HOWS.relation;
 HOWS.id = HOWS.number;
+HOWS.madeat = HOWS.changedat = HOWS.date;
+// what a field beside it takes
+const fieldOf = (col) => (isTime(col) ? "date" : col.type);
+// the app finds rows by what is in a cell: who wrote is a name only the window has
+export const findable = (columns) => columns.filter((c) => !isWriter(c));
 export const howsOf = (type) => HOWS[type] ?? HOWS.text;
 export const asks = (how) => !["empty", "filled", "on", "off"].includes(how);
 
@@ -59,8 +64,8 @@ export function given(filters, columns) {
   const out = [];
   for (const f of inForce(filters, columns)) {
     if (f.of) continue; // one of several would do
-    const type = kindOf(columns.find((c) => c.id === f.prop));
-    if (["formula", "rollup", "unknown"].includes(type) || out.some((x) => x.prop === f.prop)) continue;
+    const col = columns.find((c) => c.id === f.prop), type = kindOf(col);
+    if (!typed(col) || out.some((x) => x.prop === f.prop)) continue;
     if (f.how === "is") out.push({ prop: f.prop, value: ["relation", "choices"].includes(type) ? [f.value] : f.value });
     if (f.how === "on") out.push({ prop: f.prop, value: true });
   }
@@ -74,13 +79,13 @@ export const start = (c) => ({ prop: c.id, how: howsOf(kindOf(c))[0][0], value: 
 function parts(f, { el, columns, options, set, done }) {
   const col = columns().find((c) => c.id === f.prop) ?? columns()[0];
   const list = ["select", "choices"].includes(kindOf(col)) ? (col.options ?? []).map((o) => [o, o]) : col.type === "relation" ? (options()[col.id] ?? []).map((o) => [o.id, o.name || "Untitled"]) : null;
-  const kind = col.type === "date" ? "date" : col.type === "number" || f.how === "above" || f.how === "below" ? "number" : "text";
+  const kind = fieldOf(col) === "date" ? "date" : col.type === "number" || f.how === "above" || f.how === "below" ? "number" : "text";
   return [choice(el, "Column", columns().map((c) => [c.id, c.name]), col.id, (id) => set({ ...f, ...start(columns().find((c) => c.id === id)) })),
     // the value stays where the field beside it is the same
-    choice(el, "Condition", howsOf(kindOf(col)), f.how, (how) => set({ ...f, how, value: !asks(how) || valueOf(col.type, how, textOf(f.value)) === null ? null : f.value })),
+    choice(el, "Condition", howsOf(kindOf(col)), f.how, (how) => set({ ...f, how, value: !asks(how) || valueOf(fieldOf(col), how, textOf(f.value)) === null ? null : f.value })),
     !asks(f.how) ? null
       : list ? choice(el, "Value", [["", ""], ...list], f.value ?? "", (v) => { f.value = v || null; done(); })
-        : el("c-field", { label: "Value", bare: true, type: kind, value: textOf(f.value), maxlength: 200, oninput: (e) => { f.value = valueOf(col.type, f.how, e.currentTarget.value); done(); } })];
+        : el("c-field", { label: "Value", bare: true, type: kind, value: textOf(f.value), maxlength: 200, oninput: (e) => { f.value = valueOf(fieldOf(col), f.how, e.currentTarget.value); done(); } })];
 }
 
 // the panel's inside. columns(), options(): the table's now; done(): they changed

@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod both;
-pub use both::Write;
+pub use both::{Put, Stamp, Write};
 mod undo;
 pub use undo::{Tracked, Undone, MAX_STEPS};
 
@@ -1110,7 +1110,7 @@ impl Doc {
     // ----- comments and the inbox: plain maps and lists of entries -----
 
     pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error> {
-        if !["threads", "entries", "meta", "emoji"].contains(&map) {
+        if !["threads", "entries", "reactions", "meta", "emoji"].contains(&map) {
             return Err(Error::Refused(map.into()));
         }
         self.doc.get_map(map).insert(key, json_to_loro(v)).map_err(corrupt)?;

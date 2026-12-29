@@ -2,8 +2,9 @@
 //! Only that is written: every cell stays as it is
 use crate::book::{Book, Changed};
 use crate::filter::{rows, Attrs};
-use crate::formula::{COLUMNS, ROWS};
+use crate::formula::{Area, COLUMNS, ROWS};
 use crate::shift::HELD;
+use crate::styles::{Borders, Look, Numbers};
 use crate::tree::Node;
 use crate::xml::Tag;
 use crate::{Refused, DAMAGED};
@@ -72,6 +73,33 @@ impl Book {
         let at = if by.columns { (by.sheet, 0, first.0) } else { (by.sheet, first.0, 0) };
         let dirty = if by.columns { Default::default() } else { mid.counting() };
         self.carry(&mut new, dirty, &Some, now)?;
+        self.became(new, at);
+        while self.held_cells() > HELD && self.forget() {}
+        Ok(self.whole(Some(at)))
+    }
+}
+
+impl Book {
+    // cells with letters of another size, and rows whose height Excel had seen
+    // to again without one: every program makes them as high as they need. A
+    // height a person gave stays
+    pub(crate) fn grown(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>, borders: Option<Borders>, now: f64) -> Result<Changed, Refused> {
+        let file = self.sheets.get(sheet).and_then(|s| s.file.clone()).ok_or(DAMAGED)?;
+        let mut mid = Book::open(self.bytes()?).map_err(|_| LOST)?;
+        if mid.dressed(sheet, a, look, numbers, borders)?.cells.is_empty() {
+            return Ok(self.told(&[]));
+        }
+        let drawn = Book::open(mid.bytes()?).map_err(|_| LOST)?;
+        let new = rows(&drawn.package.text(&file)?, (a.top, a.bottom), &|_, tag| match tag {
+            Some(t) if t.attr("ht").is_some() && t.on("customHeight") != Some(true) => vec![("ht", None)],
+            _ => Vec::new(),
+        })?;
+        let mut new = Book::open(drawn.package.with(&BTreeMap::from([(file, Some(new))]))?).map_err(|_| LOST)?;
+        if !mid.has_the_cells_of(&new) || !mid.styles.same(&new.styles) {
+            return Err(LOST);
+        }
+        let at = (sheet, a.top, a.left);
+        self.carry(&mut new, Default::default(), &Some, now)?;
         self.became(new, at);
         while self.held_cells() > HELD && self.forget() {}
         Ok(self.whole(Some(at)))

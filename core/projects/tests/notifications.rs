@@ -363,3 +363,94 @@ fn an_issue_is_one_row_of_the_inbox() {
     assert_eq!(at(&mut p.bob, json!({ "do": "note", "ids": ids, "action": "snooze", "until": NOW + 60 })), (0, 2, json!(0)));
     assert_eq!(at(&mut p.bob, json!({ "do": "note", "ids": ids, "action": "unsnooze" })), (2, 0, json!(1)));
 }
+
+// whoever gave an issue away hears of an answer, of its end, and that it came back
+#[test]
+fn who_gave_an_issue_hears_what_becomes_of_it() {
+    let mut p = Pair::new();
+    let a = p.issue("Fix the gate");
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    assert_eq!(p.ann.to_say(NOW), vec![]);
+    let team = ask(&mut p.ann, json!({ "do": "team", "team": p.team }));
+    let done = team["statuses"].as_array().unwrap().iter().find(|s| s["kind"] == "completed").unwrap()["id"].clone();
+    // (each a while after the one before)
+    let mut at = NOW;
+    let mut said = |p: &mut Pair, what: Value| {
+        at += 600;
+        ask(&mut p.bob, what);
+        p.sync();
+        p.ann.to_say(at).into_iter().map(|s| s.title).collect::<Vec<_>>()
+    };
+    assert_eq!(said(&mut p, json!({ "do": "comment", "id": a, "text": "On it" })), ["bob commented on ENG-1"]);
+    assert_eq!(said(&mut p, json!({ "do": "set", "ids": [a], "field": "status", "value": done })), ["bob set ENG-1 to Done"]);
+    assert_eq!(said(&mut p, json!({ "do": "set", "ids": [a], "field": "assignee", "value": null })), ["bob handed ENG-1 back"]);
+    let inbox = ask(&mut p.ann, json!({ "do": "inbox" }));
+    assert_eq!(inbox["notes"].as_array().unwrap().iter().filter(|n| n["what"] == "passed" && n["kind"] == "status").count(), 1);
+    // given back to the one who made it, that is all that is said
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    assert_eq!(said(&mut p, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "ann" })), ["bob assigned you ENG-1"]);
+    // what they chose stands
+    ask(&mut p.ann, json!({ "do": "setReach", "kind": "comments", "reach": "inbox" }));
+    assert_eq!(said(&mut p, json!({ "do": "comment", "id": a, "text": "Good" })), Vec::<String>::new());
+}
+
+// an issue only followed stays in the inbox; one's own pops up
+#[test]
+fn only_what_is_the_persons_own_pops_up_by_itself() {
+    let mut p = Pair::new();
+    let (a, b) = (p.issue("Fix the gate"), p.issue("Oil the hinge"));
+    p.sync();
+    ask(&mut p.bob, json!({ "do": "subscribe", "issue": a }));
+    ask(&mut p.bob, json!({ "do": "comment", "id": b, "text": "Which oil?" }));
+    p.sync();
+    assert_eq!(p.bob.to_say(NOW), vec![]);
+    for i in [&a, &b] {
+        ask(&mut p.ann, json!({ "do": "comment", "id": i, "text": "See the shed" }));
+    }
+    p.sync();
+    assert_eq!(p.bob.to_say(NOW).iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["ann commented on ENG-2"]);
+    assert_eq!(whats(&mut p.bob), ["comment", "comment"], "both are in the inbox");
+    // chosen by themselves, it is for all they follow
+    ask(&mut p.bob, json!({ "do": "setReach", "kind": "comments", "reach": "popup" }));
+    ask(&mut p.ann, json!({ "do": "comment", "id": a, "text": "Or the attic" }));
+    p.sync();
+    assert_eq!(p.bob.to_say(NOW + 400).len(), 1);
+}
+
+#[test]
+fn several_changes_to_one_issue_are_told_as_one() {
+    let mut p = Pair::new();
+    let (a, b) = (p.issue("Fix the gate"), p.issue("Oil the hinge"));
+    p.sync();
+    assert_eq!(p.ann.to_say(NOW), vec![]);
+    let says = |p: &mut Pair, issue: &str, text: &str| {
+        ask(&mut p.bob, json!({ "do": "comment", "id": issue, "text": text }));
+        p.sync();
+    };
+    let told = |p: &mut Pair, at: i64| p.ann.to_say(at).into_iter().map(|s| format!("{}: {}", s.title, s.text)).collect::<Vec<_>>();
+    // three at once
+    for t in ["One", "Two", "Three"] {
+        says(&mut p, &a, t);
+    }
+    assert_eq!(told(&mut p, NOW), ["bob commented on ENG-1: Three · 2 more"]);
+    // soon after: they wait, and another issue does not
+    says(&mut p, &a, "Four");
+    says(&mut p, &b, "Oiled");
+    assert_eq!(told(&mut p, NOW + 60), ["bob commented on ENG-2: Oiled"]);
+    says(&mut p, &a, "Five");
+    assert_eq!(told(&mut p, NOW + 299), [""; 0]);
+    assert_eq!(p.ann.next_to_say(NOW + 299), Some(NOW + 300));
+    assert_eq!(told(&mut p, NOW + 300), ["bob commented on ENG-1: Five · 1 more"]);
+    assert_eq!((told(&mut p, NOW + 700), p.ann.next_to_say(NOW + 700)), (vec![], None));
+    // a mention does not wait, and what was read meanwhile is not told
+    says(&mut p, &a, "Six");
+    assert_eq!(told(&mut p, NOW + 1000).len(), 1);
+    says(&mut p, &a, "@ann look");
+    assert_eq!(told(&mut p, NOW + 1010), ["bob mentioned you in ENG-1: @ann look"]);
+    says(&mut p, &a, "Seven");
+    assert_eq!(told(&mut p, NOW + 1020), [""; 0]);
+    ask(&mut p.ann, json!({ "do": "readAll" }));
+    assert_eq!(told(&mut p, NOW + 1400), [""; 0]);
+}

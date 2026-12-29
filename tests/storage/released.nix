@@ -2,7 +2,7 @@
 { pkgs }:
 let
   released = import ./released-package.nix { inherit pkgs; };
-  this = pkgs.callPackage ../../core/storage/package.nix { };
+  this = pkgs.callPackage ../../core/storage/package.nix { quick = true; };
 in
 pkgs.runCommand "storage-released"
   {

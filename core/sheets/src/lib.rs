@@ -5,23 +5,49 @@
 //! caller gets bytes, already read back and compared
 #![forbid(unsafe_code)]
 mod book;
+mod charts;
+#[cfg(test)]
+mod charts_tests;
+#[cfg(test)]
+mod edges_tests;
 mod eval;
 mod filter;
 #[cfg(test)]
 mod filter_tests;
+mod find;
+#[cfg(test)]
+mod find_tests;
 mod follow;
 mod formula;
 mod functions;
 mod graph;
 mod load;
+mod made;
+#[cfg(test)]
+mod made_tests;
+mod merge;
+#[cfg(test)]
+mod merge_tests;
 mod package;
+mod note;
+#[cfg(test)]
+mod note_tests;
+mod recast;
+#[cfg(test)]
+mod recast_tests;
 mod save;
+mod series;
+#[cfg(test)]
+mod series_tests;
 mod shift;
 mod size;
 #[cfg(test)]
 mod size_tests;
 mod sort;
 mod styles;
+mod tabs;
+#[cfg(test)]
+mod tabs_tests;
 mod tree;
 mod typed;
 mod work;
@@ -29,11 +55,16 @@ mod written;
 mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
+pub use charts::{Chart, Corner, Kind, Place};
 pub use formula::Area;
+pub use merge::Merge;
+pub use find::Seek;
+pub use made::empty;
 pub use filter::{Filter, Keep};
 pub use shift::Lines;
 pub use size::Size;
-pub use styles::{Across, Colour, Look, Made, Numbers};
+pub use tabs::Tab;
+pub use styles::{Across, Borders, Colour, Edges, Line, Look, Made, Numbers};
 use std::sync::Arc;
 
 /// Why a file, a cell or a change is refused, in words for a person

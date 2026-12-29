@@ -3,7 +3,9 @@
 // width, sections lie side by side where two fit, nothing lies over anything
 // else or runs out of it, and a section that grows under the pointer sends no
 // other to the other column (app/web/kit/sections.js).
-//   node widths.mjs <app/web> <chromium> [folder for pictures]
+// A call a page makes that the made-up app has no answer to is a fault with
+// the call's name, so an answer comes with the call and not after it.
+//   node widths.mjs <app/web> <chromium> [folder for pictures, or --quick: one width]
 // The app's own page with made-up answers; nothing is asked of any network.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,49 +21,57 @@ const APP = `(() => {
   const org = { id: "o", title: "Bakery", kind: "work", role: "owner", owners: ["ann"], mine: [], can: { add: true, teams: true, configure: true, leave: true }, settings: { storage: "owners", leaving: "stay" },
     people: [{ key: "1", username: "ann", me: true, role: "owner", teams: [] }, { key: "2", username: "bo", role: "member", teams: ["Ovens"], canChange: true, canRemove: true, roles: [], grants: [] }],
     teams: [{ id: "1", name: "Ovens", people: [{ username: "bo" }], grants: [], canChange: true }] };
+  // what the app answers to each call the pages make. One it has no words for is a
+  // fault that names it: the page would get another answer here than in the app
+  const only = (known, said) => (a) => (known.includes(a.do) ? said : undefined);
   const answers = {
-    manage: (a) => (a.do === "tvs" ? { tvs: [{ id: "1", name: "Living room", albums: [] }] } : null),
+    manage: (a) => ({ tvs: { tvs: [{ id: "1", name: "Living room", albums: [] }] } })[a.do],
     status: () => ({ setUp: true, unlocked: true, needsPin: false, keyStore: "the TPM", version: "1.0", username: "ann", mailDomain: "example.com", organisations: true,
       signIn: ["recovery", "password", "securityKey", "nativePasskey"], developer: true, lockPreviews: true, homesShort: 0,
       settings: { background: true, autostart: true, idleMinutes: 15, cacheMb: 200, crashReports: true, crashAlways: true, developer: true },
       apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords", "dictation", "translate"], uploads: { waiting: 0, error: null }, notOnBoxes: [],
       filesFolder: { path: "/home/ann/Commonty", mounted: true, problem: null },
       account: { username: "ann", admin: true, vouched: true, deviceChangesLeft: 10, removals: [], ways: [{ key: "1", kind: "device", name: "Laptop", thisDevice: true }, { key: "2", kind: "passkey", name: "Phone" }, { key: "3", kind: "password", name: "password" }] } }),
-    agent: () => ({ on: true, left: [], services: ["Git", "Files", "Mail"].map((label) => ({ name: label.toLowerCase(), label, on: true, app: true })), programs: [{ key: "1", name: "kitty", path: "/usr/bin/kitty", services: ["Git"], last: now - 120, allowed: true }] }),
+    agent: only(["state"], { on: true, left: [], services: ["Git", "Files", "Mail"].map((label) => ({ name: label.toLowerCase(), label, on: true, app: true })), programs: [{ key: "1", name: "kitty", path: "/usr/bin/kitty", services: ["Git"], last: now - 120, allowed: true }] }),
     my_boxes: () => [{ id: "1", name: "Living room", up: true }, { id: "2", name: "Cellar", up: false }],
     storage_usage: () => ({ used: 4e9, limit: 189e9 }),
-    control: (a) => ({ joined: [box("a1b2"), box("c3d4")], adminBoxes: { published: true, boxes: [box("a1b2")] } })[a.do],
+    control: (a) => ({ joined: [box("a1b2"), box("c3d4")], adminBoxes: { published: true, boxes: [box("a1b2")] }, adminBoxesKept: null })[a.do],
     admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, { name: "bo", key: "2" }], invites: [{ key: "1", email: "bo@example.com", sent: now }] })[a.do],
-    monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
-    network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "desktop.ann.internal", hosted: false, v6: "fd7a::2", v4: "100.64.0.3", connected: true }, { name: "db.blog.internal", hosted: true, v6: "fd7a::3", v4: null, connected: false }] }] }),
-    buckets: () => ({ address: "http://127.0.0.1:41731", buckets: ["my-backups", "website"], public: {}, waiting: [], not_sent: null }),
-    mail: (a) => ({ aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [],
-      signature: { text: "Ann", copies: [] }, oldState: { running: false, new: 0 }, openedSize: { size: 48.3e6 } })[a.do] ?? null,
-    movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : a.do === "trashed" ? { titles: [] } : { downloads: { videos: {} }, subtitles: {} }),
+    monty: (a) => ({ face: { tucked: true }, untuck: null, state: { on: true }, memory_list: { on: true, notes: [{ id: 1, text: "Short answers" }] } })[a.do],
+    network: only(["status"], { system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "desktop.ann.internal", hosted: false, v6: "fd7a::2", v4: "100.64.0.3", connected: true }, { name: "db.blog.internal", hosted: true, v6: "fd7a::3", v4: null, connected: false }] }] }),
+    buckets: only(["list"], { address: "http://127.0.0.1:41731", buckets: ["my-backups", "website"], public: {}, waiting: [], not_sent: null }),
+    mail: (a) => ({ groups: [{ id: "g1", name: "Book club", people: ["bo"] }], sendWaiting: null, aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [],
+      signature: { text: "Ann", copies: [] }, oldState: { running: false, new: 0 }, openedSize: { size: 48.3e6 } })[a.do],
+    movies: (a) => ({ downloads: { videos: [], bytes: 0 }, trashed: { titles: [] }, open: { downloads: { videos: {} }, subtitles: {} } })[a.do],
     music: (a) => ({ prefs: { songs: 1204, trash: 0, folders: true }, sound: { fade: 0, fadeMost: 12, on: false, bands: Array(10).fill(0), hz: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], most: 120 },
-      foldersView: { folders: [{ name: "Bandcamp", at: 0 }], running: false, last: now, lastSent: 12, failed: [], done: 0, total: 0 } })[a.do] ?? { supported: true, on: false },
-    pages: () => ({}), apps: () => ({ apps: {}, running: {} }),
-    dictation: (a) => ({ state: { account: { clean_up: true, clean_up_chinese: false, history: "month", modes: [{ app: "Terminal", mode: "code" }, { app: "KeePassXC", never: true }] }, device: { hotkey: "Ctrl+Alt+Space", languages: [] },
-      vocabulary: { words: [{ text: "Commonty" }], corrections: [{ heard: "come on tea", written: "Commonty" }] }, apps: [{ app: "Firefox", key: "firefox", lines: true }] }, status: { hotkey: "on" }, models: { models: [] } })[a.do] ?? null,
-    ai: (a) => (a.do === "models" ? { models: ["Model one"], named: {} } : a.do === "chats" ? { chats: [], projects: [] } : { settings: { on: true, things: {} }, monty: {}, boxes: [], chatgpt: {}, endpoint: { offered: true, port: 41733 },
+      subsonic: { supported: true, on: false }, foldersView: { folders: [{ name: "Bandcamp", at: 0 }], running: false, last: now, lastSent: 12, failed: [], done: 0, total: 0 } })[a.do],
+    pages: only(["prefs_read", "reminders"], {}), notices: only(["screen", "pressed"], null), people: only(["count", "servers"], null), opened_note: () => null, opened_code: () => null, here: only(["list", "size"], null), apps: () => ({ apps: {}, running: {} }),
+    dictation: (a) => ({ level: null, state: { account: { clean_up: true, clean_up_chinese: false, history: "month", modes: [{ app: "Terminal", mode: "code" }, { app: "KeePassXC", never: true }] }, device: { hotkey: "Ctrl+Alt+Space", languages: [] },
+      vocabulary: { words: [{ text: "Commonty" }], corrections: [{ heard: "come on tea", written: "Commonty" }] }, apps: [{ app: "Firefox", key: "firefox", lines: true }] }, status: { hotkey: "on" }, models: { models: [] } })[a.do],
+    ai: (a) => ({ models: { models: ["Model one"], named: {} }, chats: { chats: [], projects: [] }, state: { settings: { on: true, things: {} }, monty: {}, boxes: [], chatgpt: {}, endpoint: { offered: true, port: 41733 },
       keys: [{ id: "1", name: "Anthropic", providerName: "Anthropic", last4: "a1b2" }], apps: [{ id: "1", name: "Editor", lastUsed: now }],
-      local: { offered: true, suits: "s", getting: null, models: [{ id: "s", name: "Small model", size: 5e9, got: 5e9, ready: true, licence: "Apache 2.0" }, { id: "l", name: "Large model", size: 2e10, got: 0, licence: "Apache 2.0" }] } }),
-    translate: () => ({ models: { here: 3.5e6 }, choices: { faster: false }, voice: { can: true } }),
-    org: (a) => (a.do === "read" ? org : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
-    projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
-      notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
-    passwords: () => ({ available: true, defaultWait: 7, requests: [{ grant: "1", grantee: "bo", at: now * 1000 }], grants: [{ id: "1", grantee: "bo", waitDays: 7 }], on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
-    git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" }, rulesets: { sets: [{ name: "Main", tags: false, include: ["main"], enforcement: "active" }] } })[a.do] ?? {},
-    api_keys: () => ({ buckets: ["my-backups", "website"], repos: ["blog"], made: null, keys: [{ id: "K", name: "Backups", made: now, ends: 1.9e9, lastUsed: null, repos: null, buckets: { names: ["my-backups"], reach: 1, under: ["*"], asks: true, actions: ["bucket.read", "bucket.add", "bucket.overwrite", "bucket.delete"] } },
+      local: { offered: true, suits: "s", getting: null, models: [{ id: "s", name: "Small model", size: 5e9, got: 5e9, ready: true, licence: "Apache 2.0" }, { id: "l", name: "Large model", size: 2e10, got: 0, licence: "Apache 2.0" }] } } })[a.do],
+    translate: only(["state"], { models: { here: 3.5e6 }, choices: { faster: false }, voice: { can: true } }),
+    org: (a) => (a.do === "read" ? org : a.do === "spaces" ? [] : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : undefined),
+    projects: (a) => ({ aside: { teams: [] }, home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
+      notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do],
+    passwords: only(["status", "emergency"], { available: true, defaultWait: 7, requests: [{ grant: "1", grantee: "bo", at: now * 1000 }], grants: [{ id: "1", grantee: "bo", waitDays: 7 }], on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
+    git: (a) => ({ ...Object.fromEntries(["about", "actions", "branches", "caches", "commits", "environments", "images", "issues", "notifications", "packages", "readme", "refresh", "releases", "runs", "tags", "tree", "watch"].map((call) => [call, {}])), repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" }, rulesets: { sets: [{ name: "Main", tags: false, include: ["main"], enforcement: "active" }] } })[a.do],
+    api_keys: only(["list"], { buckets: ["my-backups", "website"], repos: ["blog"], made: null, keys: [{ id: "K", name: "Backups", made: now, ends: 1.9e9, lastUsed: null, repos: null, buckets: { names: ["my-backups"], reach: 1, under: ["*"], asks: true, actions: ["bucket.read", "bucket.add", "bucket.overwrite", "bucket.delete"] } },
       { id: "L", name: "Build server", made: now, ends: 1.9e9, lastUsed: now, buckets: { names: ["website"], reach: 1, under: ["*"], asks: false, actions: ["bucket.read", "bucket.add"] }, repos: { names: ["blog"], reach: 1, under: ["*"], asks: false, actions: ["repo.fetch", "repo.push"] } }] }),
-    photos: (a) => ({ session: { token: "t" }, trashKept: { days: 30 }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
-    computers: (a) => ({ list: { computers: [{ id: "c1", name: "dev", cores: 4, memory: 8, disk: 64, image: "nixos", box: "home2", ours: false, stage: "ready", state: "running", net: "x" }, { id: "c2", name: "build", cores: 2, memory: 4, disk: 32, image: "nixos", box: "home", ours: true, stage: "ready", state: "stopped", net: "x" }], images: [], nows: {}, room: null },
-      access: { key: "SHA256:abc", opened: {} }, allowance: { takes: [{ kind: "computer", id: "c1", name: "dev", cores: 4, memory: 8 }], free: { cores: 2, memory: 4 } } })[a.do] ?? null,
-    games: (a) => ({ servers: { mine: [], invited: [] }, server: { id: "g", name: "midgard", game: "valheim", address: "midgard.ann.internal", port: 2456, state: { state: "stopped", label: "stopped", tone: "grey" }, can: { settings: true, startStop: true, delete: true }, settings: {}, autoStopMins: 30, backupMins: 60, needs: { memory_mib: 4096 }, chips: {} } })[a.do] ?? {},
+    photos: (a) => ({ open: null, mapStatus: { ok: true }, session: { token: "t" }, trashKept: { days: 30 }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do],
+    computers: (a) => ({ now: null, list: { computers: [{ id: "c1", name: "dev", cores: 4, memory: 8, disk: 64, image: "nixos", box: "home2", ours: false, stage: "ready", state: "running", net: "x" }, { id: "c2", name: "build", cores: 2, memory: 4, disk: 32, image: "nixos", box: "home", ours: true, stage: "ready", state: "stopped", net: "x" }], images: [], nows: {}, room: null },
+      access: { key: "SHA256:abc", opened: {} }, allowance: { takes: [{ kind: "computer", id: "c1", name: "dev", cores: 4, memory: 8 }], free: { cores: 2, memory: 4 } } })[a.do],
+    games: (a) => ({ servers: { mine: [], invited: [] }, server: { id: "g", name: "midgard", game: "valheim", address: "midgard.ann.internal", port: 2456, state: { state: "stopped", label: "stopped", tone: "grey" }, can: { settings: true, startStop: true, delete: true }, settings: {}, autoStopMins: 30, backupMins: 60, needs: { memory_mib: 4096 }, chips: {} } })[a.do],
   };
   window.__errors = [];
+  window.__unknown = new Set();
   window.addEventListener("error", (e) => window.__errors.push(e.message));
-  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null)) } };
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    const action = args?.action ?? {}, said = answers[name]?.(action);
+    if (said === undefined) window.__unknown.add(name + (action.do ? " " + action.do : ""));
+    return Promise.resolve(structuredClone(said ?? null));
+  } } };
 })();`;
 
 const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
@@ -134,11 +144,16 @@ const WRONG = (room, wide, same) => `(() => {
   return [...found, ...window.__errors.splice(0)];
 })()`;
 
-const [web, chromium, pictures] = process.argv.slice(2);
+const [web, chromium, how] = process.argv.slice(2);
+const quick = how === "--quick", pictures = quick ? null : how;
 if (pictures) await mkdir(pictures, { recursive: true });
 const failed = [];
 let looked = 0;
 const site = await serve(web), b = await browser(chromium);
+// the calls made since that the made-up app has no answer to
+const known = async (p, what) => {
+  for (const call of await p.run("(() => { const all = [...window.__unknown]; window.__unknown.clear(); return all; })()")) failed.push(`${what}: it asks "${call}", which the made-up app does not know: give \`answers\` in tests/window/widths.mjs what the app says to it`);
+};
 const open = async (p, { screen, params, ready }, what) => {
   await p.run(`window.__went = import("./app.js").then((m) => m.go(${JSON.stringify(screen)}, ${JSON.stringify(params)}))`);
   await p.until(`document.querySelector(${JSON.stringify(ready)})`, what);
@@ -192,7 +207,7 @@ async function settingsPage(p, phone) {
   hold((await p.run("window.__backs.join()")) === (phone ? "out" : "out,out"), `back from one section alone: ${await p.run("window.__backs.join()")}`);
   hold(!(await p.run("window.__errors.splice(0).join()")), "an error on the page");
 }
-await Promise.all(SIZES.map(async ([width, height]) => {
+await Promise.all((quick ? SIZES.slice(1, 2) : SIZES).map(async ([width, height]) => {
   const p = await page(b, { width, height, still: true, script: APP });
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
@@ -202,9 +217,18 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       await open(p, at, what);
       for (const w of await p.run(WRONG(at.room, width >= 1280, !at.other))) failed.push(`${what}: ${w}`);
     } catch (e) { failed.push(`${what}: ${e.message}`); }
+    await known(p, what);
     looked++;
     if (pictures) await writeFile(join(pictures, `${at.name.replace(/[^a-z]+/gi, "-")}-${width}.png`), await p.shot());
   }
+  // that check itself, once
+  if (width === 1280) {
+    const before = failed.length;
+    await p.run(`import("./app.js").then((m) => m.invoke("mail", { action: { do: "nobody-knows" } }))`);
+    await known(p, "the check");
+    if (failed.splice(before).join().includes('"mail nobody-knows"') !== true) failed.push("a call the made-up app does not know goes unnoticed");
+  }
+  if (quick) { await p.close(); return; }
   if (width === 1440 || width === 390) try { await settingsPage(p, width === 390); } catch (e) { failed.push(`the settings page, ${width}: ${e.message}`); }
   if (width === 1920) try {
     // a section in use grows: each of the others stays in its column
