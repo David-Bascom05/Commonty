@@ -1578,7 +1578,8 @@ neighbours do. A test whose cases need nothing of each other lists them
 No job takes anything another one built, but three slow parts that only
 `flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
 `tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
-it does the outside crates of the flake's checks, each a derivation of its own.
+it does the outside crates of the flake's checks, each a derivation of its own,
+and the AI engine's C and C++, which few of the changes to its crates touch.
 All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 

@@ -1,6 +1,7 @@
 # What takes minutes to build and changes only with a lock file, kept in
 # main's cache for every run: the few parts of the VM tests' machines
-# (tests/kept.nix) and the outside crates of os.yml's checks. GitHub lets no
+# (tests/kept.nix), the outside crates of os.yml's checks and the AI engine's
+# C and C++. GitHub lets no
 # branch write what main's runs saved
 name: kept
 on:
@@ -10,6 +11,8 @@ on:
       - flake.lock
       - Cargo.nix
       - core/rust.nix
+      - core/ai/engine/native/**
+      - core/ai/engine/vendor/**
       - tests/kept.nix
       - os/base/system/kernel.nix
       - .github/kept.py
