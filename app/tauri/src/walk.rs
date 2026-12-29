@@ -2831,8 +2831,14 @@ fn desktop() -> Vec<Step> {
             for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
               await jump(bars(origin), origin); await pause(1800);
               const o = v.currentTime;
-              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
-              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              // three times at each place: one near jump takes 92 to 204 ms on a quiet machine, so
+              // the middle one of three goes over by chance now and then
+              let to, ms;
+              for (let i = 0; i < 3; i++) {
+                if (i) await pause(700);
+                to = v.currentTime + 10; ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+                await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              }
               if (away === null) continue;
               // the pointer rests on the bar where it will click: the stream is begun ahead
               const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
