@@ -1396,15 +1396,28 @@ mod registered {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             // a name put together at run time is one this scan cannot hold to
-            // the list: app.js alone passes a name on
-            let passes_on = ["invoke(name, args) {", "invoke(name, args).catch("];
+            // the list: only these pass a name on, and what Monty's helper is
+            // asked for is held to it below
+            let passes_on: &[&str] = if f.ends_with("web/app.js") {
+                &["invoke(name, args) {", "invoke(name, args).catch("]
+            } else if f.ends_with("web/monty/does.js") {
+                &["invoke(command, { action }); };"]
+            } else {
+                &[]
+            };
             for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
                 assert!(
-                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
+                    passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
                     "{} invokes a command it does not name: invoke({}",
                     f.display(),
                     part.lines().next().unwrap_or_default()
                 );
+            }
+            if f.ends_with("web/monty/does.js") {
+                for part in text.split("ask(").skip(1) {
+                    let name = part.strip_prefix('"').and_then(|p| p.split('"').next());
+                    assert!(name.is_some_and(|n| commands.contains(&n)), "{} asks for no command: ask({}", f.display(), part.lines().next().unwrap_or_default());
+                }
             }
             for part in text.split("invoke(\"").skip(1) {
                 let name = part.split('"').next().unwrap();
