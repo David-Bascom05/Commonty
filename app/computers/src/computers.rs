@@ -479,13 +479,26 @@ fn shown_here((one, typing): (std::sync::Arc<crate::terminal::One>, crate::termi
 fn desktop(sitting: &Sitting, what: &str, id: &str, name: &str) -> Result<Value, String> {
     let d = sitting.device();
     let door = d.computer_door(id, name)?;
+    let who = d.username()?;
     let v = match what {
         "desktopOpen" => json!({ "terminal": shown_here(crate::desktop::open(door.login())?, sitting)? }),
-        "desktopInstall" => crate::desktop::told(door.login(), "install")?,
+        "desktopInstall" => {
+            let v = crate::desktop::told(door.login(), "install")?;
+            crate::wished::over(sitting, &who, id);
+            v
+        }
         "desktopEnd" => crate::desktop::told(door.login(), "end")?,
-        _ => crate::desktop::told(door.login(), "state")?,
+        _ => {
+            let v = crate::desktop::told(door.login(), "state")?;
+            // made with one: it is on its way before the page asks for it
+            match (v["state"].as_str(), crate::wished::of(sitting, &who, id)) {
+                (Some("none"), (true, _)) => crate::desktop::told(door.login(), "install")?,
+                (Some("failed"), (true, true)) => json!({ "state": "installing" }),
+                _ => v,
+            }
+        }
     };
-    connected(&d.dir, &d.username()?, name, commonty_app_device::device::now());
+    connected(&d.dir, &who, name, commonty_app_device::device::now());
     Ok(v)
 }
 
@@ -670,7 +683,15 @@ impl ComputersExt for Device {
                     v
                 }).unwrap_or(Value::Null))
             }
-            "create" => Ok(shown(&self.computer_made(sitting, &username, action, None)?, &username)),
+            // with a desktop: installed once it has started
+            "create" => {
+                let c = self.computer_made(sitting, &username, action, None)?;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if let Some(id) = c["id"].as_str().filter(|_| action["desktop"] == true) {
+                    crate::wished::wish(sitting, &username, id);
+                }
+                Ok(shown(&c, &username))
+            }
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let now = self.computer_now(sitting, &username, id);

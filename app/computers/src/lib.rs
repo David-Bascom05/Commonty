@@ -11,6 +11,8 @@ pub mod reach;
 pub mod saves;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod terminal;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod wished;
 
 /// What this crate adds to the device
 pub mod prelude {

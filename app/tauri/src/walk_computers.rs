@@ -301,6 +301,10 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             if w.iter().any(|m| m.c["name"] == a["name"]) {
                 return Err("you have a computer by that name already".into());
             }
+            // the walk switches its desktop on
+            if a["name"] == "build" && action["desktop"] != true {
+                return Err("the form did not say that it has a desktop".into());
+            }
             let c = json!({ "id": a["id"], "name": a["name"], "os": a["os"], "cpuMillis": a["cpuMillis"], "memory": a["memory"],
                 "rootBytes": a["rootBytes"], "homeBytes": a["homeBytes"], "kind": "computer", "ours": a["where"] == "myHardwareOnly",
                 "running": true, "trashed": 0, "box": if a["where"] == "myHardwareOnly" { "home3" } else { "home2" }, "pending": "create" });

@@ -9,8 +9,9 @@ description: Choose its system and size.
 2. Type a **Name**: small letters, digits and dashes.
 3. Pick an **Image**, the system it starts with.
 4. Set **Cores**, **Memory** and **Disk**. The line under them shows the most a box can give.
-5. Under **Runs on**, choose **Any box** or **My hardware only**, which uses up to a share of what your boxes have.
-6. Click **Create**.
+5. To use it with windows and a mouse, switch on **Desktop** (macOS and Linux). It is installed once the computer has started, which takes a few minutes: [open its desktop](connect.md#open-its-desktop).
+6. Under **Runs on**, choose **Any box** or **My hardware only**, which uses up to a share of what your boxes have.
+7. Click **Create**.
 
 It is [backed up](backups.md) every day.
 
