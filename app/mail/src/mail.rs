@@ -19,6 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_shared_take::picked::{read_whole, Picked};
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
@@ -43,7 +44,7 @@ use commonty_storage::keys::{DeviceKey, KeySigner};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[cfg(not(target_os = "android"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 pub const INDEX: &str = commonty_app_device::reads::MAIL_INDEX;
@@ -322,8 +323,7 @@ pub trait MailExt {
     ) -> Result<Sent, String>;
     #[allow(clippy::too_many_arguments)]
     fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
-    #[cfg(not(target_os = "android"))]
-    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
+    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>;
     #[cfg(not(target_os = "android"))]
@@ -1025,19 +1025,9 @@ impl MailExt for Device {
     }
 
     /// A draft's files and those the person picked, each kept on this device
-    #[cfg(not(target_os = "android"))]
-    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String> {
+    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String> {
         self.account_key()?;
-        let mut picked = Vec::new();
-        for p in paths {
-            let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
-            if size > message::MOST {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
-            }
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            picked.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
-        }
-        self.attach_files(files, picked)
+        self.attach_files(files, read_whole(picked, message::MOST as u64, message::TOO_LARGE)?)
     }
 
     /// Files to attach as (name, bytes), however they were picked
@@ -1047,12 +1037,12 @@ impl MailExt for Device {
         let mut kept = files.to_vec();
         for (name, bytes) in picked {
             if bytes.len() > message::MOST {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+                return Err(message::TOO_LARGE.into());
             }
             let name = message::safe_file_name(&name);
             all.push(Attached { mime: message::mime_for(&name).into(), name: name.clone(), bytes });
             if !message::fits(&all, "") {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+                return Err(message::TOO_LARGE.into());
             }
             kept.push(crate::drafts::keep_file(self, &name, &all[all.len() - 1].bytes)?);
         }

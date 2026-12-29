@@ -19,6 +19,18 @@ use zeroize::Zeroizing;
 
 pub const PIN: &str = "654321";
 
+/// What a phone's picker gives, of these bytes
+pub fn gave(name: &str, bytes: &[u8]) -> commonty_shared_take::picked::Picked {
+    use std::io::{Seek, Write};
+    let mut f = tempfile::tempfile().unwrap();
+    f.write_all(bytes).unwrap();
+    commonty_shared_take::picked::Picked::new(name.into(), Some(bytes.len() as u64), 0, move || {
+        let mut f = f.try_clone()?;
+        f.rewind()?;
+        Ok(f)
+    })
+}
+
 pub fn pin() -> Option<Zeroizing<String>> {
     Some(Zeroizing::new(PIN.into()))
 }
