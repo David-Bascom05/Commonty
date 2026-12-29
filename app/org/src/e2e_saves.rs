@@ -593,6 +593,56 @@ fn a_file_goes_from_one_space_to_another_and_back() {
     });
 }
 
+// Its copy is sent just while that is noted, and the app stops before the
+// original is in Trash: the next start ends the same move
+#[test]
+fn a_move_whose_copy_went_at_a_bad_moment_ends_in_one_place() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, _| {
+        let found: Org = serde_json::from_value(json!({ "do": "found", "name": "beta", "kind": "work" })).unwrap();
+        let to = ann.org(&found).unwrap()["id"].as_str().unwrap().to_string();
+        ann.set_setting("space", &json!(id)).unwrap();
+        within("the lists are here", || ann.space_things(id).unwrap().iter().all(|t| !t.unsent) && ann.space_things(&to).is_ok());
+        let thing = ann.space_things(id).unwrap()[0].namespace.clone().unwrap();
+        let again = ann.space_across_late(&to, &thing, "plan.txt");
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        reached(&ann);
+        within("in one place", || { let _ = ann.shared_maintenance(); println!("{:?} {:?}", there(&ann, id), there(&ann, &to)); there(&ann, id).is_empty() && there(&ann, &to) == ["plan.txt"] && files_under(&ann.dir.join("shared/across")).is_empty() });
+        assert_eq!(again, 0, "copied once");
+        ann.set_setting("space", &json!(to)).unwrap();
+        assert_eq!(reads(&ann, &to, "plan.txt").as_deref(), Some("the plan"));
+    });
+}
+
+// Somebody deletes the file before it is copied: it stays deleted
+#[test]
+fn a_move_of_a_file_deleted_meanwhile_stops_and_says_who() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, _| {
+        let found: Org = serde_json::from_value(json!({ "do": "found", "name": "beta", "kind": "work" })).unwrap();
+        let to = ann.org(&found).unwrap()["id"].as_str().unwrap().to_string();
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.shared_save_file(id, "note.txt", b"a note").unwrap();
+        within("the lists are here", || ann.space_things(id).unwrap().iter().filter(|t| !t.unsent).count() == 2 && ann.space_things(&to).is_ok());
+        for (name, new) in [("plan.txt", false), ("note.txt", true)] {
+            let thing = ann.space_things(id).unwrap().into_iter().find(|t| t.name == name).unwrap().namespace.unwrap();
+            ann.space_across_after(&to, &thing, name, &|| {
+                let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
+                ann.with_shared(of, true, |c| {
+                    c.rename(name, &format!(".commonty/trash/1700000000/{name}"))?;
+                    // another file of its name is there by then
+                    if new { c.put(name, b"another", 5)?; }
+                    c.commit().map(|_| ())
+                }).unwrap();
+            });
+            within("said", || { let _ = ann.shared_maintenance(); ann.uploads().unwrap()["stays"] == json!([format!("{name} was deleted by ann")]) });
+        }
+        assert!(there(&ann, &to).is_empty(), "{:?}", there(&ann, &to));
+        assert_eq!(there(&ann, id), ["note.txt"]);
+        assert_eq!(reads(&ann, id, "note.txt").as_deref(), Some("another"));
+    });
+}
+
 #[test]
 fn a_rename_that_comes_second_takes_nobodys_file() {
     a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
