@@ -206,6 +206,13 @@ phone itself can read those previews.
   anyone's), after the push message's usual four bytes, and keeps nothing
   of it. Mail whose checks did not pass, and a member's sealed mail, which
   it cannot read, are "New mail" alone.
+- Archive and Reply in a mail's notice. The note names the message by its id,
+  and says whether it can be answered. Locked, both buttons open the app,
+  which asks who it is; then it archives the message, or opens the answer.
+  Unlocked off the screen, one new message is said by who wrote and its
+  subject (with Mail's previews on; else the count alone), and Archive is
+  done with no window. The phone asks to be unlocked before either. What was
+  pressed is kept in memory for ten minutes at most, nothing is written.
 - Shared spaces. A space's preview key is made one way from its current
   reader key (`BLAKE3-derive_key("commonty notify preview v1", reader seed,
   prefix)`, reduced to a P-256 scalar). Every reader and writer has the

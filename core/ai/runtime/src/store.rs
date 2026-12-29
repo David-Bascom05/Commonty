@@ -93,6 +93,10 @@ impl Store {
         Ok(Store { dir: dir.to_path_buf() })
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn named(&self, sha: &str) -> Result<PathBuf, Error> {
         if !crate::is_hex(sha, 64) {
             return Err(Error::NotHex);

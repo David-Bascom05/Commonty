@@ -15,7 +15,7 @@ fn the_persons_own_space_comes_first_with_every_service() {
     assert_eq!(own["name"], "ann");
     assert_eq!(own["kind"], "person");
     assert!(own["id"].is_null());
-    assert_eq!(own["sections"].as_array().map(Vec::len), Some(4));
+    assert_eq!(own["sections"], serde_json::json!(["files", "git", "photos", "movies", "music"]));
 }
 
 #[test]

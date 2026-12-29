@@ -414,7 +414,7 @@ fn a_new_members_first_file_is_on_a_second_device_within_half_a_minute() {
     let server = Arc::new(PieceServer::new(disk, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate.clone()));
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let at = format!("http://{}", listener.local_addr().unwrap());
-    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
     let public = key.verifying_key().to_bytes();
     let spec = commonty_storage_net::remote::spec(&public, &[commonty_storage_net::remote::Route::Direct(at)]);
     let boxes = vec![BoxRec { place: commonty_storage_net::config::place_id(&public), path: spec, region: "r".into(), home: "h".into(), name: "box".into() }];
@@ -484,7 +484,7 @@ fn the_s3_address_answers_only_while_unlocked() {
     crate::buckets::save_sealed(&device, &crate::buckets::state_name(&device, "buckets").unwrap(), &old).unwrap();
 
     let view = act(&device, 0, Action::List {}).unwrap();
-    assert_eq!(view["keys"][0]["name"], "nightly", "{view}");
+    assert_eq!(crate::buckets::keys(&device).unwrap().keys()[0].1.name, "nightly");
     let at: std::net::SocketAddr = view["address"].as_str().unwrap().strip_prefix("http://").unwrap().parse().unwrap();
     std::net::TcpStream::connect(at).unwrap();
 

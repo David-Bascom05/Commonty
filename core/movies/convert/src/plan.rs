@@ -70,6 +70,14 @@ impl Copy {
     }
 }
 
+/// Soundtracks an order can name: the byte's five bits left.
+pub const MOST_SOUNDS: u32 = 32;
+/// An order's copy byte: what is copied, and which soundtrack plays (0, the
+/// film's first, is what a box that knows of no other reads).
+pub fn order_byte(copy: Copy, sound: u32) -> u8 { copy.byte() | (sound.min(MOST_SOUNDS - 1) as u8) << 3 }
+/// The soundtrack of an order's copy byte.
+pub fn sound_of(b: u8) -> u32 { u32::from(b >> 3) }
+
 /// ffmpeg's arguments: the original read from `input` (the session's
 /// address), its container `container`, from `from` seconds in, the first
 /// audio track (or `audio`), stereo AAC; `burn`: an image subtitle track to
