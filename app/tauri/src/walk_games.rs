@@ -78,6 +78,7 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
 }
 
 static AGREED: AtomicBool = AtomicBool::new(false);
+static BUSY: AtomicBool = AtomicBool::new(false);
 
 fn harbor() -> Invited {
     const KIM: [u8; 32] = [9; 32];
@@ -232,6 +233,8 @@ pub fn set(value: &Value) {
             if on { s.mods.push(json!({ "name": "walk-Torch-0.9.0", "on": true })); }
         }
     }
+    // each server works as hard as it can (`gamesBusy`)
+    if let Some(on) = value["gamesBusy"].as_bool() { BUSY.store(on, Ordering::SeqCst); }
     if value["gamesPlan"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.plan = Some(json!({ "restarts": [], "down": [], "warn": [30, 10, 1], "zone": [] })); }
     }
@@ -395,6 +398,11 @@ impl Source for Stand {
                     Ok(shown(s))
                 }
                 Some("settings") => Ok(shown(s)),
+                Some("now") => {
+                    let busy = BUSY.load(Ordering::SeqCst);
+                    Ok(json!({ "running": s.vm, "cpu": if busy { 0.97 } else { 0.21 }, "cpuMillis": 2000, "since": 1_797_000_000u64,
+                        "memory": { "used": if busy { 4080u64 << 20 } else { 2200 << 20 }, "total": 4096u64 << 20 }, "home": { "used": 5u64 << 30, "total": 12u64 << 30 } }))
+                }
                 Some("plan") if s.plan.is_some() => Ok(json!(s.plan)),
                 Some("plan-set") if s.plan.is_some() => {
                     s.plan = Some(v["plan"].clone());

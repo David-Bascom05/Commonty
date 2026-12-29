@@ -31,6 +31,7 @@ use commonty_compute_box::attach;
 use commonty_compute_box::computer::Os;
 use commonty_compute_box::games::{forget_copy, ARRIVED, ASLEEP_COPY, ASLEEP_META, SETTINGS};
 use commonty_compute_box::host::{self, Config, Host, Moving, Record, State};
+use commonty_compute_box::now::Now;
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp;
 use commonty_games_core::catalogue::{Catalogue, Game};
@@ -193,6 +194,8 @@ pub struct Games {
     // when this service started: of a VM older than it, it can't say
     // whether the runner ever answered
     born: i64,
+    /// the CPU readings and last answers `Verb::Now` is told from
+    pub now: Now,
 }
 
 impl Default for Games {
@@ -207,6 +210,7 @@ impl Default for Games {
             not_rebuilt: Default::default(),
             boots: Default::default(),
             born: host::now() as i64,
+            now: Now::default(),
         }
     }
 }
@@ -1083,6 +1087,8 @@ pub enum Verb {
     /// a new system disk from the box's games image, with its runner; the
     /// game, its world, its backups and its settings stay
     Rebuild,
+    /// what its VM uses now of what it has: processor, memory and disks
+    Now,
 }
 
 /// One ask on `game.sock`: `{"node":"name.owner","req":<runner request>}`
@@ -1138,6 +1144,10 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
                 Some("console") => Ok(printed.lock().unwrap_or_else(|p| p.into_inner()).after(req["after"].as_u64().unwrap_or(0))),
                 _ => Err(NOT_UP.into()),
             };
+        }
+        // told by the box and the VM's system: the game is not waited for
+        if let Some(Verb::Now) = a.verb {
+            return games.now.answer(host, &a.node).map(|v| json!({"running": v["running"], "cpu": v["cpu"], "cpuMillis": v["cpuMillis"], "memory": v["memory"], "home": v["home"], "since": v["since"]}));
         }
         let _places = games.places(&id, QUEUE_WAIT)?;
         match (a.verb, a.req) {
@@ -1212,7 +1222,7 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
             }
             (None, Some(_)) if busy => Err("the server is busy with an order".into()),
             (None, Some(_)) => Err(if r.asleep { "the server is asleep" } else { "the server is not running" }.into()),
-            (None, None) => Err("nothing asked".into()),
+            (Some(Verb::Now), _) | (None, None) => Err("nothing asked".into()),
         }
     });
     match r {
@@ -2051,6 +2061,12 @@ mod tests {
             host::lock(&host).state.computers.insert(id.into(), r);
         };
         let ask = |line: &str| game(&host, &games, line);
+        // one that is off uses nothing, and says so without its runner
+        made_from(&newest);
+        let now = ask(r#"{"node":"craft.dana","box":{"do":"now"}}"#);
+        assert_eq!((&now["ok"]["running"], &now["ok"]["cpu"], &now["ok"]["memory"]["used"]), (&json!(false), &Value::Null, &Value::Null), "{now}");
+        assert!(now["ok"].get("events").is_none());
+        assert!(ask(r#"{"node":"other.dana","box":{"do":"now"}}"#)["error"].is_string());
         let (status, rebuild) = (r#"{"node":"craft.dana","req":{"do":"status"}}"#, r#"{"node":"craft.dana","box":{"do":"rebuild"}}"#);
         made_from(&newest);
         assert_eq!(ask(status)["ok"]["renew"], false);

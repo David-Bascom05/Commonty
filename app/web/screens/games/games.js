@@ -9,6 +9,7 @@
 import { picker } from "../../shared/people/picker.js";
 import { el, icon } from "../../kit/dom.js";
 import { planned } from "./plan.js";
+import { uses, why } from "./slow.js";
 import { scheduleSection } from "./schedule.js";
 import { networkSwitch } from "../settings/network.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
@@ -1025,6 +1026,33 @@ const lasted = (n) => (n < 120 ? `${n} minutes` : n < 2880 ? `${Math.floor(n / 6
 const notUp = (s) => el("p", { className: "spec not-up", role: "status", text: `${s.name} did not come up. Its system has not answered in the ${lasted(s.silent)} since it was started.${s.can.delete ? "" : ` Only ${s.owner} can start it again.`}` });
 const showConsole = () => { [...document.querySelectorAll(".server-page c-tabs button")].find((b) => b.textContent === "Console")?.click(); };
 
+// what a running server uses, asked every ten seconds while it is on the page,
+// by server id. A box from before this is asked once an hour
+const using = new Map();
+function usesRow(s) {
+  if (s.state.state !== "running" || !s.can.console) { using.delete(s.id); return null; }
+  let u = using.get(s.id);
+  if (!u) using.set(s.id, u = { next: 0, row: el("div", { className: "uses", hidden: true }) });
+  const look = async () => {
+    if (!u.row.isConnected || using.get(s.id) !== u) { u.looks = false; return; }
+    if (Date.now() >= u.next && !document.hidden) {
+      u.next = Date.now() + 10e3;
+      try {
+        const v = await ask({ do: "uses", id: s.id });
+        const text = uses(v);
+        u.row.hidden = !text;
+        u.row.replaceChildren(...[text, ...why(v)].map((t) => el("p", { className: "spec", text: t })));
+      } catch (e) {
+        if (String(e?.message ?? e).includes("not something")) u.next = Date.now() + 3600e3;
+      }
+    }
+    setTimeout(look, 1000);
+  };
+  // once the row is on the page
+  if (!u.looks) { u.looks = true; setTimeout(look); }
+  return u.row;
+}
+
 // the panel at the top: the server, how to join it, Start and Stop
 function head(s, again, net) {
   const g = byId.get(s.game);
@@ -1055,6 +1083,7 @@ function head(s, again, net) {
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
       movingRow(s, again),
+      usesRow(s),
       copyable(addr, "Address"),
       password ? copyable(password, "Password players type", { type: "password" }) : null,
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),

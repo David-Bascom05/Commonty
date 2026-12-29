@@ -1297,6 +1297,10 @@ impl Games {
                 self.at(&*src, |st| st.look_again(id))?;
                 Ok(r)
             }
+            "uses" => {
+                let k = self.known(&*src, id)?;
+                self.ask(&*src, &k, box_ask(&k.node, json!({ "do": "now" })), LOOK_WAIT)
+            }
             "say" => {
                 let k = self.known(&*src, id)?;
                 self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "say", "text": a["text"].as_str().unwrap_or_default() })), LOOK_WAIT)

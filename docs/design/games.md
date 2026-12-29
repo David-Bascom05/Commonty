@@ -879,6 +879,12 @@ Built:
   not say: default ports, memory and cores, world folders, mods, RCON and
   the game's own commands, how to join, auto-stop where a game's differs,
   and the Steam ids of games whose names Steam's search does not find.
+- Why it is slow (`app/web/screens/games/slow.js`): a running server's page
+  shows its owner and managers the processor, memory and disk it uses of what
+  it has, and says what of these is full, or that nothing is. The box measures
+  them as it does for Computers (`{"box":{"do":"now"}}`, `now.rs`), without
+  waiting for the game. Asked every ten seconds while the page is open. A box
+  of before this refuses it, and nothing is shown.
 - Minecraft's world settings (`core/games/catalogue/minecraft.py`), for all
   seven Minecraft servers: difficulty, game mode, players, view distance and
   the server's whitelist, first on the form, each a line of server.properties
