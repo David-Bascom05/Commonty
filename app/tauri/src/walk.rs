@@ -28,6 +28,20 @@ pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
 }
 
+/// Where the walk's printer writes, as nobody answers a dialog there
+#[cfg(target_os = "linux")]
+pub fn prints_to() -> Option<std::path::PathBuf> {
+    (on() && !ASKS.load(Ordering::SeqCst)).then(|| std::env::temp_dir().join(format!("commonty-walk-{}.pdf", std::process::id())))
+}
+
+/// The page on its way to paper: the walk has no sitting to keep it in
+#[cfg(desktop)]
+pub static PRINTS: std::sync::Mutex<crate::print::Waits> = std::sync::Mutex::new(crate::print::Waits::none());
+
+/// The walk has the system's dialog open, to see it called off
+#[cfg(target_os = "linux")]
+static ASKS: AtomicBool = AtomicBool::new(false);
+
 pub fn start() {
     if !std::env::args().any(|a| a == "--walk") {
         return;
@@ -375,7 +389,7 @@ fn sent_outside() -> Value {
 
 fn opened(id: &str) -> Result<Value, String> {
     let e = entries().into_iter().chain([sent_outside()]).find(|e| e["id"] == id).ok_or("no such message")?;
-    let mut unsubscribe = None;
+    let (mut unsubscribe, mut pictures) = (None, 0);
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
             "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
@@ -391,6 +405,7 @@ fn opened(id: &str) -> Result<Value, String> {
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
             unsubscribe = shown.unsubscribe;
+            pictures = shown.remote.len();
             (shown.text, shown.html, shown.links, shown.blocked, json!([]))
         }
         "m3" => {
@@ -414,7 +429,7 @@ fn opened(id: &str) -> Result<Value, String> {
     }
     let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "pictures": pictures, "conversation": earlier,
         "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
         "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
@@ -919,6 +934,15 @@ fn mail(action: Value) -> Result<Value, String> {
             *ruled() = vec![rule];
             Ok(json!({ "id": "r1" }))
         }
+        // (each is the sun)
+        "pictures" => {
+            use base64::Engine;
+            let raw = shop_mail();
+            let sun = message::picture(&base64::engine::general_purpose::STANDARD.decode(SUN).unwrap()).unwrap();
+            let came = message::show(raw.as_bytes()).remote.into_iter().map(|url| (url, sun.clone())).collect();
+            let shown = message::show_with(raw.as_bytes(), &came);
+            Ok(json!({ "html": shown.html, "blocked": shown.blocked, "came": came.len() }))
+        }
         "ruleRemove" => {
             ruled().clear();
             Ok(json!({ "ok": true }))
@@ -1026,9 +1050,45 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
+        // on paper through its own window and the web view's print call, into
+        // a file: over once that is written and the window gone
+        #[cfg(target_os = "linux")]
+        "print" => {
+            use commonty_app_core::message::{print_page, show};
+            let lines: String = (0..140).map(|n| format!("<p>Line {n} of a long letter that somebody prints, with <b>words</b> in it</p>")).collect();
+            // the whole of it in one row of a table, as shops write
+            let raw = format!("From: a@b.example\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<table width=\"100%\"><tr><td align=\"center\"><table width=\"600\"><tr><td><h2>Part one</h2>{lines}<img src=\"https://t.example/a.png\"></td></tr><tr><td><h2>Part two</h2>{lines}</td></tr></table></td></tr></table>");
+            let when = action["when"].as_str().unwrap_or_default().to_string();
+            let (app, file) = (APP.get().ok_or("no app")?, prints_to().ok_or("no walk")?);
+            let _ = std::fs::remove_file(&file);
+            let page = print_page("Your order", &[("From", "Store <orders@store.example>".into()), ("Date", when)], &show(raw.as_bytes()));
+            let until = |what: &str, holds: &dyn Fn() -> bool| {
+                let end = std::time::Instant::now() + Duration::from_secs(20);
+                while !holds() {
+                    if std::time::Instant::now() > end { return Err(format!("printing: {what}")); }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(())
+            };
+            let open = || { use tauri::Manager; app.webview_windows().keys().any(|l| crate::print::is_one(l)) };
+            crate::print::start(app, page.clone(), None)?;
+            until("the window stays", &|| !open())?;
+            if !std::fs::read(&file).map_err(|e| format!("printing: no file: {e}"))?.starts_with(b"%PDF") {
+                return Err("printing: no PDF".into());
+            }
+            // and as at a lock, with the system's dialog open: both are gone
+            ASKS.store(true, Ordering::SeqCst);
+            crate::print::start(app, page, None)?;
+            until("no dialog", &crate::print::asking)?;
+            crate::print::close(app);
+            until("the dialog stays", &|| !crate::print::asking() && !open())?;
+            ASKS.store(false, Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        }
         // m1's file with text
         "look" => Ok(json!({ "name": "backup.py", "size": 700, "text": crate::walk_files::text("backup.py") })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
+        "saveAll" => Ok(json!({ "files": 5 })),
         "attach" | "attachDropped" | "attachPasted" | "forward" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1, "sends": text["sends"] })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
@@ -2089,14 +2149,18 @@ fn desktop() -> Vec<Step> {
         s("MailLetGo", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep')?.textContent.startsWith('Download') && !document.querySelector('.folders c-keep.kept')"),
         s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body .ownemoji')?.naturalWidth === 32 && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail in the viewer every app has; leaving Mail lets go of it
+        s("MailSaveAll", "__w.click('.files .save-all button', 'Save all')", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Saved 5 files'))"),
         s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.file-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.fv-bar .name')?.textContent === 'lease.pdf' && document.querySelector('.fv-bar .count').textContent === '2 of 5' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Print,More'"),
         // what is read in a mail can stand side by side too, and nothing under More changes it
         s("MailPdfTwo", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__two = null; const more = async () => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(200); return [...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join('|'); }, p = document.querySelector('.pdfv-pages'); const seen = [await more()]; __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two, p.children[0].offsetTop === p.children[1].offsetTop); await more(); __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two); window.__two = seen; window.__note = JSON.stringify(seen); })()", "=window.__two && window.__two[0].startsWith('Two pages side by side|Small pages at the side|Measure|Full screen') && window.__two[0].split('|').length === 4 && window.__two.slice(1).join() === 'pair,true,'"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLeave", "__w.click('.sender c-button button', 'Unsubscribe')", "=document.querySelector('.ask-open .host')?.textContent === 'store.example'"),
+        // on paper: the menu's Print, and it is said when the file is there
+        s("MailPrint", "(() => { window.__paper = null; const core = window.__TAURI__.core, was = core.invoke; core.invoke = (n, a) => { const r = was(n, a); if (a?.action?.do === 'print') { core.invoke = was; r.then(() => window.__paper = 'yes', (e) => window.__paper = String(e)); } return r; }; __w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Print'), 500); })()", "=(window.__note = window.__paper) === 'yes'"),
         s("MailBlock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Block sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('orders@store.example is blocked'))"),
         s("MailUnblock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Unblock sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('is no longer blocked'))"),
+        s("MailPictures", "__w.click('.mail-pictures button', 'Show pictures')", "=!document.querySelector('.mail-pictures') && document.querySelector('#mail-html').srcdoc.includes('data:image/png;base64,')"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", "=document.querySelector('.ask-open .host')?.textContent === 'commonty.org'"),
         s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
         // a conversation: one row with its number, the earlier message above
@@ -2154,8 +2218,9 @@ fn desktop() -> Vec<Step> {
         // the person's own emoji: offered first, put at the cursor, drawn under the text
         // (in one step: the picker closes when the window loses the focus)
         s("MailEmoji", "(async () => { const p = document.createElement('canvas'); p.width = p.height = 64; const c = p.getContext('2d'); c.fillStyle = '#c33'; c.beginPath(); c.arc(32, 32, 26, 0, 7); c.fill(); await window.__TAURI__.core.invoke('emoji', { action: { do: 'add', name: 'mail_ball', base64: p.toDataURL('image/png').split(',')[1] } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); __w.click('.compose .foot button', 'Emoji'); const go = (n) => { const b = document.querySelector('.icopick section[aria-label=Yours] .ico[title=mail_ball]'); if (b?.querySelector('img')) b.click(); else if (n) setTimeout(() => go(n - 1), 60); }; go(60); })()", "=!document.querySelector('.icopick') && document.querySelector('.compose textarea').value === ':mail_ball:' && document.querySelector('.pictured .ownemoji')?.naturalWidth === 64"),
-        // typed, left for Home, and Mail brings it back where it was
-        s("MailDraftKept", "__w.type('.compose textarea', 'half a sentence'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
+        // typed, left for Home, and Mail brings it back where it was (and the
+        // emoji of the step before is gone: other apps' steps count theirs)
+        s("MailDraftKept", "(async () => { const { invoke } = window.__TAURI__.core; for (const e of (await invoke('emoji', { action: { do: 'list' } })).emoji) if (e.name === 'mail_ball') await invoke('emoji', { action: { do: 'remove', id: e.id } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); })(); __w.type('.compose textarea', 'half a sentence'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
         // discarded, and taken back
         s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast:last-child button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),

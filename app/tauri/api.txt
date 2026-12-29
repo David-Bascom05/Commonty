@@ -281,6 +281,16 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
+crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
+crate::print: impl OfSitting for Waits
+crate::print: impl Waits
+crate::print: impl Waits :: pub const fn none() -> Waits
+crate::print: pub fn close(app: &tauri::AppHandle)
+crate::print: pub fn is_one(label: &str) -> bool
+crate::print: pub fn scheme(app: &tauri::AppHandle, window: &str, path: &str) -> Response<Vec<u8>>
+crate::print: pub fn start(app: &tauri::AppHandle, html: String, s: Option<&Sitting>) -> Result<(), String>
+crate::print: pub struct Page
 crate::projects: impl commonty_app_projects::Beside for Beside
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
@@ -332,7 +342,9 @@ crate::tv: pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<
 crate::tvtest: pub fn on() -> bool
 crate::tvtest: pub fn run(app: tauri::AppHandle)
 crate::tvtest: pub fn start()
+crate::walk: #[cfg(desktop)] pub static PRINTS: std::sync::Mutex<crate::print::Waits>
 crate::walk: #[cfg(target_os = "android")] pub fn start_android()
+crate::walk: #[cfg(target_os = "linux")] pub fn prints_to() -> Option<std::path::PathBuf>
 crate::walk: impl commonty_photos_store::Blobs for MemBlobs
 crate::walk: pub const SECTIONS: &[&str]
 crate::walk: pub fn git(action: Value, space: Option<&str>) -> Result<Value, String>
