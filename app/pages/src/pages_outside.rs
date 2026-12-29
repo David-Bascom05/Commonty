@@ -30,7 +30,7 @@ pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Wa
     let name = format!("{}.md", title.replace(['/', '\\'], "_"));
     let size = text.len() as u64;
     let made = move |_: &Device| Ok(vec![(WHOLE.to_string(), text.clone().into_bytes()), (LINES.to_string(), lines.clone())]);
-    let mut wants = vec![Want { name, version, size, about: Value::Null, from: From::Made(Box::new(made)) }];
+    let mut wants = vec![Want { name, version, thing: None, size, about: Value::Null, from: From::Made(Box::new(made)) }];
     // the files put into it; one that is not stored yet comes when it is
     let files: Vec<(String, String)> = shown["files"].as_array().into_iter().flatten()
         .filter_map(|f| Some((f["path"].as_str()?.to_string(), format!("files/{}", f["name"].as_str()?)))).collect();

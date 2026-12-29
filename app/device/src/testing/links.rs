@@ -120,6 +120,8 @@ static ONE: Mutex<()> = Mutex::new(());
 pub struct LinkWorld {
     pub ann: Device,
     pub phone: Device,
+    /// Another member of the fleet, with one device, where one was asked for.
+    pub other: Option<Device>,
     pub users: Users,
     pub site: &'static str,
     pub listen: std::net::SocketAddr,
@@ -139,6 +141,11 @@ pub fn sync(d: &Device) {
 
 /// A person with two devices, two boxes and the door's own program.
 pub fn world() -> LinkWorld {
+    world_with(None)
+}
+
+/// The same, and another member of that name.
+pub fn world_with(other: Option<&str>) -> LinkWorld {
     let one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
@@ -165,25 +172,33 @@ pub fn world() -> LinkWorld {
             transport_relays: Vec::new(), domain: "commonty.org".into(),
         }, None, None)
     };
-    let ann = device("ann", &[]);
-    let secret = new_secret().unwrap();
-    users.invite(&david, &way, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
-    ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
-    let recovery = ann.test_sign_up(pin()).unwrap().recovery.unwrap();
+    let signed_up = |name: &str| {
+        let d = device(name, &[]);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &way, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        let recovery = d.test_sign_up(pin()).unwrap().recovery.unwrap();
+        (d, recovery)
+    };
+    let (ann, recovery) = signed_up("ann");
+    let other = other.map(|name| signed_up(name).0);
+    let owners: Vec<_> = [&ann].into_iter().chain(&other).map(|d| d.test_storage_root()).collect();
     let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
         let key = SigningKey::from_bytes(&[20 + n; 32]);
         let public = key.verifying_key().to_bytes();
         let gate = box_gate(public, owner_key, names_key, &url);
-        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        let path = serve_box_of(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, &owners, gate, key);
         BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
     }).collect();
     // a box takes nothing signed in the second it started
     std::thread::sleep(Duration::from_millis(1100));
-    ann.with_client_mut(|c| {
-        for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
-        ann.net.connect(c);
-        Ok(())
-    }).unwrap();
+    for d in [&ann].into_iter().chain(&other) {
+        d.with_client_mut(|c| {
+            for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+            d.net.connect(c);
+            Ok(())
+        }).unwrap();
+    }
 
     // (known to the door as it starts: one that comes later is within a minute)
     sync(&ann);
@@ -206,5 +221,5 @@ pub fn world() -> LinkWorld {
         cache: cache.clone(), cache_bytes: 64 << 20, added_bytes: 64 << 20, page: page.clone(), tunnelled: true,
     };
     let door = rt.spawn(serving::run(config(), Box::new(Http::new(&url)), listener));
-    LinkWorld { ann, phone, users, site, listen, door, config: Box::new(config), url, rt, tmp, _svc: Box::new(svc), _one: one }
+    LinkWorld { ann, phone, other, users, site, listen, door, config: Box::new(config), url, rt, tmp, _svc: Box::new(svc), _one: one }
 }

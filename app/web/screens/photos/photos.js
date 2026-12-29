@@ -1063,6 +1063,7 @@ export const photoShared = {
         v?.canAdd && entries.length && !selecting ? act("Select", () => { mode = "select"; draw(); }) : null,
         selecting ? act(picked.size ? `Remove ${picked.size} from album` : "Remove from album", () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
+        v?.canManage && entries.length && !selecting && linking ? act("Copy link", () => copyLink([`shared/${album}`])) : null,
         act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: v ? "No photos in this album yet" : "" })); return; }
       // the first photos' screen pictures readied now, any other's on hover
@@ -1191,6 +1192,7 @@ export const photoShared = {
     const onKey = (e) => photoShared.key?.(e.key);
     addEventListener("keydown", onKey);
     photoShared.leave = () => { stopVideo?.(); removeEventListener("keydown", onKey); };
+    linkable(() => { if (v && mode === "grid") draw(); });
     ready().then(async () => {
       if (!v) { v = await invoke("photos", { action: { do: "sharedOpen", album } }); if (v) sharedViews.set(album, v); }
       draw();

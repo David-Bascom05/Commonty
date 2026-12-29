@@ -2442,6 +2442,9 @@ fn desktop() -> Vec<Step> {
         s("AlbumLink", "document.querySelector('.ph-album-link button').click()", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.') && document.querySelector('.lk-popup h2')?.textContent === 'Grandma 90' && getComputedStyle(document.querySelector('.lk-body')).display === 'flex'"),
         s("AlbumLinkEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && document.querySelector('.ph-album[data-album] .ph-cover img')"),
         s("SharedOpen", "__w.click('.ph-album[data-album]')", "=(window.__note = `album paint ${Math.round(window.__shared.first)} ms`) && document.querySelectorAll('.ph-sq img').length >= 12 && window.__shared.first >= 0 && window.__shared.first < 100"),
+        // a link to it, by whoever manages it (links.md)
+        s("SharedLink", "__w.click('.ph-tools-row button', 'Copy link')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.')"),
+        s("SharedLinkEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && document.querySelectorAll('.ph-sq img').length >= 12"),
         s("SharedPhoto", "(() => { window.__sp = -1; const t = performance.now(); __w.click('.ph-sq'); const tick = () => { if (document.querySelector('.ph-shared-stage img')) window.__sp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=(window.__note = `shared photo ${Math.round(window.__sp)} ms`) && window.__sp >= 0 && window.__sp < 100"),
         // a shared video plays as the library's do, from the adder's copy by
         // ranges, under 300 ms (photos.md, Browsing)

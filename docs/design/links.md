@@ -14,8 +14,7 @@ what is shown and how its page draws it.
 | The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
 | Files: a file, a folder; the list of one's links (`app/device/src/links.rs`) | built |
 | Adding through a link (`core/links/src/inbox.rs`, `app/device/src/links/added.rs`) | built |
-| Photos: a photo, one's own album (`app/photos/src/photos_links.rs`) | built |
-| Photos: an album shared in an organisation | to do |
+| Photos: a photo, one's own album, an album shared in an organisation (`app/photos/src/photos_links.rs`) | built |
 | Passwords: a login or a secure note, opened once (`app/passwords/src/passwords_links.rs`) | built |
 | Passwords: Sends made in a Bitwarden app (passwords.md) | to do |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
@@ -97,6 +96,12 @@ behind the window:
   files are still coming. A long file goes on after a lock where it was: it is
   sealed from one stored version, which never changes, so no key ever seals
   two contents.
+- What is no more to be shown leaves the link before anything new is read. A
+  file that cannot be read is passed over: the rest goes on, the list of links
+  names it, and it is tried again after 15 seconds, then ever later, at most
+  every half hour. A link that would show nothing yet is not made.
+- Until a changed file's new version is there, the one before is shown. For
+  photos that is only ever the same photo, not another that had its name.
 - The device that made the link, or last changed its options, sends it. Another
   takes over when it finds the work undone for ten minutes, and writes that
   down; the first stops at its next step.
@@ -128,6 +133,7 @@ behind the window:
 | What was stored before, or an app of 0.14, is harmed; a link shows what is beside its folder; an end from another device or with the site down does not count; a lock leaves half a file; a device taken away stops the links | `a_link_made_in_files_opens_in_a_browser_until_it_is_ended` (`app/device/src/e2e_links.rs`) |
 | A device's wrong clock, or an old copy of the settings, takes a link's files away early | `a_clock_that_is_ahead_ends_no_link` |
 | A link that is still being sent stays open without the password chosen, and the app says otherwise | `what_is_chosen_while_a_link_is_still_sending_counts_at_once`; `tests/window/states/files.mjs` |
+| One file that cannot be read, or that another member broke, keeps what was taken out on show | `what_cannot_be_read_is_passed_over_and_named_and_the_rest_goes_on`; for a shared album `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
 | A device that was away brings an ended link back | `an_ended_link_stays_ended_whatever_a_device_that_was_away_did` |
 | Two devices that send one link take each other's files away | `two_devices_that_send_one_link_leave_each_others_files` |
 
@@ -199,10 +205,22 @@ What waits whole is never dropped for its age.
   drawn, the photo waits; it is never given without them.
 - An album's link follows the album.
 - What others add goes to Files, as with every link, not into the library.
+- **An album shared in an organisation** has a link from whoever manages it, as
+  they already say who sees it; nobody else can make one. The other members are
+  not told. The person's own photos in it are shown as in their library: with
+  their edits and blur, and not when hidden or deleted there, though the album
+  holds them whole. Everyone else's are shown as they were added, never where
+  they were taken, called by when they were taken, and without who added them.
+  A blur someone else has in their own library is not known here.
+- The link is one manager's. It shows nothing once the users service says that
+  they no longer manage the album or are not in the organisation. A device finds
+  that out at the album's next change or within 15 minutes of being awake; while
+  it is not, the link goes on as it was.
 
 | Threat | Test |
 | --- | --- |
 | A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where`, `nor_in_what_a_drone_writes` |
+| A member shows others' photos to strangers without the right to, or after losing it; a link says where another member was, or who they are | `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
 
 ## Music

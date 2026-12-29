@@ -766,8 +766,8 @@ Built:
   where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
-- Links for people without Commonty: a photo or one's own album (links.md);
-  not yet an organisation's.
+- Links for people without Commonty: a photo, one's own album, or an
+  organisation's album by whoever manages it (links.md).
 
 Not yet: everything from the library on.
 
