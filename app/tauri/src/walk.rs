@@ -1859,6 +1859,11 @@ const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatc
 // nothing beside it. WebKit on Linux may leave a second out of a sound that is
 // led through the page, as this listener does, and the person hears no gap: a
 // silence is no fault, another sound is, and seconds four to six have no gap.
+// How often a block comes late to the listener is said, and is no fault: Web
+// Audio keeps nothing ahead, so a busy machine makes it late, and nobody hears
+// a file that way. What the sound server got of FILE_SOUND_TIME's was recorded
+// at the same time, 24 times, with up to 28 busy loops on 4 cores: not one gap
+// or jump (2026-12-29). So the right tone is asked for, not each block in time
 // That it starts at once is FILE_SOUND_TIME's, which nobody listens to
 const FILE_SOUND: &str = r#"window.__heard = { right: 0, silent: 0, wrong: [], gaps: [], c: new AudioContext() };
 import('./app.js').then(async (app) => {
@@ -1911,7 +1916,7 @@ import('./app.js').then(async (app) => {
       const d = ss * cc - sc * sc, p = (xs * cc - xc * sc) / d, q = (xc * ss - xs * sc) / d;
       const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / y.length);
       h.late = Math.max(h.late ?? 0, late);
-      if (loud > 0.01 && beside < loud / 20) { h.right++; h.first ??= a.currentTime; h.most = Math.max(h.most ?? 0, beside / loud); }
+      if (loud > 0.01 && beside < loud / 20) { h.right++; if (a.currentTime > 4) h.after = (h.after ?? 0) + 1; h.first ??= a.currentTime; h.most = Math.max(h.most ?? 0, beside / loud); }
       // an edge as it begins is none
       else if (a.currentTime > h.first + 0.1) h.wrong.push(`220 Hz at ${loud.toFixed(4)} and ${beside.toFixed(4)} beside it at ${a.currentTime.toFixed(2)} s`);
       }
@@ -1922,8 +1927,8 @@ import('./app.js').then(async (app) => {
 })"#;
 const FILE_HEARD: &str = r#"=(() => {
   const a = document.querySelector('.fv-box audio'), h = window.__heard;
-  if (a?.currentTime > 6 && h.first < 4 && h.late < 2 && !h.wrong.length && !h.gaps.length) { window.__note = `heard from ${h.first.toFixed(2)} s, silent in ${h.silent} looks, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
-  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; silent ${h.silent} times, after 4 s at ${h.gaps.slice(0, 3).join()}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+  if (a?.currentTime > 6 && h.first < 4 && h.after >= 10 && !h.wrong.length && !h.gaps.length) { window.__note = `heard from ${h.first.toFixed(2)} s, silent in ${h.silent} looks, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.after} of them after 4 s, ${h.late} blocks late`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, ${h.after ?? 0} of them after 4 s, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; silent ${h.silent} times, after 4 s at ${h.gaps.slice(0, 3).join()}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
 })()"#;
 
 // the same sound with nobody listening in: it starts at once, at its
