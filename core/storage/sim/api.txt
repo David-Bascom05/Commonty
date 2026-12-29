@@ -96,6 +96,7 @@ crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Ope
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rename { dev: u8, file: u32, name: u32, space: bool }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: RenameDir { dev: u8, dir: u32, to: u32 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Save { dev: u8, name: u32, space: bool }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: SaveAlike { dev: u8, name: u32, space: bool }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Settle { dev: u8, secs: u8 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Skew { dev: u8, by: i16 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Sync { dev: u8 }

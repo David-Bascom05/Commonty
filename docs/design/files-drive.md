@@ -540,8 +540,9 @@ The app may stop at any point: a quit, a crash, a power cut.
 - One that was sent may have been made. So each call is written down before it
   is sent (`sent/` in the storage folder, sealed as a file saved while locked
   is), with what it makes: in the person's own files the number of the next
-  version of this device, in a space the version itself. A call that cannot be
-  written down is not made, and waits.
+  version of this device, in a space the version itself (from the file's name,
+  bytes and second: files alike saved together are each their own). A call that
+  cannot be written down is not made, and waits.
 - The first listing after the restart, of every root those calls touch, tells
   which were made (`core/drive/src/quit.rs`). A save that was made is not saved
   again, and one on a file that was renamed goes on that file. A rename or a

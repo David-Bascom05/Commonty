@@ -49,7 +49,8 @@ Simulated: the clock (and each device's skew), the order devices act in, the
 boxes (three index copies that are wiped, stop listening and receive things
 late and twice), calls refused partway through a commit, answers lost after a
 call landed, crashes in the middle of a commit (before a call is sent, once it
-was made, or sent and never made), files held open.
+was made, or sent and never made), files held open, times in whole seconds and
+files of the same bytes saved in one of them.
 
 File content is an id and a length in the fast mode.
 

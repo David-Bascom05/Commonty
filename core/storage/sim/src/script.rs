@@ -58,6 +58,9 @@ pub enum Trouble {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Save { dev: u8, name: u32, space: bool },
+    /// another file with the very bytes of the one saved last, as the empty
+    /// files of an archive are
+    SaveAlike { dev: u8, name: u32, space: bool },
     /// a temporary file written and renamed over the file
     EditorSave { dev: u8, file: u32 },
     Rename { dev: u8, file: u32, name: u32, space: bool },
@@ -81,7 +84,7 @@ pub enum Step {
 
 impl Step {
     pub fn is_user_op(&self) -> bool {
-        matches!(self, Step::Save { .. } | Step::EditorSave { .. } | Step::Rename { .. } | Step::RenameDir { .. } | Step::Delete { .. } | Step::DeleteDir { .. } | Step::MakeDir { .. })
+        matches!(self, Step::Save { .. } | Step::SaveAlike { .. } | Step::EditorSave { .. } | Step::Rename { .. } | Step::RenameDir { .. } | Step::Delete { .. } | Step::DeleteDir { .. } | Step::MakeDir { .. })
     }
 }
 
@@ -112,7 +115,8 @@ pub fn generate(seed: u64, cfg: &Config) -> Script {
         let in_space = space && r.chance(300);
         let step = match r.below(100) {
             22..=52 if !cfg.renames => continue,
-            0..=21 => Step::Save { dev, name: a, space: in_space },
+            0..=3 => Step::SaveAlike { dev, name: a, space: in_space },
+            4..=21 => Step::Save { dev, name: a, space: in_space },
             22..=27 => Step::EditorSave { dev, file: a },
             28..=44 => Step::Rename { dev, file: a, name: b, space: in_space },
             45..=52 => Step::RenameDir { dev, dir: a, to: b },

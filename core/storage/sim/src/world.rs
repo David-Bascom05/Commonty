@@ -180,6 +180,8 @@ struct World<'r> {
     live: BTreeSet<Content>,
     // what each name last held when it was deleted
     past: BTreeMap<Spot, Content>,
+    // what was saved last, by anyone
+    last: Option<Content>,
     names: u32,
     dirs: u32,
 }
@@ -236,6 +238,7 @@ impl<'r> World<'r> {
             content_seq: 0,
             live: BTreeSet::new(),
             past: BTreeMap::new(),
+            last: None,
             run,
             names: shape.names,
             dirs: shape.dirs,
@@ -250,7 +253,7 @@ impl<'r> World<'r> {
     fn retree(&mut self, d: usize) {
         let dev = &mut self.devices[d];
         let own = dev.own.listing();
-        let files = dev.space.iter().map(|(p, (c, t))| File { path: p.clone().into_bytes(), version: Some(version_id(c.bytes_hash(), *t)), size: c.len, time: *t, conflict: p.contains(" (conflict") }).collect();
+        let files = dev.space.iter().map(|(p, (c, t))| File { path: p.clone().into_bytes(), version: Some(version_id(p, c.bytes_hash(), *t)), size: c.len, time: *t, conflict: p.contains(" (conflict") }).collect();
         let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
         dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
         for v in dev.stage.versions() {
@@ -272,7 +275,7 @@ impl<'r> World<'r> {
         }
         view.dirs.extend(own.folders.iter().map(|p| Spot::own(&String::from_utf8_lossy(p))));
         for (p, (c, t)) in &dev.space {
-            view.files.insert(spot(true, p), (*c, Some(version_id(c.bytes_hash(), *t))));
+            view.files.insert(spot(true, p), (*c, Some(version_id(p, c.bytes_hash(), *t))));
         }
         let parents: Vec<Spot> = view.files.keys().filter_map(parent).collect();
         view.dirs.extend(parents);
@@ -364,7 +367,7 @@ impl<'r> World<'r> {
         if let Some(Staged::File { stage: None, origin: Some((o, Some(v))) }) = dev.stage.staged(s) {
             return match o.root {
                 Root::Own => dev.own.content(v) == seen,
-                Root::Space(_) => dev.space.get(&o.path).is_some_and(|(c, t)| Some(*c) == seen && version_id(c.bytes_hash(), *t) == v),
+                Root::Space(_) => dev.space.get(&o.path).is_some_and(|(c, t)| Some(*c) == seen && version_id(&o.path, c.bytes_hash(), *t) == v),
             };
         }
         if (!self.mixed(d) && !copy) || dev.stage.pending(s) {
@@ -532,16 +535,20 @@ impl<'r> World<'r> {
     fn step(&mut self, step: Step) -> Result<(), Fail<Kind>> {
         let n = self.devices.len();
         match step {
-            Step::Save { dev, name, space } => {
+            Step::Save { dev, name, space } | Step::SaveAlike { dev, name, space } => {
                 let d = dev as usize % n;
                 let s = self.place(d, name, space);
-                // now and then a file made again just as it was
-                let again = self.past.get(&s).copied().filter(|_| (name >> 5) % 4 == 0);
+                let again = match step {
+                    Step::SaveAlike { .. } => self.last,
+                    // now and then a file made again just as it was
+                    _ => self.past.get(&s).copied().filter(|_| (name >> 5) % 4 == 0),
+                };
                 let c = match again {
                     Some(old) => self.again(old),
                     None => self.next_content(name >> 4),
                 };
                 if self.write(d, &s, c)? {
+                    self.last = Some(c);
                     self.run.add("same_bytes_again", again.is_some() as u64);
                     self.run.op();
                     self.run.say(|| format!("device {d} saves {} (content {})", show(&s), c.id));
@@ -1063,7 +1070,7 @@ impl<'r> World<'r> {
         let listed = dev.own.listing().files;
         let version = |s: &Spot| match s.root {
             Root::Own => listed.iter().find(|f| f.path == s.path.as_bytes()).and_then(|f| f.version),
-            Root::Space(_) => dev.space.get(&s.path).map(|(c, t)| version_id(c.bytes_hash(), *t)),
+            Root::Space(_) => dev.space.get(&s.path).map(|(c, t)| version_id(&s.path, c.bytes_hash(), *t)),
         };
         if let Some(c) = saved.iter().find(|c| all.iter().filter(|(_, x)| x == *c).count() > 1) {
             let at: Vec<String> = all.iter().filter(|(_, x)| x == c).map(|(s, _)| show(s)).collect();

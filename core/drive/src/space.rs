@@ -48,11 +48,14 @@ pub trait Spaces {
 }
 
 /// A shared file's version as the drive carries it: its content and when it
-/// was saved, so the same bytes put back later are another version
-pub fn version_id(content: [u8; 32], time: u64) -> VersionId {
+/// was saved, so the same bytes put back later are another version, and its
+/// name: files alike saved in one second (the empty ones of an archive) are
+/// each their own, and one there says nothing of another
+pub fn version_id(name: &str, content: [u8; 32], time: u64) -> VersionId {
     let mut h = blake3::Hasher::new();
     h.update(&content);
     h.update(&time.to_le_bytes());
+    h.update(name.as_bytes());
     let v = h.finalize();
     let half = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
     VersionId { device: half(&v.as_bytes()[..8]), seq: half(&v.as_bytes()[8..16]) }
@@ -102,7 +105,7 @@ fn space_err(e: String) -> StoreError {
 }
 
 fn head_of(c: &dyn SharedFiles, name: &str) -> Result<Option<VersionId>, String> {
-    Ok(c.head(name)?.map(|(content, time)| version_id(content, time)))
+    Ok(c.head(name)?.map(|(content, time)| version_id(name, content, time)))
 }
 
 // a call on a file still at the version it was planned on, checked in the

@@ -90,7 +90,7 @@ crate::space: impl DriveStore for SpaceStore<'_>
 crate::space: impl SpaceStore<'_>
 crate::space: pub const NO_FILE: &str
 crate::space: pub fn save_target(path: &str, base: Option<VersionId>, head: &dyn Fn(&str) -> Result<Option<VersionId>, String>) -> Result<String, String>
-crate::space: pub fn version_id(content: [u8; 32], time: u64) -> VersionId
+crate::space: pub fn version_id(name: &str, content: [u8; 32], time: u64) -> VersionId
 crate::space: pub struct SpaceStore<'a>
 crate::space: pub struct SpaceStore<'a> :: pub listing: &'a[Space]
 crate::space: pub struct SpaceStore<'a> :: pub sending: &'a dyn Fn(&Made) -> Result<(), String>

@@ -22,7 +22,6 @@ pub struct SpaceFiles {
     pub log: Vec<Change>,
     /// the name each change was at
     pub names: Vec<String>,
-    saved: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,11 +63,8 @@ impl SharedFiles for Open<'_, '_> {
         from.read_to_end(&mut b).map_err(|e| e.to_string())?;
         let c = Content::of_token(&b).ok_or("not a token")?;
         let mut s = self.0.space.borrow_mut();
-        // the simulated clock stands still between steps; a real one does not
-        // between one save and the next
-        s.saved = time.max(s.saved + 1);
-        let t = s.saved;
-        let was = s.files.insert(name.into(), (c, t)).map(|x| x.0);
+        // in whole seconds, as the real one: many saves have one time
+        let was = s.files.insert(name.into(), (c, time)).map(|x| x.0);
         s.log(self.0.device, name, was, Some(c));
         Ok(())
     }
