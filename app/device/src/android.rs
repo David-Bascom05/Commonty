@@ -196,7 +196,7 @@ pub fn unlocked(now: bool) {
 
 /// What a mail's notice was pressed for (Notify.kt): the message, and to open
 /// it, archive it or answer it. Once
-pub fn opened_note() -> Option<Noted> {
+pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
     commonty_app_core::commands::noted(&call("openedNote", "").ok()?)
 }
 
