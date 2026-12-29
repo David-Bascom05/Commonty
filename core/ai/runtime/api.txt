@@ -1,10 +1,16 @@
 # commonty-ai-runtime: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn cores() -> u32
 crate: pub fn sha256_hex(bytes: &[u8]) -> String
+crate: pub mod asr_lang
 crate: pub mod backend
 crate: pub mod fetch
 crate: pub mod list
 crate: pub mod sched
 crate: pub mod store
+crate::asr_lang: pub const LANGUAGES: &[(&str, &str)]
+crate::asr_lang: pub fn code_of(name: &str) -> Option<&'static str>
+crate::asr_lang: pub fn name_of(code: &str) -> Option<&'static str>
+crate::asr_lang: pub fn supports(code: &str) -> bool
 crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage
 crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage :: pub output: u32
 crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage :: pub prompt: u32
@@ -107,6 +113,7 @@ crate::backend: impl std::fmt::Display for Error
 crate::backend: pub trait Backend: Send + Sync
 crate::backend: pub trait Backend: Send + Sync :: fn clear(&self, slot: u32) -> Result<(), Error>
 crate::backend: pub trait Backend: Send + Sync :: fn describe(&self) -> Described
+crate::backend: pub trait Backend: Send + Sync :: fn hurry(&self)
 crate::backend: pub trait Backend: Send + Sync :: fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error>
 crate::backend: pub trait Backend: Send + Sync :: fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>
 crate::backend: pub trait Backend: Send + Sync :: fn unload(&self)
@@ -263,6 +270,7 @@ crate::store: impl From<io::Error> for Error
 crate::store: impl Stamp
 crate::store: impl Store
 crate::store: impl Store :: pub fn checked(&self, file: &ModelFile) -> Result<PathBuf, Error>
+crate::store: impl Store :: pub fn dir(&self) -> &Path
 crate::store: impl Store :: pub fn fetch(&self, file: &ModelFile, source: &dyn crate::fetch::Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
 crate::store: impl Store :: pub fn held(&self) -> Result<Vec<Held>, Error>
 crate::store: impl Store :: pub fn new(dir: &Path) -> io::Result<Store>

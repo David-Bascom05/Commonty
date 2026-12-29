@@ -1629,6 +1629,7 @@ Not yet:
   the agent, its sandboxes and the SDK: written, on their way in pull requests
   of their own.
 - Boxes' search service, allowance tokens and the controller's part.
-- Voice: hearing and the neural voice come with Dictation.
+- Voice: a message can be spoken (dictation.md, Speaking into a message); the
+  neural voice and the hands-free mode are not built.
 - Connectors to other apps (MCP), running code, making images and skills:
   not built, and not shown anywhere in the app until each works.

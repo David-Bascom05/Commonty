@@ -108,6 +108,22 @@ By David, later on 2026-12-20, answering the open questions:
   this device's Bitwarden apps; app.md is changed to say so in the first
   milestone's pull request.
 
+## Records written on another device
+
+Every record read once stays on this device, sealed as the boxes hold it
+(storage.md, Reading on the device), so Passwords opens with no box in
+reach. A record whose newest version has not come yet does not keep the rest
+shut:
+
+- It is asked for as Passwords opens, for two seconds at most; what comes
+  later goes into the open list by itself, and every sync asks again.
+- Until then the list names it, by the name an earlier version here gives it
+  or by the day it was written, and never shows it as deleted. One that was
+  already in the open list stays there as it was; a change made to it lands
+  beside the newer version, never over it.
+- An import waits, as it could add twice what is not here. An export says
+  what it does not hold.
+
 ## The in-app server
 
 - Listens on `127.0.0.1` only (and `::1` where the system has it), on a
@@ -297,8 +313,20 @@ passwords/vault/                     (and the same in each shared folder)
   folder, the change that lost the head's compare-and-swap rebases and
   keeps both). The server shows the second version as its own item, named
   "<name> (conflict, <device>, <date>)", in the same folder, so autofill
-  still offers both; the Passwords screen offers keep this, keep that or
-  keep both. Nothing is merged field by field and nothing is dropped.
+  still offers both. The Passwords screen puts the two beside each other: a
+  person chooses for each part that differs, passkeys and attachments of both
+  stay unless unticked, and the one entry made of it takes the place of both
+  in one step. Nothing is chosen for them and nothing is dropped: a password
+  not chosen goes among the entry's older ones, and the whole version stays in
+  storage's history (storage.md), as long as that keeps versions. "Earlier
+  versions" on an entry lists the last 20 that can be read and puts parts of
+  one back the same way.
+- A form is saved on the version of the entry it was opened from, which the
+  screen sends back with it; clocks are not asked. If a sync brought another
+  version since, the save lands beside that one, never over it, and the two
+  are shown to choose from.
+- An entry whose folder was deleted meanwhile is in no folder: every save of
+  it goes through, from the screen, a browser or a Bitwarden app.
 - Unknown fields from a newer app version ride along untouched, so an older
   device does not strip them.
 - The device keeps every Passwords record offline (as files it has used;
@@ -306,6 +334,18 @@ passwords/vault/                     (and the same in each shared folder)
   the server answers from the device, never waiting on a box. An index of
   the records is built in memory when Passwords opens and dropped when it
   closes.
+- Kept on this device: what is used stays only within 32 MB shared with other
+  apps' small files, and an attachment is fetched when it is opened. "All
+  entries and their files" in Passwords' settings keeps all of it here, for
+  good, and what comes later follows (storage.md, Kept on this device;
+  `app/passwords/src/passwords_here.rs`). It does not open Passwords: what is on
+  the disk is the sealed chunks the boxes hold.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | Kept entries read with the app locked | the keys go with the lock, as for every kept thing | `kept_passwords_have_their_files_with_no_box_and_off_lets_go` |
+  | They stay after Passwords is turned off on the device | while it is off nothing of it is kept, and what was is let go of | the same |
+  | The list of what is kept tells which entries there are | one line for all of it, "Passwords" | `only_all_of_it_is_kept` |
 - Item writes are checked as every shared write is: a device takes a record
   only when its signer had Write there in the access record it holds
   (accounts.md, The access record). A record from a writer without Write is
@@ -384,6 +424,20 @@ The PIN step:
   Argon2id, as the Linux fallback does, since the Mac app has no Secure
   Enclave). With
   no PIN step, the server cannot make the token answer.
+- Where the device's PIN is right and does not open them, and unfinished
+  entries or passwords made lately are sealed with them, the card asks for the
+  PIN before: with it the same keys are kept under the PIN of now, and nothing
+  is lost. Or the person opens Passwords without them. Until one is chosen
+  nothing opens and nothing goes; Cancel leaves it so. What nothing opens any
+  more is said the same way before it goes, and a folder that cannot be read
+  counts as one with something in it.
+- Then, or where nothing is sealed with them, they are made anew and kept
+  under the device's PIN, and the window says so: the entries are in the
+  member's storage and need none of them, and the Bitwarden apps here sign in
+  again. The key store is asked once for keys the PIN does not open
+  (`one-pin`, devkey.rs), as it counts each time as a wrong
+  PIN. While Passwords is open, the keys it is open with are kept again
+  instead, and nothing is lost.
 - The Passwords screen asks the same way when first opened: Commonty's own
   lock card (the person, a lock marked "Passwords", the device PIN, Unlock,
   Cancel) as a popup over the page, never a lock page of its own (David's
@@ -661,6 +715,9 @@ Two ways in, both writing ordinary records:
   Vaultwarden: export from any Bitwarden app there as JSON and import it
   here, organisations' items included, each going to a folder the member
   picks.
+- An import is stored in one step and is in the list only then. One that could
+  not be stored leaves nothing there, says so until it is run again, and the
+  file that was read waits for that.
 - Bitwarden's own importers, through `/api/ciphers/import`: the desktop app
   and extension parse dozens of formats themselves and send the result.
 - Both show what will be added before writing it, skip exact duplicates of
@@ -696,6 +753,29 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   nothing is read. Turning it off on this device keeps the tile and the
   passwords; the next opening is a first one again. The confirm windows for
   a Bitwarden app's sign-in and code still appear wherever the person is.
+
+### Weak and reused passwords
+
+Worked out on the device each time the entries are read (`app/passwords`,
+`checks.rs`): nobody is asked, nothing is kept, and the window is told which
+entries, never a password. Weak: on the list of common passwords the app has,
+or fewer than 10^8 guesses with the entry's name and user name known. Reused:
+the same password on another login, shared folders included, Trash not. Such an
+entry says so, with the names of the others that have the same one, and "Weak or
+reused" lists them, in the sidebar only while there are any.
+
+### Leaked passwords
+
+Only where a person turns on "Look for leaked passwords" in Passwords' settings,
+as it asks an outside service, haveibeenpwned.com (`core/passwords`, `leaks.rs`).
+It is given the first five characters of a password's SHA-1 and answers with
+every hash it knows that begins so, some hundreds; the device looks for its own
+among them. Neither a password nor a whole hash leaves the device, nor a name, a
+website or who asks beyond the address the question comes from. The answer is
+padded, so that its length says nothing on the line. What was found is kept in
+memory until Passwords closes. A lookup that fails says so: it is never taken
+for a password that did not leak. The logins in folders that others share with
+the person are looked up the same way.
 
 ### An unfinished entry
 

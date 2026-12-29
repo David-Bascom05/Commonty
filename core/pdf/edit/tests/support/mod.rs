@@ -6,6 +6,55 @@ pub fn open(b: Vec<u8>) -> Document {
     Document::open(b, Limits::default(), &Cancel::new()).unwrap()
 }
 
+/// What another program says of a PDF, given in place of "FILE". None where it is not installed, which
+/// `COMMONTY_PDF_TOOLS=1` (GitHub's runs, app.yml) does not allow. One that finds a fault fails the test
+pub fn other(pdf: &[u8], program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("a.pdf");
+    std::fs::write(&at, pdf).unwrap();
+    let out = std::process::Command::new(program).args(args.iter().map(|a| if *a == "FILE" { at.to_str().unwrap() } else { a })).output();
+    let out = match out {
+        Ok(out) => out,
+        Err(e) => {
+            assert!(e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("COMMONTY_PDF_TOOLS").is_none(), "{program}: {e}");
+            return None;
+        }
+    };
+    assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
+    Some(out.stdout)
+}
+/// The same as text
+pub fn told(pdf: &[u8], program: &str, args: &[&str]) -> Option<String> {
+    other(pdf, program, args).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// Every object of a PDF as qpdf takes them apart
+pub fn apart(pdf: &[u8]) -> Option<String> {
+    told(pdf, "qpdf", &["--qdf", "--object-streams=disable", "FILE", "-"])
+}
+
+/// Page `n` in red, green and blue as poppler draws it, `scale` dots to a point, and how many dots wide
+pub fn poppler(d: &Document, n: usize, scale: u32) -> Option<(usize, Vec<u8>)> {
+    let (r, p) = ((72 * scale).to_string(), (n + 1).to_string());
+    let out = other(d.data(), "pdftoppm", &["-r", &r, "-cropbox", "-f", &p, "-l", &p, "FILE"])?;
+    let head = out.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(2).unwrap().0 + 1;
+    let w = String::from_utf8_lossy(&out[..head]).split_whitespace().nth(1).unwrap().parse().unwrap();
+    Some((w, out[head..].to_vec()))
+}
+
+/// A PNG of dots `colors` bytes each, `kind` its colour type
+pub fn png(data: &[u8], w: u32, h: u32, kind: u8, colors: usize) -> Vec<u8> {
+    let rows: Vec<u8> = data.chunks(w as usize * colors).flat_map(|r| [&[0], r].concat()).collect();
+    let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::default());
+    std::io::Write::write_all(&mut z, &rows).unwrap();
+    let part = |name: &[u8], data: &[u8]| {
+        let body = [name, data].concat();
+        let crc = body.iter().fold(!0u32, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| if c & 1 == 1 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }));
+        [&(data.len() as u32).to_be_bytes(), &body[..], &(!crc).to_be_bytes()].concat()
+    };
+    let head = [&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, kind, 0, 0, 0]].concat();
+    [b"\x89PNG\r\n\x1a\n".to_vec(), part(b"IHDR", &head), part(b"tEXt", b"Comment\0WHERE IT WAS"), part(b"IDAT", &z.finish().unwrap()), part(b"IEND", b"")].concat()
+}
+
 /// What each page says and how it is turned, in order
 pub fn shown(d: &Document) -> Vec<(String, i32)> {
     let c = Cancel::new();

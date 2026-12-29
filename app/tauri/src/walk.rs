@@ -91,6 +91,11 @@ struct World {
     took: bool,
     /// the digits are there to compare, on both sides
     compared: bool,
+    /// it is a TV that asks, and the TVs let in
+    tv: bool,
+    tvs: Vec<&'static str>,
+    tv_pin: bool,
+    tv_albums: Vec<String>,
     /// "Test my recovery", as the status shows it
     recovery_test: Value,
     holding: Option<String>,
@@ -129,6 +134,10 @@ static WORLD: Mutex<World> = Mutex::new(World {
     camera: cfg!(target_os = "android"),
     took: false,
     compared: false,
+    tv: false,
+    tvs: Vec::new(),
+    tv_pin: false,
+    tv_albums: Vec::new(),
     recovery_test: Value::Null,
     holding: None,
     update_ready: false,
@@ -173,15 +182,16 @@ fn joining(w: &World) -> Value {
 }
 
 // the approving side, as the app tells it
-fn adding(state: &str) -> Value {
+fn adding(state: &str, tv: bool) -> Value {
     let shows = state == "waiting";
     let asks = !shows && state != "expired";
     json!({ "adding": {
         "state": state,
         "code": if shows { SHORT } else { "" },
         "qr": if shows { commonty_app_device::signin::qr(&format!("{}{SHORT}", commonty_app_core::commands::ADD_LINK)) } else { Vec::new() },
-        "name": if asks { "Pixel 9" } else { "" },
-        "kind": if asks { "phone" } else { "" },
+        "name": match (asks, tv) { (false, _) => "", (_, false) => "Pixel 9", _ => "Living room" },
+        "kind": match (asks, tv) { (false, _) => "", (_, false) => "phone", _ => "TV" },
+        "tv": tv,
         "check": (state == "ready" || state == "added").then_some(CHECK),
         "older": false,
     }, "done": state == "added" })
@@ -236,14 +246,19 @@ fn status_now() -> Value {
 
 // the apps the walk's account has: the build's own list, whole
 fn walk_apps() -> Vec<&'static str> {
-    commonty_app_core::apps::BUILT.to_vec()
+    let mut apps = commonty_app_core::apps::BUILT.to_vec();
+    // the walk's scripted translator, on a computer too
+    if !apps.contains(&"translate") {
+        apps.push("translate");
+    }
+    apps
 }
 
 /// Home's apps by name, in the catalog's order (apps.js): every one, always,
 /// but those the person turned off in Settings, Apps; and Friends. The steps that look at
 /// Home hold to these names (window.__home), so an app the build or Home
 /// leaves out is a walk that fails
-pub(crate) const HOME: [&str; 13] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "AI", "Games", "Friends", "Computers", "Passwords"];
+pub(crate) const HOME: [&str; 15] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "Dictation", "AI", "Games", "Friends", "Computers", "Passwords", "Translate"];
 
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
@@ -451,12 +466,15 @@ pub(crate) fn signed_in() {
 fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
-        "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
+        "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
+        "translate" => true,
+        "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
         "music" => what == "open",
+        // what was said and written is in the device's own copy, the recorder in its memory
+        "dictation" => true,
         // Pages is answered from the device's own documents
         "pages" => true,
         "git" => what == "repos",
@@ -465,6 +483,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "emoji" => true,
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
+        // its chats and settings are records on the device; an answer is not
+        "ai" => matches!(what, "state" | "chats" | "open" | "draft" | "rename" | "pin" | "delete" | "set"),
         _ => false,
     }
 }
@@ -476,17 +496,17 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     if slow > 0 && !from_device(command, args) {
         std::thread::sleep(Duration::from_millis(slow));
     }
+    // no box and no service answers: only what the device has. Projects' records
+    // and Passwords' vault are on it (projects.md, passwords.md)
+    if world().offline && !from_device(command, args) && !matches!(command, "try_now" | "projects" | "passwords") {
+        return Err("the boxes did not answer".into());
+    }
     match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
-        "files" => {
-            let space = world().space.clone();
-            match space {
-                Some(space) => Ok(json!({ "things": list_things(Some(&space)), "folders": [] })),
-                None => crate::walk_files::files(&args["action"]),
-            }
-        }
+        "files" => crate::walk_files::files(&args["action"]),
+        "here" => crate::walk_here::here(&args["action"]),
         "file_token" => Ok(json!("walk")),
         "open_git_pdf" => crate::walk_pdf::open(args["path"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
         "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(args["name"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
@@ -496,7 +516,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             lock();
             Ok(Value::Null)
         }
-        "activity" | "leave" => Ok(Value::Null),
+        "activity" | "leave" | "notices" => Ok(Value::Null),
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
@@ -542,6 +562,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
         "music" => crate::walk_music::music(&args["action"]),
+        "dictation" => crate::walk_dictation::dictation(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -564,6 +585,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "monty" if args["action"]["do"].as_str().is_some_and(|d| d.starts_with("memory_")) => Ok(memory(&args["action"])),
         "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
+        "translate" => crate::walk_translate::translate(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
             match (args["action"]["do"].as_str(), APP.get()) {
@@ -731,6 +753,7 @@ fn lock() {
     w.unlocked = false;
     // an update came while it was open
     w.update_ready = true;
+    crate::walk_translate::locked();
 }
 
 fn sign_in(way: Value) -> Result<Value, String> {
@@ -779,17 +802,41 @@ fn manage(action: Value) -> Result<Value, String> {
         "offer" => {
             let mut w = world();
             (w.compared, w.took) = (false, false);
-            Ok(adding("waiting"))
+            Ok(adding("waiting", w.tv))
         }
         "watch" => {
             let w = world();
-            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }))
+            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }, w.tv))
         }
         "read" => {
-            world().took = true;
-            Ok(adding("asking"))
+            let mut w = world();
+            w.took = true;
+            Ok(adding("asking", w.tv))
         }
-        "allow" => Ok(adding("added")),
+        "allow" => {
+            let mut w = world();
+            if w.tv { w.tvs.push("Living room"); }
+            Ok(adding("added", w.tv))
+        }
+        "tvs" => {
+            let w = world();
+            Ok(json!({ "tvs": w.tvs.iter().map(|n| json!({ "key": "bb01", "name": n, "added": 1_790_000_000, "pin": w.tv_pin, "albums": w.tv_albums })).collect::<Vec<_>>() }))
+        }
+        "tvPin" => {
+            if action["pin"].as_str().is_some_and(|p| p != "204816") {
+                return Err("another PIN than was typed".into());
+            }
+            world().tv_pin = action["pin"].is_string();
+            Ok(json!({ "done": true }))
+        }
+        "tvPhotos" => {
+            world().tv_albums = action["albums"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+            Ok(json!({ "done": true }))
+        }
+        "removeTv" => {
+            world().tvs.clear();
+            Ok(json!({ "done": true }))
+        }
         "deny" => {
             world().compared = false;
             Ok(json!({ "done": false }))
@@ -1229,6 +1276,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             w.recovery_test = t.clone();
         }
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
+        w.tv = value["tv"].as_bool().unwrap_or(w.tv);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
@@ -1675,9 +1723,11 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
 // the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
-// nothing beside it, for three seconds. A window hears its own sound from
-// 1.1 s on; one told to play before it is known is mostly heard from 2.2 s, or not at all
-const FILE_SOUND: &str = r#"window.__heard = { right: 0, wrong: [], c: new AudioContext() };
+// nothing beside it. WebKit on Linux may leave a second out of a sound that is
+// led through the page, as this listener does, and the person hears no gap: a
+// silence is no fault, another sound is, and seconds four to six have no gap.
+// That it starts at once is FILE_SOUND_TIME's, which nobody listens to
+const FILE_SOUND: &str = r#"window.__heard = { right: 0, silent: 0, wrong: [], gaps: [], c: new AudioContext() };
 import('./app.js').then(async (app) => {
   // listening already as the file is opened
   const c = window.__heard.c, on = c.createConstantSource(); on.offset.value = 0; on.connect(c.destination); on.start(); await c.resume();
@@ -1709,25 +1759,64 @@ import('./app.js').then(async (app) => {
         for (let i = k; again && i < k + 128; i++) again = t[i] === t[i - 128];
         if (again) late++; else for (let i = k; i < k + 128; i++) x.push(t[i]);
       }
+      // what sounds, between silences: a tone is never nought for 32 samples
+      const parts = []; let from = 0, gap = false;
+      for (let i = 0, none = 0; i <= x.length; i++) {
+        if (i < x.length && x[i] === 0) { none++; continue; }
+        if (none >= 32) { gap = true; parts.push(x.slice(from, i - none)); from = i; }
+        none = 0;
+        if (i === x.length) parts.push(x.slice(from, i));
+      }
+      if (gap) { h.silent++; if (a.currentTime > 4) h.gaps.push(a.currentTime.toFixed(2)); }
+      for (const y of parts) {
+      // cut off by a silence, a few periods tell the tone; fewer do not
+      if (y.length < 1024) continue;
       // the 220 Hz that fits best, and what is left without it
       let ss = 0, cc = 0, sc = 0, xs = 0, xc = 0, all = 0;
       const w = 2 * Math.PI * 220 / h.c.sampleRate;
-      x.forEach((v, i) => { const p = Math.sin(w * i), q = Math.cos(w * i); ss += p * p; cc += q * q; sc += p * q; xs += v * p; xc += v * q; all += v * v; });
+      y.forEach((v, i) => { const p = Math.sin(w * i), q = Math.cos(w * i); ss += p * p; cc += q * q; sc += p * q; xs += v * p; xc += v * q; all += v * v; });
       const d = ss * cc - sc * sc, p = (xs * cc - xc * sc) / d, q = (xc * ss - xs * sc) / d;
-      const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / x.length);
+      const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / y.length);
       h.late = Math.max(h.late ?? 0, late);
       if (loud > 0.01 && beside < loud / 20) { h.right++; h.first ??= a.currentTime; h.most = Math.max(h.most ?? 0, beside / loud); }
       // an edge as it begins is none
       else if (a.currentTime > h.first + 0.1) h.wrong.push(`220 Hz at ${loud.toFixed(4)} and ${beside.toFixed(4)} beside it at ${a.currentTime.toFixed(2)} s`);
+      }
     }
-    if (!(a?.currentTime > 3)) setTimeout(look, 40);
+    if (!(a?.currentTime > 6)) setTimeout(look, 40);
   };
   look();
 })"#;
 const FILE_HEARD: &str = r#"=(() => {
   const a = document.querySelector('.fv-box audio'), h = window.__heard;
-  if (a?.currentTime > 3 && h.first < 1.7 && h.late < 2 && !h.wrong.length) { window.__note = `heard from ${h.first.toFixed(2)} s, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
-  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+  if (a?.currentTime > 6 && h.first < 4 && h.late < 2 && !h.wrong.length && !h.gaps.length) { window.__note = `heard from ${h.first.toFixed(2)} s, silent in ${h.silent} looks, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; silent ${h.silent} times, after 4 s at ${h.gaps.slice(0, 3).join()}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+})()"#;
+
+// the same sound with nobody listening in: it starts at once, at its
+// beginning, and keeps time for three seconds
+const FILE_SOUND_TIME: &str = r#"window.__heard.c.close(); window.__sound = {};
+import('./app.js').then((app) => {
+  app.go('files');
+  setTimeout(() => {
+    const t = window.__sound, began = performance.now();
+    app.go('file', { name: 'lullaby.m4a' });
+    const look = () => {
+      const a = document.querySelector('.fv-box audio[src]'), now = performance.now();
+      if (a?.currentTime > 0) {
+        t.wait ??= now - began; t.from ??= [now, a.currentTime];
+        t.off = Math.max(t.off ?? 0, Math.abs((now - t.from[0]) / 1000 - (a.currentTime - t.from[1])));
+        t.ran = a.currentTime - t.from[1];
+      }
+      if (!(t.ran > 3) && now - began < 20000) setTimeout(look, 40);
+    };
+    look();
+  }, 300);
+})"#;
+const FILE_TIMED: &str = r#"=(() => {
+  const t = window.__sound, said = `after ${Math.round(t?.wait)} ms, from ${t?.from?.[1].toFixed(2)} s, at most ${t?.off?.toFixed(2)} s off in ${t?.ran?.toFixed(1)} s`;
+  if (t?.ran > 3 && t.wait < 2000 && t.from[1] < 0.5 && t.off < 0.5) { window.__note = said; return true; }
+  throw new Error(said);
 })()"#;
 
 fn desktop() -> Vec<Step> {
@@ -1755,6 +1844,9 @@ fn desktop() -> Vec<Step> {
         s("PinSix", "__w.type('#create-pin input', '12a34567')", "=document.querySelector('#create-pin input').value === '123456' && document.querySelectorAll('#create-pin .cell').length === 6 && document.querySelectorAll('#create-pin .cell.on').length === 6"),
         s("PinShort", "__w.type('#group-2 input', 'fghjk'); __w.type('#group-5 input', 'yz012'); __w.type('#create-pin input', '12345'); __w.click('.gate c-button button', 'Create account')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('.home-page') && document.querySelectorAll('#create-pin .cell').length === 6 && document.activeElement === document.querySelector('#create-pin input')"),
         s("Home", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'YZ012'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", ".home-page .apps"),
+        // the call by which Android's page fetches a large answer goes through
+        // the frame: Tauri answers it, here that nothing waits under the number
+        s("HomeLargeAnswer", "window.__large = ''; window.__TAURI__.core.invoke('plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '999999' } }).catch((e) => { window.__large = String(e); })", "=(window.__note = window.__large || 'no answer', window.__large === 'data not found')"),
         // every app's tile a colour of its own: no two within a clear distance
         s("HomeEvenRows", "", "=(() => { const rows = {}; for (const t of document.querySelectorAll('.home-page .app')) rows[t.offsetTop] = (rows[t.offsetTop] ?? 0) + 1; const n = Object.values(rows); window.__note = `rows of ${n.join(', ')}`; return n.length === 1 || (n[n.length - 1] > 1 && n[0] - n[n.length - 1] < n.length); })()"),
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
@@ -1777,9 +1869,14 @@ fn desktop() -> Vec<Step> {
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
+        // all mail kept on this device, and let go of
+        s("MailKeep", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep.kept')?.textContent.startsWith('Downloaded')"),
+        s("MailLetGo", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep')?.textContent.startsWith('Download') && !document.querySelector('.folders c-keep.kept')"),
         s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail in the viewer every app has; leaving Mail lets go of it
-        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.file-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.fv-bar .name')?.textContent === 'lease.pdf' && document.querySelector('.fv-bar .count').textContent === '2 of 5' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Print'"),
+        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.file-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.fv-bar .name')?.textContent === 'lease.pdf' && document.querySelector('.fv-bar .count').textContent === '2 of 5' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Print,More'"),
+        // what is read in a mail can stand side by side too, and nothing under More changes it
+        s("MailPdfTwo", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__two = null; const more = async () => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(200); return [...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join('|'); }, p = document.querySelector('.pdfv-pages'); const seen = [await more()]; __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two, p.children[0].offsetTop === p.children[1].offsetTop); await more(); __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two); window.__two = seen; window.__note = JSON.stringify(seen); })()", "=window.__two && /^Two pages side by side\\|Full screen/.test(window.__two[0]) && window.__two[0].split('|').length === 2 && window.__two.slice(1).join() === 'pair,true,'"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
@@ -1860,6 +1957,9 @@ fn desktop() -> Vec<Step> {
         s("PhotoPinchBar", PINCH, PINCHED),
         // the details are under the photo, which fills the window
         s("PhotoDetails", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__fit = !document.querySelector('.ph-stage.zoomed') && document.querySelector('.ph-stage').clientWidth === innerWidth; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))", "=(() => { const f = document.querySelector('.ph-info .ph-fact')?.getBoundingClientRect(); const says = [...document.querySelectorAll('.ph-info .ph-fact')].map((r) => [...r.children].map((c) => c.textContent).join(': ')).join('; '); window.__note = says; return window.__fit && document.querySelector('.ph-viewer').scrollTop > 8 && f && f.top < innerHeight && ['Lens: NIKKOR Z DX 16-50mm f/3.5-6.3 VR, 35 mm (52 mm on 35 mm film)', 'Exposure: 1/125 s, f/6.3, ISO 400', 'Size: 6048 x 4024, 24 megapixels, 27.4 MB', 'Place: Near New York (40.7100, -74.0000)'].every((t) => says.includes(t)) && !says.includes('program'); })()"),
+        // kept on this device from the viewer, and let go of again
+        s("PhotoKeep", "document.querySelector('.ph-bar button[aria-label=\"Keep on this device\"]').click()", "=!!document.querySelector('.ph-bar .ph-act.here[aria-label=\"On this device. Stop keeping it\"]')"),
+        s("PhotoLetGo", "document.querySelector('.ph-bar .ph-act.here').click()", "=!!document.querySelector('.ph-bar button[aria-label=\"Keep on this device\"]') && !document.querySelector('.ph-bar .ph-act.here')"),
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
@@ -1871,6 +1971,9 @@ fn desktop() -> Vec<Step> {
         s("Music", "window.__music = { first: -1, play: -1, answered: 0, before: -1 }; import('./app.js').then((m) => m.go('music'))", "=document.querySelectorAll('.mu-qt').length >= 2 && document.querySelectorAll('.mu-card').length >= 4 && window.__music.first >= 0"),
         s("MusicFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__music.first)} ms after ${window.__music.before} answers`) && window.__music.first >= 0 && window.__music.before === 1"),
         s("MusicAlbum", "[...document.querySelectorAll('.mu-qt')].find((b) => b.lastElementChild.textContent === 'Night Ferry').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Night Ferry' && document.querySelectorAll('.mu-table tbody tr').length === 3 && !document.querySelector('.mu-table tr.now')"),
+        // an album kept on this device, and let go of
+        s("MusicKeep", "document.querySelector('.mu-actions c-keep button').click()", "=document.querySelector('.mu-actions c-keep.kept')?.textContent.startsWith('Downloaded')"),
+        s("MusicLetGo", "document.querySelector('.mu-actions c-keep button').click()", "=document.querySelector('.mu-actions c-keep')?.textContent.startsWith('Download') && !document.querySelector('.mu-actions c-keep.kept')"),
         s("MusicPlay", "document.querySelector('.mu-table tbody tr').click()", "=(window.__note = `play starts ${Math.round(window.__music.play)} ms`) && window.__music.play >= 0 && window.__music.play < 200 && document.querySelector('.mu-table tr.now .n')?.textContent === '1' && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights' && document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Pause'"),
         s("MusicPause", "window.__big = document.querySelector('.mu-ctl.big'); window.__big.click(); window.__lbl = window.__big.getAttribute('aria-label')", "=window.__lbl === 'Play' && document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
         // the white button keeps a dark symbol under the pointer, and the bar leaves it be while the poll runs
@@ -1958,7 +2061,7 @@ fn desktop() -> Vec<Step> {
         // an old address with the tab leads to the app's own page, and no app has a tab in Commonty's Settings
         s("MusicOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'music' }))", "=!!document.querySelector('.aset[data-app=music]')"),
         s("MusicOldBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mu-page')"),
-        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
+        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords', 'Dictation'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // a person's first look: nothing in the library, and Home full of records all the same
@@ -2070,7 +2173,7 @@ fn desktop() -> Vec<Step> {
         s("MusicQueueWhole", "document.querySelector('.mu-actions c-iconbutton[aria-label^=More] button, .mu-actions [aria-label^=More]').click(); setTimeout(() => { window.__pick('Add to queue'); setTimeout(() => { window.__whole = document.querySelectorAll('.mu-panel-over .mu-q').length; document.querySelectorAll('.mu-table .mu-pc')[5].click(); setTimeout(() => document.querySelectorAll('.mu-table .mu-pc')[3].click(), 300); }, 400); }, 200)", "=window.__whole === 120 && document.querySelectorAll('.mu-table tbody tr')[3].classList.contains('now')"),
         // it opens where the music is
         s("MusicQueueOpensHere", "document.querySelectorAll('.mu-table .mu-pc')[44].click(); setTimeout(() => { document.querySelector('.mu-tab [aria-label=Queue]').click(); if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click(); const p = document.querySelector('.mu-panel-over').getBoundingClientRect(), n = document.querySelector('.mu-panel-over .mu-q.now').getBoundingClientRect(); window.__here = n.top >= p.top && n.bottom <= p.bottom && n.top < p.top + 160; document.querySelectorAll('.mu-table .mu-pc')[3].click(); setTimeout(() => { if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click(); }, 300); }, 400)", "=window.__here && document.querySelectorAll('.mu-panel-over .mu-q')[3]?.classList.contains('now')"),
-        still("MusicQueueClear", "window.__clear = {}; window.__over = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return y.width > 0 && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1; }; { const look = window.__layoutCheck; window.__layoutCheck = (...a) => { const p = document.querySelector('.mu-panel-over'); if (p && window.__clear) window.__clear[innerWidth] = [...[...document.querySelectorAll(innerWidth > 720 ? '.mu-bar, #monty .m-btn' : document.querySelector('.mu-bar.open') ? '.none' : '.mu-bar, .mu-tabs')].filter((x) => window.__over(p, x)).map((x) => x.className), ...window.__through(p)].join(); return look(...a); }; } window.__through = (p) => { const r = p.getBoundingClientRect(), found = new Set(); for (let x = r.left + 12; x < r.right - 12; x += 20) for (let y = r.top + 12; y < r.bottom - 12; y += 20) { const e = document.elementFromPoint(x, y); if (e && !p.contains(e) && !e.closest('#monty, .c-tip')) found.add(e.className || e.localName); } return [...found]; }", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 60 && document.querySelector('#monty .m-btn') !== null", "it only starts the measuring at every size: the next step reads it"),
+        still("MusicQueueClear", "window.__clear = {}; window.__over = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return y.width > 0 && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1; }; { const look = window.__layoutCheck; window.__layoutCheck = (...a) => { const p = document.querySelector('.mu-panel-over'); if (p && window.__clear) window.__clear[innerWidth] = [...[...document.querySelectorAll(innerWidth > 720 ? '.mu-bar, #monty .m-btn' : document.querySelector('.mu-bar.open') ? '.walk-nothing' : '.mu-bar, .mu-tabs')].filter((x) => window.__over(p, x)).map((x) => x.className), ...window.__through(p)].join(); return look(...a); }; } window.__through = (p) => { const r = p.getBoundingClientRect(), found = new Set(); for (let x = r.left + 12; x < r.right - 12; x += 20) for (let y = r.top + 12; y < r.bottom - 12; y += 20) { const e = document.elementFromPoint(x, y); if (e && !p.contains(e) && !e.closest('#monty, .c-tip')) found.add(e.className || e.localName); } return [...found]; }", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 60 && document.querySelector('#monty .m-btn') !== null", "it only starts the measuring at every size: the next step reads it"),
         s("MusicQueueCleared", "window.__was = window.__clear; window.__clear = {}; document.querySelector('.mu-up').click(); if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click()", "=(window.__note = JSON.stringify(window.__was)) && [1440, 1024, 800, 640, 480, 390].every((w) => window.__was[w] === '') && document.querySelector('.mu-bar.open') && document.querySelectorAll('.mu-panel-over .mu-q').length === 60"),
         s("MusicQueueOverPlayer", "window.__was = window.__clear; window.__clear = null; for (let i = 0; i < 2; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=(window.__note = JSON.stringify(window.__was)) && [1440, 1024, 800, 640, 480, 390].every((w) => window.__was[w] === '') && !document.querySelector('.mu-bar.open') && !document.querySelector('.mu-panel-over')"),
         // a podcast's own picture, and another server's album's: in the sidebar, on its page and in its rows
@@ -2099,6 +2202,37 @@ fn desktop() -> Vec<Step> {
         s("MusicWideRecord", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r3' } }))", "=document.querySelectorAll('.mu-table tbody tr').length > 1"),
         still("MusicWideMeasured", "0", "=(window.__note = JSON.stringify(window.__wide)) && ['home', 'row'].every((k) => [1280, 1440, 1600, 1920, 2560].every((w) => window.__wide[k][w]) && Object.values(window.__wide[k]).every((x) => x.w >= 130 && x.fit && x.full && x.go && x.line))", "the steps before were measured at every size as they were walked"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // Dictation (dictation.md, The app): the model it needs, a recording from the
+        // page and one the shortcut started, what was said found again, a text
+        // opened and changed, and Dictation in Settings with its way back
+        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Whisper small · 191 MB · from huggingface.co,Whisper base · 61 MB · from huggingface.co · optional,Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
+        // no speech model here: said before anything is recorded
+        s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
+        s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && !document.querySelector('.dic-hint')"),
+        s("DictationRecord", "document.querySelector('.dic-rec').click()", "=document.querySelector('.dic-rec.live').getAttribute('aria-label') === 'Stop' && document.querySelector('.dic-modes').hidden && document.querySelector('.dic-heard').textContent === 'good morning' && !document.querySelector('.dic-float').hidden"),
+        s("DictationSaid", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.querySelectorAll('.dic-row').length === 3 && document.querySelector('.dic-say').textContent === 'Good morning.' && document.querySelector('.dic-float').hidden"),
+        // by the shortcut, with the page open: what was said is on it without a click
+        s("DictationSaidElsewhere", "(async () => { const ask = (a) => window.__TAURI__.core.invoke('dictation', { action: a }); await ask({ do: 'start', mode: 'dictate' }); await ask({ do: 'stop' }); })()", "=document.querySelectorAll('.dic-row').length === 4 && !document.querySelector('.dic-rec.live')"),
+        // typing goes on in the field while its answers come in
+        s("DictationSearch", "document.querySelector('.dic-column c-search input').focus(); __w.type('.dic-column c-search input', 'ferry')", "=document.querySelectorAll('.dic-row').length === 1 && document.activeElement === document.querySelector('.dic-column c-search input')"),
+        s("DictationShortcut", "window.__TAURI__.core.invoke('dictation', { action: { do: 'start', mode: 'dictate' } }).then(() => import('./app.js')).then((m) => m.go('home'))", "=document.querySelector('.home-page') && !document.querySelector('.dic-float').hidden && document.querySelector('.dic-fheard').textContent === 'good morning' && document.querySelector('.dic-float c-button').textContent === 'Stop'"),
+        s("DictationShortcutStop", "__w.click('.dic-float c-button button', 'Stop')", "=document.querySelector('.dic-float').hidden"),
+        s("DictationNotes", "import('./app.js').then((m) => m.go('dictationNotes'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Travel,Shopping'"),
+        s("DictationFolder", "__w.click('.dic-file', 'Travel')", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Ferry' && document.querySelector('.dic-crumbs').textContent === 'NotesTravel'"),
+        s("DictationText", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value.startsWith('Seven') && document.querySelector('.dic-name-edit input').value === 'Ferry'"),
+        s("DictationTyped", "__w.type('.dic-edit', 'Eight now.')", "=document.querySelector('.dic-tools [role=status]').textContent === 'Saved'"),
+        s("DictationTextBack", "__w.click('.dic-tools c-button button', 'Notes')", "=!document.querySelector('.dic-edit') && document.querySelectorAll('.dic-file').length === 1"),
+        s("DictationKept", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value === 'Eight now.'"),
+        s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Your notes of a meeting that was not saved,Harbour plan'"),
+        s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
+        s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
+        s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
+        // the faster of the two small speech models, chosen in the place of the other, and back
+        s("DictationFaster", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'base'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper base: faster, with more mistakes'))"),
+        s("DictationExact", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'small'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper small: speech, in 99 languages'))"),
+        s("DictationSettingsBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.dic-rec')"),
+        // Settings opens on its last tab: the first, for the steps after
+        s("DictationLeft", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),
@@ -2144,7 +2278,15 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && getComputedStyle(document.querySelector('.mv-main')).filter.includes('blur') && document.querySelector('.mv-title'); })()"),
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
         s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
+        // kept on this device from its ribbon, listed under Downloads, and let go of there
+        s("MoviesKeep", "document.querySelector('.mv-title c-keep button').click()", "=document.querySelector('.mv-title c-keep.kept')?.textContent.startsWith('Downloaded')"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
+        // and Movies' settings count it, for one who is in an organisation too
+        s("MoviesKeptCounted", "import('./app.js').then((a) => a.go('settings', { tab: 'movies' }))", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('On this device') && r.textContent.includes('1 download '))"),
+        s("MoviesKeptBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mv-head')"),
+        s("MoviesDownloads", "__w.click('.mv-page .mv-btn, .mv-page button', 'Downloads')", "=[...document.querySelectorAll('.mv-dl-list li')].length === 1 && document.querySelector('.mv-dl-list li').textContent.includes('Charade') && document.querySelector('.mv-dl-list c-keep.kept')"),
+        s("MoviesLetGo", "document.querySelector('.mv-dl-list c-keep button').click()", "=document.querySelector('.mv-dl-list c-keep')?.textContent.startsWith('Download') && !document.querySelector('.mv-dl-list c-keep.kept')"),
+        s("MoviesDownloadsDone", "__w.click('.c-popup button', 'Done')", "=!document.querySelector('.mv-dl-list') && !document.querySelector('.mv-main').inert"),
         // a film removed comes back with Undo, and from Trash in Movies' settings
         s("MoviesRemoved", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click(); setTimeout(() => __w.click('.mv-title button', 'Remove from library'), 500)", "=!document.querySelector('.mv-title') && document.querySelectorAll('.mv-card').length > 6 && ![...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Charade moved to Trash') && t.textContent.includes('Undo'))"),
         s("MoviesRemoveUndone", "__w.click('.c-toast:last-child button', 'Undo')", "=Boolean([...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade'))"),
@@ -2376,6 +2518,10 @@ fn desktop() -> Vec<Step> {
         // casting lets it go at once
         s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
             r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
+        // the window is the TV's remote: a jump, a pause and a subtitle chosen go there, a pause made
+        // with the TV's own remote shows here, and the film goes on here where the TV left it
+        s("PlayerCasts", r#"(async () => { const p = __prep, st = () => p.ask({ do: 'castState' }), until = async (f) => { for (let i = 0; i < 100; i++) { if (await f()) return true; await p.wait(100); } return false; }; const c = window.__cast = {}; c.here = await until(() => __mv.v().paused && __mv.b('Play on a TV').ariaPressed === 'true'); p.go(100); c.jump = await until(async () => (await st()).at === 100); __mv.b('Subtitles').click(); await p.wait(300); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); c.sub = await until(async () => typeof (await st()).sub === 'number'); c.none = !document.querySelector('.mv-subs').textContent; __mv.b('Pause').click(); c.pause = await until(async () => !(await st()).playing); await p.wait(2300); await p.ask({ do: 'castControl', what: 'play' }); c.remote = await until(() => __mv.b('Pause')); __mv.b('Play on a TV').click(); c.back = await until(() => !__mv.v().paused && !__mv.v().seeking && __mv.v().currentTime >= 100 && __mv.v().currentTime < 115); c.off = (await st()).on === null; c.kept = __mv.b('Subtitles').ariaPressed === 'true'; c.done = true; })().catch((e) => window.__errors.push('walk: ' + e))"#,
+            r#"=(() => { const c = window.__cast; window.__note = JSON.stringify(c); return c?.done && c.here && c.jump && c.sub && c.none && c.pause && c.remote && c.back && c.off && c.kept; })()"#),
         // closing the player, and next the lock (which ends the player), let it go at once
         s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
@@ -2569,6 +2715,8 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "=(window.__note = `shows ${document.querySelector('#trash-days')?.value} days of 90`) && document.querySelector('#trash-days')?.value === '90'"),
         s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days'); d.value = '365'; d.dispatchEvent(new Event('change')); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Backup and Trash'), 800); }", "=document.querySelector('#trash-days')?.value === '365'"),
+        s("PhotosKeepAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'kept,none'"),
+        s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('.files-page c-button button', 'Files')", ".fs-list .fs-row"),
@@ -2584,16 +2732,33 @@ fn desktop() -> Vec<Step> {
         s("FilesUndo", "__w.click('.fs-foot button', 'Undo')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py') && document.querySelector('.fs-foot').hidden"),
         s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
         s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
-        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Download,Make a copy,Delete'"),
+        s("FilesLeftOut", "import('./screens/files/store.js').then((m) => m.upload({ do: 'answer', id: null, how: 'both' }))", "=document.querySelector('.fs-line b')?.textContent === '2 not uploaded' && document.querySelector('.fs-line .grow').textContent === 'latest (link), empty (empty folder)'"),
+        s("FilesLeftOutSeen", "document.querySelector('.fs-line .fs-act button[aria-label=Close]').click()", "=document.querySelector('.fs-sending').hidden"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Keep on this device,Move,Download,Star,Share with ourfamily,Share with acme,Make a copy,Delete'"),
+        s("FilesKeep", "document.querySelector('.c-menu')?.remove(); document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Keep on this device'), 200)", "=(window.__note = [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id + (r.querySelector('.c-here') ? ' ' + r.querySelector('.c-here').className : '')).join()) && ['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'].every((n) => document.querySelector(`[data-id=\"${n}\"] .c-here.whole`)) && !document.querySelector('[data-id=\"backup.py\"] .c-here')"),
+        s("FilesShareAsks", "document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Share with ourfamily'), 200)", "=[...document.querySelectorAll('.c-popup .fs-who')].map((w) => w.textContent).join('|').includes('Can open and change: sam, ann|Can only open: ravi') && document.querySelector('.c-popup .fs-who')?.textContent === 'Lake house plan.md' && !document.querySelector('.c-popup .c-btn.primary').disabled"),
+        s("FilesShareLetBe", "document.querySelector('.c-popup .c-btn.quiet').click()", "=!document.querySelector('.c-popup')"),
         s("FilesDownload", "document.querySelector('.fs-top .fs-act button[aria-label=Download]').click()", "=document.querySelector('.fs-line b')?.textContent === '1 of 2' && document.querySelector('.fs-line .fs-bar').ariaValueNow === '60'"),
         s("FilesDownloadStop", "document.querySelector('.fs-line .fs-act button[aria-label=\"Stop download\"]').click()", "=document.querySelector('.fs-sending').hidden"),
+        s("FilesSaveWaits", "import('./screens/files/store.js').then((m) => m.upload({ do: 'retry', id: 0 }))", "=[...document.querySelectorAll('.fs-line b')].map((b) => b.textContent).join('|') === 'plan.txt was deleted in ourfamily. Your change waits.|list.txt in ourfamily is now called packing.txt. Your change waits.'"),
+        s("FilesSaveChoose", "document.querySelectorAll('.fs-line .fs-small button')[1].click()", "=[...document.querySelectorAll('.fs-ways button')].map((b) => b.textContent).join() === 'Save to packing.txt,Save in ourfamily as list.txt,Save in My files,Throw away'"),
+        s("FilesSavePlaced", "__w.click('.fs-ways button', 'Save to packing.txt')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.fs-line').length === 1"),
+        s("FilesSaveThrow", "document.querySelector('.fs-line .fs-small button').click(); setTimeout(() => __w.click('.fs-ways button', 'Throw away'), 200)", "=document.querySelector('.c-popup .c-btn.danger')?.textContent === 'Throw away' && document.activeElement.textContent === 'Cancel'"),
+        s("FilesSaveThrown", "document.querySelector('.c-popup .c-btn.danger').click()", "=!document.querySelector('.c-popup') && document.querySelector('.fs-sending').hidden"),
         s("FilesCopy", "document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Make a copy'), 200)", "=!!document.querySelector('[data-id$=\" (2).jpg\"].on')"),
         s("FilesVersions", "import('./screens/files/files.js').then((m) => { m.files.pick(['Lake house plan.md']); m.files.look({ details: true }); })", "=[...document.querySelectorAll('.fs-past button')].map((b) => b.textContent).join() === 'Put back,Put back'"),
-        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true, details: false }); })", "=document.querySelector('.fs-grid .pic img')?.naturalWidth > 100 && !document.querySelector('.fs-grid .pic img').parentNode.querySelector('.icon')"),
+        s("FilesStar", "import('./screens/files/files.js').then((m) => { m.files.pick(['bread.jpg']); setTimeout(() => { document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Star'), 200); }, 200); })", "=!!document.querySelector('[data-id=\"bread.jpg\"] .icon.star')"),
+        s("FilesStarred", "__w.click('.fs c-sidebar button', 'Starred')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Recipes,bread.jpg'"),
+        s("FilesGrid", "__w.click('.fs c-sidebar button', 'My files'); document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true, details: false }); })", "=document.querySelector('.fs-grid .pic img')?.naturalWidth > 100 && !document.querySelector('.fs-grid .pic img').parentNode.querySelector('.icon')"),
         s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
         s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
         s("FilesSettings", "__w.click('.fs c-sidebar button', 'My files'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 200); }, 400)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('old list.txt') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('photos') && [...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === \"Apps' folders\")"),
-        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=(window.__note = [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join()) === 'git,movies,Photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
+        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,Movies,Music,Photos' && [...document.querySelectorAll('.fs-body .t')].map((t) => t.textContent).join() === 'Git,Movies,Music,Photos'"),
+        // films and songs by names a person reads, each folder with its size; sorted by it, the largest first
+        s("FilesFilms", "import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Movies' })); setTimeout(() => __w.click('.fs-head button', 'Size'), 400)", "=[...document.querySelectorAll('.fs-row')].map((r) => r.querySelector('.t').textContent + ' ' + r.querySelector('.sz').textContent).join() === 'Arrival (2016) 4.2 GB,Otters 900.0 MB'"),
+        s("FilesSongs", "__w.click('.fs-head button', 'Name'); import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Music/Theo Brandt Trio/Small Hours' }))", "=[...document.querySelectorAll('.fs-row')].map((r) => r.querySelector('.t').textContent + ' ' + r.querySelector('.sz').textContent).join() === '01 First light.flac 31.0 MB,02 Small hours.flac 1.0 MB'"),
+        s("FilesSongOpen", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.mu-main')?.innerText.includes('Small Hours') && document.querySelectorAll('.mu-table tbody tr').length === 2"),
+        s("FilesFilmOpen", "import('./app.js').then((a) => { a.go('files', { view: 'apps', folder: 'Movies/Arrival (2016)' }); setTimeout(() => document.querySelector('.fs-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 600); })", "=document.querySelector('.mv-page') && document.querySelector('.mv-t-actions')"),
         s("FilesPhotos", "import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Photos/2025/12 December' }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === '2025-12-24 18.02.05.jpg,lake (2).jpg,lake.jpg' && document.querySelectorAll('.fs-row .thumb img').length > 0"),
         s("FilesPhotoOpen", "[...document.querySelectorAll('.fs-row')].at(-1).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0 && [...document.querySelectorAll('.ph-bar button')].map((b) => b.ariaLabel).join() === 'Back,Details' && !document.querySelector('.ph-viewer textarea')"),
         s("FilesPhotoBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.fs-row.on .t')?.textContent === 'lake.jpg' && Boolean(document.querySelector('.fs-set c-toggle button'))"),
@@ -2611,6 +2776,16 @@ fn desktop() -> Vec<Step> {
         s("FileTableText", "__w.click('.pv-ways :is(button, a)', 'Text')", "=document.querySelector('.pv-plain .fv-page')?.textContent.startsWith('Month,Food,House') && document.querySelector('.pv-plain').offsetHeight > 400"),
         s("FileSheet", "import('./app.js').then((a) => a.go('file', { name: 'Budget.xlsx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelector('.pv-sheet').offsetHeight > 400 && [...document.querySelectorAll('.pv-sheets [role=tab]')].map((t) => t.textContent).join() === 'Budget,Merged' && document.querySelector('.pv-sheet .over').textContent.includes('$1,250.00')"),
         s("FileSheetOther", "__w.click('.pv-sheets [role=tab]', 'Merged')", "=document.querySelector('.pv-sheet .over').textContent.includes('Tall and wide')"),
+        // a cell chosen and changed: undo, and a save
+        s("FileSheetCell", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); __w.click('.pv-sheets [role=tab]', 'Budget'); await wait(500); const o = document.querySelector('.pv-sheet .over'), c = [...o.querySelectorAll('.c')].find((x) => x.textContent === '$1,250.00').getBoundingClientRect(); o.focus(); o.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', button: 0, clientX: c.left + 9, clientY: c.top + 9 })); await wait(600); o.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })); const t = document.querySelector('.pv-sheet .room > textarea'); t.value = '1300'; t.dispatchEvent(new Event('input', { bubbles: true })); })()", "=document.querySelector('.pv-line .name').textContent === 'C2' && document.querySelector('.pv-line textarea').value === '1300' && document.querySelector('.pv-sheet .room > textarea').offsetHeight > 15 && document.activeElement === document.querySelector('.pv-sheet .room > textarea')"),
+        s("FileSheetChanged", "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))", "=document.querySelector('.pv-line .name').textContent === 'C3' && document.querySelector('.pv-sheet .over').textContent.includes('$1,300.00') && !document.querySelector('.pv-tools c-button button').disabled && !document.querySelector('.pv-line-said').textContent"),
+        s("FileSheetAsked", "document.querySelector('.fv-bar button[aria-label=Back]').click()", "=Boolean(document.querySelector('.c-veil .c-popup')) && Boolean(document.querySelector('.pv-sheet'))"),
+        s("FileSheetStays", "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))", "=!document.querySelector('.c-veil .c-popup') && document.querySelector('.pv-sheet .over').textContent.includes('$1,300.00')"),
+        s("FileSheetSaved", "document.querySelector('.pv-tools c-button button').click()", "=document.querySelector('.pv-tools c-button button').disabled && document.querySelector('.pv-sheet .over').textContent.includes('$1,300.00') && !document.querySelector('.pv-line-said').textContent"),
+        s("FileSheetUndone", "document.querySelector('.pv-tools button[aria-label=Undo]').click(); setTimeout(() => document.querySelector('.pv-tools c-button button').click(), 700)", "=document.querySelector('.pv-line .name').textContent === 'C2' && !document.querySelector('.pv-sheet .over').textContent.includes('$1,300.00') && document.querySelector('.pv-tools c-button button').disabled && document.querySelector('.pv-tools button[aria-label=Undo]').disabled"),
+        // a formula typed into an empty cell: its result, in the look of what it adds up; and taken back
+        s("FileSheetSum", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const o = document.querySelector('.pv-sheet .over'), key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); o.focus(); for (let i = 0; i < 5; i++) key('ArrowRight'); await wait(600); key('='); const t = document.querySelector('.pv-sheet .room > textarea'); t.value = '=sum(c2:c3)'; t.dispatchEvent(new Event('input', { bubbles: true })); key('Enter'); await wait(500); o.focus(); key('ArrowUp'); })()", "=document.querySelector('.pv-line .name').textContent === 'H2' && document.querySelector('.pv-line textarea').value === '=SUM(C2:C3)' && document.querySelector('.pv-sheet .over').textContent.includes('$1,730.50') && !document.querySelector('.pv-line-said').textContent"),
+        s("FileSheetSumUndone", "document.querySelector('.pv-tools button[aria-label=Undo]').click()", "=!document.querySelector('.pv-sheet .over').textContent.includes('$1,730.50') && document.querySelector('.pv-tools c-button button').disabled"),
         s("FileDocument", "import('./app.js').then((a) => a.go('file', { name: 'Report.docx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelectorAll('.pv-paper .sheet').length === 3 && document.querySelector('.pv-paper h1').textContent === 'Annual report' && document.querySelector('.pv-paper').offsetHeight > 400 && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Save,Delete'"),
         s("FileSaving", "document.querySelector('.fv-bar button[aria-label=Save]').click()", "=document.querySelector('.fv-save [role=status]')?.textContent.startsWith('Saving, ')"),
         s("FileSavingStop", "__w.click('.fv-save c-button button', 'Stop')", "=document.querySelector('.fv-save')?.offsetHeight === 0"),
@@ -2618,6 +2793,10 @@ fn desktop() -> Vec<Step> {
         s("FileOfPage", "import('./app.js').then((a) => a.go('file', { name: '.commonty/pages/0000000000000000000000000000000000000000000000000000000000000000/f/0123456789abcdef/shed.stl', page: 'x' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Save'"),
         s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
         s("FileSound", FILE_SOUND, FILE_HEARD),
+        s("FileSoundTime", FILE_SOUND_TIME, FILE_TIMED),
+        // two pictures made into a PDF, which opens
+        s("FilesAsPdf", "import('./app.js').then((a) => { a.go('files', {}); setTimeout(() => import('./screens/files/files.js').then((m) => { m.files.pick(['bread.jpg', 'dock at dawn.jpg']); setTimeout(() => { document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Make a PDF'), 300); }, 200); }), 500); })", "=document.querySelector('.c-popup h2')?.textContent === 'Make a PDF' && document.querySelector('.c-popup-text').textContent.includes('each of the 2 pictures')"),
+        s("FilesAsPdfMade", "__w.click('.c-popup-foot c-button button', 'Make')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.pdfv-page').length === 4"),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
         s("FilePdf", "import('./app.js').then((a) => { a.go('files', { folder: 'Taxes 2026' }); setTimeout(() => document.querySelector('[data-id=\"Taxes 2026/lease.pdf\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 400); })", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
@@ -2630,23 +2809,36 @@ fn desktop() -> Vec<Step> {
         s("FilePdfFind", "(() => { const i = document.querySelector('.pdfv-search input'); i.value = 'page 4'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()", "=((m, v) => m && m.top >= v.top && m.bottom <= v.bottom)(document.querySelector('.pdfv-here mark')?.getBoundingClientRect(), document.querySelector('.pdfv-pages').getBoundingClientRect()) && document.querySelector('.pdfv-found').textContent === '1 of 1'"),
         s("FilePdfFirst", "document.querySelector('.pdfv-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); (() => { const i = document.querySelector('.pdfv-where input'); i.value = '1'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()", "=!document.querySelector('.pdfv-text mark') && document.querySelector('.pdfv-found').textContent === '' && document.querySelector('.pdfv-where input').value === '1' && document.querySelector('.pdfv-page .pdfv-text')?.textContent === 'Page 1'"),
         // one row of symbols, each with its name on hover, in groups; in a narrow window a menu for each group
-        s("FilePdfBar", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), v = document.querySelector('.pdfv'), b = document.querySelector('.pdfv-tools'); window.__bar = null; const seen = () => [...b.querySelectorAll('button')].filter((x) => x.offsetWidth && x.ariaLabel && !x.ariaLabel.startsWith('Back')).map((x) => x.ariaLabel).join('|'); const at = async (w) => { v.style.width = w; await wait(250); return { names: seen(), over: b.scrollWidth - b.clientWidth, high: b.offsetHeight }; }; const wide = await at('1280px'), few = await at('800px'), phone = await at('360px'); const menus = []; for (const g of ['Mark up', 'Fill and sign', 'Arrange', 'More']) { const o = [...b.querySelectorAll('button')].find((x) => x.offsetWidth && x.ariaLabel === g); o.click(); await wait(100); menus.push([...document.querySelectorAll('.c-menu .words')].map((x) => x.textContent).join('|')); o.click(); await wait(100); } v.style.width = ''; await wait(250); window.__bar = { wide, few, phone, menus }; })()", "=((r) => r && (window.__note = JSON.stringify(r)) && r.wide.names === 'Contents|Comments|Zoom out|Zoom in|Highlight|Underline|Strike out|Note|Draw|Shapes|Stamp|Picture|Fill in|Text|Signature|Add fields|Pages|Edit text|Crop|Redact|Print|More' && r.few.names === 'Contents|Comments|Zoom out|Zoom in|Mark up|Fill and sign|Arrange|More' && r.phone.names === 'Mark up|Fill and sign|Arrange|Search|More' && [r.wide, r.few, r.phone].every((x) => x.over <= 0 && x.high < 60) && r.menus.join() === 'Highlight|Underline|Strike out|Note|Draw|Shapes|Stamp|Picture,Fill in|Text|Signature|Add fields,Pages|Edit text|Crop|Redact,Contents|Comments|Print|Save a smaller copy|Save with a password')(window.__bar)"),
+        s("FilePdfBar", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), v = document.querySelector('.pdfv'), b = document.querySelector('.pdfv-tools'); window.__bar = null; const seen = () => [...b.querySelectorAll('button')].filter((x) => x.offsetWidth && x.ariaLabel && !x.ariaLabel.startsWith('Back')).map((x) => x.ariaLabel).join('|'); const at = async (w) => { v.style.width = w; await wait(250); return { names: seen(), over: b.scrollWidth - b.clientWidth, high: b.offsetHeight }; }; const wide = await at('1280px'), few = await at('800px'), phone = await at('360px'); const menus = []; for (const g of ['Mark up', 'Fill and sign', 'Arrange', 'More']) { const o = [...b.querySelectorAll('button')].find((x) => x.offsetWidth && x.ariaLabel === g); o.click(); await wait(100); menus.push([...document.querySelectorAll('.c-menu .words')].map((x) => x.textContent).join('|')); o.click(); await wait(100); } v.style.width = ''; await wait(250); window.__bar = { wide, few, phone, menus }; })()", "=((r) => r && (window.__note = JSON.stringify(r)) && r.wide.names === 'Contents|Comments|Zoom out|Zoom in|Highlight|Underline|Strike out|Note|Draw|Shapes|Stamp|Picture|Fill in|Text|Signature|Add fields|Pages|Edit text|Edit pictures|Crop|Redact|Print|More' && r.few.names === 'Contents|Comments|Zoom out|Zoom in|Mark up|Fill and sign|Arrange|More' && r.phone.names === 'Mark up|Fill and sign|Arrange|Search|More' && [r.wide, r.few, r.phone].every((x) => x.over <= 0 && x.high < 60) && r.menus.join() === 'Highlight|Underline|Strike out|Note|Draw|Shapes|Stamp|Picture,Fill in|Text|Signature|Add fields,Pages|Edit text|Edit pictures|Crop|Redact,Contents|Comments|Print|Two pages side by side|Full screen|Compare|Split into several PDFs|Save pages as pictures|Several pages on a sheet|Change the contents list|Page numbers|Watermark|Attached files|Details|Save with the form fixed|Save a smaller copy|Save with a password')(window.__bar)"),
         // another tool while one is under way, and the pressed one again: back to reading
         s("FilePdfTools", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__went = []; const now = () => window.__went.push([...document.querySelectorAll('.pdfv-marking .pdfv-name')].map((n) => n.textContent).join('+')); for (const n of ['Note', 'Draw', 'Redact', 'Edit text', 'Edit text']) { await __w.tool(n); await wait(800); now(); } window.__went.push('end'); })()", "=window.__went.join() === 'Note,Draw,Redact,Edit text,,end' && document.querySelector('.pdfv-search').offsetWidth > 0"),
+        // two pages side by side, then the first by itself; back to one below the other, at the page that was read
+        s("FilePdfTwo", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const more = async (n) => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(150); __w.click('.c-menu button', n); await wait(500); }; window.__two = null; const p = document.querySelector('.pdfv-pages'), at = () => [...p.children].map((b) => `${Math.round((b.offsetLeft - p.scrollLeft) / p.clientWidth * 2)}`).join('') + ' ' + [...p.children].map((b) => [...p.children].filter((o) => o.offsetTop < b.offsetTop).length).join(''); const seen = [at()]; await more('Two pages side by side'); seen.push(at()); await more('First page by itself'); seen.push(at()); window.__two = seen; window.__over = p.scrollWidth - p.clientWidth; })()", "=(window.__note = window.__two?.join(' | ')) && /^(\\d)\\1\\1\\1 0123 . 0101 0022 . 1010 0113$/.test(window.__note) && window.__over <= 0 && document.querySelector('.pdfv-tile')?.naturalWidth > 0"),
+        s("FilePdfOne", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const more = async (n) => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(150); __w.click('.c-menu button', n); await wait(500); }; window.__two = null; const n = document.querySelector('.pdfv-where input'); n.focus(); n.value = '3'; n.dispatchEvent(new InputEvent('input', { bubbles: true })); n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(400); const was = document.querySelector('.pdfv-where input').value; await more('Two pages side by side'); window.__two = [was, document.querySelector('.pdfv-where input').value].join(); })()", "=(window.__note = window.__two) === '2,2' && document.querySelector('.pdfv-pages').dataset.two === ''"),
+        // the whole screen, a page at a time by the keys; and back, at the page that was shown
+        s("FilePdfFull", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const more = async (n) => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(150); __w.click('.c-menu button', n); await wait(500); }; window.__full = null; await more('Full screen'); await wait(700); const p = document.querySelector('.pdfv-pages'), at = () => [...p.children].findIndex((b) => { const r = b.getBoundingClientRect(); return r.top >= -1 && r.bottom <= innerHeight + 1; }) + 1, key = async (k) => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); await wait(150); }; const seen = [at()]; for (const k of ['End', 'ArrowLeft', 'Home', ' ']) { await key(k); seen.push(at()); } window.__full = seen.join(''); })()", "=(window.__note = `${window.__full} ${Boolean(document.fullscreenElement)} ${document.querySelector('.pdfv c-notice')?.textContent}`) && window.__full === '24312' && document.querySelector('.pdfv-full')?.offsetHeight === innerHeight && document.querySelector('.pdfv-tools').offsetHeight === 0"),
+        s("FilePdfFullBack", "__w.click('.pdfv-over c-button button', 'Leave full screen')", "=!document.fullscreenElement && !document.querySelector('.pdfv-full, .pdfv-over') && document.querySelector('.pdfv-where input').value === '2' && document.querySelector('.pdfv-tools').offsetHeight > 0"),
         s("FilePdfPrint", "window.print = () => { window.__paper = [...document.querySelectorAll('.pdfv-print img')].filter((i) => i.naturalWidth > 1000 && i.src.endsWith('/whole')).length; }; __w.tool('Print')", "=window.__paper === 4 && !document.querySelector('.c-popup') && document.querySelector('.pdfv-print').offsetHeight === 0"),
         // the stand-in answers for the system's dialog: a place was picked
         s("FilePdfCopied", "document.querySelector('.fv-bar button[aria-label=Save]').click()", "=document.querySelector('.pdfv-wrong c-notice')?.textContent.includes('The copy is saved.')"),
         // the same in a narrow window, where these are under More: the contents list opens
         s("FilePdfContentsMore", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), v = document.querySelector('.pdfv'); document.querySelector('.pdfv-wrong').replaceChildren(); v.style.width = '500px'; await wait(200); for (const what of ['Contents']) { document.querySelector('.pdfv-tools button[aria-label=\"More\"]').click(); await wait(150); __w.click('.c-menu button', what); await wait(300); window.__listed = window.__listed || !document.querySelector('.pdfv-side').hidden; } v.style.width = ''; await wait(200); document.querySelector('.pdfv-tools button[aria-label=\"Contents\"]').click(); })()", "=window.__listed === true && document.querySelector('.pdfv-side').hidden && document.querySelector('.pdfv').clientWidth > 1080"),
-        s("FilePdfPages", "__w.tool('Pages')", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '1r0 2r0 3r0 4r0' && [...document.querySelectorAll('.pdfv-small img')].filter((i) => i.naturalWidth > 0).length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join() === 'Undo-,Done,Save-,Pick all,Turn left-,Turn right-,Delete-,Add PDF,Save as new PDF-'"),
+        s("FilePdfPages", "__w.tool('Pages')", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '1r0 2r0 3r0 4r0' && [...document.querySelectorAll('.pdfv-small img')].filter((i) => i.naturalWidth > 0).length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join() === 'Undo-,Done,Save-,Pick all,Pick blank pages,Turn left-,Turn right-,Duplicate-,Delete-,Add blank page,Add PDF or picture,Save as new PDF-'"),
         s("FilePdfPickedAll", "__w.click('.pdfv-arrange c-button button', 'Pick all'); setTimeout(() => __w.click('.pdfv-arrange c-button button', 'Turn left'), 200)", "=document.querySelectorAll('.pdfv-small[aria-pressed=true]').length === 4 && [...document.querySelectorAll('.pdfv-small')].every((t) => t.dataset.turn === '3' && new DOMMatrix(getComputedStyle(t.querySelector('.pdfv-paper')).transform).b < -0.99) && [...document.querySelectorAll('.pdfv-arrange c-button button')].some((b) => b.textContent === 'Pick none')"),
         s("FilePdfPickedNone", "__w.click('.pdfv-arrange c-button button', 'Undo'); __w.click('.pdfv-arrange c-button button', 'Pick none')", "=!document.querySelector('.pdfv-small[aria-pressed=true]') && [...document.querySelectorAll('.pdfv-small')].every((t) => t.dataset.turn === '0') && [...document.querySelectorAll('.pdfv-arrange c-button button')].some((b) => b.textContent === 'Done')"),
         s("FilePdfPicked", "(() => { const key = (o) => document.querySelector('.pdfv-small:focus').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...o })); const t = document.querySelectorAll('.pdfv-small'); t[1].click(); t[2].dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })); t[1].focus(); key({ key: 'ArrowLeft', altKey: true }); window.__order = [...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1).join(''); window.__kept = document.activeElement === t[1]; key({ key: 'z', ctrlKey: true }); key({ key: 'a', ctrlKey: true }); window.__all = document.querySelectorAll('.pdfv-small[aria-pressed=\"true\"]').length; key({ key: 'Escape' }); })()", "=window.__order === '2314' && window.__kept && window.__all === 4 && !document.querySelector('.pdfv-small[aria-pressed=\"true\"]') && [...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1).join('') === '1234'"),
         s("FilePdfExtracted", "(() => { const t = document.querySelectorAll('.pdfv-small'); t[1].click(); t[2].click(); __w.click('.pdfv-arrange c-button button', 'Save as new PDF'); })()", "=document.querySelector('.pdfv-arrange c-notice')?.textContent.includes('lease (pages 2 to 3).pdf') && !document.querySelector('.pdfv-small[aria-pressed=\"true\"]') && document.querySelectorAll('.pdfv-small').length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].some((b) => b.textContent === 'Done' && !b.disabled)"),
-        s("FilePdfAdd", "__w.click('.pdfv-arrange c-button button', 'Add PDF')", "=[...document.querySelectorAll('.c-popup .pdfv-pdfs c-row .title')].map((t) => t.textContent).join() === 'lease.pdf,receipt.pdf,torn.pdf'"),
+        s("FilePdfAdd", "__w.click('.pdfv-arrange c-button button', 'Add PDF or picture')", "=[...document.querySelectorAll('.c-popup .pdfv-pdfs c-row .title')].map((t) => t.textContent).join() === 'lease.pdf,receipt.pdf,torn.pdf,beach.png'"),
         s("FilePdfAddTorn", "document.querySelectorAll('.pdfv-pdfs c-row .act')[2].click()", "=document.querySelector('.c-popup c-notice.warn')?.textContent.includes('torn.pdf') && document.querySelectorAll('.pdfv-small').length === 4"),
         s("FilePdfAdded", "document.querySelectorAll('.pdfv-pdfs c-row .act')[1].click()", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.pdfv-small')].map((t) => t.ariaLabel).slice(4).join() === 'Page 5, page 1 of receipt.pdf,Page 6, page 2 of receipt.pdf' && document.querySelectorAll('.pdfv-small[aria-pressed=\"true\"]').length === 2 && [...document.querySelectorAll('.pdfv-small img')].filter((i) => i.naturalWidth > 0).length === 6"),
         s("FilePdfAddUndone", "__w.click('.pdfv-arrange c-button button', 'Undo')", "=document.querySelectorAll('.pdfv-small').length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].some((b) => b.textContent === 'Done' && !b.disabled)"),
+        // a picture as a page
+        s("FilePdfAddPicture", "__w.click('.pdfv-arrange c-button button', 'Add PDF or picture'); setTimeout(() => document.querySelectorAll('.pdfv-pdfs c-row .act')[3].click(), 400)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.pdfv-small')].at(4)?.ariaLabel === 'Page 5, page 1 of beach.png' && document.querySelectorAll('.pdfv-small img')[4]?.naturalWidth > document.querySelectorAll('.pdfv-small img')[4].naturalHeight"),
+        s("FilePdfPictureUndone", "__w.click('.pdfv-arrange c-button button', 'Undo')", "=document.querySelectorAll('.pdfv-small').length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].some((b) => b.textContent === 'Done' && !b.disabled)"),
+        // a page twice and an empty one after it; the empty ones are found, and all of it is taken back
+        s("FilePdfTwice", "document.querySelectorAll('.pdfv-small')[1].click(); __w.click('.pdfv-arrange c-button button', 'Duplicate'); __w.click('.pdfv-arrange c-button button', 'Add blank page')", "=(window.__note = [...document.querySelectorAll('.pdfv-small')].map((t) => t.ariaLabel).join()) === 'Page 1,Page 2,Page 3, copy of page 2,Page 4, blank,Page 5, was 3,Page 6, was 4' && document.querySelectorAll('.pdfv-small')[2].querySelector('img')?.naturalWidth > 0 && document.querySelector('.pdfv-blank').offsetHeight > 40"),
+        s("FilePdfBlanks", "document.querySelectorAll('.pdfv-small')[0].click(); __w.click('.pdfv-arrange c-button button', 'Pick blank pages')", "=[...document.querySelectorAll('.pdfv-small[aria-pressed=true]')].map((t) => t.ariaLabel).join() === 'Page 4, blank' && document.querySelector('.pdfv-said').textContent === '1 page picked'"),
+        s("FilePdfTwiceUndone", "document.querySelector('.pdfv-small[aria-pressed=true]').click(); __w.click('.pdfv-arrange c-button button', 'Undo'); __w.click('.pdfv-arrange c-button button', 'Undo')", "=document.querySelectorAll('.pdfv-small').length === 4 && !document.querySelector('.pdfv-small[aria-pressed=true]') && [...document.querySelectorAll('.pdfv-arrange c-button button')].some((b) => b.textContent === 'Done' && !b.disabled)"),
         s("FilePdfMoved", "(() => { const t = document.querySelector('.pdfv-small'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); document.querySelectorAll('.pdfv-small')[0].click(); __w.click('.pdfv-arrange c-button button', 'Turn right'); })()", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0' && document.querySelector('.pdfv-arrange').textContent.includes('Cancel')"),
         s("FilePdfDelete", "__w.click('.pdfv-small:nth-of-type(3)'); __w.click('.pdfv-small'); __w.click('.pdfv-arrange c-button button', 'Delete')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete page 3?'"),
         s("FilePdfUndo", "__w.click('.c-popup-foot .danger'); setTimeout(() => { window.__gone = document.querySelectorAll('.pdfv-small').length; __w.click('.pdfv-arrange c-button button', 'Undo'); }, 200)", "=window.__gone === 3 && [...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0'"),
@@ -2687,11 +2879,28 @@ fn desktop() -> Vec<Step> {
         s("FilePdfWhole", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); await __w.tool('Crop'); await wait(300); __w.click('.pdfv-marking c-button button', 'Show whole pages'); await wait(150); window.__whole = [...document.querySelectorAll('.pdfv-crop')].map((c) => c.textContent).join(''); __w.click('.pdfv-marking c-button button', 'Save'); })()", "=window.__whole === 'All of this page shows once you save' && document.querySelector('.pdfv-where input').value !== '1' && !document.querySelector('.pdfv-crop') && document.querySelector('.pdfv c-notice')?.textContent === 'Saved.' && [...document.querySelectorAll('.pdfv-page')].every((p, i) => Math.abs(p.offsetHeight / p.offsetWidth / window.__tall[i] - 1) < 0.01)"),
         // two boxes put on a page, one drawn and one clicked, a total of them moved by a key, saved, then filled in and added up
         s("FilePdfMake", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__make = null; await __w.tool('Add fields'); await wait(700); const l = [...document.querySelectorAll('.pdfv-make')].filter((m) => !m.querySelector('.pdfv-field')).at(-1), r = l.getBoundingClientRect(); l.setPointerCapture = () => {}; const at = (type, x, y) => l.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, clientX: r.left + x, clientY: r.top + y })); const kind = async (k) => { const s = document.querySelector('.pdfv-marking c-select select'); s.value = k; s.dispatchEvent(new Event('change', { bubbles: true })); await wait(100); }; const name = async (n) => { await wait(300); const i = document.querySelector('.c-popup input'); i.value = n; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(300); }; const had = l.querySelectorAll('.pdfv-field').length; at('pointerdown', 500, 60); at('pointermove', 600, 80); at('pointermove', 740, 90); at('pointerup', 740, 90); await name('Rent'); await kind('text'); l.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); at('pointerdown', 500, 130); at('pointerup', 500, 130); await wait(200); at('pointerdown', 500, 130); at('pointerup', 500, 130); await name('Heat'); await kind('total'); at('pointerdown', 500, 190); at('pointerup', 500, 190); await wait(200); at('pointerdown', 500, 190); at('pointerup', 500, 190); await wait(300); const sums = [...document.querySelectorAll('.pdfv-sums c-check')].map((c) => c.label + c.checked).join('|'); [...document.querySelectorAll('.pdfv-sums input')].filter((i) => i.checked && i.closest('c-check').label === 'Full name').forEach((i) => i.click()); await name('Total'); const t = l.querySelector('[aria-pressed=true]'), was = t?.offsetLeft; t?.focus(); t?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); await wait(150); const to = l.querySelector('[aria-pressed=true]'); window.__make = [had, l.querySelectorAll('.pdfv-fresh').length, sums, to?.title, to?.offsetLeft > was, document.querySelector('.pdfv-marking .pdfv-said').textContent]; window.__note = JSON.stringify(window.__make); })()", "=JSON.stringify(window.__make) === JSON.stringify([0, 3, 'Full nametrue|Renttrue|Heattrue', 'Total', true, '3 added'])"),
+        // two round buttons that answer one question: one alone is not saved, the second is asked for the answer only
+        s("FilePdfOneOf", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__one = null; const l = document.querySelector('.pdfv-make .pdfv-fresh').closest('.pdfv-make'), r = l.getBoundingClientRect(); l.setPointerCapture = () => {}; const at = (x, y) => ['pointerdown', 'pointerup'].forEach((t) => l.dispatchEvent(new PointerEvent(t, { bubbles: true, isPrimary: true, button: 0, clientX: r.left + x, clientY: r.top + y }))); const s = document.querySelector('.pdfv-marking c-select select'); s.value = 'one'; s.dispatchEvent(new Event('change', { bubbles: true })); const type = (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }; at(500, 240); await wait(200); at(500, 240); await wait(300); let f = document.querySelectorAll('.c-popup input'); type(f[0], 'Pets'); type(f[1], 'Cat'); __w.click('.c-popup-foot c-button button', 'Add'); await wait(300); __w.click('.pdfv-marking c-button button', 'Save'); await wait(200); const alone = document.querySelector('.pdfv-marking .pdfv-wrong')?.textContent ?? ''; at(560, 240); await wait(200); at(560, 240); await wait(300); f = document.querySelectorAll('.c-popup input'); const had = [f[0]?.value, document.activeElement === f[1]]; type(f[1], 'Dog'); __w.click('.c-popup-foot c-button button', 'Add'); await wait(300); window.__one = [alone.includes('only one answer'), ...had, [...l.querySelectorAll('.pdfv-fresh')].slice(-2).map((x) => x.title).join()]; window.__note = JSON.stringify(window.__one); })()", "=JSON.stringify(window.__one) === JSON.stringify([true, 'Pets', true, 'Pets: Cat,Pets: Dog'])"),
         s("FilePdfMade", "__w.click('.pdfv-marking c-button button', 'Save')", "=!document.querySelector('.pdfv-make') && document.querySelector('.pdfv c-notice')?.textContent.includes('Choose Fill in') && !document.querySelector('.pdfv-marking')"),
         s("FilePdfTotal", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__total = null; await __w.tool('Fill in'); await wait(700); const f = (n) => [...document.querySelectorAll('.pdfv-place input')].find((i) => i.ariaLabel.startsWith(n)); const type = async (n, v) => { const i = f(n); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); await wait(300); }; await type('Rent', '850.00'); const one = f('Total').value; await type('Heat', '75.5'); window.__total = [one, f('Total').value, f('Total').readOnly]; __w.click('.pdfv-marking c-button button', 'Save'); await wait(900); window.__total.push(f('Total').value, document.querySelector('.pdfv-said').textContent); window.__note = JSON.stringify(window.__total); })()", "=JSON.stringify(window.__total) === JSON.stringify(['850.00', '925.50', true, '925.50', 'Saved']) && !document.querySelector('.pdfv-kept')"),
-        s("FilePdfRedact", "__w.click('.pdfv-marking c-button button', 'Done'); setTimeout(() => { __w.tool('Redact'); }, 200); setTimeout(() => { const t = document.querySelectorAll('.pdfv-cover')[1]; t.focus(); for (const key of ['ArrowRight', 'Enter']) t.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); }, 1100)", "=document.querySelectorAll('.pdfv-covered').length === 1 && document.querySelector('.pdfv-covered').offsetWidth > 20 && document.querySelector('.pdfv-said').textContent === '1 covered, on 1 page' && [...document.querySelectorAll('.pdfv-marking c-button')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Undo,Cancel,Save'"),
+        s("FilePdfOnePicked", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__one = null; const b = (n) => [...document.querySelectorAll('.pdfv-place c-check')].find((c) => c.label === 'Pets: ' + n), on = () => ['Cat', 'Dog'].map((n) => b(n).checked).join(); const seen = [on()]; b('Cat').querySelector('input').click(); await wait(200); seen.push(on()); b('Dog').querySelector('input').click(); await wait(200); seen.push(on()); __w.click('.pdfv-marking c-button button', 'Save'); await wait(900); seen.push(on(), document.querySelector('.pdfv-said').textContent); window.__one = seen; window.__note = JSON.stringify(seen); })()", "=JSON.stringify(window.__one) === JSON.stringify(['false,false', 'true,false', 'false,true', 'false,true', 'Saved'])"),
+        // the filled-in form is made part of the pages, in a copy
+        s("FilePdfFixed", "__w.click('.pdfv-marking c-button button', 'Done'); setTimeout(() => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => __w.click('.c-menu button', 'Save with the form fixed'), 200); }, 400)", "=document.querySelector('.pdfv c-notice')?.textContent === 'Saved as “lease (form fixed).pdf”, beside the original.'"),
+        s("FilePdfRedact", "__w.tool('Redact'); setTimeout(() => { const t = document.querySelectorAll('.pdfv-cover')[1]; t.focus(); for (const key of ['ArrowRight', 'Enter']) t.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); }, 1100)", "=document.querySelectorAll('.pdfv-covered').length === 1 && document.querySelector('.pdfv-covered').offsetWidth > 20 && document.querySelector('.pdfv-said').textContent === '1 covered, on 1 page' && [...document.querySelectorAll('.pdfv-marking c-button')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Cover every…,Undo,Cancel,Save'"),
+        // every place of a word at once, and that is one step to take back
+        s("FilePdfRedactEvery", "__w.click('.pdfv-marking c-button button', 'Cover every…'); setTimeout(() => { __w.type('.c-popup c-field input', 'page'); __w.click('.c-popup-foot c-button button', 'Cover'); }, 300)", "=!document.querySelector('.c-popup') && (window.__note = document.querySelector('.pdfv-said')?.textContent) === '4 covered, on 4 pages'"),
+        s("FilePdfRedactBack", "__w.click('.pdfv-marking c-button button', 'Undo')", "=document.querySelector('.pdfv-said').textContent === '1 covered, on 1 page' && document.querySelectorAll('.pdfv-covered').length === 1"),
         s("FilePdfRedacted", "__w.click('.pdfv-marking c-button button', 'Save')", "=document.querySelector('.c-popup h2')?.textContent === 'Save the redacted PDF' && document.querySelector('.pdfv-left')?.textContent.includes('“Page” on page') && document.querySelector('.c-popup').textContent.includes('lease (redacted).pdf') && [...document.querySelectorAll('.c-popup-foot button')].map((b) => b.textContent).join() === 'Back,Replace original,Save'"),
         s("FilePdfRedactedKept", "__w.click('.c-popup-foot button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pdfv-cover') && document.querySelector('.pdfv-wrong c-notice')?.textContent.includes('lease (redacted).pdf') && document.querySelector('.pdfv-search').offsetWidth > 0"),
+        // split at the main lines of the contents list, each a file of its own
+        s("FilePdfSplit", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Split into several PDFs'); setTimeout(() => { __w.type('.c-popup c-field input', '2'); window.__split = document.querySelector('.c-popup [role=status]').textContent; document.querySelectorAll('.c-popup c-choice input')[1]?.click(); }, 500); }, 200)", "=document.querySelector('.c-popup h2')?.textContent === 'Split into several PDFs' && (window.__note = window.__split + document.querySelector('.c-popup [role=status]').textContent) && document.querySelector('.c-popup c-field').hidden && /^[0-9]+ PDFs are saved/.test(document.querySelector('.c-popup [role=status]').textContent)"),
+        s("FilePdfSplitDone", "__w.click('.c-popup-foot c-button button', 'Split')", "=!document.querySelector('.c-popup') && (window.__note = document.querySelector('.pdfv c-notice')?.textContent) && /^[0-9]+ PDFs are saved beside the original.$/.test(window.__note)"),
+        // pages saved as pictures
+        s("FilePdfPictures", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Save pages as pictures'); setTimeout(() => { const f = document.querySelectorAll('.c-popup c-field input'); f[0].value = '2'; f[1].value = '3'; document.querySelectorAll('.c-popup c-choice input')[1].click(); }, 400); }, 200)", "=document.querySelector('.c-popup h2')?.textContent === 'Save pages as pictures' && document.querySelectorAll('.c-popup c-field input')[1].value === '3' && document.querySelector('.c-popup c-choice').value === 'jpeg'"),
+        s("FilePdfPicturesDone", "__w.click('.c-popup-foot c-button button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === '2 pictures are saved beside the PDF.'"),
+        // a booklet of the four pages, for the printer
+        s("FilePdfSheets", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Several pages on a sheet'); setTimeout(() => document.querySelectorAll('.c-popup c-choice input')[4]?.click(), 400); }, 200)", "=document.querySelector('.c-popup h2')?.textContent === 'Several pages on a sheet' && document.querySelector('.c-popup c-choice').value === '0'"),
+        s("FilePdfSheetsDone", "__w.click('.c-popup-foot c-button button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'Saved as “lease (booklet, 2 sides).pdf”, beside the original.'"),
         // a line of the page's own text changed, seen on the page and then saved
         s("FilePdfRetype", "__w.tool('Edit text'); setTimeout(() => document.querySelector('.pdfv-lines button').click(), 1200)", "=document.querySelector('.c-popup textarea')?.value.length > 2 && document.querySelector('.c-popup h2').textContent === 'Change this line' && document.querySelector('.pdfv-lines button').offsetWidth > 20"),
         s("FilePdfRetyped", "document.querySelector('.c-popup textarea').value = 'New words'; __w.click('.c-popup-foot c-button button', 'Change')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv-retyped')?.ariaLabel === 'New words' && document.querySelector('.pdfv-said').textContent === '1 change'"),
@@ -2721,10 +2930,40 @@ fn desktop() -> Vec<Step> {
         s("FilePdfLighter", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__light = null; [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); await wait(150); __w.click('.c-menu button', 'Save a smaller copy'); await wait(300); __w.click('.c-popup-foot c-button button', 'Save'); await wait(500); window.__light = document.querySelector('.c-popup c-notice')?.textContent; __w.click('.c-popup-foot c-button button', 'Cancel'); const a = await import('./app.js'); a.go('file', { name: 'Taxes 2026/photo.pdf' }); })()", "=window.__light?.includes('Save without the password') && !document.querySelector('.c-popup') && document.querySelectorAll('.pdfv-page').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0"),
         s("FilePdfLighterAsk", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Save a smaller copy'); setTimeout(() => document.querySelectorAll('.c-popup c-choice input')[1].click(), 200); }, 150)", "=document.querySelectorAll('.c-popup c-choice input')[1]?.checked"),
         s("FilePdfLighterCopy", "__w.click('.c-popup-foot c-button button', 'Save')", "=!document.querySelector('.c-popup') && (window.__note = document.querySelector('.pdfv c-notice')?.textContent) && /^Saved as “photo .smaller..pdf”, beside the original. [0-9]+ KB in place of 1.6 MB.$/.test(window.__note)"),
+        // the page's own picture: dragged, made smaller by its corner and saved; taken out, and back
+        s("FilePdfShift", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const b = () => document.querySelector('.pdfv-shift button'); const drag = async (on, dx, dy) => { const r = on.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; b().setPointerCapture = () => {}; const at = (type, x, y) => on.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, pointerType: 'mouse', clientX: x, clientY: y })); at('pointerdown', x, y); at('pointermove', x + dx / 2, y + dy / 2); at('pointermove', x + dx, y + dy); at('pointerup', x + dx, y + dy); await wait(50); }; window.__at = null; await __w.tool('Edit pictures'); await wait(900); const r = b().getBoundingClientRect(); await drag(b(), -20, 70); const n = b().getBoundingClientRect(); window.__at = [n.left - r.left, n.top - r.top, n.width - r.width].map(Math.round).join(); })()", "=window.__at === '-20,70,0' && document.querySelector('.pdfv-said').textContent === '1 picture changed' && [...document.querySelectorAll('.pdfv-marking c-button button')].some((x) => x.textContent === 'Save' && !x.disabled) && document.querySelector('.pdfv-tile')?.naturalWidth > 0"),
+        s("FilePdfShifted", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const b = () => document.querySelector('.pdfv-shift button'); const drag = async (on, dx, dy) => { const r = on.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; b().setPointerCapture = () => {}; const at = (type, x, y) => on.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, pointerType: 'mouse', clientX: x, clientY: y })); at('pointerdown', x, y); at('pointermove', x + dx / 2, y + dy / 2); at('pointermove', x + dx, y + dy); at('pointerup', x + dx, y + dy); await wait(50); }; window.__at = null; const r = b().getBoundingClientRect(); await drag(b().querySelector('.pdfv-end'), -r.width / 2, -r.height / 2); await wait(900); const n = b().getBoundingClientRect(); __w.click('.pdfv-marking c-button button', 'Save'); await wait(1500); const k = b().getBoundingClientRect(); window.__at = [n.width / r.width, k.width / n.width, 1 + (k.left - n.left) / 100, 1 + (k.top - n.top) / 100].map((v) => v.toFixed(1)).join(); })()", "=window.__at === '0.5,1.0,1.0,1.0' && document.querySelector('.pdfv-said').textContent === 'Saved' && document.querySelector('.pdfv-marking c-button button:not([disabled])').textContent === 'Done'"),
+        s("FilePdfShiftOut", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const b = document.querySelector('.pdfv-shift button'); window.__at = null; b.focus(); b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); await wait(700); const gone = b.hidden; __w.click('.pdfv-marking c-button button', 'Undo'); await wait(700); window.__at = [gone, b.hidden, document.querySelector('.pdfv-said').textContent.startsWith('Drag')].join(); await wait(100); __w.click('.pdfv-marking c-button button', 'Done'); })()", "=window.__at === 'true,false,true' && !document.querySelector('.pdfv-marking') && !document.querySelector('.pdfv-shift')"),
         // a paragraph is changed as one, and its lines are broken anew; what is under it stays
         s("FilePdfParagraph", "import('./app.js').then((a) => { a.go('file', { name: 'Taxes 2026/text.pdf' }); setTimeout(() => { __w.tool('Edit text'); setTimeout(() => document.querySelector('.pdfv-lines button').click(), 1200); }, 1200); })", "=document.querySelector('.c-popup textarea')?.value === 'The rent is 850 euros a month and is paid on the first day of each month, by bank or in cash.' && document.querySelector('.c-popup h2').textContent === 'Change this paragraph' && document.querySelectorAll('.pdfv-lines button').length === 2"),
         s("FilePdfParagraphChanged", "document.querySelector('.c-popup textarea').value = 'The rent is 850 euros a month and is to be paid in full on the first day of each month, by bank or in cash. The tenant pays for water.'; __w.click('.c-popup-foot c-button button', 'Change')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv-retyped')?.ariaLabel.endsWith('pays for water.') && document.querySelector('.pdfv-said').textContent === '1 change'"),
         s("FilePdfParagraphKept", "__w.click('.pdfv-marking c-button button', 'Save'); setTimeout(() => __w.click('.pdfv-marking c-button button', 'Done'), 1200)", "=!document.querySelector('.pdfv-marking') && (window.__note = document.querySelector('.pdfv-text')?.textContent) && ['to be paid in full on the first day of', 'Signed'].every((t) => window.__note.includes(t))"),
+        // two versions side by side: the words that changed and what else looks different, one after the other
+        s("FilePdfCompareWith", "import('./app.js').then((a) => { a.go('file', { name: 'Taxes 2026/text.pdf' }); setTimeout(() => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => __w.click('.c-menu button', 'Compare'), 200); }, 1200); })", "=document.querySelector('.c-popup h2')?.textContent === 'Compare with' && document.querySelectorAll('.c-popup c-row').length === 4 && document.querySelector('.c-popup c-row').textContent.includes('This PDF on')"),
+        s("FilePdfCompare", "document.querySelector('.c-popup c-row button').click()", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv-both .pdfv-said')?.textContent === '1 of 3 differences.' && [...document.querySelectorAll('.pdfv-found-all button')].map((b) => b.textContent).join('|') === 'Page 1800850|Page 1Signed|Page 1Looks different' && [...document.querySelectorAll('.pdfv-both-page img')].every((i) => i.naturalWidth > 0) && document.querySelectorAll('.pdfv-both-page i').length === 2"),
+        s("FilePdfCompareNext", "document.querySelector('.pdfv-both [aria-label=\"Next difference\"]').click(); setTimeout(() => document.querySelector('.pdfv-both [aria-label=\"Next difference\"]').click(), 200)", "=document.querySelector('.pdfv-both .pdfv-said')?.textContent === '3 of 3 differences.' && ((b) => b && Math.abs(parseFloat(b.style.left) - 66) < 4 && Math.abs(parseFloat(b.style.top) - 75) < 4)(document.querySelector('.pdfv-both-was .pdfv-both-page i'))"),
+        s("FilePdfCompared", "__w.click('.pdfv-both c-button button', 'Done')", "=!document.querySelector('.pdfv-both') && document.querySelector('.pdfv-tools').offsetHeight > 0 && document.querySelector('.pdfv-tile')?.naturalWidth > 0"),
+        // what a PDF says of itself is changed, and a copy says none of it
+        // a file attached to the PDF, saved out of it and taken out again
+        s("FilePdfAttached", "import('./app.js').then((a) => { a.go('file', { name: 'Taxes 2026/text.pdf' }); setTimeout(() => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => __w.click('.c-menu button', 'Attached files'), 200); setTimeout(() => { window.__none = document.querySelector('.c-popup .pdfv-said')?.textContent; __w.click('.c-popup-foot c-button button', 'Attach a file'); }, 700); }, 1200); })", "=window.__none === 'No file is attached to this PDF.' && document.querySelectorAll('.c-popup').length === 2 && document.querySelectorAll('.c-popup .pdfv-pdfs c-row').length === 3"),
+        s("FilePdfAttach", "document.querySelectorAll('.c-popup .pdfv-pdfs c-row .act')[1].click()", "=document.querySelectorAll('.c-popup').length === 1 && document.querySelectorAll('.c-popup c-row').length === 1 && document.querySelector('.c-popup c-row .text').textContent === 'receipt.pdf' && /^[0-9]+ (bytes|KB)$/.test(document.querySelector('.c-popup c-row .meta').textContent) && document.querySelector('.pdfv c-notice')?.textContent === '“receipt.pdf” is attached.'"),
+        s("FilePdfAttachedSaved", "__w.click('.c-popup c-row .act', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'Saved in Files as “receipt.pdf”, beside the PDF.'"),
+        s("FilePdfDetach", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => __w.click('.c-menu button', 'Attached files'), 200); setTimeout(() => { __w.click('.c-popup c-row .act', 'Remove'); setTimeout(() => document.querySelector('.c-popup c-row .act.danger').click(), 200); }, 800)", "=document.querySelector('.c-popup .pdfv-said')?.textContent === 'No file is attached to this PDF.' && document.querySelector('.pdfv c-notice')?.textContent === '“receipt.pdf” is removed.'"),
+        s("FilePdfDetails", "import('./app.js').then((a) => { a.go('file', { name: 'Taxes 2026/text.pdf' }); setTimeout(() => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Details'); setTimeout(() => __w.type('.c-popup c-field input', 'The lease'), 500); }, 200); }, 1200); })", "=document.querySelector('.c-popup h2')?.textContent === 'Details' && document.querySelector('.c-popup c-field input').value === 'The lease' && document.querySelectorAll('.c-popup c-field').length === 4"),
+        s("FilePdfDetailsSaved", "__w.click('.c-popup-foot c-button button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'The details are saved.'"),
+        s("FilePdfBare", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Details'); setTimeout(() => { window.__title = document.querySelector('.c-popup c-field input').value; __w.click('.c-popup c-button button', 'Save a copy without them'); }, 500); }, 200)", "=!document.querySelector('.c-popup') && window.__title === 'The lease' && document.querySelector('.pdfv c-notice')?.textContent === 'Saved as “text (no hidden information).pdf”, beside the original.'"),
+        // the contents list: a PDF without one gets it, and its lines are put under one another; a page that is not there is not saved
+        s("FilePdfContentsNew", "import('./app.js').then((a) => { a.go('file', { name: 'Taxes 2026/text.pdf' }); setTimeout(() => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Change the contents list'); setTimeout(() => { __w.type('.c-popup .pdfv-heading input', 'Rent'); __w.click('.c-popup-foot c-button button', 'Add this page'); setTimeout(() => { __w.type('.pdfv-heading:last-child input', 'How to pay'); __w.type('.pdfv-heading:last-child c-field:nth-child(2) input', '7'); __w.click('.c-popup-foot c-button button', 'Save'); }, 200); }, 600); }, 200); }, 1200); })", "=document.querySelectorAll('.c-popup .pdfv-heading').length === 2 && document.querySelector('.pdfv-heading:last-child [role=alert]:not(:empty)')?.textContent === '1 to 1'"),
+        s("FilePdfContentsUnder", "__w.type('.pdfv-heading:last-child c-field:nth-child(2) input', '1'); document.querySelector('.pdfv-heading:last-child c-iconbutton button').click(); setTimeout(() => __w.click('.c-menu button', 'Put under the line above'), 200)", "=!document.querySelector('.c-menu') && document.querySelector('.pdfv-heading:last-child')?.style.getPropertyValue('--deep') === '1' && document.querySelector('.pdfv-heading:last-child input').value === 'How to pay'"),
+        s("FilePdfContentsSaved", "__w.click('.c-popup-foot c-button button', 'Save'); setTimeout(() => document.querySelector('.pdfv-tools button[aria-label=Contents]')?.click(), 1200)", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'The contents list is saved.' && [...document.querySelectorAll('.pdfv-side button')].map((b) => b.textContent + b.style.getPropertyValue('--deep')).join() === 'Rent0,How to pay1'"),
+        // the numbers and the watermark over a PDF's pages: put on, changed and taken off
+        s("FilePdfNumbers", "import('./app.js').then((a) => { a.go('file', { name: 'Taxes 2026/text.pdf' }); setTimeout(() => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Page numbers'); setTimeout(() => { const pick = document.querySelectorAll('.c-popup select')[0]; pick.value = 'Page {n} of {of}'; pick.dispatchEvent(new Event('change', { bubbles: true })); }, 500); }, 200); }, 1200); })", "=document.querySelector('.c-popup h2')?.textContent === 'Page numbers' && document.querySelector('.c-popup [role=status]')?.textContent.includes('“Page 1 of 1”') && ![...document.querySelectorAll('.c-popup-foot c-button')].some((b) => !b.hidden && b.textContent === 'Take off')"),
+        s("FilePdfNumbered", "__w.click('.c-popup-foot c-button button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'The pages are numbered.' && document.querySelector('.pdfv-text')?.textContent.includes('Page 1 of 1')"),
+        s("FilePdfWatermark", "[...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); setTimeout(() => { __w.click('.c-menu button', 'Watermark'); setTimeout(() => { document.querySelector('.c-popup c-field input').value = 'Draft'; __w.click('.c-popup-foot c-button button', 'Save'); }, 500); }, 200)", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'Every page has the watermark.' && document.querySelector('.pdfv-text')?.textContent.includes('Draft')"),
+        // a picture in the place of the words: chosen, seen in the popup, and on every page once saved
+        s("FilePdfWaterPicture", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); await wait(200); __w.click('.c-menu button', 'Watermark'); await wait(500); document.querySelectorAll('.c-popup c-choice input')[1].click(); await wait(100); __w.click('.c-popup c-button button', 'Choose a picture'); await wait(500); document.querySelector('.pdfv-pdfs button').click(); })()", "=document.querySelector('.c-popup .pdfv-mild')?.clientHeight > 40 && [...document.querySelectorAll('.c-popup-foot c-button button')].map((b) => b.textContent).join() === 'Take off,Cancel,Save'"),
+        s("FilePdfWaterPictured", "__w.click('.c-popup-foot c-button button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'Every page has the watermark.' && document.querySelector('.pdfv-text') && !document.querySelector('.pdfv-text').textContent.includes('Draft') && document.querySelector('.pdfv-tile')?.naturalWidth > 0"),
+        s("FilePdfUnmarked", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); for (const what of ['Watermark', 'Page numbers']) { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.ariaLabel === 'More').click(); await wait(200); __w.click('.c-menu button', what); await wait(500); __w.click('.c-popup-foot c-button button', 'Take off'); await wait(900); } })()", "=!document.querySelector('.c-popup') && document.querySelector('.pdfv c-notice')?.textContent === 'The page numbers are taken off.' && ((t) => t.includes('Signed') && !t.includes('Draft') && !t.includes('Page 1'))(document.querySelector('.pdfv-text')?.textContent ?? '')"),
         s("FilePdfLongLeft", "import('./app.js').then((a) => a.go('files', { folder: 'Taxes 2026', sel: 'Taxes 2026/lease.pdf' }))", "=!document.querySelector('.pdfv') && document.querySelector('.fs-row.on')?.dataset.id === 'Taxes 2026/lease.pdf'"),
         // Files looks through its own names from the header, as Git does
         s("FilesSearch", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake')", "=document.activeElement === document.querySelector('c-header .search input') && !!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
@@ -2754,6 +2993,8 @@ fn desktop() -> Vec<Step> {
         s("GitPushed", "__w.world({ gitSlow: 0, gitPush: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md' && document.querySelector('.readme .md h1')?.textContent === 'Garden planner' && !document.querySelector('.readme script') && document.title !== 'pwned' && document.querySelector('.last-bar .cmsg').textContent === 'Beans, and watering'"),
         s("GitLastCommits", "", "=[...document.querySelectorAll('.frow a.cmsg')].map((m) => m.textContent).join() === 'First planting,Beans, and watering,First planting'"),
         s("GitClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=!document.querySelector('.clone-pop').hidden && document.querySelector('.clone-pop').textContent.includes('commonty://david/garden') && !document.querySelector('.clone-pop').textContent.includes('https://')"),
+        s("GitKeep", "document.querySelector('.clone-pop c-keep button').click()", "=document.querySelector('.clone-pop c-keep.kept')?.textContent.startsWith('Downloaded')"),
+        s("GitLetGo", "document.querySelector('.clone-pop c-keep button').click()", "=document.querySelector('.clone-pop c-keep')?.textContent.startsWith('Keep on this device') && !document.querySelector('.clone-pop c-keep.kept')"),
         s("GitDownload", "__w.click('.clone-pop c-button button', 'Download zip')", "=[...document.querySelectorAll('.c-toast')].some((t) => /Saved to .*garden-main.*[.]zip/.test(t.textContent))"),
         s("GitBranchPicker", "__w.click('.tools .pop-wrap > .gbtn')", "=!document.querySelector('.branches-pop').hidden && document.querySelector('.branches-pop .item[aria-checked=true]')?.textContent === 'main'"),
         s("GitFolder", "__w.click('.frow .fname', 'src')", "=document.querySelector('.crumbs .here')?.textContent === 'src' && [...document.querySelectorAll('.frow .fname')].some((f) => f.textContent === 'main.rs')"),
@@ -2797,9 +3038,9 @@ fn desktop() -> Vec<Step> {
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
-        s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year i.l1')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
+        s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year path[class]')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
         // the account's own year: this one repository's, and the way back to it
-        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=(window.__note = `${window.__year}: ${document.querySelector('.git-profile .year-card')?.textContent.slice(0, 200)}`) && document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year i.l1')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note, .icon)')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=(window.__note = `${window.__year}: ${document.querySelector('.git-profile .year-card')?.textContent.slice(0, 200)}`) && document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year path[class]')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note, .icon)')].map((r) => r.textContent).join() === 'garden'"),
         s("GitAccountRepo", "__w.click('.git-profile .year-card .about-line', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden' && document.querySelector('.year-top b')?.textContent === window.__year && !document.querySelector('.git-profile')"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
@@ -2959,7 +3200,8 @@ fn desktop() -> Vec<Step> {
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
-        s("StateToast", "__w.click('c-row .act', 'Make admin')", ".c-toast"),
+        // its own message: one of the screen before may still stand
+        s("StateToast", "__w.click('c-row .act', 'Make admin')", "=[...document.querySelectorAll('.c-toast .words')].some((w) => / is an admin$| proposed; the owner approves$/.test(w.textContent))"),
         s("AdminInvites", "", "=[...document.querySelectorAll('.open-invites c-row')].some((r) => r.textContent.includes('sam@example.com') && r.querySelector('.meta')?.textContent.startsWith('Sent '))"),
         s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
         s("InviteCancelled", "__w.click('.open-invites c-row .act.danger')", "=!document.querySelector('.open-invites c-row')"),
@@ -2979,6 +3221,8 @@ fn desktop() -> Vec<Step> {
         // Settings, Storage (David 2026-12-14: missing in 0.13): what the
         // account stores, what this device keeps, and its uploads as they go
         s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
+        s("SettingsKeptHere", "window.__TAURI__.core.invoke('here', { action: { do: 'keep', things: [{ app: 'files', id: 'Taxes 2026/', title: 'Taxes 2026' }] } }).then(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-sidenav button', 'Storage'), 200); })", "=[...document.querySelectorAll('.kept-here c-row')].some((r) => r.textContent.includes('Taxes 2026') && !r.querySelector('c-badge'))"),
+        s("SettingsStopKeeping", "[...document.querySelectorAll('.kept-here c-row')].filter((r) => r.textContent.includes('Taxes 2026')).forEach((r) => r.querySelector('.act').click())", "=![...document.querySelectorAll('.kept-here c-row')].some((r) => r.textContent.includes('Taxes 2026'))"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('attic') && r.textContent.includes('Keep it on') && !r.querySelector('.act'))"),
@@ -3032,7 +3276,21 @@ fn desktop() -> Vec<Step> {
         s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
         s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
-        s("AddKey", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
+        // a TV's code: what it may play is said before the press, and it is
+        // listed apart from the devices, to be removed
+        s("AddTvAsks", "__w.world({ camera: false, tv: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('settings', { tab: 'account' }); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); setTimeout(() => __w.world({ compared: true }), 900); }))", "=document.querySelector('.adding h2')?.textContent === 'Let this TV play your films?' && document.querySelector('.adding .who')?.textContent.includes('Living room') && document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No'"),
+        s("AddTvAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Your films will appear on it')"),
+        s("TvListed", "__w.click('.adding c-button button', 'Done')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.querySelector('c-row .title')?.textContent === 'Living room'"),
+        // an album turned on for it; its PIN, set and then taken away
+        s("TvChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow h1')?.textContent === 'Living room' && [...document.querySelectorAll('.flow c-toggle button')].some((b) => b.ariaLabel === 'Grandma 90' && b.ariaChecked === 'false')"),
+        s("TvAlbumOn", "document.querySelector('.flow c-toggle button').click(); setTimeout(() => __w.click('.back-link'), 300)", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Shows photo albums')"),
+        s("TvPin", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow c-toggle button')?.ariaChecked === 'true' && document.querySelector('c-pin#tv-pin') && !document.querySelector('.flow').textContent.includes('Remove PIN')"),
+        s("TvPinSet", "__w.type('#tv-pin input', '204816'); __w.click('.flow c-button button', 'Save PIN')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Asks for a PIN')"),
+        s("TvPinChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow')?.textContent.includes('Remove PIN')"),
+        s("TvPinOff", "__w.click('.flow c-button button', 'Remove PIN')", "=(() => { const t = [...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent; return t?.includes('Shows photo albums') && !t.includes('Asks for a PIN'); })()"),
+        s("TvRemoveAsks", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act:last-child').click()", "=[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').textContent.includes('will stop playing within seconds')"),
+        s("TvRemoved", "__w.click('.sect c-row .acts .danger', 'Remove')", "=!document.querySelector('.tab').textContent.includes('Living room') && [...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').hidden"),
+        s("AddKey", "__w.world({ camera: false, tv: false, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "=document.querySelector('c-pin#again') && [...document.querySelectorAll('h1')].some((h) => h.textContent === 'Add a passkey')"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         // the recovery key tested behind the window: a wrong one refused, then
@@ -3125,6 +3383,14 @@ fn desktop() -> Vec<Step> {
         s("AiReadingBack", "__w.click('.home-page .app', 'AI')", "=!document.querySelector('.ai-reading').hidden && document.querySelector('.ai-composer textarea').value === 'Cancel it too. '.repeat(100)"),
         s("AiReadingDeleted", "__w.type('.ai-composer textarea', ''); window.__ended = document.querySelector('.ai-reading').hidden", "=window.__ended && document.querySelector('.ai-reading').hidden"),
         s("AiTyped", "__w.click('.ai-side c-sidenav button', 'New chat'); setTimeout(() => { __w.type('.ai-composer textarea', 'How do I hang'); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300); }, 400)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang' && document.activeElement === document.querySelector('.ai-composer textarea') && document.querySelector('.ai-pick select').selectedOptions[0]?.textContent === 'Qwen3.5 2B · this device' && !document.querySelector('.ai-attach').hidden"),
+        // spoken into the message, after what is typed, and not sent; Monty's own field too
+        s("AiSpeak", "window.__TAURI__.core.invoke('dictation', { action: { do: 'download' } }).then(() => __w.click('.ai-side c-sidenav button', 'Settings')); setTimeout(() => __w.click('.ai-side c-sidenav button', 'New chat'), 500); setTimeout(() => document.querySelector('.ai-composer .talk button').click(), 1200)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang good morning' && document.querySelector('.ai-composer .talk.live button').ariaLabel === 'Stop speaking' && document.querySelector('.dic-float').hidden"),
+        s("AiSpoken", "document.querySelector('.ai-composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang Good morning.' && !document.querySelector('.ai-composer .talk.live') && !document.querySelector('.ai-you')"),
+        s("AiMontySpeak", "document.querySelector('#monty .m-btn').click(); setTimeout(() => document.querySelector('#monty .talk button').click(), 300)", "=document.querySelector('#monty .m-in').value === 'good morning' && document.querySelector('#monty .talk.live')"),
+        s("AiMontySpoken", "document.querySelector('#monty .talk button').click(); setTimeout(() => { window.__spoken = document.querySelector('#monty .m-in').value; document.querySelector('#monty .m-in').value = ''; document.querySelector('#monty [aria-label=Close]').click(); }, 600)", "=window.__spoken === 'Good morning.' && document.querySelector('#monty .m-panel').hidden"),
+        // however his panel goes while he listens, the recording ends with it; and so when the AI page is left
+        s("AiMontyCloses", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), at = (q) => document.querySelector('#monty ' + q), run = async () => (await window.__TAURI__.core.invoke('dictation', { action: { do: 'level' } })).run; window.__ends = []; const esc = () => at('.m-in').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); for (const close of [() => at('[aria-label=Close]').click(), esc, () => at('.m-btn').click(), () => at('.m-arrow').click()]) { if (at('.m-panel').hidden) at('.m-btn').click(); await rest(200); at('.talk button').click(); await rest(700); const on = await run(); close(); await rest(150); __ends.push(on === 1 && await run() === null && at('.m-panel').hidden && !at('.talk.live')); } at('.m-arrow').click(); at('.m-in').value = ''; await rest(1500); window.__endsDone = true; })()", "=window.__endsDone && window.__ends.join() === 'true,true,true,true' && !document.querySelector('#monty.m-tucked') && document.querySelector('#monty .m-panel').hidden"),
+        s("AiSpeakLeft", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), run = async () => (await window.__TAURI__.core.invoke('dictation', { action: { do: 'level' } })).run; document.querySelector('.ai-composer .talk button').click(); await rest(700); const on = await run(); __w.click('.ai-side c-sidenav button', 'Settings'); await rest(300); window.__left = [on, await run()]; __w.click('.ai-side c-sidenav button', 'New chat'); })()", "=window.__left?.[0] === 1 && window.__left[1] === null && document.querySelector('.ai-composer textarea') && !document.querySelector('.talk.live')"),
         s("AiTypedLock", "__w.type('.ai-composer textarea', 'How do I hang a shelf?'); __w.menu('Lock')", "=document.querySelector('.locked c-pin#pin, .locked c-button') && !document.body.textContent.includes('Kettle')"),
         // nothing of the person's is left in the page meanwhile
         s("AiForgotten", "import('./screens/ai/state.js').then((m) => { window.__ai = [m.ai.state, m.ai.chats, m.ai.opened.size, m.ai.live.size]; })", "=window.__ai?.join() === ',,0,0'"),
@@ -3607,6 +3873,9 @@ fn desktop() -> Vec<Step> {
         s("ProjectsUndone", "document.querySelector('.c-toast:last-child button').click()", "=/^Undone: ENG-[0-9]+$/.test(document.querySelector('.c-toast:last-child').textContent)"),
         s("ProjectsDeletedList", "__w.chain(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true })), () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })), ['.pj-opt', 'Go to Eng deleted issues'])", "=document.querySelector('.pj-title')?.textContent === 'Eng · Deleted issues' && [...document.querySelectorAll('.pj-row')].some((r) => r.textContent.includes('Restore')) && !document.querySelector('.pj-add')"),
         s("ProjectsRestored", "(() => { __w.gone = document.querySelectorAll('.pj-row').length; __w.click('.pj-row c-button button', 'Restore'); })()", "=document.querySelector('.c-toast:last-child').textContent === 'Restored' && document.querySelectorAll('.pj-row').length === __w.gone - 1"),
+        // all of it kept on this device from Settings, and let go of
+        s("ProjectsKeep", "__w.chain(['.pj-nav-item', 'Settings'], ['.pj-seg button', 'For me'], () => document.querySelector('.pj-here c-keep button').click())", "=document.querySelector('.pj-here c-keep.kept')?.textContent.startsWith('Downloaded')"),
+        s("ProjectsLetGo", "document.querySelector('.pj-here c-keep button').click()", "=document.querySelector('.pj-here c-keep')?.textContent.startsWith('Download') && !document.querySelector('.pj-here c-keep.kept')"),
         s("ProjectsLabelRemoved", "__w.chain(['.pj-nav-item', 'Settings'], ['.pj-seg button', 'Eng'], () => { const r = () => [...document.querySelectorAll('.pj-settings .pj-item')].find((x) => x.querySelector('.title')?.textContent === 'Feature'); r().querySelector('button').click(); }, ['.c-popup-foot button', 'Remove'])", "=document.querySelector('.pj-settings .pj-item') && !document.querySelector('.c-popup') && ![...document.querySelectorAll('.pj-settings .pj-item .title')].some((x) => x.textContent === 'Feature')"),
         s("ProjectsLabelBack", "__w.chain(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })))", "=[...document.querySelectorAll('.pj-settings .pj-item .title')].some((x) => x.textContent === 'Feature') && document.querySelector('.c-toast:last-child').textContent === 'Undone'"),
         // three issues of one project picked with their boxes, all changed from the panel; the
@@ -3621,6 +3890,9 @@ fn desktop() -> Vec<Step> {
         s("ProjectsFirstTeam", "__w.click('.pj-first c-button button', 'New team'); setTimeout(() => { __w.type('.c-veil .pj-form input', 'House'); __w.click('.c-veil c-button button', 'Create team'); }, 400)", "=document.querySelector('.pj-title')?.textContent === 'House · Issues' && !document.querySelector('.c-veil')"),
         s("ProjectsFirstIssue", "document.querySelector('.pj-new').click(); setTimeout(() => { __w.type('.pj-in-title', 'Bleed the radiators'); __w.click('.c-veil c-button button', 'Create'); }, 400)", "=document.querySelector('.c-toast:last-child')?.textContent === 'HOU-1 made' && [...document.querySelectorAll('.pj-row')].some((r) => r.textContent.includes('Bleed the radiators')) && !document.querySelector('.c-veil')"),
         s("ProjectsLeft", "__w.world({ projectsEmpty: false }).then(() => import('./app.js')).then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // the team last looked at is no more: one's own issues, and no error
+        s("ProjectsTeamGone", "document.querySelectorAll('.c-toast').forEach((t) => t.remove()); import('./app.js').then((m) => m.go('projects'))", "=document.querySelector('.pj-row') && !document.querySelector('.pj-title').textContent.includes('House') && !document.querySelector('.c-toast') && !document.querySelector('.pj-broken')"),
+        s("ProjectsTeamGoneLeft", "__w.click('c-header .home')", ".home-page .apps"),
         // Computers (docs/design/compute.md): the cards with what each is
         // doing now and Trash, never a game server; New computer in a popup
         // over the blurred page with the header still working, the room of
@@ -3773,8 +4045,12 @@ fn desktop() -> Vec<Step> {
         // what the window sent: every batch of edits names its page
         s("PagesSent", "setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent = r; }), 300)", "=window.__sent?.length > 0 && window.__sent.every((b) => b.page && b.edits > 0) && window.__sent.some((b) => b.kinds.includes('mark')) && window.__sent.some((b) => b.kinds.includes('split'))"),
         // the page's menu opens from its corner at every size, whole on the screen, with the keys, and holds all its actions
-        s("PagesMenu", "document.querySelector('.pages-screen .pmenu-open').click()", "=(() => { const m = document.querySelector('.pages-screen .pmenu'), r = m.getBoundingClientRect(); return !m.hidden && r.width > 0 && r.left >= 0 && r.right <= document.documentElement.clientWidth && m.querySelector('.pmenu-note').textContent === 'Private' && [...m.querySelectorAll('button')].map((b) => b.textContent).join() === 'Undo,Redo,Comments,History,Duplicate,Move to,Copy link,Export,Import,Delete' && document.activeElement?.textContent === 'Undo'; })()"),
+        s("PagesMenu", "document.querySelector('.pages-screen .pmenu-open').click()", "=(() => { const m = document.querySelector('.pages-screen .pmenu'), r = m.getBoundingClientRect(); return !m.hidden && r.width > 0 && r.left >= 0 && r.right <= document.documentElement.clientWidth && m.querySelector('.pmenu-note').textContent === 'Private' && [...m.querySelectorAll('button')].map((b) => b.textContent).join() === 'Undo,Redo,Comments,History,Duplicate,Move to,Copy link,Export,Keep on this device,Import,Delete' && document.activeElement?.textContent === 'Undo'; })()"),
         s("PagesMenuKeys", "for (const key of ['ArrowDown', 'End', 'ArrowDown', 'ArrowUp']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); window.__at = document.activeElement.textContent; document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))", "=window.__at === 'Delete' && document.querySelector('.pages-screen .pmenu').hidden && document.activeElement?.className === 'pmenu-open'"),
+        // kept on this device, said by the menu as it opens, and let go of
+        s("PagesKeep", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Keep on this device'); setTimeout(() => document.querySelector('.pages-screen .pmenu-open').click(), 300)", "=[...document.querySelectorAll('.pages-screen .pmenu:not([hidden]) button')].some((b) => b.textContent === 'Stop keeping on this device')"),
+        s("PagesLetGo", "__w.click('.pmenu button', 'Stop keeping on this device'); setTimeout(() => document.querySelector('.pages-screen .pmenu-open').click(), 300)", "=[...document.querySelectorAll('.pages-screen .pmenu:not([hidden]) button')].some((b) => b.textContent === 'Keep on this device')"),
+        s("PagesLetGoShut", "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))", "=document.querySelector('.pages-screen .pmenu').hidden"),
         // Export is one entry: a window asks for the format, and whether the pages inside go along
         s("PagesExport", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Export')", "=[...document.querySelectorAll('.pexport c-choice .label')].map((x) => x.textContent).join() === 'PDF,HTML,Markdown' && document.querySelector('.pexport c-row')?.textContent.includes('1 page') && [...document.querySelectorAll('.c-popup-foot button')].map((b) => b.textContent).join() === 'Cancel,Export'"),
         // each goes where the person says in the system's own dialog (walk_dialog.rs is the
@@ -4127,6 +4403,8 @@ fn desktop() -> Vec<Step> {
         s("PasswordsCloseNowDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup')"),
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
+        // what is kept on this device is under the PIN before: asked for, and the next step gives it
+        s("PasswordsEarlierPin", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'earlierPin' } })).then(() => { __w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button'); })", "=(() => { const v = document.querySelector('.locked.over'), n = [...(v?.querySelectorAll('c-button') ?? [])].map((b) => b.textContent.trim()).join(); return !!v?.textContent.includes('Enter the PIN you had before to keep 2 unfinished entries') && n === 'Keep them,Open without them,Cancel'; })()"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw c-sidenav') && !document.querySelector('.locked.over')"),
         // the entry discarded at Close now is gone, not back as an unfinished one
         still("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')", "what must not come back"),
@@ -4188,8 +4466,25 @@ fn desktop() -> Vec<Step> {
         s("PasswordsFiftyLinkEdit", "__w.click('.pw-ihead c-button', 'Edit'); setTimeout(() => { __w.type('.pw-name-input', 'Wifi'); __w.click('.pw-ihead c-button', 'Cancel'); }, 300)", "=document.querySelector('.c-popup h2')?.textContent === 'Save this shared link?' && [...document.querySelectorAll('.c-popup c-button')].map((b) => b.textContent.trim()).join() === 'Keep editing,Discard,Save'"),
         s("PasswordsFiftyLinkGone", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-form')"),
         s("PasswordsFiftyLinkSearch", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('#pw-list c-empty b')?.textContent === 'Nothing matches \u{201c}zzzz\u{201d}'"),
+        // weak and reused passwords: a list of their own, and said on the entry with the others that have it
+        s("PasswordsWeakList", "__w.click('.pw-side c-sidenav button', 'Weak or reused')", "=[...document.querySelectorAll('#pw-list c-listitem')].map((r) => r.querySelector('.title').textContent).join() === 'Bakery,Bank,Bike shop' && /Weak/.test(document.querySelector('#pw-list c-listitem').textContent)"),
+        s("PasswordsReused", "__w.click('#pw-list c-listitem', 'Bank')", "=document.querySelector('.pw-item c-notice')?.textContent.includes('The same password is on Bike shop.') && !document.querySelector('.pw-item c-notice').textContent.includes('violet')"),
+        s("PasswordsChecksLeft", "__w.click('.pw-side c-sidenav button', 'Logins')", "=[...document.querySelectorAll('#pw-list c-listitem .title')].some((r) => r.textContent === 'Airline')"),
+        s("PasswordsStrongOne", "__w.click('#pw-list c-listitem', 'Dentist')", "=document.querySelector('.pw-it h1')?.textContent === 'Dentist' && !document.querySelector('.pw-item c-notice')"),
         s("PasswordsFiftyOver", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'fifty', on: false } }).then(() => m.go('home'))).then(() => setTimeout(() => __w.click('.apps .app[data-key=passwords]'), 400))", "=[...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('Bank')) && document.querySelectorAll('#pw-list c-listitem').length < 5"),
+        // two devices changed one entry: each part is chosen, and one entry is made of the two
+        s("PasswordsTwo", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'two' } }).then(() => m.go('home'))).then(() => setTimeout(() => __w.click('.apps .app[data-key=passwords]'), 400))", "=[...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('conflict, phone'))"),
+        s("PasswordsTwoPick", "[...document.querySelectorAll('#pw-list c-listitem')].find((r) => r.textContent.includes('conflict, phone')).click()", "=[...document.querySelectorAll('.pw-item c-row .title')].some((r) => r.textContent === 'Two devices changed this entry')"),
+        s("PasswordsTwoChoose", "[...document.querySelectorAll('.pw-item c-row button')].find((b) => b.textContent.trim() === 'Choose').click()", "=(() => { const b = document.querySelector('.pw-choose'); return !!b && ['Which Bank?', 'ana@new.example', 'From phone', 'Kept from both', 'key.txt', 'As it is now', 'Only from phone'].every((w) => b.innerText.includes(w)) && !b.innerText.includes('made up on the phone'); })()"),
+        s("PasswordsTwoCancel", "__w.click('.c-popup c-button', 'Cancel')", "=!document.querySelector('.pw-choose') && document.querySelector('.pw-it h1').textContent.includes('conflict')"),
+        s("PasswordsTwoAgain", "[...document.querySelectorAll('.pw-item c-row button')].find((b) => b.textContent.trim() === 'Choose').click(); setTimeout(() => document.querySelector('.pw-choose section[aria-label=Username] input[value=other]').click(), 400)", "=document.querySelector('.pw-choose section[aria-label=Username] input[value=other]')?.checked === true && document.querySelector('.pw-choose section[aria-label=Password] input[value=now]')?.checked === true"),
+        s("PasswordsTwoSaved", "__w.click('.c-popup c-button', 'Save this entry')", "=!document.querySelector('.pw-choose') && document.querySelector('.pw-it h1')?.textContent === 'Bank' && ![...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('conflict'))"),
         s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        // looking for leaked passwords is off until somebody turns it on, and names who is asked
+        s("PasswordsLeaksOff", "", "=(() => { const r = [...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title')?.textContent === 'Look for leaked passwords'); return !!r && r.textContent.includes('haveibeenpwned.com') && r.querySelector('c-toggle')?.checked === false; })()"),
+        // all of it kept on this device, and let go of
+        s("PasswordsKept", "document.querySelector('.pw-set c-keep button').click()", "=!!document.querySelector('.pw-set c-keep.kept')"),
+        s("PasswordsLetGo", "document.querySelector('.pw-set c-keep button').click()", "=!!document.querySelector('.pw-set c-keep') && !document.querySelector('.pw-set c-keep.kept')"),
         // where Monty opens it: its links, and a page of its settings
         s("PasswordsPlaceLinks", "document.dispatchEvent(new CustomEvent('monty-go', { detail: { place: 'passwords.sends', item: null } }))", "=document.querySelector('.pw c-sidenav [aria-selected=true]')?.textContent.startsWith('Shared links')"),
         s("PasswordsPlaceEmergency", "document.dispatchEvent(new CustomEvent('monty-go', { detail: { place: 'passwords.emergency', item: null } }))", "=document.querySelector('.pw-set-head h1')?.textContent === 'Emergency access'"),
@@ -4204,6 +4499,20 @@ fn desktop() -> Vec<Step> {
         s("PasswordsExportNowhere", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_save', cancel: true } }).then(() => { __w.type('#export-password input', 'open sesame'); __w.click('c-button', 'Export as JSON'); setTimeout(async () => { window.__asked = await window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_saved' } }); }, 4000); })", "=window.__asked?.dialogs === 1 && document.querySelector('#export-password').value === 'open sesame' && !document.querySelector('.c-toast')"),
         s("PasswordsExported", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_save' } }).then(() => { __w.kept('commonty-passwords.json'); __w.click('c-button', 'Export as JSON'); })", "=window.__kept?.text === '{\"protected\":true}' && document.querySelector('#export-password').value === ''"),
         s("PasswordsExportedZip", "__w.kept('commonty-passwords.zip'); __w.click('c-button', 'Export with attachments (zip)')", "=window.__kept?.text === 'PK zip'"),
+        // somebody who switches: a 1Password export with every kind of entry, read by the app's own import, says
+        // what it would add; then each entry stands in the list and opens with what was typed in it
+        s("PasswordsImportShown", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_1pux' } }).then((r) => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(r.file), (c) => c.charCodeAt(0))], 'ana.1pux')); document.querySelector('#import-file').files = d.files; __w.click('c-button', 'Show what would be added'); })", "=document.querySelector('.import-result')?.innerText.includes('24 to add · 3 logins · 19 notes · 1 card · 1 identity · 3 attachments') && !document.querySelector('.import-result details')"),
+        s("PasswordsImported", "__w.click('.import-result c-button', 'Add 24 items')", "=document.querySelector('.import-result')?.innerText.includes('Added 24 items') && document.querySelector('.import-result').innerText.includes('3 attachments')"),
+        s("PasswordsImportList", "import('./app.js').then((m) => m.go('passwords')).then(() => __w.click('c-sidenav [role=tab]', 'All'))", "=document.querySelectorAll('.pw c-listitem').length === 26 && [...document.querySelectorAll('.pw c-listitem .title')].filter((t) => t.textContent === 'Flat contract').length === 2"),
+        s("PasswordsImportEach", "(async () => { const want = { 'Corner shop': 'https://s24.shop.example', 'Blue card': 'Lake Bank', 'Alarm steps': 'The end of it.', 'Ana Moreno': '1 Lake Road', 'Old router page': 'http://router.example', 'Flat contract': 'contract.txt', 'Photo editor': 'MADE-UP-0001', 'Lake Bank': 'MADEUPXX', 'Stock database': 'db.example', 'Driving licence': '2031-07', 'Fishing licence': 'Perch', 'Library card': '2019-09', 'Passport': '1955-01-01', 'Bakery points': 'P-0000', 'Social insurance': 'Ana Moreno', 'Shop Wi-Fi': 'wpa3', 'Till server': 'till.example', 'Shop mail': 'imap.example', 'Parcel service': 'bearer', 'Checkup': 'Dr Example', 'Deploy key': 'ssh-ed25519 MADEUP', 'Savings wallet': 'made-up-address', 'Sign in with the shop': 'Corner shop' }; const bad = []; for (const [name, text] of Object.entries(want)) { __w.click('.pw c-listitem', name); await new Promise((r) => setTimeout(r, 60)); if (document.querySelector('.pw-it h1')?.textContent !== name || !document.querySelector('.pw-item').innerText.includes(text)) bad.push(name); } document.body.dataset.each = Object.keys(want).length + ' seen' + bad.map((b) => ', not ' + b).join(''); })()", "=document.body.dataset.each === '23 seen'"),
+        s("PasswordsImportCard", "__w.click('.pw c-listitem', 'Blue card')", "=document.querySelector('.pw-it h1')?.textContent === 'Blue card'"),
+        s("PasswordsImportIdentity", "__w.click('.pw c-listitem', 'Ana Moreno')", "=document.querySelector('.pw-it h1')?.textContent === 'Ana Moreno'"),
+        s("PasswordsImportPassport", "__w.click('.pw c-listitem', 'Passport')", "=document.querySelector('.pw-it h1')?.textContent === 'Passport'"),
+        s("PasswordsImportKey", "__w.click('.pw c-listitem', 'Deploy key')", "=document.querySelector('.pw-it h1')?.textContent === 'Deploy key'"),
+        s("PasswordsImportFile", "__w.click('.pw c-listitem', 'Flat contract')", "=document.querySelector('.pw-it h1')?.textContent === 'Flat contract' && [...document.querySelectorAll('.pw c-row .title')].some((x) => x.textContent === 'contract.txt')"),
+        s("PasswordsImportLogin", "__w.click('.pw c-listitem', 'Corner shop')", "=document.querySelector('.pw-it h1')?.textContent === 'Corner shop' && /1 older password kept/.test(document.querySelector('.pw-foot')?.textContent ?? '')"),
+        // the same file again adds nothing twice
+        s("PasswordsImportAgain", "import('./app.js').then((m) => m.go('passwordsSettings')).then(() => new Promise((r) => setTimeout(r, 400))).then(() => { [...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Import and export').querySelector('.act').click(); return window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_1pux' } }); }).then((r) => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(r.file), (c) => c.charCodeAt(0))], 'ana.1pux')); document.querySelector('#import-file').files = d.files; __w.click('c-button', 'Show what would be added'); })", "=document.querySelector('.import-result')?.innerText.includes('24 already here') && document.querySelector('.import-result').innerText.includes('Nothing to add')"),
         s("PasswordsOldLink", "window.__left = false; import('./app.js').then((m) => { m.go('home'); window.__left = !document.querySelector('.pw-set-head'); m.go('settings', { tab: 'passwords' }); })", "=window.__left && !!document.querySelector('.pw-set-head h1')"),
         s("PasswordsNoTab", "import('./app.js').then((m) => m.go('settings', { tab: 'device' }))", "=!!document.querySelector('c-sidenav') && !document.querySelector('c-sidenav').tabs.some((t) => t.label === 'Passwords')"),
         // the app's mark is the padlock where the apps are listed too, and the Lock action is not it
@@ -4212,6 +4521,20 @@ fn desktop() -> Vec<Step> {
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over c-button button', 'Cancel')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        // every app there is, the network gone: it opens, it shows what it has,
+        // and no error stands in its place. The list is the window's own, so a
+        // new app is in it (docs/design/storage.md, Kept on this device). After
+        // every app's own steps: some of them want a page never opened before. That
+        // no box answered may stand in the console: here it is so
+        s("OfflineLast", "import('./app.js').then((m) => { m.go('home'); return __w.world({ offline: true }); })", "#offline:not([hidden]) c-button"),
+        s("OfflineEveryApp", "(async () => { const [a, l] = await Promise.all([import('./app.js'), import('./apps.js')]); window.__off = null; const e0 = window.__errors.length; const bad = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)); \
+          for (const app of l.built()) { document.querySelectorAll('.c-toast').forEach((t) => t.remove()); a.go(app.screen); \
+            const main = () => document.querySelector('main') ?? document.body, drawn = () => main().innerText.trim().length > 0; \
+            for (let i = 0; i < 30 && !drawn(); i++) await pause(100); await pause(500); \
+            const wrong = [...document.querySelectorAll('c-empty')].filter((e) => e._failure).map((e) => e.textContent).concat([...document.querySelectorAll('.c-toast')].filter((t) => t.matches('.error, [role=alert]')).map((t) => t.textContent)); \
+            if (!drawn()) bad.push(app.key + ' shows nothing'); if (wrong.length) bad.push(app.key + ': ' + wrong.join(' | ')); } \
+          a.go('home'); await pause(300); window.__errors.push(...window.__errors.splice(e0).filter((e) => e !== 'console.error: the boxes did not answer')); window.__off = bad; })()", "=window.__off && (window.__note = window.__off.join('; ') || 'every app opens') && !window.__off.length"),
+        s("OfflineOver", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("ForgotPin", "__w.click('.locked .link', 'Forgot PIN? Sign in another way')", "=document.querySelector('.gate h1')?.textContent === 'Sign in another way' && !document.querySelector('#left-behind')"),
         s("ForgotPinBack", "__w.click('.gate .link', 'Back')", ".locked c-pin#pin"),
@@ -4247,6 +4570,30 @@ fn desktop() -> Vec<Step> {
         s("MailSearchOlder", "import('./app.js').then((m) => m.go('mail', { query: 'older' }))", ".mail .msg"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
+        // Translate (translate.js): the files asked for and downloaded, two
+        // people's words in each other's language, a lock that keeps nothing
+        s("TranslateHome", "__w.click('c-header .home')", ".home-page .app[data-key=translate]"),
+        s("TranslateOpen", "__w.click('.apps .app[data-key=translate]')", "=/^Translation files: 3\\.5 MB to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
+        // no network, then a connection lost half way: said, and gone on from
+        s("TranslateOffline", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'gone' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No connection.') && !!document.querySelector('.tr-screen .tr-said')"),
+        s("TranslateHalf", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'half' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=/ of 3\\.5 MB still to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Resume')"),
+        s("TranslateDownload", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'fine' } })).then(() => __w.click('.tr-screen c-button button', 'Resume'))", "=!!document.querySelector('.tr-langs') && [...document.querySelectorAll('.tr-who b')].map((b) => b.textContent).join() === 'English,中文'"),
+        s("TranslateTalk", "__w.click('.tr-screen c-button button', 'Start')", "=(() => { const y = document.querySelector('.tr-pane.yours')?.textContent ?? '', t = document.querySelector('.tr-pane.theirs')?.textContent ?? ''; return y.includes('Hello, is there a subway station nearby?') && y.includes('About how long is the walk?') && t.includes('有，直走，到银行左转。') && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none'); })()"),
+        s("TranslateOriginal", "__w.click('.tr-pane.yours .tr-line')", "=document.querySelector('.tr-pane.yours .tr-original')?.textContent === '你好，请问附近有没有地铁站？'"),
+        s("TranslateBigger", "__w.click('.tr-size')", ".tr-screen.size-2 .tr-original"),
+        s("TranslateStop", "__w.click('.tr-bar c-button button', 'Stop')", "=[...document.querySelectorAll('.tr-bar button')].map((b) => b.textContent).join() === 'Start,Aa,Save,Speak,Close' && getComputedStyle(document.querySelector('#header')).display !== 'none'"),
+        s("TranslateSave", "__w.click('.tr-bar c-button button', 'Save')", "=/^Saved to Files: Translations\\/\\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.txt/.test(document.querySelector('.c-toast:last-child')?.textContent)"),
+        s("TranslateClose", "__w.click('.tr-bar c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '你好，请问附近有没有地铁站？\\n太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Hello, is there a subway station nearby?\\nGreat, thank you!' && document.querySelector('.tr-screen c-field textarea').value.startsWith('你好') && !document.querySelector('.tr-copy').disabled"),
+        s("TranslateTypeKept", "__w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 400); __w.typedBox = document.querySelector('.tr-screen c-field')", "=document.querySelector('.tr-screen c-field') && document.querySelector('.tr-screen c-field') !== __w.typedBox && document.querySelector('.tr-screen c-field textarea').value.endsWith('谢谢你！') && document.querySelector('.tr-means .solid')?.textContent.endsWith('thank you!')"),
+        s("TranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateSpeak", "__w.click('.tr-switch c-toggle button[aria-label=\"Speak\"]')", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-switch span')].some((s) => s.textContent === 'Without earbuds, speak theirs on this phone')"),
+        s("TranslateListenOnly", "__w.click('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400)", "=!document.querySelector('.tr-pane.theirs') && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?')"),
+        s("TranslateLock", "__w.menu('Lock')", ".locked c-pin#pin"),
+        s("TranslateNothingKept", "__w.type('#pin input', '123456'); __w.click('.locked c-button button'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 300); }, 600)", "=!!document.querySelector('.tr-screen .tr-langs') && !document.querySelector('.tr-pane')"),
+        s("TranslateSettings", "__w.menu('Translate settings')", "=document.querySelector('.aset[data-app=translate] .aset-head h1')?.textContent === 'Translate settings' && document.querySelector('.aset c-row .meta')?.textContent === '3.5 MB'"),
+        s("TranslateDelete", "__w.click('.aset c-row .act', 'Delete'); setTimeout(() => __w.click('.aset c-row .act.danger', 'Delete'), 200)", "=document.querySelector('.aset c-row .meta')?.textContent === 'Not downloaded'"),
+        s("TranslateSettingsBack", "__w.click('.aset-head c-button button')", ".tr-screen .tr-said"),
     ]
 }
 
@@ -4263,7 +4610,11 @@ fn phone() -> Vec<Step> {
         s("PhonePhotos", "__w.home('Photos')", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
         s("PhoneFiles", "__w.home('Files')", ".fs-list .fs-row"),
         s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
-        s("PhoneFilesPicked", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click(); import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
+        s("PhoneFilesLeftOut", "import('./screens/files/store.js').then((m) => m.upload({ do: 'answer', id: null, how: 'both' }))", "=(() => { const b = document.querySelector('.fs-line b'), g = document.querySelector('.fs-line .grow'); return b?.textContent === '2 not uploaded' && g.getBoundingClientRect().width > 60 && document.querySelector('.fs-line .fs-act').getBoundingClientRect().right <= innerWidth; })()"),
+        s("PhoneFilesSaveWaits", "document.querySelector('.fs-line .fs-act button[aria-label=Close]').click(); setTimeout(() => import('./screens/files/store.js').then((m) => m.upload({ do: 'retry', id: 0 })), 200)", "=document.querySelectorAll('.fs-line .fs-small').length === 2 && [...document.querySelectorAll('.fs-line .t')].every((t) => t.scrollWidth <= t.clientWidth)"),
+        s("PhoneFilesSaveChoose", "document.querySelectorAll('.fs-line .fs-small button')[1].click()", "=document.querySelectorAll('.fs-ways button').length === 4"),
+        s("PhoneFilesSavePlaced", "__w.click('.fs-ways button', 'Save to packing.txt'); setTimeout(() => { document.querySelector('.fs-line .fs-small button').click(); setTimeout(() => __w.click('.fs-ways button', 'Save in My files'), 200); }, 400)", "=!document.querySelector('.c-popup') && document.querySelector('.fs-sending').hidden"),
+        s("PhoneFilesPicked", "import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
         s("PhoneFilesMove", "document.querySelector('.fs-act button[aria-label=Move]').click()", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
         s("PhoneFilesFolder", "__w.click('.fs-dir', 'Recipes'); setTimeout(() => { __w.click('.fs-pane c-button button'); setTimeout(() => document.querySelector('[data-id=Recipes]').dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })), 200); }, 200)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Recipes/Lease.pdf') && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneFilesDelete", "document.querySelector('[data-id=\"Recipes/bread.jpg\"] .fs-more').click(); setTimeout(() => __w.click('.c-menu button', 'Delete'), 200)", "=document.querySelector('.fs-foot .t')?.textContent === 'bread.jpg deleted'"),
@@ -4316,6 +4667,13 @@ fn phone() -> Vec<Step> {
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
         s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneTranslate", "__w.home('Translate')", "=!!document.querySelector('.tr-screen c-button button')"),
+        s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
+        // a phone's screen may be 392.73 wide, of which innerWidth says 392
+        s("PhoneTranslateTalk", "__w.world({}).then(() => { const t = document.querySelector('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); if (t.ariaChecked === 'true') t.click(); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400); })", "=(window.__note = `text to ${document.querySelector('.tr-pane.yours')?.getBoundingClientRect().right} of ${innerWidth}: ${document.querySelector('.tr-screen')?.textContent}`) && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?') && document.querySelector('.tr-pane.theirs')?.textContent.includes('有，直走，到银行左转。') && document.querySelector('.tr-pane.yours').getBoundingClientRect().right < innerWidth + 1 && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none')"),
+        s("PhoneTranslateStop", "__w.click('.tr-bar c-button button', 'Stop'); setTimeout(() => __w.click('.tr-bar c-button button', 'Close'), 400)", ".tr-screen .tr-langs"),
+        s("PhoneTranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Great, thank you!' && ['.tr-screen c-field textarea', '.tr-means', '.tr-copy'].every((q) => document.querySelector(q).getBoundingClientRect().right < innerWidth + 1)"),
+        s("PhoneTranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
         s("PhoneFriends", "__w.menu('Friends')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length > 0 && [...document.querySelectorAll('.friends c-button, .friends .card')].every((e) => e.getBoundingClientRect().right <= 390)"),
@@ -4355,8 +4713,16 @@ fn android() -> Vec<Step> {
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
-    // from the invite to Home the screens and their steps are the computer's
-    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
+    // from the invite to Home the screens and their steps are the computer's,
+    // but for the guides': a phone shows the list or the guide, each over the
+    // whole width, its folders are tapped, and a guide opened by the keys takes
+    // the list's place
+    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail").map(|st| match st.name {
+        "DocsWidth" => s("DocsWidth", "", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); window.__note = `list ${Math.round(side.width)} of ${innerWidth}`; return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })()"),
+        "DocsFolders" => s("DocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); setTimeout(() => { document.querySelector('.leaf[data-path=\"Apps/Files\"] .name').click(); __w.click('.doc-list .leaf .name', 'Start here'); }, 200)", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })() && document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'"),
+        "DocsSearchKeys" => s("DocsSearchKeys", "__w.click('.doc-main .doc-all button'); { const i = document.querySelector('.doc-side input'); i.focus(); const key = (k) => i.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); __w.type('.doc-side input', 'recovery key'); key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('ArrowUp'); window.__second = document.querySelectorAll('.doc-found')[1].dataset.page; key('Enter'); }", "=document.querySelector('.doc-found.at')?.dataset.page === window.__second && document.querySelector('.doc-found.on')?.dataset.page === window.__second && !document.querySelector('.doc-side').checkVisibility() && (() => { const text = document.querySelector('.doc-main').getBoundingClientRect(); return text.left === 0 && Math.abs(text.right - innerWidth) < 2; })()"),
+        _ => st,
+    }));
     steps.extend(phone());
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
@@ -4383,7 +4749,7 @@ fn with_hands(steps: Vec<Step>) -> Vec<Step> {
 
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    player_part(in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
+    player_part(in_sections(with_orgs(with_hands(desktop()), "OfflineLast", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -4473,7 +4839,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -4481,6 +4847,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
+    ("Dictation", "dictation"),
     ("Movies", "movies"),
     ("VideoHevc", "photos"),
     ("Files", "files"),
@@ -4493,7 +4860,8 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
-    ("Locked", "shell"),
+    ("OfflineLast", "shell"),
+    ("TranslateHome", "translate"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -4507,6 +4875,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePasswords", "passwords"),
     ("PhoneSettings", "settings"),
     ("PhonePages", "pages"),
+    ("PhoneTranslate", "translate"),
     ("PhoneLocked", "shell"),
 ];
 
@@ -5267,9 +5636,9 @@ static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     // a file of a repository of the walk's, as in the app
-    if let Some((kind @ ("gv" | "gs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
+    if let Some((kind @ ("rv" | "rs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
         let name = hex::decode(name).ok().and_then(|n| String::from_utf8(n).ok()).ok_or("no such file")?;
-        return crate::opened::git_part(&|a| git(a, None), &name, kind == "gs", start, len);
+        return crate::opened::git_part(&|a| git(a, None), &name, kind == "rs", start, len);
     }
     if let Some(b) = crate::walk_files::bytes(path) {
         let b = b?;
@@ -5473,7 +5842,8 @@ mod sections {
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
         let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org"].contains(s)).collect();
-        let listed = commonty_app_core::apps::BUILT.iter().copied().collect();
+        // (the walk's build lists the translator on a computer too)
+        let listed = super::walk_apps().into_iter().collect();
         assert_eq!(walked, listed);
     }
 
@@ -5494,7 +5864,7 @@ mod sections {
 
     #[test]
     fn the_sections_split_the_whole_walk() {
-        let desktop = with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP);
+        let desktop = with_orgs(with_hands(desktop()), "OfflineLast", crate::walk_org::DESKTOP);
         let phone = with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE);
         for (table, steps) in [(DESKTOP_SECTIONS, &desktop), (PHONE_SECTIONS, &phone)] {
             assert_eq!(table[0].1, "shell", "a walk starts in the shell");
@@ -5513,7 +5883,7 @@ mod sections {
         }
         // the player's window and the other one together too
         let names = |steps: Vec<Step>| steps.iter().map(|st| st.name).collect::<Vec<_>>();
-        let whole = || with_orgs(with_hands(super::desktop()), "Locked", crate::walk_org::DESKTOP);
+        let whole = || with_orgs(with_hands(super::desktop()), "OfflineLast", crate::walk_org::DESKTOP);
         let (apart, only) = (names(player_part(whole(), "apart")), names(player_part(whole(), "only")));
         for st in &desktop {
             assert!(apart.contains(&st.name) != only.contains(&st.name) || !st.name.starts_with("Player"), "{} is walked in one of the two", st.name);
