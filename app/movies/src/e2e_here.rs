@@ -5,7 +5,7 @@ use crate::prelude::*;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::testing::{again, until_whole, with_slow_box, Slow, PIN};
-use commonty_movies_store::{Adding, Movies};
+use commonty_movies_store::{Adding, Blobs, Movies};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

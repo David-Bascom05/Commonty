@@ -124,7 +124,9 @@ fn the_bars_pictures_are_kept_here_alone_for_what_is_likely_played_next() {
     m.trash(&b, &film, 500).unwrap();
     assert_eq!(m.bars_wanted(), [e2, e1], "none for what is in Trash");
     // with nothing recent kept, none
-    m.set_recent(0);
-    let m = Movies::open_with(tempfile::tempdir().unwrap().path(), [1; 32], [2; 32], "me", 0).unwrap();
-    assert!(m.bars_wanted().is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Movies::open_with(dir.path(), [1; 32], [2; 32], "me", 0).unwrap();
+    let f = add(&mut m, &Mem::default(), "Heat (1995).mp4").1;
+    m.keep_bar(&f, &bar);
+    assert_eq!(m.bar_state(&f), (false, 0, 0));
 }

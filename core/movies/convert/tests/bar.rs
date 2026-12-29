@@ -4,18 +4,26 @@ use commonty_movies_convert::bar::{big, pictures, End, Film, EVERY, EVERY_BIG};
 use commonty_movies_convert::{sandbox, serve};
 use std::cell::Cell;
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 // A film that is grey, a shade lighter each second, with a key picture each
 // second `gop` says; None where nothing here can make or contain one
 fn film(seconds: u32, gop: u32, ext: &str) -> Option<Arc<Vec<u8>>> {
     if !commonty_movies_convert::still::have_ffmpeg() || sandbox::containment().is_none() { eprintln!("nothing contains ffmpeg here: skipped"); return None; }
-    let dir = tempfile::tempdir().unwrap();
-    let to = dir.path().join(format!("f.{ext}"));
+    let to = own(ext);
     let ok = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=black:s=320x136:r=5:d={seconds},format=gray,geq=lum='16+floor(T)*2'"),
         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", &(gop * 5).to_string(), "-keyint_min", &(gop * 5).to_string(), "-sc_threshold", "0"]).arg(&to).status();
     if !ok.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return None; }
-    Some(Arc::new(std::fs::read(to).unwrap()))
+    let b = std::fs::read(&to).unwrap();
+    std::fs::remove_file(&to).unwrap();
+    Some(Arc::new(b))
+}
+
+// a file name of this test's own
+fn own(ext: &str) -> std::path::PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    std::env::temp_dir().join(format!("movies-bar-{}-{}.{ext}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)))
 }
 
 fn of(f: &Arc<Vec<u8>>, demux: &'static str, seconds: u32, big: bool, from: u32) -> Film<'static> {
@@ -26,11 +34,11 @@ fn of(f: &Arc<Vec<u8>>, demux: &'static str, seconds: u32, big: bool, from: u32)
 
 // the second of the film a picture shows, by its shade, and its size
 fn second(jpeg: &[u8]) -> (u32, u32, u32) {
-    let dir = tempfile::tempdir().unwrap();
-    let p = dir.path().join("p.jpg");
+    let p = own("jpg");
     std::fs::write(&p, jpeg).unwrap();
     let run = |a: &[&str]| Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&p).args(a).output().unwrap().stdout;
     let raw = run(&["-vf", "scale=in_range=full:out_range=limited,format=gray", "-f", "rawvideo", "pipe:1"]);
+    std::fs::remove_file(&p).unwrap();
     let shade = raw.iter().map(|b| u64::from(*b)).sum::<u64>() / raw.len() as u64;
     ((shade.saturating_sub(16) / 2) as u32, 160, raw.len() as u32 / 160)
 }
