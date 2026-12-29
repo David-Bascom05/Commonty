@@ -9,6 +9,8 @@
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
+import "../../kit/check.js";
+import "../../kit/iconbutton.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
@@ -96,7 +98,7 @@ function shelf(name, items, shape) {
   if (!items.length) return null;
   return el("section", { className: "mv-shelf" },
     el("div", { className: "mv-shelf-head" }, el("h2", { text: name }), el("span", { className: "count", text: String(items.length) })),
-    el("div", { className: `mv-row ${shape}` }, ...items));
+    el("div", { className: `mv-row ${shape}`, dataset: { sideways: "" } }, ...items));
 }
 
 // What Play starts from the library: the title being continued, else the
@@ -141,9 +143,8 @@ function draw(page, l) {
   page.__l = l;
   const films = l.films.map((id) => l.titles[id]).filter(Boolean);
   const shows = l.shows.map((id) => l.titles[id]).filter(Boolean);
-  const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show", dataset: { monty: "movies.tabs" } },
-    ...[["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([k, label]) =>
-      el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
+  const tabs = el("c-tabs", { ariaLabel: "Show", dataset: { monty: "movies.tabs" }, active: tab, tabs: [["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([key, label]) => ({ key, label })),
+    onchange: (e) => { tab = e.detail; draw(page, l); } });
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
     button("Downloads", "secondary", () => downloadsDialog(l), { dataset: { monty: "movies.downloads" } }),
     l.space?.write === false ? null : button("Import", "primary", openImport, { dataset: { monty: "movies.import" } }));
@@ -174,9 +175,9 @@ function draw(page, l) {
         el("div", { className: "meta" }, ...meta.map((m) => el("span", { text: String(m) }))),
         resuming && p.of ? bar(p.at / p.of) : null,
         el("p", { text: resuming ? `Stopped ${minutes(p.at)} in${p.device ? `, on ${p.device}` : ""}.` : h.t.overview }),
-        el("div", { className: "mv-actions" },
-          h.v ? el("button", { type: "button", className: "mv-btn primary big", text: resuming ? "Resume" : "Play", onclick: () => play(h.t, h.v, true) }) : null,
-          resuming ? el("button", { type: "button", className: "mv-btn ghost big", text: "Start over", onclick: () => play(h.t, h.v, false) }) : null))));
+        el("div", { className: "mv-actions c-dark" },
+          h.v ? el("c-button", { icon: "play", label: resuming ? "Resume" : "Play", onclick: () => play(h.t, h.v, true) }) : null,
+          resuming ? el("c-button", { variant: "secondary", label: "Start over", onclick: () => play(h.t, h.v, false) }) : null))));
   }
   if (tab === "all") {
     parts.push(shelf("Continue watching", l.continuing.filter((c) => c.video).map((c) => card(l.titles[c.title], "wide", c.video)), "wide"));
@@ -330,18 +331,16 @@ async function openTitle(id, at, quiet = false) {
   else if (art(t.poster)) top.append(el("img", { src: art(t.poster), alt: "", decoding: "sync", className: "blur" }));
   const length = !show && (next?.ms || p?.of) ? minutes(next?.ms ? next.ms / 1000 : p.of) : null;
   const meta = [t.year, show ? `${t.count} episode${t.count === 1 ? "" : "s"}` : length, next?.quality, t.rating ? `${"★".repeat(t.rating)} yours` : null].filter(Boolean);
-  const outline = (text, onclick) => el("button", { type: "button", className: "mv-btn outline", text, onclick });
-  const primary = next ? el("button", { type: "button", className: "mv-btn white", onclick: () => play(t, next, true) },
-    icon("play", 16), show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play") : null;
+  const outline = (label, onclick) => button(label, "secondary", onclick);
+  const primary = next ? button(show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play", "primary", () => play(t, next, true), { className: "mv-t-play", icon: "play" }) : null;
   const season = next?.season ?? r.seasons?.[0] ?? 1;
   const download = keepButton(t, show, next, season) ?? downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === season) : next ? [next] : [], season);
-  download?.classList.replace("quiet", "outline");
-  const actions = el("div", { className: "mv-t-actions" }, primary,
+  const actions = el("div", { className: "mv-t-actions c-dark" }, primary,
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
     may() && r.apart?.length ? outline("Put these episodes together", () => putTogether(r.apart)) : null,
-    may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
+    may() ? button(show ? "Remove show" : "Remove from library", "quiet", () => remove(t)) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),
     meta.length ? el("p", { className: "mv-t-meta", text: meta.join(" · ") }) : null,
@@ -350,7 +349,7 @@ async function openTitle(id, at, quiet = false) {
       el("span", { text: `${minutes(p.of - p.at)} left${p.device ? ` · stopped on ${p.device}` : ""}${show ? ` · ${epLabel(next)}` : ""}` })) : null,
     t.overview ? el("p", { className: "mv-t-text", text: t.overview }) : null);
   const card = el("section", { className: `mv-title${show ? " is-show" : ""}`, role: "dialog", ariaModal: "true", ariaLabelledby: "mv-t-title" });
-  const close = el("button", { type: "button", className: "mv-t-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
+  const close = el("c-iconbutton", { className: "mv-t-close c-dark", icon: "x", label: "Close", onclick: closeRibbon });
   // the picture sits behind; the words start over its lower part
   card.append(top, el("div", { className: "mv-t-room", ariaHidden: "true" }), close, copy);
   if (show) {
@@ -412,8 +411,7 @@ function downloadButton(show, videos, season) {
   const held = () => lib?.downloads?.videos || {};
   const state = () => videos.every((v) => held()[v.id] === true) ? "done" : videos.some((v) => v.id in held()) ? "going" : "none";
   const label = (st) => st === "done" ? "Downloaded" : st === "going" ? "Downloading…" : show ? `Download season ${season}` : "Download";
-  const b = el("button", { type: "button", className: "mv-btn quiet", text: label(state()) });
-  b.ariaPressed = String(state() === "done");
+  const b = button(label(state()), "secondary");
   b.onclick = async () => {
     const st = state();
     if (lib && !lib.downloads) lib.downloads = { videos: {} };
@@ -421,8 +419,7 @@ function downloadButton(show, videos, season) {
       if (st === "done") { await ask({ do: "downloadRemove", video: v.id }).catch(() => {}); delete lib.downloads.videos[v.id]; }
       else if (!(v.id in held())) { lib.downloads.videos[v.id] = false; ask({ do: "download", video: v.id }).catch(fail); }
     }
-    b.textContent = label(state());
-    b.ariaPressed = String(state() === "done");
+    b.label = label(state());
     if (state() === "going") follow();
   };
   // what is still coming, asked now and then while the button is here
@@ -432,8 +429,7 @@ function downloadButton(show, videos, season) {
       const r = await ask({ do: "downloads" }).catch(() => null);
       if (!r || !lib?.downloads) break;
       for (const d of r.videos) lib.downloads.videos[d.video] = d.done;
-      b.textContent = label(state());
-      b.ariaPressed = String(state() === "done");
+      b.label = label(state());
     }
   };
   if (state() === "going") follow();
@@ -452,7 +448,7 @@ async function downloadsDialog(l) {
   };
   const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
   const auto = el("c-check", { label: "Remove a download once watched, and download the next episodes:", checked: Boolean(lib?.downloads?.autoRemove) });
-  const ahead = el("input", { type: "number", min: "1", max: "20", value: String(lib?.downloads?.ahead || 2), ariaLabel: "How many next episodes", className: "mv-num" });
+  const ahead = el("c-field", { type: "number", bare: true, min: 1, max: 20, value: String(lib?.downloads?.ahead || 2), label: "How many next episodes", className: "mv-num" });
   const keep = () => {
     if (lib?.downloads) Object.assign(lib.downloads, { autoRemove: auto.checked, ahead: Number(ahead.value) });
     ask({ do: "prefs", autoRemove: auto.checked, ahead: Number(ahead.value) }).catch(fail);
@@ -712,27 +708,28 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   // pairing an AirPlay TV, each step the person's: the PIN on that TV's own
   // screen, typed once, then the key's fingerprint approved before it is kept
   const abort = (tv, text) => { ask({ do: "castAbort", receiver: tv.id }).catch(() => {}); say(text, 6000); };
+  const answer = (label, onclick) => el("c-button", { variant: "secondary", size: "tiny", label, onclick });
   const askPin = (tv, device) => {
     const pin = el("input", { type: "text", className: "mv-pin", inputMode: "numeric", maxLength: 4, autocomplete: "off", ariaLabel: `The PIN on ${tv.name}`, placeholder: "PIN" });
     const pair = () => { if (/^\d{4}$/.test(pin.value)) castOn(tv, { pin: pin.value }); };
     pin.addEventListener("keydown", (e) => { if (e.key === "Enter") pair(); });
-    note.replaceChildren(el("span", { className: "mv-cast" },
+    note.replaceChildren(el("span", { className: "mv-cast c-dark" },
       el("span", { text: `Type the PIN shown on ${tv.name} (${device}). It must be on that TV's own screen.` }), pin,
-      el("button", { type: "button", className: "mv-btn ghost", text: "Pair", onclick: pair }),
-      el("button", { type: "button", className: "mv-btn ghost", text: "No PIN appeared", onclick: () => abort(tv, `Not paired: ${tv.name} showed no PIN.`) })));
+      answer("Pair", pair),
+      answer("No PIN appeared", () => abort(tv, `Not paired: ${tv.name} showed no PIN.`))));
     pin.focus();
   };
-  const askApprove = (tv, fingerprint) => note.replaceChildren(el("span", { className: "mv-cast" },
+  const askApprove = (tv, fingerprint) => note.replaceChildren(el("span", { className: "mv-cast c-dark" },
     el("span", { text: `${tv.name}'s key: ${fingerprint}. Keep it and play there?` }),
-    el("button", { type: "button", className: "mv-btn ghost", text: "Keep", onclick: () => castOn(tv, { approve: true }) }),
-    el("button", { type: "button", className: "mv-btn ghost", text: "Don't keep", onclick: () => abort(tv, `Not paired with ${tv.name}.`) })));
+    answer("Keep", () => castOn(tv, { approve: true })),
+    answer("Don't keep", () => abort(tv, `Not paired with ${tv.name}.`))));
   // a TV whose key is not the one paired here is told nothing; forgetting it is the person's choice
-  const keyChanged = (tv) => note.replaceChildren(el("span", { className: "mv-cast" },
+  const keyChanged = (tv) => note.replaceChildren(el("span", { className: "mv-cast c-dark" },
     el("span", { text: `${tv.name} is not the TV paired here: its key changed. Nothing was sent.` }),
-    el("button", { type: "button", className: "mv-btn ghost", text: "Forget it", onclick: async () => {
+    answer("Forget it", async () => {
       try { await ask({ do: "castForget", receiver: tv.id }); } catch (e) { fail(e); return; }
       say(`Forgotten. Choose ${tv.name} again to pair it.`, 6000);
-    } })));
+    })));
   const subsForTv = () => ({ sub: choices[chosen]?.n, burn: choices[chosen]?.burn });
   const castOn = async (tv, pairing) => {
     // the TV plays it now: nothing is converted ahead for here
@@ -771,7 +768,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const castBtn = btn({ className: "mv-ic", ariaLabel: "Play on a TV", ariaPressed: "false", hidden: true, onclick: () => {
     if (cast) { castOff(); return; }
     if (tvs.length === 1) { castOn(tvs[0]); return; }
-    note.replaceChildren(el("span", { className: "mv-cast" }, ...tvs.map((tv) => el("button", { type: "button", className: "mv-btn ghost", text: tv.name, onclick: () => castOn(tv) }))));
+    note.replaceChildren(el("span", { className: "mv-cast c-dark" }, ...tvs.map((tv) => answer(tv.name, () => castOn(tv)))));
   } }, icon("cast"));
   const lookForTvs = () => ask({ do: "castFind" }).then((r) => {
     if (playing?.video !== video) return;
@@ -1636,9 +1633,9 @@ function openImport() {
     state = s;
     rows.clear();
     list.replaceChildren(...s.plan.map((t) => {
-      const name = el("input", { type: "text", value: t.name, ariaLabel: "Name" });
-      const year = el("input", { type: "number", value: t.year ?? "", ariaLabel: "Year", className: "year", min: "1880", max: "2100" });
-      const keep = el("input", { type: "checkbox", checked: true, ariaLabel: `Add ${t.name}`, onchange: () => { addBtn.label = count(); addBtn.disabled = s.running || addBtn.label === "Add"; } });
+      const name = el("c-field", { bare: true, value: t.name, label: "Name" });
+      const year = el("c-field", { type: "number", bare: true, value: t.year ?? "", label: "Year", className: "year", min: 1880, max: 2100 });
+      const keep = el("c-check", { bare: true, checked: true, label: `Add ${t.name}`, onchange: () => { addBtn.label = count(); addBtn.disabled = s.running || addBtn.label === "Add"; } });
       rows.set(t.at, { name, year, keep });
       const bytes = t.files.reduce((n, f) => n + (f.size ?? 0), 0);
       const what = t.kind === "show"
