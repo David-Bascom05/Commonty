@@ -135,6 +135,9 @@ impl Download {
     }
 }
 
+/// How long nothing is typed before a translation is put back
+const STILL: Duration = Duration::from_millis(800);
+
 /// How long a download waits before it looks for the network again
 const AGAIN: Duration = Duration::from_secs(3);
 
@@ -381,7 +384,7 @@ impl Translate {
             let number = talk.tell(text);
             // they can read it as it is: an address copied in their language
             if theirs.has(text) {
-                talk.telling(number, text.into(), String::new());
+                talk.telling(number, text.into(), String::new(), None);
                 return Ok(());
             }
             typed.set(text, Some(theirs), mine);
@@ -406,18 +409,25 @@ impl Translate {
             let made = self.write_engine().and_then(|engine| {
                 engine
                     .write(next.to, &next.text, &mut |made| {
-                        typed.drafted(next.of, made);
+                        typed.drafted(&next, made);
                         let (said, draft) = typed.said();
-                        lock(&self.talk).telling(number, said, draft)
+                        lock(&self.talk).telling(number, said, draft, typed.back())
                     })
                     .map_err(|e| e.to_string())
             });
             match made {
                 Ok(made) => typed.made(&next, made),
+                // the translation stands without it
+                Err(_) if next.back => {
+                    if !self.running() {
+                        self.unload();
+                    }
+                    break;
+                }
                 Err(e) => {
                     let mut talk = lock(&self.talk);
                     // what was typed stands as it is; a talk that broke says so itself
-                    if talk.telling(number, String::new(), String::new()) && !self.running() {
+                    if talk.telling(number, String::new(), String::new(), None) && !self.running() {
                         talk.error = Some(e);
                     }
                     drop(talk);
@@ -428,7 +438,7 @@ impl Translate {
                 }
             }
             let (said, draft) = typed.said();
-            if !lock(&self.talk).telling(number, said, draft) {
+            if !lock(&self.talk).telling(number, said, draft, typed.back()) {
                 break;
             }
         }
@@ -439,8 +449,12 @@ impl Translate {
     fn write_all(self: &Arc<Self>) {
         loop {
             let Some(next) = lock(&self.typed).next() else { break };
+            // while somebody types, the next word is not to wait for a way back
+            if next.back && !self.stands_still(&next) {
+                continue;
+            }
             let made = self.write_engine().and_then(|engine| {
-                engine.write(next.to, &next.text, &mut |made| lock(&self.typed).drafted(next.of, made)).map_err(|e| {
+                engine.write(next.to, &next.text, &mut |made| lock(&self.typed).drafted(&next, made)).map_err(|e| {
                     // the next one reads the models again; a talk that began has them
                     if e != Error::Busy {
                         self.unload();
@@ -450,10 +464,22 @@ impl Translate {
             });
             match made {
                 Ok(made) => lock(&self.typed).made(&next, made),
-                Err(e) => lock(&self.typed).failed(next.of, e),
+                Err(e) => lock(&self.typed).failed(&next, e),
             }
         }
         self.let_go();
+    }
+
+    // whether the typed text stays as it is for a moment
+    fn stands_still(&self, next: &typed::Next) -> bool {
+        let end = Instant::now() + STILL;
+        while Instant::now() < end {
+            if !lock(&self.typed).stands(next) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     // one load at a time, and none kept past a lock
@@ -1035,7 +1061,7 @@ impl Translate {
         let typed = {
             let t = lock(&self.typed);
             let (said, draft) = t.said();
-            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.working, "error": t.error })
+            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.translating(), "back": t.back(), "checking": t.working && !t.translating(), "error": t.error })
         };
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };

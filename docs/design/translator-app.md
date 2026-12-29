@@ -57,6 +57,14 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
+- **Translated back.** What the person types for somebody else, up to 500
+  characters, is put back into their own language under the translation, also under a
+  line typed into a talk. 30 everyday sentences into Spanish on the real model
+  (2026-12-29): 4 were wrong, Thursday as Monday, peanuts as apples, a quarter to
+  six as 5:40, ten to eight as 10:08; three other ways of asking the model were no
+  better. Put back, all 4 showed; 3 right ones came back a little off (wallet as
+  briefcase). It takes about 1 s a sentence on a computer, begins once the
+  translation is there and nothing was typed for 0.8 s, and holds up neither.
 - **Phrases.** 25 short phrases in the 16 languages of typed text, built in:
   there before the download and while it runs, and beside Type text after it.
   The other person's language is picked above them, and Swap turns the two

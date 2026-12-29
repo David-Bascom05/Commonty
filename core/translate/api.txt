@@ -127,7 +127,7 @@ crate::standin: impl Engine :: pub fn stand_in(plan: Plan) -> Result<Engine, Err
 crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
-crate::standin: pub const WRITTEN: [(&str, &str, &str); 3]
+crate::standin: pub const WRITTEN: [(&str, &str, &str); 4]
 crate::talk: impl Drop for Held
 crate::talk: impl Drop for Piece
 crate::talk: impl Halves

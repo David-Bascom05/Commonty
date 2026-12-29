@@ -1408,3 +1408,26 @@ fn a_talk_is_saved_under_what_it_is_called_and_said_more_into_the_same_file() {
     hear_lines(&t, 1);
     assert_eq!(save("2026-12-23 16.00.00", "").0, "Translations/2026-12-23 16.00.00.txt");
 }
+
+#[test]
+fn a_translation_comes_back_to_the_one_who_typed_it_after_it_is_there_to_read() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "set", "into": "es" }));
+    ask(&t, json!({ "do": "write", "text": "Where is the station?" }));
+    soon("translated", || state(&t)["typed"]["said"] == "¿Dónde está la estación?");
+    let typed = state(&t)["typed"].clone();
+    assert_eq!((&typed["working"], &typed["checking"], &typed["back"]), (&json!(false), &json!(true), &Value::Null), "copied and shown without waiting");
+    soon("back", || state(&t)["typed"]["back"] == "Where is the station?" && state(&t)["typed"]["checking"] == false);
+    // what they answer is read by the person: it is in their language already
+    ask(&t, json!({ "do": "set", "into": "en" }));
+    assert_eq!(written(&t, "¿Dónde está la estación?")["back"], Value::Null);
+    ask(&t, json!({ "do": "clear" }));
+    // typed into a talk too
+    ask(&t, json!({ "do": "start" }));
+    ask(&t, json!({ "do": "tell", "text": "12 Garden Road" }));
+    let line = || state(&t)["lines"].as_array().unwrap().iter().find(|l| l["typed"] == true).unwrap().clone();
+    soon("the line's", || line()["back"] == "12 Garden Road");
+    assert_eq!(line()["said"], "花园路12号");
+}
