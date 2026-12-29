@@ -5,8 +5,14 @@ if (!globalThis.commonty?.box) {
   const up = new Map(); // by token
 
   /** Puts `page` up where `css` says; `edge` is the side that stays put as
-   *  it grows. `gone` is told when it ends */
-  const box = (page, token, css, edge, gone = () => {}) => {
+   *  it grows. `gone` is told when it ends. While the page has a window of
+   *  its own open over itself (a modal dialog) nothing outside that can be
+   *  pressed: then it goes in there, the one `by` is in, or the last one */
+  const over = (by) => {
+    for (let at = by; at; at = at.parentElement ?? at.getRootNode().host) if (at.matches("dialog:modal")) return at;
+    return [...document.querySelectorAll("dialog:modal")].at(-1) ?? document.documentElement;
+  };
+  const box = (page, token, css, edge, gone = () => {}, by = null) => {
     const host = document.createElement("div");
     const all = { all: "initial", position: "fixed", margin: "0", padding: "0", border: "0", background: "transparent", height: "0", inset: "auto", overflow: "visible", ...css };
     for (const [k, v] of Object.entries(all)) host.style.setProperty(k, v, "important");
@@ -16,7 +22,7 @@ if (!globalThis.commonty?.box) {
     frame.style.cssText = "display:block;border:0;width:100%;height:100%;color-scheme:light";
     host.popover = "manual";
     host.attachShadow({ mode: "closed" }).append(frame);
-    document.documentElement.append(host);
+    over(by).append(host);
     host.showPopover();
     const close = () => {
       if (!up.delete(token)) return;

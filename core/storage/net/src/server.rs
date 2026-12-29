@@ -231,6 +231,8 @@ pub struct PieceServer {
     listed: Option<Arc<crate::listed::Listed>>,
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
+    // members' inboxes for what other people send them (people.rs)
+    pub people: std::sync::OnceLock<Arc<crate::people::Inboxes>>,
     nonces: Mutex<ReplayCache>,
     // held from looking at what is under a name to putting it (`one_put`), so
     // two puts of it cannot both find it free; by the name, so others do not
@@ -258,6 +260,8 @@ pub struct PieceServer {
     // the box's checked copy of the users log (the network keeper's), served
     // to anyone as the users Worker serves it (`USERS_LOG`)
     users_log: std::sync::OnceLock<Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    // one records change at a time
+    records: Mutex<()>,
     // pages of it served this minute: in all, and by each asking key
     log_reads: Mutex<(u64, u64, HashMap<Key, u64>)>,
 }
@@ -415,6 +419,7 @@ impl PieceServer {
             roles,
             listed: None,
             copies: std::sync::OnceLock::new(),
+            people: std::sync::OnceLock::new(),
             name_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
@@ -427,6 +432,7 @@ impl PieceServer {
             all_disks: None,
             feed: std::sync::OnceLock::new(),
             users_log: std::sync::OnceLock::new(),
+            records: Mutex::default(),
             log_reads: Mutex::new((0, 0, HashMap::new())),
         }
     }
@@ -882,7 +888,7 @@ impl PieceServer {
         // a stranger may only touch join requests, and offer an owner's
         // account (it proves itself): refused before its nonce is kept
         if role == Role::Stranger
-            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability)
+            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability|Op::People)
             && join_parts(&req.name).is_none()
             && !account_put
         {
@@ -914,7 +920,7 @@ impl PieceServer {
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
-                    Op::Put | Op::Place | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
+                    Op::Put | Op::Place | Op::People | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
@@ -948,6 +954,14 @@ impl PieceServer {
         if join {
             let answerer = self.signs_for_any(&req.from);
             return self.join(req, answerer);
+        }
+        // an item for this owner, from anyone with a stamp, a pass or a link
+        // of theirs: written to the inbox, and nothing else is answered
+        if req.op == Op::People {
+            return match (owner, self.people.get()) {
+                (Some(o), Some(p)) if inner == crate::people::INBOX => p.answer(&o, req, now()),
+                _ => Answer::status(Status::Bad, "this box keeps no such inbox"),
+            };
         }
         if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
@@ -1104,7 +1118,7 @@ impl PieceServer {
             // and what it can do (boxes::FEATURE_*)
             Op::Free => s
                 .space()
-                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), (commonty_storage::boxes::FEATURE_CHECKPOINTS | commonty_storage::boxes::FEATURE_KINDS).to_le_bytes()].concat()),
+                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), (commonty_storage::boxes::FEATURE_CHECKPOINTS | commonty_storage::boxes::FEATURE_RECORDS | commonty_storage::boxes::FEATURE_KINDS).to_le_bytes()].concat()),
             // a box serving one disk (DiskServers answers for several): it
             // as its number, free, total and up
             // after every check above, as any request: the box's disks
@@ -1140,6 +1154,12 @@ impl PieceServer {
                     Ok(names_body(&names))
                 })()
             }
+            // records are written once and dropped, never changed or lost at once
+            Op::Put if role == Role::Owner && crate::records::holds(inner) => return self.put_record(&req.name, inner, &req.body),
+            Op::Delete if crate::records::holds(inner) => {
+                let _one = self.records.lock().unwrap_or_else(|e| e.into_inner());
+                crate::records::drop_one(s.as_ref(), &req.name[..req.name.len() - inner.len()], inner, now()).map(|_| vec![])
+            }
             Op::Delete => s.delete(&req.name).map(|_| vec![]),
             Op::Put if role == Role::Owner && top(inner) == "keep" => {
                 return self.put_keep(owner, &req.name, inner, &req.body)
@@ -1165,7 +1185,7 @@ impl PieceServer {
             }
             Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::People => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1525,6 +1545,17 @@ impl PieceServer {
     // by an older one
     // the owner's keep record, never over a newer one: an old record put back
     // cannot bring back an old decision
+    // one records put at a time: the look and the write are one
+    fn put_record(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
+        let _one = self.records.lock().unwrap_or_else(|e| e.into_inner());
+        match crate::records::put(self.store.as_ref(), name, inner, body) {
+            Ok(crate::records::Put::Stored) => Answer::ok(vec![]),
+            Ok(crate::records::Put::Held) => Answer::status(Status::Refused, "written once: something else is there"),
+            Ok(crate::records::Put::Unsigned) => Answer::status(Status::Refused, "not a signed records object"),
+            Err(e) => io_answer(e),
+        }
+    }
+
     fn put_keep(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");
@@ -1743,7 +1774,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Owner, _) => true,
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
-        (_, Op::Reach | Op::Home | Op::Place) => false,
+        (_, Op::Reach | Op::Home | Op::Place | Op::People) => false,
         (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
         (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own

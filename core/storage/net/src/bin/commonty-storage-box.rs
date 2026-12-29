@@ -392,6 +392,42 @@ fn run(cli: Cli) -> Result<(), Error> {
                 });
                 copies
             });
+            // members' inboxes for what other people send them (people.rs), on
+            // the first disk; an ask's stamp is checked with the users Worker
+            // while one waits, once a minute at most
+            let people = match (disk_servers.first(), cfg.users.clone(), cfg.key_file.parent().map(PathBuf::from)) {
+                (Some(first), Some(users), Some(dir)) => {
+                    let p = commonty_storage_net::people::Inboxes::at(&dir, first.store.clone());
+                    if let Err(e) = &p {
+                        eprintln!("people: no inboxes on this box: {e}");
+                    }
+                    p.ok().map(|p| {
+                        let p = Arc::new(p);
+                        let _ = first.people.set(p.clone());
+                        let (signing, again) = (key.clone(), p.clone());
+                        std::thread::spawn(move || {
+                            let me = signing.verifying_key().to_bytes();
+                            // this box's entry in the storage Worker's signed list
+                            let entry = || {
+                                let text = String::from_utf8(commonty_storage::kept::read(&dir.join(commonty_storage_net::listed::FILE)).ok()??).ok()?;
+                                commonty_storage_net::allowance::own_entry(text.split_once('\n')?.1, &me)
+                            };
+                            loop {
+                                let wait = match again.check_due(&users, &signing, &entry) {
+                                    Ok(()) => 5,
+                                    Err(e) => {
+                                        eprintln!("people: stamps not checked: {e}");
+                                        60
+                                    }
+                                };
+                                std::thread::sleep(Duration::from_secs(wait));
+                            }
+                        });
+                        p
+                    })
+                }
+                _ => None,
+            };
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
             let mut named: Vec<(String, [u8; 32])> = cfg
@@ -459,6 +495,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             let net_trust = commonty_network::NetTrust::new();
             for s in &disk_servers {
                 s.set_feed(feed.clone());
+            }
+            if let Some(p) = &people {
+                p.set_feed(feed.clone());
             }
             if let Some(b) = batcher {
                 rt.spawn(b.run());
@@ -643,6 +682,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
                 }
+                if cfg.ai.is_some() {
+                    c.alpns.push(commonty_storage_net::ai::ALPN.to_vec());
+                }
                 if copies.is_some() {
                     c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
                     c.alpns.push(commonty_storage_net::front::ALPN.to_vec());
@@ -796,6 +838,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(paths) = cfg.ai.clone() {
+                    eprintln!("AI: the owner's asks through {}", paths.answer.display());
+                    let of = disk_servers.clone();
+                    let ai = commonty_storage_net::ai::Ai::new(paths, Arc::new(move |space, device| of.iter().any(|s| s.may_read(space, device))));
+                    extra.push((commonty_storage_net::ai::ALPN, Arc::new(move |conn| Box::pin(ai.clone().answer(conn)))));
+                }
                 if let Some(c) = &copies {
                     // a newer placement passed on by another copy counts as
                     // the owner's device signed it, by the owner's account here

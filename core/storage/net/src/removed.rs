@@ -543,6 +543,17 @@ impl UsersLog {
         })
     }
 
+    /// The account whose recovery key in force is `root`: its storage name,
+    /// and its kind when the fleet's config declared it ("test"). None: no
+    /// account's, or a removed one's
+    pub fn of_root(&self, root: &Key) -> Result<Option<(Key, Option<&'static str>)>, String> {
+        let st = self.checked()?;
+        let one = st.signin.accounts.iter().find(|a| a.root == *root);
+        Ok(one
+            .filter(|a| !commonty_accounts_core::log::is_removed(&st.names, &a.account))
+            .map(|a| (a.storage, st.declared_kind(&a.account))))
+    }
+
     // the whole log, fetched from where the last fetch ended and checked on
     // from the state kept: each record is checked once
     fn checked(&self) -> Result<State, String> {

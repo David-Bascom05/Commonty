@@ -519,12 +519,9 @@ fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
     let owner = c.owner();
     let signers = c.signers();
     let served = match (&local.site, public) {
-        (Some(site), true) => crate::talk::fetch(site, &local.username, repo).ok(),
-        _ => None,
+        (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
+        _ => vec![],
     };
-    // a box that does not look under the names it had serves only the owner's
-    let lacks = served.is_none() || local.names_key.is_none() || !repo::former_keys(repo::area(c, repo, public).as_mut()).is_empty();
-    let served = served.unwrap_or_default();
     // with the names key: without it no pull request is read, and a merge made
     // before a rule was would be judged as if it named none
     let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, local.names_key.as_ref());
@@ -538,9 +535,7 @@ fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
     let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
     let mut drop = Vec::new();
     for (id, rec) in l.refs.values().flatten() {
-        let counts = crate::protect::counts(l, &git, &rules, &fold, &acc, id, rec, &|_| None, &held)
-            || (lacks && rec.protection.pull != 0 && crate::protect::counts_without_pull(l, &git, &rules, rec, &|_| None));
-        if !counts {
+        if !crate::protect::counts(l, &git, &rules, &fold, &acc, id, rec, &|_| None, &held) {
             drop.push(*id);
         }
     }

@@ -30,15 +30,10 @@ pub struct Held {
     // username, and the repository's signed record is theirs: when not, no
     // key has the Owner rung here and nothing is written to it
     pub verified: bool,
-    // the member's own, going private, still at the public place
-    pub leaving: bool,
 }
 
 impl Held {
     pub fn writable(&self) -> Result<(), String> {
-        if self.leaving {
-            return Err(repo::NOT_ALL_PRIVATE.into());
-        }
         if self.mine || self.verified {
             Ok(())
         } else {
@@ -107,7 +102,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
         let recs = talk::load(repo::area(c, repo, public).as_mut(), &me, &rid, &signers, &served, local.names_key.as_ref());
         let acc = talk::access(&me, public);
         let fold = collab::fold(&acc, &recs);
-        return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served, verified: true, leaving: public && !m.public }));
+        return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served, verified: true }));
     }
     // someone else's public repository: what the site serves, checked here.
     // The site's word for whose it is counts for nothing: the key comes
@@ -133,7 +128,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
     let recs = talk::load(&mut empty, &owner_key, &rid, &none, &served, local.names_key.as_ref());
     let acc = if verified { talk::access(&owner_key, true) } else { collab::Access { public: true, ..Default::default() } };
     let fold = collab::fold(&acc, &recs);
-    Ok(Some(Held { mine, owner: owner_key, rid, public: true, recs, fold, acc, served, verified, leaving: false }))
+    Ok(Some(Held { mine, owner: owner_key, rid, public: true, recs, fold, acc, served, verified }))
 }
 
 fn unhex16(r: &str) -> Option<[u8; 16]> {

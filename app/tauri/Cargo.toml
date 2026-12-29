@@ -38,8 +38,12 @@ commonty-app-music = { path = "../music" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
 commonty-shared-pdf = { path = "../shared/pdf" }
+commonty-shapes = { path = "../../core/shapes" }
 commonty-pdf = { path = "../../core/pdf" }
+# the search inside the walk's own files (walk_files.rs)
+commonty-words = { path = "../../core/words" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-people = { path = "../people" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }
