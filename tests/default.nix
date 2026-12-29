@@ -1435,6 +1435,8 @@ in
   sites-speed = vm "sites" "speed" { };
   # a site from a push to being taken down, on two boxes
   sites-whole = vm "sites" "whole" { };
+  # the system a site's server runs in, with the disk the box writes for it
+  sites-guest = vm "sites" "guest" { };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };

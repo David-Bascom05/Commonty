@@ -142,8 +142,7 @@ say so. The others need nothing.
   VM has 5 seconds to accept a connection; one lasts 15 minutes at most, and
   carries 100 MB in and 1 GB out.
 
-- **Started** (`core/sites/box/src/vm.rs`; no box has the unit or the guest's
-  system yet) by a program of its own for each server, `commonty-site-server`.
+- **Started** (`core/sites/box/src/vm.rs`; no box has the unit yet) by a program of its own for each server, `commonty-site-server`.
   The sites program, which strangers talk to, starts no VM: it asks on a local
   socket and hands over the archive. The starter needs no root, and the VM lasts
   as long as that connection, so nothing runs on when either program is gone.
@@ -151,6 +150,14 @@ say so. The others need nothing.
   at all yet: it answers, and reaches nothing. The archive's space on the box is
   free again once the VM has it open. A server has 60 seconds to answer; one
   that does not is stopped, and why is said to the sites program.
+
+- **Inside** (`core/sites/guest.nix`; its disk is `image.nix`): one system for
+  all servers, read-only and booted anew each time, with Node 24 as the workflow
+  has. It takes as many bytes of its disk as were packed, unpacks them as an
+  ordinary user, and starts the command as that user, who cannot read the disk.
+  What the server writes is in the VM's memory and gone with it. The VM takes no
+  connection before the server listens, which is how the box knows that it is
+  up, and ends when the server does. What the server prints is kept nowhere yet.
 
 Tried on small apps of all five kinds: the workflow's own steps, the archive
 unpacked elsewhere, the server started from it alone. First answers came within
