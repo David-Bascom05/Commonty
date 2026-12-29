@@ -23,7 +23,7 @@ fn here(d: &Device, what: &str) -> Value {
 }
 // asked again only once it has looked
 fn whole(d: &Device, files: u64) -> bool {
-    let now = here(d, "list");
+    let now = commonty_app_device::testing::with_room(here(d, "list"));
     if now["busy"] == true { return false; }
     d.here_soon();
     now["things"][0]["files"] == files && now["things"][0]["have"] == now["things"][0]["bytes"]

@@ -4,7 +4,7 @@
 use crate::prelude::*;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::{again, until_whole, with_slow_box, PIN};
+use commonty_app_device::testing::{again, until_whole, with_room, with_slow_box, PIN};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ fn here(d: &Device, what: &str, id: &str) -> Result<Value, String> {
 }
 
 fn kept(d: &Device, id: &str) -> Value {
-    here(d, "list", "").unwrap()["things"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().unwrap_or_default()
+    with_room(here(d, "list", "").unwrap())["things"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().unwrap_or_default()
 }
 
 // `originals` photos of it, and all of each on this device
