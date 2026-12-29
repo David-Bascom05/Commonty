@@ -236,14 +236,19 @@ fn status_now() -> Value {
 
 // the apps the walk's account has: the build's own list, whole
 fn walk_apps() -> Vec<&'static str> {
-    commonty_app_core::apps::BUILT.to_vec()
+    let mut apps = commonty_app_core::apps::BUILT.to_vec();
+    // the walk's scripted translator, on a computer too
+    if !apps.contains(&"translate") {
+        apps.push("translate");
+    }
+    apps
 }
 
 /// Home's apps by name, in the catalog's order (apps.js): every one, always,
 /// but those the person turned off in Settings, Apps; and Friends. The steps that look at
 /// Home hold to these names (window.__home), so an app the build or Home
 /// leaves out is a walk that fails
-pub(crate) const HOME: [&str; 13] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "AI", "Games", "Friends", "Computers", "Passwords"];
+pub(crate) const HOME: [&str; 14] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "AI", "Games", "Friends", "Computers", "Passwords", "Translate"];
 
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
@@ -452,6 +457,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
+        "translate" => true,
         "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
@@ -566,6 +572,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "monty" if args["action"]["do"].as_str().is_some_and(|d| d.starts_with("memory_")) => Ok(memory(&args["action"])),
         "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
+        "translate" => crate::walk_translate::translate(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
             match (args["action"]["do"].as_str(), APP.get()) {
@@ -733,6 +740,7 @@ fn lock() {
     w.unlocked = false;
     // an update came while it was open
     w.update_ready = true;
+    crate::walk_translate::locked();
 }
 
 fn sign_in(way: Value) -> Result<Value, String> {
@@ -1798,6 +1806,9 @@ fn desktop() -> Vec<Step> {
         s("PinSix", "__w.type('#create-pin input', '12a34567')", "=document.querySelector('#create-pin input').value === '123456' && document.querySelectorAll('#create-pin .cell').length === 6 && document.querySelectorAll('#create-pin .cell.on').length === 6"),
         s("PinShort", "__w.type('#group-2 input', 'fghjk'); __w.type('#group-5 input', 'yz012'); __w.type('#create-pin input', '12345'); __w.click('.gate c-button button', 'Create account')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('.home-page') && document.querySelectorAll('#create-pin .cell').length === 6 && document.activeElement === document.querySelector('#create-pin input')"),
         s("Home", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'YZ012'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", ".home-page .apps"),
+        // the call by which Android's page fetches a large answer goes through
+        // the frame: Tauri answers it, here that nothing waits under the number
+        s("HomeLargeAnswer", "window.__large = ''; window.__TAURI__.core.invoke('plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '999999' } }).catch((e) => { window.__large = String(e); })", "=(window.__note = window.__large || 'no answer', window.__large === 'data not found')"),
         // every app's tile a colour of its own: no two within a clear distance
         s("HomeEvenRows", "", "=(() => { const rows = {}; for (const t of document.querySelectorAll('.home-page .app')) rows[t.offsetTop] = (rows[t.offsetTop] ?? 0) + 1; const n = Object.values(rows); window.__note = `rows of ${n.join(', ')}`; return n.length === 1 || (n[n.length - 1] > 1 && n[0] - n[n.length - 1] < n.length); })()"),
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
@@ -4363,6 +4374,30 @@ fn desktop() -> Vec<Step> {
         s("MailSearchOlder", "import('./app.js').then((m) => m.go('mail', { query: 'older' }))", ".mail .msg"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
+        // Translate (translate.js): the files asked for and downloaded, two
+        // people's words in each other's language, a lock that keeps nothing
+        s("TranslateHome", "__w.click('c-header .home')", ".home-page .app[data-key=translate]"),
+        s("TranslateOpen", "__w.click('.apps .app[data-key=translate]')", "=/^Translation files: 3\\.5 MB to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
+        // no network, then a connection lost half way: said, and gone on from
+        s("TranslateOffline", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'gone' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No connection.') && !!document.querySelector('.tr-screen .tr-said')"),
+        s("TranslateHalf", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'half' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=/ of 3\\.5 MB still to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Resume')"),
+        s("TranslateDownload", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'fine' } })).then(() => __w.click('.tr-screen c-button button', 'Resume'))", "=!!document.querySelector('.tr-langs') && [...document.querySelectorAll('.tr-who b')].map((b) => b.textContent).join() === 'English,中文'"),
+        s("TranslateTalk", "__w.click('.tr-screen c-button button', 'Start')", "=(() => { const y = document.querySelector('.tr-pane.yours')?.textContent ?? '', t = document.querySelector('.tr-pane.theirs')?.textContent ?? ''; return y.includes('Hello, is there a subway station nearby?') && y.includes('About how long is the walk?') && t.includes('有，直走，到银行左转。') && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none'); })()"),
+        s("TranslateOriginal", "__w.click('.tr-pane.yours .tr-line')", "=document.querySelector('.tr-pane.yours .tr-original')?.textContent === '你好，请问附近有没有地铁站？'"),
+        s("TranslateBigger", "__w.click('.tr-size')", ".tr-screen.size-2 .tr-original"),
+        s("TranslateStop", "__w.click('.tr-bar c-button button', 'Stop')", "=[...document.querySelectorAll('.tr-bar button')].map((b) => b.textContent).join() === 'Start,Aa,Save,Speak,Close' && getComputedStyle(document.querySelector('#header')).display !== 'none'"),
+        s("TranslateSave", "__w.click('.tr-bar c-button button', 'Save')", "=/^Saved to Files: Translations\\/\\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.txt/.test(document.querySelector('.c-toast:last-child')?.textContent)"),
+        s("TranslateClose", "__w.click('.tr-bar c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '你好，请问附近有没有地铁站？\\n太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Hello, is there a subway station nearby?\\nGreat, thank you!' && document.querySelector('.tr-screen c-field textarea').value.startsWith('你好') && !document.querySelector('.tr-copy').disabled"),
+        s("TranslateTypeKept", "__w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 400); __w.typedBox = document.querySelector('.tr-screen c-field')", "=document.querySelector('.tr-screen c-field') && document.querySelector('.tr-screen c-field') !== __w.typedBox && document.querySelector('.tr-screen c-field textarea').value.endsWith('谢谢你！') && document.querySelector('.tr-means .solid')?.textContent.endsWith('thank you!')"),
+        s("TranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateSpeak", "__w.click('.tr-switch c-toggle button[aria-label=\"Speak\"]')", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-switch span')].some((s) => s.textContent === 'Without earbuds, speak theirs on this phone')"),
+        s("TranslateListenOnly", "__w.click('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400)", "=!document.querySelector('.tr-pane.theirs') && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?')"),
+        s("TranslateLock", "__w.menu('Lock')", ".locked c-pin#pin"),
+        s("TranslateNothingKept", "__w.type('#pin input', '123456'); __w.click('.locked c-button button'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 300); }, 600)", "=!!document.querySelector('.tr-screen .tr-langs') && !document.querySelector('.tr-pane')"),
+        s("TranslateSettings", "__w.menu('Translate settings')", "=document.querySelector('.aset[data-app=translate] .aset-head h1')?.textContent === 'Translate settings' && document.querySelector('.aset c-row .meta')?.textContent === '3.5 MB'"),
+        s("TranslateDelete", "__w.click('.aset c-row .act', 'Delete'); setTimeout(() => __w.click('.aset c-row .act.danger', 'Delete'), 200)", "=document.querySelector('.aset c-row .meta')?.textContent === 'Not downloaded'"),
+        s("TranslateSettingsBack", "__w.click('.aset-head c-button button')", ".tr-screen .tr-said"),
     ]
 }
 
@@ -4436,6 +4471,13 @@ fn phone() -> Vec<Step> {
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
         s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneTranslate", "__w.home('Translate')", "=!!document.querySelector('.tr-screen c-button button')"),
+        s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
+        // a phone's screen may be 392.73 wide, of which innerWidth says 392
+        s("PhoneTranslateTalk", "__w.world({}).then(() => { const t = document.querySelector('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); if (t.ariaChecked === 'true') t.click(); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400); })", "=(window.__note = `text to ${document.querySelector('.tr-pane.yours')?.getBoundingClientRect().right} of ${innerWidth}: ${document.querySelector('.tr-screen')?.textContent}`) && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?') && document.querySelector('.tr-pane.theirs')?.textContent.includes('有，直走，到银行左转。') && document.querySelector('.tr-pane.yours').getBoundingClientRect().right < innerWidth + 1 && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none')"),
+        s("PhoneTranslateStop", "__w.click('.tr-bar c-button button', 'Stop'); setTimeout(() => __w.click('.tr-bar c-button button', 'Close'), 400)", ".tr-screen .tr-langs"),
+        s("PhoneTranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Great, thank you!' && ['.tr-screen c-field textarea', '.tr-means', '.tr-copy'].every((q) => document.querySelector(q).getBoundingClientRect().right < innerWidth + 1)"),
+        s("PhoneTranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
         s("PhoneFriends", "__w.menu('Friends')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length > 0 && [...document.querySelectorAll('.friends c-button, .friends .card')].every((e) => e.getBoundingClientRect().right <= 390)"),
@@ -4475,8 +4517,16 @@ fn android() -> Vec<Step> {
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
-    // from the invite to Home the screens and their steps are the computer's
-    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
+    // from the invite to Home the screens and their steps are the computer's,
+    // but for the guides': a phone shows the list or the guide, each over the
+    // whole width, its folders are tapped, and a guide opened by the keys takes
+    // the list's place
+    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail").map(|st| match st.name {
+        "DocsWidth" => s("DocsWidth", "", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); window.__note = `list ${Math.round(side.width)} of ${innerWidth}`; return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })()"),
+        "DocsFolders" => s("DocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); setTimeout(() => { document.querySelector('.leaf[data-path=\"Apps/Files\"] .name').click(); __w.click('.doc-list .leaf .name', 'Start here'); }, 200)", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })() && document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'"),
+        "DocsSearchKeys" => s("DocsSearchKeys", "__w.click('.doc-main .doc-all button'); { const i = document.querySelector('.doc-side input'); i.focus(); const key = (k) => i.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); __w.type('.doc-side input', 'recovery key'); key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('ArrowUp'); window.__second = document.querySelectorAll('.doc-found')[1].dataset.page; key('Enter'); }", "=document.querySelector('.doc-found.at')?.dataset.page === window.__second && document.querySelector('.doc-found.on')?.dataset.page === window.__second && !document.querySelector('.doc-side').checkVisibility() && (() => { const text = document.querySelector('.doc-main').getBoundingClientRect(); return text.left === 0 && Math.abs(text.right - innerWidth) < 2; })()"),
+        _ => st,
+    }));
     steps.extend(phone());
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
@@ -4593,7 +4643,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -4614,6 +4664,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("OfflineLast", "shell"),
+    ("TranslateHome", "translate"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -4627,6 +4678,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePasswords", "passwords"),
     ("PhoneSettings", "settings"),
     ("PhonePages", "pages"),
+    ("PhoneTranslate", "translate"),
     ("PhoneLocked", "shell"),
 ];
 
@@ -5387,9 +5439,9 @@ static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     // a file of a repository of the walk's, as in the app
-    if let Some((kind @ ("gv" | "gs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
+    if let Some((kind @ ("rv" | "rs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
         let name = hex::decode(name).ok().and_then(|n| String::from_utf8(n).ok()).ok_or("no such file")?;
-        return crate::opened::git_part(&|a| git(a, None), &name, kind == "gs", start, len);
+        return crate::opened::git_part(&|a| git(a, None), &name, kind == "rs", start, len);
     }
     if let Some(b) = crate::walk_files::bytes(path) {
         let b = b?;
@@ -5593,7 +5645,8 @@ mod sections {
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
         let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org"].contains(s)).collect();
-        let listed = commonty_app_core::apps::BUILT.iter().copied().collect();
+        // (the walk's build lists the translator on a computer too)
+        let listed = super::walk_apps().into_iter().collect();
         assert_eq!(walked, listed);
     }
 
