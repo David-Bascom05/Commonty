@@ -136,6 +136,55 @@ What it does not do yet:
   systemd start it where Commonty's service runs, and goes directly then (tried),
   or turn the whole off. One with an administrator's rights can too.
 
+### Signing in to a Wi-Fi (design, not built, not decided)
+
+A hotel's or a train's Wi-Fi lets nothing through until its page is filled in,
+so the box is out of reach and the internet is stopped. Beside "Use this
+connection instead" there is then "Sign in to this Wi-Fi", in the unlocked app
+only.
+
+**What the person sees.** A window of its own with the Wi-Fi's page, the page's
+address, and above it: "This page is the Wi-Fi's, not Commonty's. Only this
+window is on the Wi-Fi. It closes in 5:00." The app's banner says the same
+while it is open. It closes when the box answers ("Signed in. Internet goes
+through home again"), after 5 minutes, at Close, at a lock and at a change of
+network. It can be pressed again.
+
+**What is let through: one program of ours, never a rule taken away.** The
+firewall stays as it is. A small program is started where Commonty's service
+runs, which already goes directly. The window sends all it asks for to that
+program, which passes it on. When the program ends, the hole is gone, also when
+the app crashes: it ends with the window's connection, and by its own clock.
+
+- It takes connections on this computer alone, with a password made for this
+  one window, so no other program gets out by it.
+- It passes TCP on to the page's web addresses: port 80, 443 and those from
+  1024 up. No UDP, no mail, nothing on this computer or the private networks.
+- It asks the Wi-Fi's own name server for that window's names. Every other
+  program's names still go home or nowhere.
+- The window keeps nothing: no cookies after it closes, no saved passwords, no
+  downloads, no way to the app or its keys. It opens no other program.
+- It begins at `http://example.com`, which every such Wi-Fi answers with its own
+  page. No server of ours is asked, so none learns who is at which hotel.
+
+**What stays open on purpose.** The Wi-Fi sees what is done in that window, as it
+does without Commonty. We cannot tell a sign-in page from another, so the person
+could read any site there; the line above the page and the 5 minutes are all
+that speaks against it. A hostile Wi-Fi can show a false page, for example one
+that asks for a Commonty password. Such pages often need the hotel's own name
+server, scripts and a payment provider's site, so a list of allowed sites would
+break them.
+
+| Threat | Test |
+|---|---|
+| another program gets out while it is open | the leak test's recorder with the window open: every plain way refused, only this program's packets beside the tunnel; its port without the password refuses |
+| it stays open: the app killed, the clock changed, the window forgotten | each of them, and no such program after it |
+| the page reaches the app, this computer or the private networks | a page that tries each |
+| it opens while locked | the locked app's door test |
+
+To decide: 5 minutes; and `example.com` as the first address, which belongs to
+the internet's own registry.
+
 ## So that it does not crowd out the box
 
 - Storage, repair and what the person opens from the box go first. While they
