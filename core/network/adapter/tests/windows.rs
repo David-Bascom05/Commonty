@@ -12,6 +12,10 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeS
 use tokio::sync::mpsc;
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 
+#[allow(dead_code)] // tests/real.rs uses the rest
+mod people;
+use people::{administrator, Token};
+
 // Wine, by which this is tried where there is no Windows, keeps neither the
 // owner nor the rights of a pipe
 fn wine() -> bool {
@@ -34,8 +38,11 @@ async fn both_ends(name: &str) -> (NamedPipeServer, NamedPipeClient) {
     (b, a)
 }
 
-// The service's end is the system's alone to make, whoever asks. Who gets in at
-// the other: tests/real.rs, where the service runs
+// The service's end is the system's to make. Windows lets nobody else name the
+// system as the owner but one with the privilege to restore files in force,
+// which administrators alone can have: no program without their rights, nor one
+// of theirs without that privilege. Who gets in at the other end: tests/real.rs,
+// where the service runs
 #[tokio::test]
 async fn nobody_but_the_system_opens_the_services_door() {
     let who = me().unwrap();
@@ -46,7 +53,14 @@ async fn nobody_but_the_system_opens_the_services_door() {
     }
     let name = format!(r"\\.\pipe\commonty-adapter-test-{}", std::process::id());
     const INVALID_OWNER: i32 = 1307;
-    assert_eq!(Door::open(&name, &who).err().and_then(|e| e.raw_os_error()), Some(INVALID_OWNER));
+    let own = Token::own();
+    let opens = |t: &Token| t.acts(|| people::block_on(async { Door::open(&name, &who) }).map(drop).map_err(|e| e.raw_os_error()));
+    assert_eq!(opens(&own.ordinary()), Err(Some(INVALID_OWNER)), "the person's program");
+    assert_eq!(opens(&own.powerless()), Err(Some(INVALID_OWNER)), "this one without its privileges");
+    match opens(&own) {
+        Err(e) => assert_eq!(e, Some(INVALID_OWNER)),
+        Ok(()) => assert!(administrator(None), "nobody but an administrator"),
+    }
     // a pipe that is not the system's is not taken for the service's
     let _other = ServerOptions::new().create(&name).unwrap();
     let e = connect(&name, commonty_adapter::pipe::SYSTEM).await.unwrap_err();

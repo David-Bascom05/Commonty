@@ -555,9 +555,10 @@ jobs:
           python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
       # the private networks for every program of Windows, on this machine
       # itself, which is thrown away after: the service set up, the official
-      # driver, packets and names both ways, and nothing of it left
+      # driver, packets and names both ways, and nothing of it left. Also after
+      # another test failed: it says something of its own
       - name: The networks' service on a real Windows
-        if: env.MODE == 'test' && runner.os == 'Windows' && contains(matrix.units, 'commonty-adapter')
+        if: env.MODE == 'test' && runner.os == 'Windows' && contains(matrix.units, 'commonty-adapter') && !cancelled()
         timeout-minutes: 15
         shell: bash
         env:

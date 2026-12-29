@@ -90,6 +90,15 @@ impl Token {
         Token(t).at(MEDIUM)
     }
 
+    /// The same, administrator or not, but with no privilege in force
+    #[allow(dead_code)] // tests/windows.rs alone
+    pub fn powerless(&self) -> Token {
+        let mut t = HANDLE::default();
+        // SAFETY: this token, and room for the other
+        unsafe { CreateRestrictedToken(self.0, DISABLE_MAX_PRIVILEGE, None, None, None, &mut t) }.unwrap();
+        Token(t)
+    }
+
     pub fn at(self, level: &str) -> Token {
         let l = Sid::of(level);
         let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: l.0, Attributes: GROUP_INTEGRITY } };
