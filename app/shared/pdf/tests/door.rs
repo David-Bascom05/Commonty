@@ -129,9 +129,9 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
     assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["pages"], json!([{ "w": 200.0, "h": 100.0 }]));
     // asked of one that is open: an error without the password
     assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
-    // the bytes a copy is made of are the locked file's, and it cannot be changed yet
+    // the bytes a copy is made of are the locked file's. This one has no cross-reference data, and that alone keeps it from being changed
     assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
-    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save without the password"));
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("damaged"));
     // locked ones count to the most that are open, and a lock drops them
     let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
     assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));

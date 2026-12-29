@@ -369,7 +369,7 @@ fn add(device: &Device, action: &Value) -> Result<Value, String> {
         return Err(cannot(Failure::Encrypted.to_string()));
     }
     let viewer = sessions(device, |s| s.get(id))?.ok_or("locked")?;
-    if let Err(e) = if read { Ok(()) } else { viewer.may_arrange(&commonty_pdf::Cancel::new()) } {
+    if let Err(e) = if read { Ok(()) } else if viewer.has_lock() { Err(Failure::Encrypted) } else { viewer.may_arrange(&commonty_pdf::Cancel::new()) } {
         sessions(device, |s| s.close(id))?;
         return Err(cannot(e.to_string()));
     }
@@ -411,10 +411,10 @@ fn redact(device: &Device, action: &Value) -> Result<Value, String> {
 /// The PDF `redact` made, written: as a file of its own beside the original,
 /// or, only where the person says `replace`, as the original's next version
 fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
-    let (id, _, mut kept) = own(device, action)?;
+    let (id, viewer, mut kept) = own(device, action)?;
     let bytes = kept.redacted.take().ok_or("Nothing is redacted yet.")?;
     if action["replace"] == true {
-        let new = Viewer::open(bytes.to_vec(), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let new = viewer.made(bytes.to_vec(), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return put(device, id, kept, new);
     }
     let name = device.by("pdf").with_client_mut(|c| {
@@ -1021,7 +1021,7 @@ mod tests {
         assert!(ask(json!({ "do": "unlocked", "session": id })).unwrap_err().contains("no password"));
         assert!(ask(json!({ "do": "lock", "session": id, "password": "" })).is_err());
         let made = ask(json!({ "do": "lock", "session": id, "password": "open sesame" })).unwrap();
-        assert_eq!((&made["name"], &made["signed"], d.get_file(N).unwrap()), (&json!("lease (locked).pdf"), &json!(false), file));
+        assert_eq!((&made["name"], &made["signed"], d.get_file(N).unwrap()), (&json!("lease (locked).pdf"), &json!(false), file.clone()));
         let there = N.replace("lease.pdf", "lease (locked).pdf");
         let id = json!(open_file(&d, there.clone()).unwrap());
         assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap(), json!({ "locked": true }));
@@ -1031,6 +1031,18 @@ mod tests {
         assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["password"], true);
         let free = ask(json!({ "do": "unlocked", "session": id })).unwrap();
         assert_eq!(free["name"], "lease (unlocked).pdf");
+        // changed as any other, and what is saved wants the password still
+        let shut = |f: &[u8]| Viewer::open(f.to_vec(), &commonty_pdf::Cancel::new()).err() == Some(Failure::Encrypted)
+            && Viewer::open_with(f.to_vec(), "open sesame", &commonty_pdf::Cancel::new()).is_ok();
+        let turned = ask(json!({ "do": "save", "session": id, "pages": [{ "page": 1, "turn": 1 }] })).unwrap();
+        assert_eq!(turned["pages"].as_array().map(Vec::len), Some(1));
+        assert!(shut(&d.get_file(&there).unwrap()));
+        // redacted in its place it is locked, and stays open here
+        ask(json!({ "do": "redact", "session": turned["session"], "boxes": [[0, [0, 0, 90, 90]]] })).unwrap();
+        let done = ask(json!({ "do": "redacted", "session": turned["session"], "replace": true })).unwrap();
+        assert_eq!(ask(json!({ "do": "info", "session": done["session"] })).unwrap()["password"], true);
+        assert!(shut(&d.get_file(&there).unwrap()));
+        assert_eq!(d.get_file(N).unwrap(), file);
         let id = json!(open_file(&d, N.replace("lease.pdf", "lease (unlocked).pdf")).unwrap());
         let info = ask(json!({ "do": "info", "session": id })).unwrap();
         assert_eq!((info["pages"].as_array().map(Vec::len), &info["password"]), (Some(3), &json!(false)));
