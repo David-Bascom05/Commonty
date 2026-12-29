@@ -199,6 +199,13 @@ fn form(body: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The person's own folders, by name, for a new login to go into
+fn named(v: &Vault) -> Value {
+    let mut all: Vec<Value> = v.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+    all.into()
+}
+
 // logins kept from a browser: so many in a minute, and no more
 fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
     kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
@@ -839,6 +846,14 @@ impl Api {
                 }
                 return Ok(json!({ "of": crate::fit::elsewhere(o.vault.items.values(), &page, action["password"].as_str().unwrap_or_default()) }));
             }
+            // the same folders for a login typed in the browser's popup
+            Some("folders") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "folders": named(&o.vault) }));
+            }
             Some("known") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
@@ -850,9 +865,7 @@ impl Api {
                 let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
                 // where a new one may go: the person's own folders, by name
                 if v["state"] == "new" {
-                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
-                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
-                    v["folders"] = all.into();
+                    v["folders"] = named(&o.vault);
                 }
                 return Ok(v);
             }

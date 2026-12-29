@@ -437,14 +437,9 @@ pub struct Settings {
     pub download_cap: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_cap: Option<u64>,
-    /// LRCLIB is asked for lyrics, once the person says so; and for covers
-    /// too where `covers` says nothing (they were one choice)
+    /// LRCLIB is asked for lyrics, once the person says so (covers: `Covers`)
     #[serde(default)]
     pub lookups: bool,
-    /// MusicBrainz and the Cover Art Archive are asked for covers: none
-    /// until the person has chosen
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub covers: Option<bool>,
     #[serde(default)]
     pub history_paused: bool,
     /// what was listened to before this is cleared, on every device (seconds since 1970)
@@ -460,11 +455,21 @@ impl Settings {
     /// Whether the services are asked: what nobody ever chose (an earlier
     /// default said on) is off
     pub fn looks_up(&self) -> bool { self.lookups && self.changed > 0 }
-    /// What the person chose for covers; none: they were never asked
-    pub fn covers_chosen(&self) -> Option<bool> { self.covers.or(self.looks_up().then_some(true)) }
-    /// Lyrics on or off; what holds for covers stays
-    pub fn look_for_lyrics(&mut self, on: bool) {
-        if self.lookups != on && self.covers.is_none() { self.covers = Some(self.lookups); }
-        self.lookups = on;
+}
+
+/// The person's answer whether MusicBrainz and the Cover Art Archive are
+/// asked for covers (`music/p/covers`). Beside the settings and not in them:
+/// an app from before the question writes those without it. No record: not
+/// answered, and nothing is asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Covers {
+    pub on: bool,
+    pub changed: i64,
+}
+
+impl Covers {
+    /// The later answer; of two in one moment, no
+    pub fn merge(&self, other: &Covers) -> Covers {
+        if (self.changed, !self.on) >= (other.changed, !other.on) { self.clone() } else { other.clone() }
     }
 }

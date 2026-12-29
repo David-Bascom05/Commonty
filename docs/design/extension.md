@@ -299,7 +299,7 @@ In `app/extension/`:
   held by neither. No clipboard permission: the browser hands a paste to the
   page's scripts.
 - **The question to save** has the names of the person's own folders for a new
-  login, so that one can be picked. The site's page never has them; the
+  login, so that one can be picked, and so has "New login" in the popup. The site's page never has them; the
   browser's extension does, and so would a program that poses as the browser.
 - **Worker** (background): the one part that speaks to the app; adds the site
   as the browser knows it. Ends when idle.

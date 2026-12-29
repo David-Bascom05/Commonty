@@ -105,7 +105,7 @@ export function viewer({ actions, step, close, again, original, letGo }) {
       const s = shown;
       if (s) again(s.id).then((img) => { if (img && shown === s) swap(s, img); });
     }, 200);
-  });
+  }, { press: true });
   seen.observe(stage);
 
   // the arrows: there while the pointer moves

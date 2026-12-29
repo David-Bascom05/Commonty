@@ -1,6 +1,6 @@
 //! The conversation as the screen shows it, kept in memory only: built from
 //! the engine's events, gone on Close or a lock
-use commonty_translate::{Event, Lang};
+use commonty_translate::{Event, Lang, Tongue};
 use serde::Serialize;
 use std::time::Instant;
 use zeroize::Zeroize;
@@ -22,6 +22,8 @@ pub struct Line {
     pub hearing: String,
     pub said: String,
     pub draft: String,
+    /// `said` in the language of the one who typed it, to see what the other reads
+    pub back: Option<String>,
     /// not spoken: typed during the talk, to be read as it stands
     pub typed: bool,
     /// when it last changed (Talk::since)
@@ -47,6 +49,8 @@ pub struct Talk {
     /// the battery was low, how far, and when that was seen: said once a talk
     pub low: Option<(u8, Instant)>,
     mine: Option<Lang>,
+    /// a talk both type, for nobody listens for the other one's language: this
+    pub with: Option<&'static Tongue>,
     /// the engine counts each sitting's lines from 0: here they go on
     base: u64,
     /// how many lines were typed, over every talk: no number comes twice
@@ -108,24 +112,36 @@ impl Talk {
         }
     }
 
-    /// A line the person typed, for the other one to read, and its number
-    pub fn tell(&mut self, text: &str) -> u64 {
+    /// A talk that both type, of a person whose language is `mine`, begins
+    pub fn open(&mut self, mine: Lang, with: &'static Tongue) {
+        self.clear(Some(mine));
+        self.with = Some(with);
+    }
+
+    /// The other person's language
+    pub fn theirs(&self) -> Option<&'static Tongue> {
+        self.with.or_else(|| self.mine.map(|l| crate::other(l).into()))
+    }
+
+    /// A line one of them typed, for the other one to read, and its number
+    pub fn tell(&mut self, side: Side, text: &str) -> u64 {
         self.told += 1;
         let number = TYPED + self.told;
         let l = self.line(number);
-        (l.side, l.typed) = (Some(Side::Yours), true);
+        (l.side, l.typed) = (Some(side), true);
         l.heard = text.into();
         number
     }
 
     /// Its translation as far as it is made; false when the line is gone
-    pub fn telling(&mut self, number: u64, said: String, draft: String) -> bool {
+    pub fn telling(&mut self, number: u64, said: String, draft: String, back: Option<String>) -> bool {
         let there = self.lines.iter().any(|l| l.line == number);
         if there {
             let l = self.line(number);
             l.said.zeroize();
             l.draft.zeroize();
-            (l.said, l.draft) = (said, draft);
+            l.back.zeroize();
+            (l.said, l.draft, l.back) = (said, draft, back);
         }
         there
     }
@@ -186,4 +202,5 @@ fn wipe(l: &mut Line) {
     for s in [&mut l.heard, &mut l.hearing, &mut l.said, &mut l.draft] {
         s.zeroize();
     }
+    l.back.zeroize();
 }

@@ -152,9 +152,7 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
     org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
-    let listed = ravi.org(&Org::Spaces).unwrap();
-    let invitation = listed["invited"].as_array().unwrap().iter().find(|o| o["id"] == family.as_str()).unwrap_or_else(|| panic!("{listed}"))["shown"].clone();
-    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "shown": invitation, "yes": true })).unwrap()).unwrap();
+    commonty_app_org::testing::agree(&ravi, family.as_str());
     let people = org(json!({ "do": "read", "id": family }));
     let ravi_key = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
     let say = |d: &Device, v: Value| ask(d, &v).unwrap();

@@ -544,7 +544,9 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
 // `turns`, and what became of the words that wait here: the window says in their page that they
 // are only on this device while they cannot go out
 fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
+    crate::tell::begin(d, now_ms());
     let done = turns(d, s, at);
+    if done == Ok(true) { named(d, s, at); }
     let news = s.memory(|p: &mut Places| {
         let Some(x) = p.all.get_mut(at) else { return false };
         match &done {
@@ -956,6 +958,13 @@ fn alike(d: &Device, s: &Sitting) {
         new
     });
     if new == Some(true) { tell(d); }
+}
+
+// what came in may name this person in a comment
+fn named(d: &Device, s: &Sitting, at: &str) {
+    let Ok(me) = d.account_key().map(hex::encode) else { return };
+    let all = s.memory(|p: &mut Places| p.all.get(at).map(|x| x.open.pages.who_named(&me, 0))).flatten().unwrap_or_default();
+    crate::tell::named(d, all, |page, device| writers(d, &json!({ "page": page, "devices": [device] })).ok()?["devices"][device]["name"].as_str().map(str::to_string));
 }
 
 fn tell(d: &Device) { d.changed.lock().unwrap_or_else(|e| e.into_inner()).insert("pages"); }

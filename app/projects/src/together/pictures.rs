@@ -36,11 +36,24 @@ fn stands(t: &Team, c: &Change) -> bool {
 
 /// Those that the person's own words show, as they stand: no text of another
 /// makes this device hand out a picture. `project`: only that one's texts
+/// Others' words that came with an issue the person moved here show only what
+/// the team they were written in has
 pub(super) fn shown(s: &Sitting, team: &str, me: &str, project: Option<&str>) -> BTreeSet<String> {
+    let known = std::cell::LazyCell::new(|| Known::read(s.device()));
     let mut out = BTreeSet::new();
     let _ = s.memory(|o: &mut crate::Open| {
         let Some(t) = o.ws.as_ref().and_then(|w| w.teams.iter().find(|e| e.team.id == team)).map(|e| &e.team) else { return };
-        let mut take = |c: &Change| if c.author == me { addresses(&c.value, &mut out) };
+        let mut take = |c: &Change| {
+            if c.author != me {
+                return;
+            }
+            let Some(from) = t.others_of(&c.key) else { return addresses(&c.value, &mut out) };
+            let mut all = BTreeSet::new();
+            addresses(&c.value, &mut all);
+            let of = |name: &String, team: &str| name.strip_prefix(".commonty/projects/").and_then(|n| n.strip_prefix(team)).is_some_and(|n| n.starts_with('/'));
+            all.retain(|n| of(n, team) || of(n, from) && known.0.get(from).is_some_and(|s| s.pictures.contains(n)));
+            out.append(&mut all);
+        };
         match project {
             Some(p) => t.copy_of(p, &Default::default()).iter().for_each(&mut take),
             None => t.changes().iter().filter(|c| stands(t, c)).for_each(&mut take),
@@ -56,7 +69,8 @@ pub(super) fn give(device: &Device, ns: &Namespace, shown: BTreeSet<String>, the
         if there.contains(&name) {
             continue;
         }
-        let put = crate::pictures::kept(device).read(device, &name).and_then(|bytes| {
+        // (one of another in a text moved here: from their team, or as it was brought)
+        let put = crate::pictures::kept(device).read(device, &name).or_else(|_| read(device, &name)).and_then(|bytes| {
             device.with_shared(ns.clone(), true, |c| {
                 if c.entries().iter().any(|e| e.name == name) {
                     return Ok(());
