@@ -15,6 +15,7 @@ import * as avif from "../web/preview/avif.mjs";
 import * as dwgs from "../web/preview/dwgs.mjs";
 import * as objs from "../web/preview/objs.mjs";
 import * as robots from "../web/preview/robots.mjs";
+import * as office from "../web/preview/office.mjs";
 import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
@@ -82,6 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
@@ -104,9 +106,38 @@ window.show = async (name, other) => {
   const plain = () => el("pre", { text: "the text of " + name });
   const beside = async (at) => { if (!window.made[at]) throw new Error("no such file"); return window.made[at]; };
   const shapes = (n) => async () => { (window.asked ??= []).push(n); await window.gate; if (n.endsWith(".fg")) { if (window.made[n + " 3D"]) return window.made[n + " 3D"]; throw new Error("Line 2: no c here"); } if (window.made[n]) return window.made[n]; throw new Error("This model needs more memory than a preview may use."); };
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain, beside }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain, beside });
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain, beside }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain, beside, edit: window.app && ((ask) => window.app(ask)) });
   document.body.replaceChildren(window.p);
 };`;
+// the app's side of a spreadsheet changed, as app/files/src/sheets.rs answers:
+// numbers are numbers, "x" can't be typed, all else is words; what stands in C is worked out of B
+const APP = `() => {
+  const cells = new Map(), steps = [];
+  let done = 0, kept = 0;
+  const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.kept ?? (v?.stale ? null : v), 0, v?.kept ? 2 : v?.stale ? 1 : 0]); } return out; };
+  const said = (sheets, at) => ({ sheets, at, styles: [], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length, kept: [...cells.values()].filter((v) => v?.kept).length });
+  window.asked = [];
+  window.app = async (ask) => {
+    window.asked.push(ask);
+    if (ask.do === "open") return { session: 7 };
+    if (ask.do === "look") { const v = get([ask.sheet, ask.row, ask.column].join("|")); return { text: v === null ? "as it was" : String(v), fixed: ask.row === 0 ? "The headings of a table can't be changed here." : null }; }
+    if (ask.do === "set" || ask.do === "paste" || ask.do === "fill") {
+      if (ask.do !== "set") ask = { ...ask, cells: [[ask.area[0], ask.area[1], "5"]] };
+      if (ask.cells.some((c) => c[2] === "x")) throw "This can't be typed here.";
+      if (ask.cells.some((c) => c[2] === "=1+")) throw "This formula can't be read. Look at its brackets, commas and quotes.";
+      const to = [];
+      for (const [r, c, t] of ask.cells) { const n = Number(t); to.push([[ask.sheet, r, c].join("|"), t === "" ? null : Number.isNaN(n) ? t : n]); if (c === 1) to.push([[ask.sheet, r, 2].join("|"), r === 11 ? { stale: true, kept: 41.5 } : { stale: true }]); }
+      steps.length = done;
+      steps.push({ at: [ask.sheet, ...ask.cells[0].slice(0, 2)], to, from: to.map(([k]) => [k, get(k)]) });
+      done++;
+      return said(change(to), steps[done - 1].at);
+    }
+    if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
+    if (ask.do === "redo") { if (done === steps.length) return said({}, null); const s = steps[done++]; return said(change(s.to), s.at); }
+    if (ask.do === "save") { kept = done; return { beside: Boolean(window.other) }; }
+    return null;
+  };
+}`;
 const failed = [];
 let count = 0;
 const hold = (ok, what) => { count++; if (!ok) { failed.push(what); console.error(`NOT SO: ${what}`); } };
@@ -290,6 +321,186 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await filled("all rows");
   hold((await rows())[0].startsWith("r|1|1|"), `all rows ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no table is wider than the window ${at}`);
+  });
+  piece("spreadsheets", async (p, tab) => {
+  const cell = (r, c) => p.run(`(() => { const at = (q, up) => [...p.querySelectorAll('.pane' + q + ' > .h')].find((h) => h.textContent === up)?.getBoundingClientRect(), y = at('.side:not(.up)', '${r}') ?? at('.up.side', '${r}'), x = at('.up:not(.side)', '${c}') ?? at('.up.side', '${c}'); return x && y ? [...p.querySelectorAll('.c')].filter((e) => { const b = e.getBoundingClientRect(); return Math.abs(b.left - x.left) < 2 && Math.abs(b.top - y.top) < 2; }).map((e) => e.innerText).find(Boolean) ?? '' : 'not in view'; })()`);
+  await p.show("budget.xlsx");
+  const seen = await p.keep(`sheet-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "61 rows, 7 columns. Not shown: a hidden sheet", `a sheet's size, and what of the file isn't shown ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(await cell(2, "A") === "Rent" && await cell(2, "B") === "1-Jan-26" && await cell(2, "C") === "$1,250.00", `days and dollars as Excel writes them ${at}: ${[await cell(2, "A"), await cell(2, "B"), await cell(2, "C")]}`);
+  hold(share(seen, BLUE) > 0.01, `the heads are white on blue ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.pv-sheets [role=tab]')].map((t) => t.textContent).join()") === "Budget,Merged", `its sheets are tabs, a hidden one is none ${at}`);
+  await p.run("p.querySelector('.over').scrollTop = 1e9, p.querySelector('.over').scrollLeft = 1e9");
+  await p.rest();
+  hold(await cell(1, "A") === "Item" && await cell(61, "A") === "Savings", `the heads and the first column stand still ${at}: ${[await cell(1, "A"), await cell(61, "A")]}`);
+  await p.run("p.querySelector('.over').scrollLeft = 400");
+  await p.run("p.querySelector('.over').scrollTop = 0");
+  await p.rest();
+  hold(await cell(2, "G") === "########".slice(0, (await cell(2, "G")).length) || /^1.*E\+08$|^123456789$/.test(await cell(2, "G")), `a number is whole, shorter or ####, never cut ${at}: ${await cell(2, "G")}`);
+  await tab("Merged");
+  await p.until("p.view.sheet === 1", "the other sheet");
+  await p.rest();
+  await p.keep(`merged-${width}`);
+  hold(await cell(2, "B") === "Tall and wide" && await cell(3, "A") === "=1+1" && await cell(9, "A") === "#DIV/0!", `cells made one, a text that looks like a formula, an error ${at}`);
+  hold(await p.run("(() => { const a = p.querySelector('.c a'), s = a.firstChild; return a.textContent === 'Where it goes' && s.offsetHeight < 24 && s.scrollWidth <= s.clientWidth + 1 && a.offsetWidth >= s.scrollWidth - 1; })()"), `a link's words are on one line, all of them ${at}`);
+  await p.run("p.querySelector('.c a').click()");
+  await p.until("document.querySelector('.pv-where')", "where a link leads");
+  hold(await p.run("document.querySelector('.pv-where span').textContent") === "https://example.org/budget" && await p.run("p.querySelectorAll('a').length") === 1 && await p.run("window.ran === undefined && !location.hash"), `a link says where it leads and goes nowhere; a script's address is none ${at}`);
+  await p.key("Escape", 27);
+  await p.show("large.xlsx");
+  await p.run("p.querySelector('.over').scrollTop = 1e9");
+  await p.rest();
+  hold(await cell(60001, "A") === "Savings" && await p.run("p.querySelectorAll('.c').length") < 1300, `the last of 60 000 rows, and only those in view are on the page ${at}: ${await cell(60001, "A")}`);
+  await p.show("accounts.ods");
+  hold(await cell(2, "A") === "12,50 €" && await cell(4, "B") === "50%", `an OpenDocument sheet ${at}`);
+  await p.show("budget.xlsx", "budget2.xlsx");
+  const after = await cell(2, "C");
+  await tab("Before");
+  await p.until("p.view.still", "the sheet before");
+  await p.rest();
+  hold(after === "$1,300.00" && await cell(2, "C") === "$1,250.00", `a sheet before and after ${at}: ${after}, ${await cell(2, "C")}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no sheet is wider than the window ${at}`);
+  await p.show("cut.xlsx");
+  hold(await p.run("p.innerText") === "This file's package is damaged.\nthe text of cut.xlsx", `a damaged spreadsheet says so ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  });
+  piece("cells changed", async (p, tab) => {
+  await p.run(`(${APP})()`);
+  await p.show("budget.xlsx");
+  const spot = (r, c) => p.run(`(() => { const at = (q, up) => [...p.querySelectorAll('.pane' + q + ' > .h')].find((h) => h.textContent === up)?.getBoundingClientRect(), y = at('.side:not(.up)', '${r}') ?? at('.up.side', '${r}'), x = at('.up:not(.side)', '${c}') ?? at('.up.side', '${c}'); return [x.left + Math.min(20, x.width / 2), y.top + y.height / 2, x.left, y.top]; })()`);
+  const cell = async (r, c) => { const [, , x, y] = await spot(r, c); return p.run(`[...p.querySelectorAll('.c')].filter((e) => { const b = e.getBoundingClientRect(); return Math.abs(b.left - ${x}) < 2 && Math.abs(b.top - ${y}) < 2; }).map((e) => e.innerText).find(Boolean) ?? ''`); };
+  const press = async (r, c) => { const [x, y] = await spot(r, c); await (coarse ? p.tap(x, y) : p.click(x, y)); await p.until(`p.querySelector('.pv-line .name').textContent === '${c}${r}'`, `${c}${r} chosen ${at}`); };
+  const known = () => p.until("p.view.still && !p.querySelector('.pv-line textarea').readOnly", `what stands in the cell ${at}`);
+  const type = async (text) => { for (const l of text) await p.key(l, l.toUpperCase().charCodeAt(0), l); };
+  const line = () => p.run("p.querySelector('.pv-line textarea').value"), save = "p.querySelector('.pv-tools c-button button')";
+  const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, now, session, ...a }) => a))`);
+  hold(await p.run(`window.asked.length === 0 && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
+  await press(3, "B");
+  await known();
+  hold(await line() === "as it was" && await p.run("window.asked[0].do === 'open' && window.asked[0].sum") === await p.run(`(async () => { const b = Uint8Array.from(atob(window.made["budget.xlsx"]), (c) => c.charCodeAt(0)); let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; })()`), `the app is told which bytes are shown ${at}`);
+  if (coarse) { await p.run("p.querySelector('.pv-line textarea').focus()"); await p.run("p.querySelector('.pv-line textarea').select()"); await type("77"); hold(await p.run("p.holds()") && !(await p.run(`${save}.disabled`)), `what is typed can be saved ${at}`); await p.key("Enter", 13); } else { await type("77"); hold(await p.run("!p.querySelector('.room > textarea').hidden && p.holds()") && await line() === "77", `a letter typed on a cell goes into it ${at}`); await p.keep("typing"); await p.key("Enter", 13); }
+  await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B4'", `Enter goes down ${at}`);
+  await p.until("p.querySelector('.pv-line-said').textContent", "how many are not worked out");
+  await p.rest();
+  hold(await cell(3, "B") === "77" && await cell(3, "C") === "?" && (await p.run("p.querySelector('.pv-line-said').textContent")).startsWith("1 result is not worked out here"), `it stands there, and what is out of date is not shown ${at}: ${await cell(3, "B")}, ${await cell(3, "C")}`);
+  hold(await asked("set") === '[{"sheet":"Budget","cells":[[2,1,"77"]]}]', `one cell is changed ${at}: ${await asked("set")}`);
+  await p.keep(`cells-${width}`);
+  await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await p.until("!p.holds() && p.view.still", "taken back");
+  await p.rest();
+  hold(await p.run("p.querySelector('.pv-line .name').textContent") === "B3" && await p.run("p.querySelector('.pv-line-said').textContent") === "", `undo goes back to the cell ${at}`);
+  await p.run("p.querySelector('[aria-label=Redo]').click()");
+  await p.until("p.holds() && p.view.still", "done again");
+  await p.run(`${save}.click()`);
+  await p.until("!p.holds()", "saved");
+  hold(await asked("save") === "[{}]" && await p.run(`${save}.disabled`), `Save saves ${at}`);
+  await press(1, "A");
+  await p.until("p.querySelector('.pv-line textarea').title", "why it can't be changed");
+  if (!coarse) { await type("q"); hold((await p.run("p.querySelector('.pv-line-said').textContent")).includes("headings of a table") && JSON.parse(await asked("set")).length === 1, `a cell that can't be changed says why ${at}`); }
+  // far down and beside, where nothing is yet: the sheet goes on
+  await p.run("p.querySelector('.over').scrollTop = 1e9");
+  await p.rest();
+  await press(111, "A");
+  await known();
+  await p.run("p.querySelector('.pv-line textarea').focus()"); await p.run("p.querySelector('.pv-line textarea').select()"); await type("end"); await p.key("Enter", 13);
+  await p.until("[...p.querySelectorAll('.h')].some((h) => h.textContent === '112') && p.view.still", `there is more room after what was typed ${at}`);
+  await p.rest();
+  hold(await cell(111, "A") === "end" && (await p.run("p.querySelector('.size').textContent")).startsWith("111 rows"), `what was typed below all else is there ${at}: ${await cell(111, "A")}`);
+  if (!coarse) {
+    await p.run("p.querySelector('.over').scrollTop = 0");
+    await p.rest();
+    // refused: said, and nothing else is changed
+    await press(5, "B"); await known(); await type("x"); await p.key("Enter", 13);
+    await p.until("p.querySelector('.pv-line-said').textContent.includes(\"can't be typed\")", "a refusal");
+    hold(await cell(5, "B") !== "x", "what is refused does not stand there");
+    // Escape leaves it as it was, and does not leave the file
+    await p.run("window.gone = 0, addEventListener('keydown', (e) => { if (e.key === 'Escape') window.gone++; })");
+    await press(6, "B"); await known(); const before = await cell(6, "B"); await type("9");
+    await p.until("p.view.still", "the box to type in");
+    hold(before && await cell(6, "B") === "", `nothing old stands under what is typed: ${before}`);
+    await p.key("Escape", 27);
+    await p.until("p.view.still", "the box gone");
+    hold(await cell(6, "B") === before, "and it is back when that is given up");
+    hold(await p.run("window.gone === 0 && p.querySelector('.room > textarea').hidden") && await line() === "as it was", "Escape gives up what was typed");
+    // many put in from another program, and taken out again
+    const clip = (kind, text) => p.run(`(() => { const d = new DataTransfer(); ${text === undefined ? "" : `d.setData('text/plain', ${JSON.stringify(text)});`} p.querySelector('.over').dispatchEvent(new ClipboardEvent('${kind}', { clipboardData: d, bubbles: true, cancelable: true })); return d.getData('text/plain'); })()`);
+    await clip("paste", 'a\t1\r\n"two\nlines"\t"say ""hi"""\r\n');
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B6:C7'", "put in");
+    hold(JSON.stringify(JSON.parse(await asked("set")).at(-1).cells) === JSON.stringify([[5, 1, "a"], [5, 2, "1"], [6, 1, "two\nlines"], [6, 2, 'say "hi"']]), `cells of another program go into cells: ${await asked("set")}`);
+    await press(8, "C");
+    const [x, y] = await spot(9, "D");
+    await p.run(`p.querySelector('.over').dispatchEvent(new PointerEvent('pointerdown', { clientX: ${x}, clientY: ${y}, shiftKey: true, bubbles: true, pointerType: 'pen' }))`);
+    await p.until("p.querySelector('.pv-line .name').textContent === 'C8:D9'", "several chosen");
+    await p.rest();
+    await p.keep("chosen");
+    const had = [await cell(8, "C"), await cell(8, "D"), await cell(9, "C"), await cell(9, "D")];
+    hold(await clip("copy") === `${had[0]}\t${had[1]}\n${had[2]}\t${had[3]}`, `they are copied as they are seen: ${had}`);
+    // put back in the same file: the cells themselves, not their words
+    await press(12, "B"); await known();
+    await clip("paste", `${had[0]}\t${had[1]}\r\n${had[2]}\t${had[3]}\r\n`);
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B12:C13'", "put in again");
+    hold(await asked("copy") === '[{"sheet":"Budget","area":[7,2,8,3],"cut":false}]' && await asked("paste") === '[{"sheet":"Budget","area":[11,1,11,1]}]', `cells copied here go on as they are: ${await asked("copy")} ${await asked("paste")}`);
+    hold(await cell(12, "C") === "41.5" && (await p.run("p.querySelector('.pv-line-said').textContent")).includes("in gray as last saved") && await p.run("[...p.querySelectorAll('.c')].some((e) => e.innerText === '41.5' && getComputedStyle(e).color === 'rgb(107, 114, 128)' && e.title.startsWith('As last saved'))"), `a result kept from before shows, and that it is: ${await cell(12, "C")} ${await p.run("p.querySelector('.pv-line-said').textContent")}`);
+    await p.run(`p.querySelector('.over').dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await p.until("window.asked.some((a) => a.do === 'fill')", "filled down");
+    hold(await asked("fill") === '[{"sheet":"Budget","area":[11,1,12,2],"across":false}]', `Ctrl+D fills down: ${await asked("fill")}`);
+    // a formula that is refused stays in its cell, to be put right
+    await press(15, "B"); await known(); await type("=1+"); await p.key("Enter", 13);
+    await p.until("p.view.still && !p.querySelector('.room > textarea').hidden && p.querySelector('.pv-line-said').textContent.includes(\"can't be read\")", "a formula refused");
+    hold(await line() === "=1+" && await p.run("p.querySelector('.pv-line .name').textContent") === "B15", "what was typed is still there");
+    await p.key("Escape", 27);
+    await press(8, "C");
+    await p.run(`p.querySelector('.over').dispatchEvent(new PointerEvent('pointerdown', { clientX: ${x}, clientY: ${y}, shiftKey: true, bubbles: true, pointerType: 'pen' }))`);
+    await p.key("Delete", 46);
+    await p.until("p.view.still && p.holds()", "emptied");
+    hold(JSON.parse(await asked("set")).at(-1).cells.map((c) => c.join()).join(" ") === "7,2, 7,3, 8,2, 8,3,", "Delete empties what is chosen, and no more");
+    // the arrows, over cells made one
+    await tab("Merged");
+    await p.until("p.view.sheet === 1 && p.view.still", "the other sheet");
+    hold(await p.run("p.querySelector('.pv-line .name').textContent") === "", "nothing is chosen on another sheet");
+    await press(1, "B");
+    await p.key("ArrowDown", 40);
+    await p.key("ArrowDown", 40);
+    await p.until("p.querySelector('.pv-line .name').textContent === 'B7'", "the arrows go over cells made one");
+    // changed on a sheet, taken back from another
+    await p.run("p.querySelector('.over').focus()");
+    await p.key("ArrowUp", 38);
+    await p.run("p.querySelector('[aria-label=Undo]').click()");
+    await p.until("p.view.sheet === 0 && p.view.still && p.querySelector('.pv-line .name').textContent === 'C8'", "undo goes to the sheet that was changed");
+    await p.run("window.other = true");
+    await p.run(`${save}.click()`);
+    await p.until("p.querySelector('.pv-line-said').textContent.includes('Both versions are kept')", "another device's version is told of");
+  }
+  await p.run("p.end()");
+  hold(await p.run("window.asked.at(-1).do") === "close", `the app lets go of it ${at}`);
+  });
+  piece("documents", async (p, tab) => {
+  await p.show("report.docx");
+  await p.keep(`document-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "3 pages. Not shown: text deleted in tracked changes", `a document's pages, and what isn't shown ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(await p.run("[...p.querySelectorAll('.sheet :is(h1, h2)')].map((h) => h.localName + h.textContent).join()") === "h1Annual report,h2Figures", `its headings are headings ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.sheet .foot')].map((f) => f.textContent).join()") === "Page 1,Page 2,Page 3", `each page has its number ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.sheet .mark')].map((m) => m.textContent).join(' ')") === "1. 2. 2.a) 3. •", `its lists are counted ${at}`);
+  await p.run("[...p.querySelectorAll('.sheet a')].find((a) => a.textContent === 'A link').click()");
+  await p.until("document.querySelector('.pv-where')", "where a link leads");
+  hold(await p.run("document.querySelector('.pv-where span').textContent") === "https://example.org/a?b=1&c=2" && await p.run("window.ran === undefined && ![...p.querySelectorAll('.sheet a')].some((a) => a.textContent === 'no link' || a.href)"), `a link says where it leads and goes nowhere ${at}`);
+  await p.key("Escape", 27);
+  await p.run("p.querySelector('.sheet canvas').scrollIntoView({ block: 'center' })");
+  await p.until("p.querySelector('.sheet canvas.drawn')", "the picture of a page");
+  await p.rest();
+  hold(share(await p.keep(`document-picture-${width}`), BLUE) > 0.02, `its picture is drawn ${at}`);
+  await p.run("[...p.querySelectorAll('.sheet a')].find((a) => a.textContent === 'To the end').click()");
+  await p.rest();
+  hold(await p.run("(() => { const e = [...p.querySelectorAll('.sheet p')].find((x) => x.textContent === 'The end.').getBoundingClientRect(), b = p.querySelector('.pv-paper').getBoundingClientRect(); return e.top >= b.top - 1 && e.bottom <= b.bottom + 1; })()"), `a link inside it goes there ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no document is wider than the window ${at}`);
+  await p.show("letter.odt");
+  await p.keep(`letter-${width}`);
+  hold(await p.run("p.querySelector('.sheet h1')?.textContent === 'A letter' && p.querySelectorAll('.sheet td').length === 3"), `an OpenDocument text ${at}`);
+  await p.show("report.docx", "report2.docx");
+  const after = await p.run("[...p.querySelectorAll('.side:not([hidden]) h1')].map((h) => h.textContent).join()");
+  await tab("Before");
+  hold(after === "Another title" && await p.run("[...p.querySelectorAll('.side:not([hidden]) h1')].map((h) => h.textContent).join()") === "Annual report", `a document before and after ${at}: ${after}`);
+  await p.show("cut.docx");
+  hold(await p.run("p.innerText") === "This file's package is damaged.\nthe text of cut.docx", `a damaged document says so ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   });
   piece("code", async (p) => {
   // code
@@ -497,13 +708,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   // What is held of a file, by its reader, its picture and its element: none
   // of it is there after a lock, nor after the file is left
   const more = `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
-    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); if (m.data?.picture) bitmaps.push(m.data.picture); return f(m); }); } }); }
+    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); for (const b of [m.data?.picture, m.data?.bitmap]) if (b?.width) bitmaps.push(b); return f(m); }); } }); }
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
     { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
     HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`;
   const holds = (p) => () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
   const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"]]) job(`${names} locked and left`, { width: 1000, height: 700 }, async (p) => {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"], ["budget.xlsx"], ["report.docx"], ["report.docx", "report2.docx"]]) job(`${names} locked and left`, { width: 1000, height: 700 }, async (p) => {
     const held = holds(p);
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
@@ -567,6 +778,15 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.until("p.dataset.state === 'plain'", "a table that answers no more gives way");
   hold(await p.run("p.innerText") === "This table takes too long to be shown.\nthe text of stock.csv" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.run("mute = false, 0");
+  for (const [name, why, from] of [["large.xlsx", "This spreadsheet takes too long to be shown.", ".over"], ["report.docx", "This document takes too long to be shown.", ".pv-paper"]]) {
+    await p.show(name);
+    await p.until("due.size === 0", "each answer ends its wait");
+    await p.run(`mute = true, p.querySelector('${from}').scrollTop = 1e6`);
+    if (name === "report.docx") await p.run("mute = true, p.querySelector('.sheet canvas').scrollIntoView()");
+    await p.until("p.dataset.state === 'plain'", `${name} that answers no more gives way`);
+    hold(await p.run("p.innerText") === `${why}\nthe text of ${name}` && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
+    await p.run("mute = false, 0");
+  }
   await p.show("lamp.kicad_pcb");
   await p.until("p.view.still", "the board is drawn");
   await p.until("due.size === 0", "each picture ends its wait");
@@ -615,7 +835,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
 {
   // a window made narrow and wide again under each: nothing goes wrong in the
   // page, a notice that a size was changed while sizes were told among it
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) job(`${names.join(" and ")} in other windows`, { width: 1100, height: 800 }, async (p) => {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"], ["budget.xlsx"], ["report.docx"]]) job(`${names.join(" and ")} in other windows`, { width: 1100, height: 800 }, async (p) => {
     await p.show(...names);
     for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) await p.size(w, h);
     const wrong = await p.run("wrong.splice(0).join('; ')");
@@ -628,8 +848,8 @@ for (const [width, height, coarse] of [[1280, 800, false], [1024, 600, false], [
     const show = window.show; window.show = async (...a) => { await show(...a); const view = el("div"); view.style.cssText = "height: 100vh; overflow: auto"; const gap = (px) => { const g = el("div"); g.style.height = px + "px"; return g; };
       document.body.replaceChildren(view); view.append(gap(420), window.p, gap(40)); }; })()`);
   // (a table is as high as its rows, at most this)
-  const whole = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
-  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"]]) job(`${names.join(" and ")} as high as ${width}x${height}`, { width, height, coarse }, async (p) => {
+  const whole = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table, .pv-sheet, .pv-paper').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
+  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"], ["budget.xlsx", "budget2.xlsx"], ["report.docx", "report2.docx"]]) job(`${names.join(" and ")} as high as ${width}x${height}`, { width, height, coarse }, async (p) => {
     await placed(p);
     await p.show(...names);
     await p.run("p.querySelector('.pv-path').click()");

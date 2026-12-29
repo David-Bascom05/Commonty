@@ -180,6 +180,9 @@ impl fmt::Display for RelaySpec {
 pub enum Kind {
     Box,
     Device,
+    /// A TV an owner let in: no device, and served only what its pass names
+    /// (docs/design/tv.md)
+    Tv,
 }
 
 /// What the signed records say a key is: a box (named in the storage

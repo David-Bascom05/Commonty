@@ -12,7 +12,7 @@ use crate::page::{text_string, Page};
 use std::collections::{HashMap, HashSet};
 
 /// The most links read on one page, lines of a contents list, names of places, and letters of an address
-const LINKS: usize = 5_000;
+pub const LINKS: usize = 5_000;
 const HEADINGS: usize = 10_000;
 const NAMES: usize = 200_000;
 const ADDRESS: usize = 2_048;
@@ -33,6 +33,8 @@ pub enum Goal {
 pub struct Link {
     pub bounds: [f64; 4],
     pub goal: Goal,
+    /// which of the page's annotations it is
+    pub at: usize,
 }
 
 /// A line of the contents list
@@ -41,6 +43,8 @@ pub struct Heading {
     pub title: String,
     pub depth: usize,
     pub goal: Option<Goal>,
+    /// the object it is
+    pub at: ObjId,
 }
 
 /// The places a file has names for, and its pages by their objects: read once for all its links
@@ -55,7 +59,7 @@ fn get<'a>(d: &'a Dict, key: &str) -> Option<&'a Object> {
 }
 
 /// An address that may be shown and opened, else nothing
-fn address(b: &[u8]) -> Option<String> {
+pub fn address(b: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(b).ok()?.trim();
     let low = s.get(..s.len().min(8))?.to_ascii_lowercase();
     // a mail's address alone: not the text or the files a mail program would take from it
@@ -108,7 +112,7 @@ impl Document {
         let Some(annots) = self.dict_get(&page.dict, "Annots") else { return vec![] };
         let (w, h) = page.size();
         let layers = Layers::of(self);
-        annots.as_array().unwrap_or_default().iter().take(LINKS).filter_map(|a| {
+        annots.as_array().unwrap_or_default().iter().take(LINKS).enumerate().filter_map(|(at, a)| {
             let a = self.resolve(a);
             let d = a.as_dict()?;
             // hidden, or not to be seen on a screen
@@ -124,7 +128,7 @@ impl Document {
             if bounds[2] - bounds[0] <= 0.0 || bounds[3] - bounds[1] <= 0.0 {
                 return None;
             }
-            Some(Link { bounds, goal: self.goal(d, "Dest", pages, places)? })
+            Some(Link { bounds, goal: self.goal(d, "Dest", pages, places)?, at })
         }).collect()
     }
 
@@ -161,7 +165,7 @@ impl Document {
                 Some(Object::String(s)) => text_string(&s.bytes).split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "),
                 _ => String::new(),
             };
-            out.push(Heading { title: title.chars().take(500).collect(), depth, goal: self.goal(d, "Dest", pages, places) });
+            out.push(Heading { title: title.chars().take(500).collect(), depth, goal: self.goal(d, "Dest", pages, places), at: id });
         }
         Ok(out)
     }

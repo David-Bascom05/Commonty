@@ -4,6 +4,7 @@
 // time set, and signs in once the service answers
 
 use crate::account::NO_ANSWER;
+use crate::away;
 use crate::testing::*;
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
@@ -61,7 +62,7 @@ fn told_in_time(device: &crate::device::Device, way: &SignIn) {
     let took = began.elapsed();
     assert!(took < WAIT + Duration::from_secs(5), "{said}: after {took:?}");
     // a way refused before it asks anything says why itself
-    assert!(said == NO_ANSWER || took < WAIT, "after {took:?}: {said}");
+    assert!(said == away::no_answer(NO_ANSWER) || took < WAIT, "after {took:?}: {said}");
 }
 
 #[test]
@@ -76,7 +77,7 @@ fn a_call_that_never_comes_back_is_told_in_time_and_tried_again() {
     // the password's own answer, once there is one
     hangs.away.store(false, Ordering::SeqCst);
     let said = device.sign_in(&password()).expect_err("no such account");
-    assert_ne!(said, NO_ANSWER);
+    assert_ne!(away::words(&said), NO_ANSWER);
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn a_server_that_says_nothing_is_told_in_time() {
     let device = world.device_over("phone", Arc::new(Http::new(&url)));
     device.set_sign_in_wait(WAIT);
     let began = Instant::now();
-    assert_eq!(device.sign_in(&password()).err().as_deref(), Some(NO_ANSWER));
+    assert_eq!(device.sign_in(&password()).err(), Some(away::no_answer(NO_ANSWER)));
     assert!(began.elapsed() < WAIT + Duration::from_secs(5));
     drop(kept);
 }
@@ -190,7 +191,7 @@ fn with_every_service_silent_each_way_in_is_told_within_one_limit() {
         let ended = Instant::now();
         let waiting = waited(began, ended);
         // every way asks a service: a press that reached none proves nothing here
-        if said != NO_ANSWER || waiting.is_zero() || waiting > WAIT + Duration::from_secs(2) {
+        if said != away::no_answer(NO_ANSWER) || waiting.is_zero() || waiting > WAIT + Duration::from_secs(2) {
             wrong.push(format!("{way}: {said:?}, waiting {waiting:?} of {:?}", ended - began));
         }
     }

@@ -20,13 +20,16 @@ blake3 = "1"
 getrandom = "0.2"
 hex = "0.4"
 ring = "0.17"
+# old mail from another mailbox, over a connection of its own (server.rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = { version = "1", features = ["serde"] }
-# the texts kept for the search (texts.rs), as storage compresses its files
-zstd = { version = "0.13", default-features = false }
+# Google Takeout's files, as Games reads a world's
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 # the message size the mail Worker and the sealed format take
@@ -38,3 +41,5 @@ commonty-app-authn = { path = "../authn" }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ed25519-dalek = "2"
+# a mail server's certificate, made in the test (server.rs)
+rcgen = "0.14"
