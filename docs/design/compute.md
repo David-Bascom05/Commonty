@@ -1115,44 +1115,42 @@ The key to a computer (`app/computers/src/keys.rs`):
   record and guest; Reset after it lets in the new key and not the old; more
   than five keys, options, another key type and a newline are refused.
 
-A desktop (compared 2026-12-28; nothing built, the client waits for David's
-word, as it would be a new library in the app):
+A desktop (2026-12-29; whether noVNC ships in the app is David's to say):
 
-| | Picture | Beside it | New in the app | New on a box |
-|---|---|---|---|---|
-| VNC from the computer (TigerVNC) | good for work, poor for film | text clipboard, resize; no sound | noVNC 1.7.0, MPL-2.0, JavaScript, 0.6 MB, no dependencies | an image |
-| RDP from the computer (xrdp) | the same, less data | clipboard, resize, sound | IronRDP 0.19, MIT or Apache-2.0, Rust, many crates | an image |
-| QEMU's own screen | as VNC | works before the system is up | as VNC | the box sees and carries the screen; QEMU has a display |
-| A film stream (Sunshine, WebRTC) | best | sound | a video client | needs a graphics card, or many cores to encode |
-
-- Recommended: VNC from the computer, with noVNC, used as it is published and
-  pinned by hash. It is the smallest, and the box sees SSH alone as today.
-  Sound is what it lacks; RDP can take its place later behind the same switch.
-- The way there is the key's own login (`keys.rs`, `Login`): the app runs one
-  command on the computer that joins the screen's socket to the login's own
-  input and output. The VNC server listens on a socket in the owner's
-  `/run/user`, no port, so neither the network, nor another user there, nor
-  another program on this device reaches it. A lock ends it.
-- The desktop is Xfce, light enough without a graphics card. On Ubuntu 24.04
-  it and TigerVNC add about 160 packages, 70 MB to fetch and 300 MB on disk
-  (GNOME: 550, 280 MB and 900 MB), counted from the package lists, not built.
-- **Include a desktop**, a switch when a computer is made, off at first. On, it
-  takes the system's image with a desktop (`ubuntu-desktop`, and so on), built
-  by the box from the same pins as the one without: a first boot fetches
-  nothing. The form then starts at 2 cores and 4 GB. An image more on a box is
-  about 1 GB, so a box builds one once somebody there asks for it.
-- **Open desktop** then stands beside Open terminal, on Linux, macOS and
-  Windows alike once SSH through the app is on Windows.
-- Needs a box release (the images and their names) and the controller's. In
-  this order: the images with a test that logs in and finds a desktop on the
-  socket; the switch; the screen in the app.
+- **Open desktop** stands beside Open terminal, on Linux and macOS. A computer
+  without a desktop says so, and **Install desktop** puts one there: Xfce and
+  TigerVNC, from its own system's packages, about 1 GB. No image has one, so
+  it needs no box release, and every computer made before can have it.
+- The app does this by the login of its own that the key has (`keys.rs`,
+  `Login`), which runs `app/computers/src/desktop.sh` there. The install is a
+  unit of the computer's own system: it goes on when the app is closed, and
+  its failure is told in that system's words. On NixOS it is a root of its
+  own in the store (`~/.local/state/commonty-desktop`): the owner's
+  configuration is not touched, and a Reset takes the packages, not the root,
+  so it is installed again.
+- The screen is a socket in the owner's `/run/user`, for them alone. `Xvnc`
+  listens at no port and at no abstract address, and X asks for a key; so
+  neither the network nor another user there reaches it. It has no password
+  of its own: who can open the socket is the owner. A program the owner runs
+  there can, as it can read all else of theirs.
+- The app joins the login's input and output to that socket. Here too
+  nothing listens, so no other program on this device reaches it. The box
+  sees SSH alone. A lock, or leaving the page, ends the login; the desktop
+  and what is open on it go on until **End desktop**, a log out or a stop.
+- noVNC 1.7.0 draws it, unchanged and pinned by hash (`app/web/vendor/novnc`).
+- Text is carried from one clipboard to the other only at a press, **Paste
+  text** and **Copy text**: whatever runs there may read and write its
+  clipboard, and this device's holds more than what is meant for it.
+- Not there: sound, a graphics card, and words written with an input method
+  of this device (Chinese, dead keys): noVNC sends keys, so paste them.
+  A film is poor by VNC; RDP or a stream can take its place behind the same
+  button.
 
 Not yet, in the order they are built (David, 2026-12-26):
 
 1. Boxes building Ubuntu, Debian and Fedora from the shared library
    ([images.md](images.md), Other systems for computers).
-2. A desktop: a switch when a computer is made, and its screen, keyboard,
-   mouse and clipboard in the app over the same private network.
+2. A desktop's switch when a computer is made.
 3. One-click apps: a library of recipes that run in Docker on a computer,
    each pinned by hash, its data in the computer's backup.
 
