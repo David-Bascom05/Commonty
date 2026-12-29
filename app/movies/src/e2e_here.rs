@@ -141,7 +141,7 @@ fn a_download_of_before_is_taken_over_and_plays_all_the_while() {
     crate::movies_here::take_over(&d).unwrap();
     assert!(old(&d) && plays(&d, &video, 1), "its old parts stay until all of it is kept");
     // the box is back
-    slow.off(false);
+    slow.back();
     d.here_soon();
     until("all of it here", || { d.here_soon(); whole(&d, &id, 1) });
     crate::movies_here::take_over(&d).unwrap();
@@ -220,7 +220,7 @@ fn deleted_elsewhere(waits: bool, person: bool, file: bool) {
     let held = waits.then(|| hold_client(&d));
     change();
     assert_eq!(!d.saves_waiting().is_empty(), waits, "{case}");
-    slow.off(false);
+    slow.back();
     // Trash emptied there, as Movies does it
     for name in [&v, &t] {
         let mut r: Value = serde_json::from_slice(&other.get(name).unwrap()).unwrap();
