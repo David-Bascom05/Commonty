@@ -295,6 +295,11 @@ impl Api {
         }
     }
 
+    /// The files the entries name, while open
+    pub fn files_named(&self) -> Vec<String> {
+        self.inner().open.as_ref().map(|o| o.vault.files_named()).unwrap_or_default()
+    }
+
     /// Whether anything is in Trash, while open
     pub fn has_trash(&self) -> bool {
         self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
@@ -607,6 +612,18 @@ impl Api {
                 }
                 return Ok(json!({ "logins": logins }));
             }
+            // looked at in the popup, or one field of it to copy: a login as
+            // one filled is, for its own site. One that asks for the PIN: in the app alone
+            Some(what @ ("more" | "field")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => crate::fit::more(r, &page)?,
+                    _ => crate::fit::own_field(r, &page, action["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                return o.rush.login(Instant::now(), &id).map_or_else(crate::rush::say, |()| Ok(v));
+            }
             Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let id = id()?;
@@ -749,12 +766,16 @@ impl Api {
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
-                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
+                let p = match action["words"].as_u64() {
+                    Some(n) => crate::made::words(n as usize, action["digits"] != false),
+                    None => crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false),
+                };
                 if o.made.len() >= crate::recent::MOST {
                     o.made.remove(0);
                 }
                 o.made.push(p.clone());
-                return Ok(json!({ "password": p }));
+                // `words`: that it makes those too, which a browser from after an app asks for only then
+                return Ok(json!({ "password": p, "words": true }));
             }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too

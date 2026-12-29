@@ -1431,7 +1431,10 @@ A job chooses its packages once (`.github/app-build.sh`), so cargo works out
 one set of features and nothing is built twice. The app's jobs take every
 outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
-stable rustc). What ships is built by stable cargo alone, with each package's
+stable rustc). That rustc is the one `rust-toolchain.toml` names, for every job
+and on everybody's own computer (`.github/actions/rust`), so a lint says the
+same in both places. Raising it is a commit of its own; the phone app's build
+has its own (`app/android.nix`). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
@@ -1613,10 +1616,15 @@ service. Each starts from Home, so it holds alone; `NEEDS` names the one that
 relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
 walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to five machines of about equal time (`shards`); each
-walks the shell and its share. One of them, counted as such, also runs the
-tests beside the walk: the window that comes back after its page died or hung,
-the locked app, Developer settings and hostile mail.
+splits them over as few machines as each stay under seven minutes, five at most
+(`shards`); each walks the shell and its share. One app is one machine, which
+builds for itself: more would first wait for another to build. The first,
+counted as such, also runs the tests beside the walk: the window that comes
+back after its page died or hung, the locked app and a TV always; Developer
+settings from end to end (`--agent-test`) when Settings, Files, Git, Photos,
+Pages or the agent change, hostile mail (`--frame-test`) when Mail does, both
+with whatever every section walks for (`BESIDE`; `test_units.py` holds that a
+test asks for every app it opens).
 
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no

@@ -608,7 +608,7 @@ impl Teller<'_> {
 
 unsafe extern "C" fn said(to: *mut c_void, bytes: *const c_char, n: c_int, read: c_int, all: c_int) -> c_int {
     // SAFETY: `to` is the Teller `answer` holds for the whole call, on this thread; bytes are valid for n.
-    let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes as *const u8, n.max(0) as usize)) };
+    let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes.cast::<u8>(), n.max(0) as usize)) };
     // a panic must not cross the C layer: it ends the answer
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if all > 0 { (t.out)(Told::Read(read as u32, all as u32)) } else { t.take(b) })).map_or(1, |go| c_int::from(!go))
 }

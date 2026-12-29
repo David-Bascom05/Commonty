@@ -175,7 +175,10 @@ fn stock(w: &World, cwd: &Path, args: &[&str]) -> String {
         .env("REGISTRY_AUTH_FILE", home.join("auth.json"))
         .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
         .env("RUSTUP_TOOLCHAIN", std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_default())
-        .env("RUSTUP_HOME", std::env::var("RUSTUP_HOME").unwrap_or_default())
+        // the machine's own Rust: with a home of its own, rustup would fetch
+        // a whole one from the internet into it, 1.6 GB, in the middle of the test
+        .env("RUSTUP_HOME", std::env::var("RUSTUP_HOME").unwrap_or_else(|_| format!("{}/.rustup", std::env::var("HOME").unwrap_or_default())))
+        .env("RUSTUP_AUTO_INSTALL", "0")
         .output()
         .unwrap_or_else(|e| panic!("{}: {e}", args[0]));
     let err = String::from_utf8_lossy(&o.stderr);
