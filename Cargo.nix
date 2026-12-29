@@ -7693,6 +7693,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -13317,10 +13321,6 @@ rec {
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
-          }
-          {
-            name = "commonty-accounts-guests";
-            packageId = "commonty-accounts-guests";
           }
           {
             name = "commonty-feed";

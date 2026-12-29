@@ -80,6 +80,7 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Access { id: String, from: u64, changes: Vec<Stored> }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Chain { chain: String }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Guests { body: String, sig: String }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: GuestsAt { body: String, sig: String }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Head { head: SignedHead }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Invites { body: String, by: String, sig: String }
 crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Log { from: u64, records: Vec<Record> }
@@ -112,8 +113,10 @@ crate::kept: impl Keeper :: pub fn early_held_from(&self, from: &Sender) -> usiz
 crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
 crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
-crate::kept: impl Keeper :: pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool>
+crate::kept: impl Keeper :: pub fn guest_devices(&self, now: u64) -> std::collections::HashSet<Key>
+crate::kept: impl Keeper :: pub fn guest_servers(&self, device: &Key, now: u64) -> Vec<GuestServer>
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
+crate::kept: impl Keeper :: pub fn is_guests(&self, chain: &Account) -> bool
 crate::kept: impl Keeper :: pub fn join_only(&self, joins: Joins)
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
 crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)>
@@ -121,6 +124,8 @@ crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules
 crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
 crate::kept: impl Keeper :: pub fn rule_changed(&self)
+crate::kept: impl Keeper :: pub fn server_records(&self, guest: &Key) -> Vec<(String, u64, bool, Vec<u8>)>
+crate::kept: impl Keeper :: pub fn set_given(&self, nets: Option<Vec<(u64, crate::rules::Network)>>)
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
 crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool)
@@ -148,11 +153,18 @@ crate::kept: pub const MOST_NAMES_PER_OWNER: usize
 crate::kept: pub const PAGE: usize
 crate::kept: pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>>
 crate::kept: pub fn chain_record(a: &Account) -> Vec<u8>
+crate::kept: pub fn guest_records(answer: &serde_json::Value) -> Vec<Vec<u8>>
 crate::kept: pub fn log_pages(records: &[Record]) -> Vec<Vec<u8>>
 crate::kept: pub fn log_records(records: &[Record], head: Option<SignedHead>) -> Vec<Vec<u8>>
 crate::kept: pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec
 crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
 crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
+crate::kept: pub fn sign_server_guests(names: &SigningKey, s: &ServerGuests) -> Rec
+crate::kept: pub struct GuestServer
+crate::kept: pub struct GuestServer :: pub device: crate::rules::Node
+crate::kept: pub struct GuestServer :: pub placement: Signed
+crate::kept: pub struct GuestServer :: pub server: crate::rules::Node
+crate::kept: pub struct GuestServer :: pub thing: String
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
 crate::kept: pub type Joins = Box<dyn Fn(&crate::records::Facts, Joining) -> bool + Send + Sync>

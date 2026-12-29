@@ -356,6 +356,8 @@ pub struct Parts {
     content_ok: std::sync::atomic::AtomicBool,
     /// the private networks: their records, router and interfaces (privnet.rs)
     pub privnet: crate::privnet::Privnet,
+    /// a guest's game servers (my_servers.rs)
+    pub my_servers: crate::my_servers::MyServers,
     /// signing in another way to set this device up again (a forgotten PIN,
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
@@ -752,6 +754,7 @@ impl Device {
             page: Default::default(),
             telling: Default::default(),
             privnet: Default::default(),
+            my_servers: Default::default(),
             again: Default::default(),
             mail_key_due: Default::default(),
             setting_up: Default::default(),
@@ -1715,8 +1718,8 @@ impl Device {
             // the boxes' copy of the users log, read beside the Worker and
             // alone while it cannot be reached
             users.set_copy(keeper.clone());
-            // a guest's ledger comes with its steps and from its box: the
-            // users Worker reads it to members' devices only
+            // a guest's records come with its steps: the users Worker reads
+            // the ledger to members' devices only
             if self.privnet.ledger_due() && !self.bound().is_some_and(|b| b.guest) {
                 match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device))) {
                     Ok(v) => self.privnet.set_ledger(&v, true),
@@ -1724,6 +1727,7 @@ impl Device {
                 }
             }
         }
+        self.guest_turn();
         self.offer_records();
         if let Ok(me) = self.account_key() {
             self.privnet.mine(me);

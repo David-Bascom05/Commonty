@@ -7,7 +7,8 @@
 // signed records this box holds, and only with what its place there allows
 // (commonty-accounts-guests access): the owner and managers everything, players
 // and guests its status, its players and its mods. The server's credentials
-// go to its owner only.
+// go to its owner only. One ask is about no server here: `{"servers":{..}}`,
+// which servers a guest's device reaches (my_servers.rs).
 //
 // And the network's wake: a packet for an asleep game server's node, which
 // has no port here, asks the compute service's wake.sock to start it.
@@ -88,6 +89,8 @@ pub struct Game {
     pub socket: PathBuf,
     pub router: Arc<Router>,
     pub keeper: Arc<Keeper>,
+    /// what tells a guest's device its servers
+    pub mine: Option<Arc<crate::my_servers::MyServers>>,
 }
 
 impl Game {
@@ -121,6 +124,11 @@ impl Game {
         if (&mut s.recv).take(ASK_MAX + 1).read_to_end(&mut ask).await.is_err() {
             return;
         }
+        if let Some(answer) = self.servers(&ask, &peer).await {
+            let _ = s.send.write_all(format!("{answer}\n").as_bytes()).await;
+            let _ = s.send.shutdown().await;
+            return;
+        }
         let answer = match self.check(&ask, &peer) {
             Ok((line, place, v)) => match self.ask_service(&line).await {
                 Ok(a) => json!({"ok": shown(place, &v, a)}).to_string(),
@@ -131,6 +139,15 @@ impl Game {
         let _ = s.send.write_all(answer.as_bytes()).await;
         let _ = s.send.write_all(b"\n").await;
         let _ = s.send.shutdown().await;
+    }
+
+    // the answer to `{"servers":{..}}`, None for any other ask
+    async fn servers(&self, ask: &[u8], peer: &NodeKey) -> Option<Value> {
+        let v: Value = serde_json::from_slice(ask).ok()?;
+        let shown = v.get("servers")?.clone();
+        let (Some(m), key) = (self.mine.clone(), peer.0) else { return Some(json!({ "error": "no game servers here" })) };
+        // signatures are checked and records written
+        tokio::task::spawn_blocking(move || json!({ "ok": m.list(&key, &shown) })).await.ok()
     }
 
     // the ask, checked against the asker's place, as the line the compute

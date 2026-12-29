@@ -1460,7 +1460,7 @@ fn the_roots_table_follows_rotations_and_drops_removed_members() {
 // and the storage Worker serve, so a guest's registered root is not in it
 #[test]
 fn a_guest_is_not_in_the_roots_table() {
-    use commonty_accounts_worker::removed::roots_by_storage;
+    use commonty_accounts_worker::removed::{guest_roots, roots_by_storage};
     let mut w = World::new();
     owner_in(&mut w);
     ann_in(&mut w);
@@ -1470,6 +1470,11 @@ fn a_guest_is_not_in_the_roots_table() {
     let table = |w: &World| roots_by_storage(&check_log(fleet(), &admins(), &w.records()).unwrap());
     assert!(table(&w).contains_key(&public(60)), "a member is");
     assert!(!table(&w).contains_key(&public(70)), "a guest is not");
+    // but in the guests' own, until they are removed; no member ever is
+    let guests = |w: &World| guest_roots(&check_log(fleet(), &admins(), &w.records()).unwrap()).into_iter().collect::<Vec<_>>();
+    assert_eq!(guests(&w), vec![(public(70), public(70))]);
+    w.one(signed(&names_act(OWNER, 3, Action::Remove(public(5))), 50)).unwrap();
+    assert!(guests(&w).is_empty());
 }
 
 fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
@@ -3771,6 +3776,30 @@ fn ledger_of(v: Value) -> Value {
     serde_json::from_str(v["body"].as_str().unwrap()).unwrap()
 }
 
+// the servers' records in an answer, and whether the whole ledger is with them
+fn servers_of(v: &Value) -> (BTreeMap<String, Value>, bool) {
+    assert_eq!(v["k"], "guests-list");
+    let mut out = BTreeMap::new();
+    let mut whole = false;
+    for r in v["records"].as_array().unwrap() {
+        let body: Value = serde_json::from_str(r["body"].as_str().unwrap()).unwrap();
+        match r["k"].as_str().unwrap() {
+            "guests" => whole = true,
+            "guests-at" => drop(out.insert(body["thing"].as_str().unwrap().to_string(), body)),
+            k => panic!("{k}"),
+        }
+    }
+    (out, whole)
+}
+
+// gus takes the link: he is answered with that server's guests, never the
+// whole ledger; the ledger as a member's device then reads it
+fn accepted(w: &mut World, at: u64) -> Value {
+    let (servers, whole) = servers_of(&guest_step(w, 5, 71, at, accept()).unwrap());
+    assert!(!whole && servers.len() == 1);
+    ledger_of(guest_read(w, OWNER, 50).unwrap())
+}
+
 const LINK: [u8; 32] = [88; 32];
 
 fn link_token() -> String {
@@ -3822,7 +3851,7 @@ fn a_guest_step_is_taken_only_from_a_device_that_speaks_for_its_account_now() {
     let l = ledger_of(guest_step(&mut w, OWNER, 50, now + 300, invite).unwrap());
     assert_eq!((l["guests"].clone(), l["grants"].clone()), (json!([]), json!([])));
     assert_eq!(w.store.0.keys().filter(|k| k.starts_with("~guests/")).count(), 1);
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["guests"][0]["key"], hex::encode(public(5)));
     assert_eq!(l["grants"][0]["thing"], game);
     assert_eq!(l["grants"][0]["by"], hex::encode(public(OWNER)));
@@ -3856,7 +3885,7 @@ fn a_member_who_is_removed_takes_the_guests_they_invited() {
     let game = commonty_accounts_guests::game_thing(&public(1), "craft");
     let now = w.now;
     guest_step(&mut w, 1, 51, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["grants"].as_array().unwrap().len(), 1);
     w.one(signed(&names_act(OWNER, 4, Action::Remove(public(1))), 50)).unwrap();
     let after = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
@@ -3878,11 +3907,83 @@ fn an_organisations_game_is_shared_by_those_it_lets_manage_everything() {
     assert!(guest_step(&mut w, 1, 51, now, invite.clone()).is_err(), "write is not managing");
     w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, g("manage"))).unwrap();
     guest_step(&mut w, 1, 51, now, invite).unwrap();
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["grants"][0]["thing"], game);
     // taken back in the organisation: the guest's grant goes with it
     w.post("/v1/access", change(&w, &rec, 3, OWNER, 50, g("write"))).unwrap();
     assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap())["grants"], json!([]));
+}
+
+fn with_servers(mut body: Value) -> Value {
+    body["servers"] = json!(true);
+    body
+}
+
+// Each server's guests are a record of their own: a guest hears of the ones
+// their step was about and of no other server, guest or name; a member's
+// device that asks for them gets every one, with the whole ledger for boxes
+// of an earlier release. A record moves only when its own guests do, and
+// stays, empty, after the last one left
+#[test]
+fn a_guest_is_answered_with_their_own_servers_and_nothing_else() {
+    use commonty_accounts_guests::{game_thing, link_key, prove};
+    use commonty_accounts_worker::guestbook::{read_bytes, short_key};
+    let (mut w, _) = guests_world();
+    let now = w.now;
+    // a second guest, zed (6), on another server
+    w.one(signed(&names_act(1, 3, Action::InviteGuest(public(6))), 51)).unwrap();
+    w.one(signed(&names_act(6, 1, Action::Claim(name("zed"))), 6)).unwrap();
+    w.one(register(6, 1, 72, 73)).unwrap();
+    let (craft, mine) = (game_thing(&public(OWNER), "craft"), game_thing(&public(1), "mine"));
+    let link = |n: u8| (hex::encode(link_key(&[n; 32]).verifying_key().to_bytes()), n);
+    let take = |w: &mut World, who: u8, by: u8, l: &(String, u8), name: &str| {
+        let proof = hex::encode(prove(&[l.1; 32], &public(who)));
+        guest_step(w, who, by, now, json!({ "do": "accept", "token": l.0, "name": name, "proof": proof })).unwrap()
+    };
+    guest_step(&mut w, 1, 51, now, json!({ "do": "invite", "thing": mine, "token": link(61).0 })).unwrap();
+    let zed = take(&mut w, 6, 73, &link(61), "Zed");
+    assert!(zed.to_string().contains("Zed"));
+    guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": craft, "token": link(62).0 })).unwrap();
+    let gus = take(&mut w, 5, 71, &link(62), "Gus");
+    let (servers, whole) = servers_of(&gus);
+    assert!(!whole && servers.keys().eq([&craft]) && !gus.to_string().contains("Zed"), "{gus}");
+    let said = &servers[&craft]["grants"][0];
+    assert_eq!((&said["guest"], &said["name"], &said["by"]), (&json!(short_key(&public(5))), &json!("Gus"), &json!(short_key(&public(OWNER)))));
+    // leaving a server he is not on tells him nothing of it
+    let none = guest_step(&mut w, 5, 71, now, json!({ "do": "leave", "thing": mine })).unwrap();
+    assert_eq!(servers_of(&none), (BTreeMap::new(), false));
+    // a member's device: as before unless it asks, then every server's
+    let ask = {
+        let sig = hex::encode(signing(50).sign(&read_bytes(&fleet(), &public(OWNER), &public(50), now)).to_bytes());
+        with_servers(json!({ "account": hex::encode(public(OWNER)), "by": hex::encode(public(50)), "time": now, "signature": sig }))
+    };
+    let l = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
+    let (all, whole) = servers_of(&asked(&mut w, "/v1/guests/read", &ask).unwrap());
+    assert!(whole && all.len() == 2 && all.contains_key(&craft) && all.contains_key(&mine));
+    assert_eq!(all[&craft], servers[&craft], "the same record for everyone");
+    assert!(all[&mine]["version"].as_u64() < all[&craft]["version"].as_u64() && all[&craft]["version"].as_u64() <= l["version"].as_u64());
+    // the last guest leaves: the record stands, empty and newer, also after
+    // a restart, and the other server's is unmoved
+    let left = servers_of(&guest_step(&mut w, 5, 71, now, json!({ "do": "leave", "thing": null })).unwrap()).0;
+    assert!(left.keys().eq([&craft]) && left[&craft]["grants"] == json!([]) && left[&craft]["version"].as_u64() > all[&craft]["version"].as_u64());
+    let back = w.restarted();
+    w.s = back;
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide {
+        names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: String::new() }));
+    let (again, _) = servers_of(&asked(&mut w, "/v1/guests/read", &ask).unwrap());
+    assert_eq!((&again[&craft], &again[&mine]), (&left[&craft], &all[&mine]));
+    // a ledger kept before servers had records: they are signed at the next
+    // read, past every version said before
+    let mut kept: Value = serde_json::from_str(&w.store.0["~guests"]).unwrap();
+    let was = kept["version"].as_u64();
+    kept.as_object_mut().unwrap().remove("servers").unwrap();
+    w.store.0.insert("~guests".into(), kept.to_string());
+    let back = w.restarted();
+    w.s = back;
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide {
+        names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: String::new() }));
+    let (moved, _) = servers_of(&asked(&mut w, "/v1/guests/read", &ask).unwrap());
+    assert!(moved.keys().eq([&mine]) && moved[&mine]["version"].as_u64() > was && moved[&mine]["grants"] == all[&mine]["grants"]);
 }
 
 #[test]
@@ -4194,7 +4295,7 @@ fn a_closed_organisation_manages_no_guest() {
     let now = w.now;
     w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
     guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["grants"].as_array().unwrap().len(), 1);
     w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "close"}))).unwrap();
     assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap())["grants"], json!([]));

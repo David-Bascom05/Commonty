@@ -34,13 +34,10 @@ import Passwords
 #print axioms Transport.Relay.admit_inv
 #print axioms Transport.Relay.admitted_listed
 #print axioms Transport.Relay.revoked_refused
-#print axioms Transport.RelayGuests.admit_inv
-#print axioms Transport.RelayGuests.admitted_listed
-#print axioms Transport.RelayGuests.revoked_refused
-#print axioms Transport.RelayGuests.admitL_inv
-#print axioms Transport.RelayGuests.admitL_granted
-#print axioms Transport.RelayGuests.sweepL_inv
-#print axioms Transport.RelayGuests.sweepL_granted
+#print axioms Transport.RelayGuests.admitted_served
+#print axioms Transport.RelayGuests.ungranted_refused
+#print axioms Transport.RelayGuests.left_out_refused
+#print axioms Transport.RelayGuests.sweep_served
 #print axioms Transport.Notify.knows_notifyOnly
 #print axioms Transport.Notify.never_storage
 #print axioms Transport.Notify.revoked_gets_no_previews

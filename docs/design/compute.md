@@ -696,8 +696,8 @@ Built:
   at a time (`check_more` on from the log held), account chains
   (`replaces_valid`, at the root the log holds), organisations' access
   records a page of changes at a time (folded with the names key's word on
-  each place), the guests ledger signed whole by the names key (a higher
-  version replaces it), and the controller's placements (its signed `seq` orders them,
+  each place), the guests ledger signed by the names key, whole and
+  a record a server (of each server's guests the higher version counts), and the controller's placements (its signed `seq` orders them,
   kept as a high-water mark on disk after one runs out, and a `gone`
   tombstone, said for at least two days, ends one). Malformed or small-order signer keys sign nothing;
   signatures are checked strictly. A box keeps everything and passes what it
@@ -1138,11 +1138,13 @@ stable, and changes are noted here.
   - The users Worker orders guests' steps (`/v1/guests`, guestbook.rs:
     invite, accept, revoke, cancel, leave, each signed by a device of the
     account over `step_bytes`) with commonty-accounts-guests' rules and
-    signs the ledger whole with the names key after each change (`version`
-    only up), tidied when read. Guests' names and grants never go out
+    signs the ledger with the names key after each change, whole and a
+    record a server (`version` only up, one count for both), tidied when
+    read. Guests' names and grants never go out
     unasked: only a member's device reads it, signed
-    (`POST /v1/guests/read`, `read_bytes`). A step's answer is the new
-    signed ledger, which the device offers its box over the feed, so a
+    (`POST /v1/guests/read`, `read_bytes`). A step's answer is the
+    signed record of the server it was about, and for a member the whole
+    ledger too, which the device offers its box over the feed, so a
     revoke reaches the networks at once; members' devices read and offer it
     every six hours as a safety net (`READ_EVERY`). A
     grant counts on a server's network only where its inviter is a member
@@ -1162,8 +1164,8 @@ stable, and changes are noted here.
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
-    holds about 150 grants; it becomes one record a server (games.md, How
-    a guest's device reaches its server).
+    holds about 150 grants; a server's own record (`Rec::GuestsAt`) holds
+    250 (games.md, How a guest's device reaches its server).
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.

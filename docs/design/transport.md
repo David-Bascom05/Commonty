@@ -103,25 +103,17 @@ record names is closed with code 403 before it is handed on.
   A revoked device can still be served by a relay that has not seen the
   newer chain yet: that costs relay bandwidth only (everything on it is
   encrypted and checked end to end), and each key is rate-limited.
-- Guests: to be replaced by games.md, How a guest's device reaches its
-  server (no pass; the ledger alone decides). As built now, they show a
-  pass instead of a chain: their
-  inviter's chain, the invite one of the inviter's devices signed (the
-  thing, the link's public key, the box hosting it, until when, at most a
-  day), and the link key's signature over the guest's own key. Served
-  while the inviter is a member, the signing device is in the newest chain
-  held for the inviter's account, the pass has not run out, and the guests
-  ledger the box holds (signed by the users Worker's names key, kept by
-  the box's network keeper) grants the pass's thing to a guest whose
-  newest chain lists the key; one key per invite, and the per-client byte
-  rate as for everyone. A relay with no ledger serves no guest. The
-  ledger's word counts at once: a guest taken off is closed at the next
-  sweep. The inviter's device signs the pass again while the grant holds,
-  at most a day ahead. The relay cannot hold a guest to the box it
-  was invited to: iroh's relay forwards to any key and has no hook per
-  packet (only `on_connect`). What keeps a guest to its server is end to
-  end: the host box's own check of the guest's key; any other box refuses
-  it (403).
+- Guests ([games.md](games.md), How a guest's device reaches its server): a
+  guest's device shows its own account's chain, as a member's does. A relay
+  serves it while the network records its box holds have the key on some
+  game server's network; one whose box holds no records serves no guest.
+  The records' word counts at once: a guest taken off its last server is
+  closed at the next sweep. The box keeps the chain it is shown, when the
+  users log lists it as a guest's, and passes it on to the other boxes. The
+  per-client byte rate is as for everyone. The relay cannot hold a guest to
+  one box: iroh's relay forwards to any key and has no hook per packet (only
+  `on_connect`). What keeps a guest to its server is end to end: each box's
+  own check of the guest's key.
 - `proofs/model/Transport/Trust.lean` models both rules: connections and
   relay admission, members' devices and guests.
 
@@ -154,8 +146,8 @@ to members, the fleet's boxes and guests.
 - The relay's address, its UDP port and the SHA-256 of its self-signed
   certificate go in the box's signed reach record (`commonty storage relay
   v1`, beside its addresses), marked checked or not. Boxes give it to
-  members' devices, the fleet's boxes, and guests with a valid pass (to
-  guests the relays alone, never a house address). At bind the storage
+  members' devices and the fleet's boxes (guests, once "My servers" is
+  built, get the relays alone, never a house address). At bind the storage
   Worker checks the relay names the address the bind came from and signs a
   voucher (`commonty storage relay vouch v1`), keeping nothing; nodes use a
   relay only with a voucher under 30 days old, so a box names a relay at
@@ -185,9 +177,8 @@ to members, the fleet's boxes and guests.
 
 ## Not built
 
-- The guest's own app flow (the pass is made, and made again each day, by
-  the inviter's device; nothing hands it over yet) and a `GuestLedger`
-  reading the guests ledger.
+- How a guest's device learns the relays' addresses, and its own app flow
+  (games.md, "My servers").
 - The tunnel relay (`transportRelay.url`, relay-<box>.<domain>) still works
   where set; nothing sets it.
 
@@ -201,10 +192,10 @@ to members, the fleet's boxes and guests.
   box relays. Then one box's router maps its relay's ports: a box of the
   other home checks it and it becomes a relay, its address discovery gives
   the other box its NAT's address, pieces go through it when punching is
-  blocked, a stranger is not served, a guest is by its pass, and a member's
+  blocked, a stranger is not served, and a member's
   device is closed when the users log drops the member.
-- The storage Worker gives a box's relay only to members, boxes and guests
-  with a pass (workers/storage/worker.test.mjs).
+- The storage Worker gives a box's relay only to members and boxes
+  (workers/storage/worker.test.mjs).
 - App to box from desktop and from Android.
 - A key not in the signed records is refused before any request.
 

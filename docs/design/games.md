@@ -230,8 +230,9 @@ hack: Git's guests use it later (git.md, Who may post).
 
 ## How a guest's device reaches its server
 
-Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule is
-built; the others are not yet. A guest's device gets one server's game ports
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule, the
+ledger a server, the relays and "my servers" are built, in the boxes, the
+Workers and the app; the others are not yet. A guest's device gets one server's game ports
 and what its page shows, for as long as the owner lets it, and nothing else
 of the fleet.
 
@@ -270,42 +271,71 @@ What a guest's key may reach:
 
 "My servers":
 
-- The guest's device sends its account's chain and, just after it took an
-  invite, the signed ledger the accept was answered with. The box takes
-  both as records (`Keeper::take`, the checks every record gets) and passes
-  them to the other boxes, so the server's own box knows the device before
-  it connects.
+- `core/storage/net/src/my_servers.rs`. The guest's device sends its
+  account's chain and, just after it took an invite, the signed record of
+  that server's guests the accept was answered with. The box takes both as
+  records (`Keeper::take`, the checks every record gets) and passes them to
+  the other boxes, so the server's own box knows the device before it
+  connects. It takes a chain only from a device that chain lists, and only a
+  guest's; of the records, only those of a server's guests, four at most.
 - The answer names only servers the guest reaches now, by the rule the
   networks are made with (`records::networks`). For each: the controller's
   signed placement, the server's address and the device's own on that
-  network, and the signed relay records of the box it runs on. No home
-  address, no users log, no ledger, no other guest's chain. A guest who
+  network. Beside them the relays of the fleet that passed their check, as
+  their boxes signed them: a box sits on any of them and does not say which
+  (transport.md), so the server's own box's record would not be enough. No
+  home address, no users log, no ledger, no other guest's chain. A guest who
   reaches nothing is answered with an empty list, the same as a stranger.
-- The device checks the placement's signature and that it names a server
-  the guest accepted, and the box against the signed boxes list. It makes
-  its network of those two nodes alone. It asks again when a connection
-  ends and twice a day (a placement lasts 36 hours), so a server that moved
-  is found.
+- A device already on a server's network asks that server's box on
+  `commonty/game/1` (`{"servers": {"chain", "records"}}`), directly or
+  through our relays. Any other (new, or its server moved) sends the same to
+  any box as a signed frame (`Op::Servers`), its answer sealed to a one-time
+  key in it, so whoever carries it reads neither a server nor a relay.
+- The device (`app/device/src/my_servers.rs`) checks the placement's
+  signature and time, its box against the signed boxes list, and that both
+  addresses are those the names make: the box's word is only whether an IPv4
+  address is this node's or a namesake's. It makes its network of those two
+  nodes alone (`Keeper::set_given`), and takes the fleet's relays from the
+  answer, for no box gives a guest the reach book. A server its own records
+  lack is listed too: the answer to an accept can be lost, and boxes hold
+  grants only as the names key signed them.
+- It asks after an accept and a leave, when a connection to a server's box
+  ends or its page is not answered (at most every 15 minutes), and twice a
+  day (a placement lasts 36 hours), so a server that moved is found. The
+  server's own box first, then up to three others by frame; while none
+  answers, from every two minutes to every two hours.
+- A server is off the list once its own box, or two boxes, answer without
+  it: one that is behind empties no list. The last answer is kept on the
+  device, so the list and the networks are there at the next start.
 - First contact, while no box knows the device: through the storage
   Worker's relay, which passes this one ask and nothing else for a key that
   is no member's. The chain in it must be at a root in force in the users
-  Worker's signed roots table and list the key that signed. At most 20 an
-  hour a device and 2,000 an hour for all guests together, counted apart
-  from members' budgets, so guests cannot spend theirs. After that the
+  Worker's signed roots table (its `guests`, apart from the members, whom
+  storage serves) and list the key that signed. At most 20 a day a device
+  and 100 a day for all guests at each box (`RELAY_GUEST`,
+  `RELAY_GUESTS_BOX`), counted apart from members' budgets, so guests cannot
+  spend theirs; a device refused at one box asks another. After that the
   device reaches the boxes through our relays.
 
 The ledger:
 
-- One signed record a server instead of one for all (`{thing, version,
-  grants}`, names key, a higher version replaces a lower): no limit of 150
-  grants for the whole fleet, and an accept or a leave is answered with
-  that one server's record. So a guest's device can read the names and keys
+- One signed record a server beside the one for all (`{thing, version,
+  grants}`, `guestbook::ServerGuests`, names key, a higher version replaces a
+  lower): no limit of 150 grants for the whole fleet, and a guest's accept or
+  leave is answered with that one server's record, never the whole ledger;
+  the feed sends a guest's device no more either. So a guest's device can read the names and keys
   of the guests of a server it was invited to, whom its page shows playing,
   and of no other. One server's record holds about 250 guests; the accept
   past that is refused with the reason, a revoke never.
-- A box takes the whole ledger until it has seen a record for a server,
-  and from then on that server's record alone, so boxes of two releases
-  agree on who was removed.
+- A server's record carries the whole ledger's version of when its guests
+  last changed, so of the two the higher version is the newer word on that
+  server, whichever came first (`kept::guests_now`), and boxes of two
+  releases agree on who was removed. The record of a server whose last guest
+  left stays, empty.
+- Members' devices read and offer both, for boxes of an earlier release know
+  only the whole one. It goes once no box or app needs it.
+- A guest taken off a server is off its network at once; their own app
+  stops listing it with its next ask, which the ended connection brings on.
 
 The relays:
 
@@ -314,7 +344,8 @@ The relays:
   on some game server's network (`records::networks`: the grant, the
   inviter still a member who may invite there, the guest not removed). A
   relay with no log or no ledger serves no guest. The inviter's device need
-  not be on.
+  not be on. The box keeps the chain it is shown and passes it on, so the
+  server's own box knows the device (`relay_gate.rs`, `BoxGuests`).
 - A relay cannot hold a guest to one box (iroh forwards to any key); each
   box's own check does. What a guest gains at another box is a refused
   connection. The byte rate a key is the members'.
@@ -859,11 +890,11 @@ Built:
   out, a grant taken off), so a revoke, cancel or leave always applies and
   only an accept waits for room; a unit test pins an organisation's Read to
   joining and its Manage to settings, console and start and stop.
-- A box's relay serves a guest's key only while the guests ledger the box
-  holds grants the pass's thing to a guest whose newest chain lists the
-  key (`relay_gate.rs`, the box's network keeper as `GuestLedger`); a
-  relay with no ledger serves no guest, and a guest taken off is closed
-  at the next sweep (transport.md, Relays).
+- A box's relay serves a guest's device by its own chain, only while the
+  records the box holds have it on some game server's network
+  (`relay_gate.rs`, `Guests`); a relay with no records serves no guest, and
+  a guest taken off its last server is closed at the next sweep
+  (transport.md, Relays).
 - The Games screen (`app/web/screens/games`): the library of name tiles
   and covers with search, the ribbon (460 px, the 450 px cover standing proud, the fields
   scrolling with a fade, Start at the far right), My servers, and a
@@ -1029,12 +1060,13 @@ Not yet:
   room for two or three.
 - A guest's device reaching the fleet, and the link opening the app: designed
   (How a guest's device reaches its server), not built. Today the link is
-  pasted, and the relays still ask for a pass nothing hands to the guest.
-- The signed guests ledger (guests and their grants) is still one record
-  and grows with every accepted guest: past about 150 grants it outgrows
-  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
-  Worker keeps it beside the guests' list and holds an accept back (never a
-  revoke, cancel or leave) once that nears the storage's 2 MB value.
+  pasted, and nothing tells a guest's device where its server or the relays
+  are ("My servers").
+- The whole guests ledger goes on beside the servers' records for boxes and
+  apps of an earlier release, which past about 150 grants take no newer one
+  (compute.md, Limits). The users Worker keeps it beside the guests' list
+  and holds an accept back (never a revoke, cancel or leave) once that nears
+  the storage's 2 MB value.
 - Organisations' servers at the controller: joining by Read and settings
   and console by Manage are the box's, from the access records it holds
   (above); the controller makes servers for members only. What it would

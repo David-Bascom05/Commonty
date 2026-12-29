@@ -327,7 +327,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             if let Some(first) = disk_servers.first().cloned() {
                 listed.set_names_ok(Arc::new(move |n| first.fleet_named_ok(n)));
             }
-            let server: Arc<dyn Handle> = Arc::new(boxed);
+            let boxed = Arc::new(boxed);
+            let server: Arc<dyn Handle> = boxed.clone();
             // copies across homes (copies.rs): this box's room, the fleet
             // services it runs where the book names it, members' copies
             let copies = cfg.copies.clone().map(|c| {
@@ -496,6 +497,16 @@ fn run(cli: Cli) -> Result<(), Error> {
                     eprintln!("network: the node key not written: {e}");
                 }
             }
+            // a guest's device asks any box which servers it reaches
+            let my_servers = keeper.clone().map(|k| {
+                let listed = listed.clone();
+                let m = Arc::new(commonty_storage_net::my_servers::MyServers {
+                    guests: commonty_storage_net::relay_gate::BoxGuests { keeper: k, feed: feed.clone() },
+                    book: Box::new(move || listed.book()),
+                });
+                boxed.set_my_servers(m.clone());
+                m
+            });
             let net_trust = commonty_network::NetTrust::new();
             for s in &disk_servers {
                 s.set_feed(feed.clone());
@@ -620,10 +631,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     // beside the key, outside the piece store
                     cfg.key_file.parent().map(|d| d.join("relay-chains")),
                 );
-                // guests by the signed guests ledger the keeper holds; with no
+                // guests by the network records the keeper holds; with no
                 // keeper, no guests
                 let gate = match &keeper {
-                    Some(k) => gate.with_guests(k.clone()),
+                    Some(k) => gate.with_guests(Arc::new(commonty_storage_net::relay_gate::BoxGuests { keeper: k.clone(), feed: feed.clone() })),
                     None => gate,
                 };
                 let _ = relay_gate.set(gate.clone());
@@ -835,7 +846,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 };
                 let game: Option<commonty_storage_net::link::Other> = match (&cfg.compute_game, &router, &keeper) {
                     (Some(sock), Some(r), Some(k)) => {
-                        let g = Arc::new(commonty_storage_net::game::Game { socket: sock.clone(), router: r.clone(), keeper: k.clone() });
+                        let g = Arc::new(commonty_storage_net::game::Game { socket: sock.clone(), router: r.clone(), keeper: k.clone(), mine: my_servers.clone() });
                         eprintln!("game servers: the app's asks through {}", sock.display());
                         Some(Arc::new(move |conn| Box::pin(g.clone().answer(conn))))
                     }

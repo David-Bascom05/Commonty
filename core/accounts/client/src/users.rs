@@ -1453,26 +1453,29 @@ impl Users {
 
     // A guest step (games.md, Guests): a member's invite link to a game
     // server they manage, a guest taking one, a revoke, a cancel, a leave.
-    // Answered with the guests ledger the names key signed after it, as the
-    // feed carries it (`{"k":"guests","body","sig"}`); the boxes and devices
-    // check that signature themselves.
+    // Answered with what the names key signed after it, as the feed carries
+    // it: the records of the servers the step was about, and for a member the
+    // whole ledger first (`{"k":"guests-list","records"}`; a Worker of an
+    // earlier release answers the ledger alone). The boxes and devices check
+    // the signatures themselves.
     pub fn guest_step(&self, account: &Key, by: &dyn Speaker, act: &commonty_accounts_worker::guestbook::Act) -> Result<Value, String> {
         use commonty_accounts_worker::guestbook::step_bytes;
         let body = |time: u64| {
             let sig = by.sign(&step_bytes(&self.owner, account, &by.public(), act, time));
-            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "act": act, "time": time, "signature": hex::encode(sig) })
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "act": act, "time": time, "signature": hex::encode(sig), "servers": true })
                 .to_string()
         };
         self.timed(&|t| self.call("POST", "/v1/guests", body(t).as_bytes()))
     }
 
-    // The guests ledger as the names key last signed it: a member's device
+    // The guests ledger as the names key last signed it, and every server's
+    // record: a member's device
     // asks, signed (guests' names and grants never go out unasked)
     pub fn guests_ledger(&self, account: &Key, by: &dyn Speaker) -> Result<Value, String> {
         use commonty_accounts_worker::guestbook::read_bytes;
         let body = |time: u64| {
             let sig = by.sign(&read_bytes(&self.owner, account, &by.public(), time));
-            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig) }).to_string()
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig), "servers": true }).to_string()
         };
         self.timed(&|t| self.call("POST", "/v1/guests/read", body(t).as_bytes()))
     }

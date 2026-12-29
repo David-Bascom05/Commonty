@@ -98,6 +98,9 @@ pub enum Joined {
 // each (network, node) joined, how, and its in-app stack
 type JoinedMap = Arc<Mutex<BTreeMap<(NetId, String), (Joined, Option<Arc<Stack>>)>>>;
 
+// the guests ledger's records, by the server each is of (none: the whole one)
+type Ledgers = BTreeMap<Option<String>, Vec<u8>>;
+
 /// Who may join a game server by its owner's list
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerList {
@@ -172,7 +175,7 @@ pub struct Privnet {
     keeper: Mutex<Option<Arc<Keeper>>>,
     running: Mutex<Option<Running>>,
     // the guests ledger as last read or answered, and when it was read
-    ledger: Mutex<(Option<Vec<u8>>, u64)>,
+    ledger: Mutex<(Ledgers, u64)>,
     // invite lists this device signed, by thing
     invites: Mutex<BTreeMap<String, Vec<u8>>>,
     // each (network, node) joined, and how
@@ -270,19 +273,26 @@ impl Privnet {
         self.let_in.lock().unwrap_or_else(|e| e.into_inner()).has(orgs, owner, thing)
     }
 
-    /// A guests ledger this device was given (a step's answer, a read):
-    /// kept and offered to the box
-    pub fn set_ledger(&self, record: &Value, read: bool) {
-        if record["k"].as_str() != Some("guests") {
+    /// The guests ledger this device was given (a step's answer, a read),
+    /// whole or a server's records: kept and offered to the box
+    pub fn set_ledger(&self, answer: &Value, read: bool) {
+        let records = kept::guest_records(answer);
+        if records.is_empty() && answer["k"].as_str() != Some("guests-list") {
             return;
         }
         let mut l = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
-        l.0 = Some(record.to_string().into_bytes());
+        for r in &records {
+            let of = match kept::Rec::decode(r) {
+                Some(kept::Rec::GuestsAt { body, .. }) => serde_json::from_str::<Value>(&body).ok().and_then(|b| b["thing"].as_str().map(String::from)),
+                _ => None,
+            };
+            l.0.insert(of, r.clone());
+        }
         if read {
             l.1 = now();
         }
         if let Some(k) = self.held() {
-            k.take(&[record.to_string().into_bytes()], now());
+            k.take(&records, now());
         }
     }
 
@@ -382,9 +392,7 @@ impl Privnet {
         for (id, changes) in access {
             out.extend(kept::access_pages(id, changes));
         }
-        if let Some(l) = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).0.clone() {
-            out.push(l);
-        }
+        out.extend(self.ledger.lock().unwrap_or_else(|e| e.into_inner()).0.values().cloned());
         let signed = self.invites.lock().unwrap_or_else(|e| e.into_inner());
         out.extend(signed.values().cloned());
         let me = hex::encode(me);

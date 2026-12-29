@@ -168,6 +168,7 @@ export function relayCaps() {
     quiet: rustCaps('QUIET'),
     mailbox: workerCaps('RELAY_BOX'),
     mailboxQuiet: workerCaps('RELAY_QUIET_BOX'),
+    guests: workerCaps('RELAY_GUESTS_BOX'),
     from: workerCaps('RELAY_FROM'),
     fromQuiet: workerCaps('RELAY_QUIET_FROM'),
     quietAt: constant('workers/alerts/worker.js', /^export const USAGE_QUIET = ([\d.]+);/m, 'the fleet\'s quiet share'),
@@ -184,8 +185,10 @@ export function relayWorstDay(m, b, c = relayCaps(), use = USE) {
   const devices = m * use.devicesPerMember;
   const nodes = b + devices;
   const workers = b * c.box.day + devices * c.device.day + nodes * c.quiet.day;
-  const objects = Math.min(workers, b * (c.mailbox.day + c.mailboxQuiet.day));
-  return { workers, objects };
+  // guests' devices have a count of their own at each box
+  const guests = b * c.guests.day;
+  const objects = Math.min(workers, b * (c.mailbox.day + c.mailboxQuiet.day)) + guests;
+  return { workers: workers + guests, objects };
 }
 
 // ---- the sources: what each costs a day for `m` members and `b` boxes,

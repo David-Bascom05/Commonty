@@ -33,6 +33,7 @@ pub mod hooks;
 pub mod instance;
 pub mod invites;
 pub mod kept;
+pub mod my_servers;
 pub mod net;
 pub mod notes;
 pub mod notify;

@@ -1842,6 +1842,7 @@ dependencies = [
  "commonty-app-device",
  "commonty-app-keystore",
  "commonty-control-worker",
+ "commonty-feed",
  "commonty-games-core",
  "commonty-games-mods",
  "commonty-network",
@@ -3419,7 +3420,6 @@ name = "commonty-transport-testing"
 version = "0.1.0"
 dependencies = [
  "commonty-accounts-core",
- "commonty-accounts-guests",
  "commonty-feed",
  "commonty-storage",
  "commonty-storage-net",
