@@ -180,6 +180,7 @@ await look({
         if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
       }
       const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
+      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const there = (id) => `Boolean(document.querySelector('.msg[data-id="${id}"]'))`;
       // a conversation: one row with its count; the others stand around the
       // message, unread ones open, and an archive takes all of it
@@ -212,6 +213,25 @@ await look({
       await row("2");
       await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
       if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");
+      // exactly that address goes to the Trash from now on, and Undo or the same menu ends it
+      const sender = async (item) => {
+        if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
+        else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("The sender"); }
+        await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === ${JSON.stringify(item)})`, `the sender's menu has no ${item}`);
+        await picksIn(item);
+      };
+      const rules = await p.run("window.__rules.length"), blocked = (n) => `window.__rules.length === ${rules} + ${n}`;
+      await sender("Block sender");
+      await see(`${blocked(1)} && ((r) => r.from === "somebody.with.a.long.address@mail.example.com" && r.trash && !r.to && !r.words)(window.__rules.at(-1))`, "a blocked sender has no filter of exactly its address");
+      await sender("Unblock sender");
+      await see(blocked(0), "a sender does not come off the block");
+      // a member by the whole address, that nobody outside has
+      await row("1");
+      await see(`document.querySelector(".sender .route")?.textContent.startsWith("bob")`, "the member's message is not open");
+      await sender("Block sender");
+      await see(`${blocked(1)} && window.__rules.at(-1).from === "bob@example.com"`, "a member is not blocked by the whole address");
+      await sender("Unblock sender");
+      await see(blocked(0), "a member does not come off the block");
       await row("30"); await pause(); await row("1");
       const lines = `document.querySelectorAll(".turn").length`;
       await see(`${lines} === 3 && document.querySelector(".earlier")?.label === "9 earlier messages"`, "a long conversation's middle is not behind one line");
@@ -421,7 +441,6 @@ await look({
         await see(`document.querySelector('.msg[data-id="1"]')`, "Mail does not come back from its settings");
       }
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
-      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const here = `[...document.querySelectorAll(".items .msg")].map((m) => m.dataset.id).join()`;
       const undoes = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
       const inFolder = async (name) => {

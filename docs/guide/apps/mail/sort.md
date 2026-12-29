@@ -11,6 +11,7 @@ Open a message first.
 - **Archive** takes it out of the inbox and keeps it under **Archive**. In the list, hold the mouse over a message to archive or delete it without opening it. On a phone, push the message to the left or right in the list.
 
 - **Delete** moves it to **Trash**. To get it back, open it there and click **Put back**.
+- **Block sender**: click the dots at the right of the sender. What comes from that address then goes to **Trash**. **Unblock sender** in the same place ends it, and the block is listed under **Filters** in Mail settings.
 
 After each of these, **Undo** stands in the note at the bottom for a few seconds.
 

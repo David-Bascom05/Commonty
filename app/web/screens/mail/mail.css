@@ -288,6 +288,7 @@
   /* at hand however long the message is; Monty's button stands beside it */
   .phone-acts { display: flex; align-items: center; gap: 8px; flex: none; padding: 10px max(18px, var(--corner-w) + 12px) 14px 18px; border-top: 1px solid var(--line-soft); }
   .phone-acts c-button { flex: 1; }
+  .sender .about { display: none; }
   .reader:has(.reply) .phone-acts, .reply-acts .grow { display: none; }
   .phone-acts c-iconbutton { margin-left: auto; }
   .fab { display: flex; position: absolute; right: 18px; bottom: 24px; width: 60px; height: 60px; border: 0; border-radius: 18px; background: var(--green); color: #fff; align-items: center; justify-content: center; box-shadow: 0 8px 20px rgba(22, 48, 79, .25); cursor: pointer; }

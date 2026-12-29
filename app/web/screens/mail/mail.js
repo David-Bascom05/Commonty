@@ -13,6 +13,7 @@ import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
 import { barButton, fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
+import { blocking } from "./block.js";
 import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
 import { swipes } from "./swipe.js";
@@ -1058,7 +1059,7 @@ function drawMessage() {
       el("span", { className: "names" },
         el("span", { className: "line" }, el("b", { text: e.sent ? `To ${e.to}` : name }), ...badges),
         el("span", { className: "route", text: route })),
-      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e))),
+      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent ? [] : [about(e)])),
   ];
   // a display name dressed as another address: the real one, first
   if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${within(e.snoozed)}` }));
@@ -1098,6 +1099,7 @@ function drawMessage() {
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(canSpam(e) ? [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }] : []),
+      ...(e.sent ? [] : [{ label: "The sender", icon: "person", onpick: () => aboutMenu(r.querySelector(".phone-acts"), e) }]),
       ...(trashed(e) ? [] : [{ label: "Delete", icon: "trash", onpick: () => throwAway(e) }]),
     ], { label: "More", align: "end" }));
   r.replaceChildren(el("div", { className: "reader-in" }, ...parts), acts);
@@ -1109,6 +1111,18 @@ function drawMessage() {
     frame.hidden = false;
     r.querySelector(".html-body").append(frame);
   }
+}
+
+// what is done about who sent it. On a phone it stands in the one menu there
+function about(e) {
+  const more = el("c-iconbutton", { className: "about", icon: "more", label: "More about the sender", onclick: () => aboutMenu(more, e) });
+  return more;
+}
+async function aboutMenu(anchor, e) {
+  try {
+    const block = await blocking(e);
+    if (still(screen, e)) own.opens(anchor, [{ label: "Filter mail like this", icon: "filter", onpick: () => own.always(e) }, ...block], { label: "The sender", align: "end" });
+  } catch (err) { fail(err); }
 }
 
 // whether `e` is still the message open on `mine`: another may have been
