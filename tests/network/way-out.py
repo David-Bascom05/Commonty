@@ -34,4 +34,5 @@ machine.succeed("systemctl restart commonty-retention.service")
 held()
 
 print(machine.succeed(f"{nix['look']} 2>&1"))
+print(machine.succeed(f"{nix['full']} 2048 2>&1"))
 print(machine.succeed("systemd-analyze security commonty-way-out.service --no-pager | tail -1"))

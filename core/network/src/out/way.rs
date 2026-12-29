@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::net::{TcpSocket, TcpStream, UdpSocket};
+use tokio::sync::mpsc;
 
 /// connections and datagrams' ways of one device at once: one more is
 /// refused, and none that runs is cut
@@ -46,13 +46,32 @@ impl Ends {
     }
 }
 
-/// A connection's window by how many there are: the first are fast, and 1024
-/// of them hold 59 MiB each way at most
-fn window(open: usize) -> usize {
-    match open {
-        0..32 => 256 << 10,
-        32..160 => 64 << 10,
-        _ => 16 << 10,
+/// What one connection may hold, by how many there are: the first are fast,
+/// and all of them together stay within the program's memory
+/// (tests/network/way-out-full.py)
+#[derive(Clone, Copy)]
+struct Holds {
+    window: usize,
+    // read from the site at once, and how many of these wait
+    piece: usize,
+    pieces: usize,
+}
+
+impl Holds {
+    fn of(open: usize) -> Holds {
+        match open {
+            0..32 => Holds { window: 256 << 10, piece: 16 << 10, pieces: 8 },
+            32..160 => Holds { window: 32 << 10, piece: 8 << 10, pieces: 2 },
+            _ => Holds { window: 16 << 10, piece: 4 << 10, pieces: 1 },
+        }
+    }
+
+    async fn connect(self, to: SocketAddr) -> std::io::Result<TcpStream> {
+        let s = if to.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }?;
+        // left to the system, it holds megabytes for one that nobody reads
+        s.set_recv_buffer_size(self.window as u32)?;
+        s.set_send_buffer_size(self.window as u32)?;
+        s.connect(to).await
     }
 }
 
@@ -132,9 +151,10 @@ pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<B
     let mut sockets = SocketSet::new(vec![]);
     let mut flows: Vec<Flow> = vec![];
     let mut opening: HashSet<Ports> = HashSet::new();
-    let (opened, mut open) = mpsc::channel::<(Ports, Bytes, Option<std::io::Result<TcpStream>>)>(most);
+    let (opened, mut open) = mpsc::channel::<(Ports, Bytes, Option<std::io::Result<(TcpStream, Holds)>>)>(most);
     let mut ways: HashMap<Ports, mpsc::Sender<Vec<u8>>> = HashMap::new();
-    let room = Arc::new(Semaphore::new(most));
+    // one for each connection, whichever it is
+    let mut held_ways = vec![];
     let mut join = Join::default();
     let mut tasks = tokio::task::JoinSet::new();
     loop {
@@ -150,6 +170,7 @@ pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<B
                 may
             })
         });
+        held_ways.truncate(flows.len() + opening.len());
         iface.poll(Clock::now(), &mut wire, &mut sockets);
         let mut wait = iface.poll_delay(Clock::now(), &sockets).map(|d| Duration::from_micros(d.total_micros())).unwrap_or(IDLE).min(if flows.is_empty() { IDLE } else { Duration::from_millis(50) });
         if held || wait.is_zero() {
@@ -167,17 +188,17 @@ pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<B
                     // no answer: the device asks again, and gives up itself
                     None => {}
                     Some(got) => {
-                        if let Ok(s) = got {
-                            let w = window(flows.len());
+                        if let Ok((s, holds)) = got {
+                            let w = holds.window;
                             let mut t = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; w]), tcp::SocketBuffer::new(vec![0; w]));
                             t.set_timeout(Some(GONE));
                             t.set_nagle_enabled(false);
                             if t.listen(IpListenEndpoint { addr: Some(k.1.ip().into()), port: k.1.port() }).is_ok() {
                                 let _ = s.set_nodelay(true);
-                                let (up, from_local) = mpsc::channel(16);
-                                let (to_local, down) = mpsc::channel::<Vec<u8>>(16);
-                                tasks.spawn(between(s, up, down));
-                                flows.push(Flow { handle: sockets.add(t), up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false, most: w });
+                                let (up, from_local) = mpsc::channel(holds.pieces);
+                                let (to_local, down) = mpsc::channel::<Vec<u8>>(1);
+                                tasks.spawn(between(s, holds.piece, up, down));
+                                flows.push(Flow { handle: sockets.add(t), up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false, most: holds.piece });
                             }
                         }
                         // the packet that asked, once somebody listens; with
@@ -203,6 +224,10 @@ pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<B
             if p.len() > MTU + 200 || !ends.has(from) || from.is_ipv4() != to.is_ipv4() {
                 continue;
             }
+            // those that are over are no longer there
+            if flows.len() + opening.len() + ways.len() >= most {
+                ways.retain(|_, w| !w.is_closed());
+            }
             if let Some((sport, dport, opens)) = tcp_of(&p) {
                 let k = (SocketAddr::new(from, sport), SocketAddr::new(to, dport));
                 let known = opens && sockets.iter().any(|(_, s)| {
@@ -216,16 +241,18 @@ pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<B
                 if opening.contains(&k) {
                     continue;
                 }
-                let at = reach(k.1);
-                if at.is_none() || flows.len() + opening.len() + ways.len() >= most {
+                let open = flows.len() + opening.len();
+                let way = if open + ways.len() < most { share.ways.clone().try_acquire_owned().ok() } else { None };
+                let (Some(at), Some(way)) = (reach(k.1), way) else {
                     // refused at once, by a stack nobody listens in
                     let _ = opened.try_send((k, p, Some(Err(std::io::ErrorKind::PermissionDenied.into()))));
                     continue;
-                }
+                };
                 opening.insert(k);
-                let (at, opened) = (at.expect("asked"), opened.clone());
+                held_ways.push(way);
+                let (holds, opened) = (Holds::of(open), opened.clone());
                 tasks.spawn(async move {
-                    let got = tokio::time::timeout(CONNECT, TcpStream::connect(at)).await.ok();
+                    let got = tokio::time::timeout(CONNECT, holds.connect(at)).await.ok().map(|s| Ok((s?, holds)));
                     let _ = opened.send((k, p, got)).await;
                 });
             } else if let Some((sport, dport, b)) = packet::udp(&p) {
@@ -238,13 +265,10 @@ pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<B
                 }
                 let Some(at) = reach(k.1) else { continue };
                 if flows.len() + opening.len() + ways.len() >= most {
-                    ways.retain(|_, w| !w.is_closed());
-                    if flows.len() + opening.len() + ways.len() >= most {
-                        continue;
-                    }
+                    continue;
                 }
-                let Ok(one) = room.clone().try_acquire_owned() else { continue };
-                let (w, device) = mpsc::channel(64);
+                let Ok(one) = share.ways.clone().try_acquire_owned() else { continue };
+                let (w, device) = mpsc::channel(32);
                 let _ = w.try_send(b.to_vec());
                 ways.insert(k, w);
                 let (tx, share) = (tx.clone(), share.clone());
@@ -264,7 +288,8 @@ async fn datagrams(k: Ports, at: SocketAddr, mut device: mpsc::Receiver<Vec<u8>>
     // so it hears that address alone
     s.connect(at).await?;
     let silent = if k.1.port() == 53 { NAME_SILENT } else { SILENT };
-    let mut b = vec![0u8; 1 << 16];
+    // one longer than any that is carried
+    let mut b = [0u8; packet::UDP_MOST + 1];
     let mut id = 0u32;
     let most = MTU - if k.0.is_ipv6() { 48 } else { 28 };
     loop {

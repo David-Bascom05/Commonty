@@ -375,6 +375,7 @@ crate::out::share: impl Share
 crate::out::share: impl Share :: pub async fn turn(&self, n: usize) -> bool
 crate::out::share: impl Share :: pub fn gone(&self, way: u64)
 crate::out::share: impl Share :: pub fn hear(&self, way: u64, answer: Duration, sent: u64, lost: u64)
+crate::out::share: impl Share :: pub fn of(ways: usize) -> Share
 crate::out::share: impl Share :: pub fn rate(&self) -> f64
 crate::out::share: impl Share :: pub fn says(&self) -> String
 crate::out::share: impl Share :: pub fn spend(&self, n: usize) -> bool
@@ -383,12 +384,13 @@ crate::out::share: impl Share :: pub fn wait(&self) -> Duration
 crate::out::share: impl State
 crate::out::share: impl Way
 crate::out::share: pub const LEAST: f64
-crate::out::share: pub struct Share(Mutex<State>)
+crate::out::share: pub struct Share
 crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends
 crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends :: pub v4: Ipv4Addr
 crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends :: pub v6: Ipv6Addr
 crate::out::way: impl Device for Wire<'_>
 crate::out::way: impl Ends
+crate::out::way: impl Holds
 crate::out::way: impl TxToken for Tx<'_>
 crate::out::way: pub async fn carry(ends: Ends, mut rx: mpsc::Receiver<Bytes>, tx: mpsc::Sender<Bytes>, share: Arc<Share>, reach: Reach, most: usize)
 crate::out::way: pub const MOST: usize

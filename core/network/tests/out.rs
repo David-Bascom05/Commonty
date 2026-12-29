@@ -67,6 +67,10 @@ impl Device for Wire {
 type Asked = Arc<Mutex<Vec<SocketAddr>>>;
 
 fn way_out(most: usize, to: impl Fn(SocketAddr) -> Option<SocketAddr> + Send + Sync + 'static) -> (Phone, Asked) {
+    sharing(Arc::new(Share::default()), most, to)
+}
+
+fn sharing(share: Arc<Share>, most: usize, to: impl Fn(SocketAddr) -> Option<SocketAddr> + Send + Sync + 'static) -> (Phone, Asked) {
     let asked = Asked::default();
     let a = asked.clone();
     let reach: Reach = Arc::new(move |at| {
@@ -74,7 +78,7 @@ fn way_out(most: usize, to: impl Fn(SocketAddr) -> Option<SocketAddr> + Send + S
         to(at)
     });
     let ((to, rx), (tx, from)) = (mpsc::channel(512), mpsc::channel(512));
-    tokio::spawn(carry(ENDS, rx, tx, Arc::new(Share::default()), reach, most));
+    tokio::spawn(carry(ENDS, rx, tx, share, reach, most));
     (Phone { to, from }, asked)
 }
 
@@ -235,6 +239,42 @@ async fn one_more_than_the_most_is_refused_and_those_that_run_go_on() {
         site.send_to(b"on", f).await.unwrap();
         assert_eq!(phone.hears(5000).await.unwrap(), b"on");
     }
+}
+
+// the program's memory is every device's: what one no longer uses is the others'
+#[tokio::test(flavor = "multi_thread")]
+async fn all_devices_together_have_only_so_many() {
+    let web = echo().await;
+    let site = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let at = site.local_addr().unwrap();
+    let share = Arc::new(Share::of(2));
+    let to = move |a: SocketAddr| Some(if a.port() == 443 { web } else { at });
+    let ((mut one, _), (mut two, _)) = (sharing(share.clone(), 8, to), sharing(share, 8, to));
+    for port in [1000, 1001] {
+        one.datagram(ENDS.v4.into(), SocketAddr::new(SITE.into(), port), b"in").await;
+        site.recv_from(&mut [0; 10]).await.unwrap();
+    }
+    let web = SocketAddr::new(SITE.into(), 443);
+    assert_eq!(two.says(web, b"hello").await, None, "a third");
+    drop(one);
+    for _ in 0..50 {
+        if two.says(web, b"hello").await.as_deref() == Some(b"hello") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the first one's stay taken");
+}
+
+// names asked before leave room for a connection
+#[tokio::test(flavor = "multi_thread")]
+async fn a_way_of_datagrams_that_is_over_takes_no_connections_place() {
+    let web = echo().await;
+    // one over at once: nobody may send there
+    let (mut phone, _) = way_out(1, move |a| Some(if a.port() == 443 { web } else { "255.255.255.255:9".parse().unwrap() }));
+    phone.datagram(ENDS.v4.into(), SocketAddr::new(SITE.into(), 1000), b"in").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(phone.says(SocketAddr::new(SITE.into(), 443), b"hello").await.unwrap(), b"hello");
 }
 
 // a packet of any kind, whole or cut, ends nothing

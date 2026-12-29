@@ -857,7 +857,8 @@ in
         RuntimeDirectoryMode = "0750";
         Restart = "always";
         RestartSec = 5;
-        # four devices' windows, all full, and what the system holds for them
+        # what four devices' connections hold when nobody reads any
+        # (tests/network/way-out-full.py)
         MemoryMax = "768M";
         TasksMax = 32;
         LimitNOFILE = 8192;

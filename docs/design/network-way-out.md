@@ -123,14 +123,19 @@ If the box does not know its home's address from outside yet, that address is
 not refused.
 
 **The box's end of a connection** (`core/network/src/out/way.rs`). Each connection is opened to the site first and only then answered to the
-device, so a refusal is the site's own. Memory: at most 59 MiB of windows each
-way for a device's 1024 connections.
+device, so a refusal is the site's own. The
+first 32 connections of a device may hold much, to be fast, the next 128 less
+and the others little; all devices together have 2048 at most. So the program
+stays within its 768 MiB, also when every site sends without end and nobody
+reads. That memory is beside storage's own limits and never taken from them:
+storage keeps its 2 GiB (`MemoryMin`).
 
 | Threat | Test |
 |---|---|
 | it takes the line from the box, or never gives it back | `alone_it_takes_the_line_and_beside_others_half`, `an_upload_that_grows_slowly_gets_its_half_too` |
 | what may not be reached is reached, or a packet of another's address carried | `what_may_not_be_reached_is_refused_at_once_and_so_is_a_site_that_refuses`, `datagrams_go_and_come_back_whole_and_only_the_devices_own` (`core/network/tests/out.rs`) |
-| one device opens connections without end | `one_more_than_the_most_is_refused_and_those_that_run_go_on` |
+| one device opens connections without end, or several do | `one_more_than_the_most_is_refused_and_those_that_run_go_on`, `all_devices_together_have_only_so_many` |
+| connections nobody reads fill the program's memory, which ends it for every device | `tests/network/way-out-full.py`, on the box's own unit |
 | a malformed packet stops it | `what_is_no_packet_is_passed_over` |
 
 ## Measured (2026-12-29)

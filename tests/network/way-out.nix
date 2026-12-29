@@ -10,10 +10,13 @@ in
 {
   passthru.scriptEnv = {
     look = "${pkgs.python3}/bin/python3 ${./way-out-box.py} ${storage}/bin/commonty-storage-box units";
+    full = "${pkgs.python3}/bin/python3 ${./way-out-full.py}";
     inside = "${pkgs.python3}/bin/python3 ${./from-inside.py}";
     connect = "${pkgs.python3}/bin/python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])'";
   };
   nodes.machine = {
+    # a small box's
+    virtualisation.memorySize = 4096;
     imports = [ ../../os/services/storage ];
     commonty.storage = {
       enable = true;
@@ -36,6 +39,7 @@ in
     environment.systemPackages = [
       pkgs.iproute2
       pkgs.nftables
+      pkgs.procps
     ];
   };
 }

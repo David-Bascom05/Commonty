@@ -182,7 +182,7 @@ impl Stack {
                         let local = dial(taken);
                         tokio::spawn(async move {
                             if let Some(local) = local.await {
-                                between(local, up, down).await;
+                                between(local, PIECE, up, down).await;
                             }
                         });
                         flows.push(Flow { handle, up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false, most: WINDOW });
@@ -302,7 +302,7 @@ impl Stack {
     /// One local TCP connection carried to `to` on the network.
     pub async fn carry(&self, local: TcpStream, to: SocketAddr) {
         let Some((up, down)) = self.open(to).await else { return };
-        between(local, up, down).await;
+        between(local, PIECE, up, down).await;
     }
 
     /// Forwards every connection to `listener` to `to` on the network, until
@@ -390,11 +390,14 @@ impl Drop for Program {
     }
 }
 
+const PIECE: usize = 16384;
+
 // one local connection's bytes and a flow's, both ways, until both ended
-pub(crate) async fn between(local: impl Local, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
+// `piece` read at once
+pub(crate) async fn between(local: impl Local, piece: usize, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
     let (mut lr, mut lw) = tokio::io::split(local);
     let up = async {
-        let mut buf = vec![0u8; 16384];
+        let mut buf = vec![0u8; piece];
         while let Ok(n) = lr.read(&mut buf).await {
             if n == 0 || up_tx.send(buf[..n].to_vec()).await.is_err() {
                 break;

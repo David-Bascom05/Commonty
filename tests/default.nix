@@ -1451,8 +1451,9 @@ in
   # change places, neither ever opened for the other
   network-home = vm "network" "home" { timeout = 600; };
   # a box as its owner's devices' way to the internet: its units, its
-  # firewall and the home, the box and port 25 refused behind it
-  network-way-out = vm "network" "way-out" { timeout = 600; };
+  # firewall and the home, the box and port 25 refused behind it; what else on
+  # the box its program may not reach, and the most it can be made to hold
+  network-way-out = vm "network" "way-out" { timeout = 1200; };
   # the network that stays on while Commonty is locked, in a person's real
   # systemd session with a TPM: lock, close, sign out, restart, removal
   network-locked = vm "network" "locked" { timeout = 1800; };

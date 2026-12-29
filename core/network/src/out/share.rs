@@ -7,8 +7,9 @@
 //! has carried, and no further.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 
 /// the wait in the line's queue that counts as full
 const FULL: Duration = Duration::from_millis(25);
@@ -84,18 +85,30 @@ struct State {
     second: VecDeque<(u64, u64)>,
 }
 
-/// One for all of a box's devices: they share the one line
-pub struct Share(Mutex<State>);
+/// One for all of a box's devices: they share the one line, and the program's
+/// memory by how many connections there may be
+pub struct Share {
+    line: Mutex<State>,
+    pub(super) ways: Arc<Semaphore>,
+}
+
+/// connections and datagrams' ways of all devices together
+const WAYS: usize = 2048;
 
 impl Default for Share {
     fn default() -> Share {
-        Share::at(Instant::now())
+        Share::of(WAYS)
     }
 }
 
 impl Share {
+    /// With another number of connections at once
+    pub fn of(ways: usize) -> Share {
+        Share { ways: Arc::new(Semaphore::new(ways)), ..Share::at(Instant::now()) }
+    }
+
     fn at(now: Instant) -> Share {
-        Share(Mutex::new(State {
+        let line = Mutex::new(State {
             rate: FIRST,
             room: 0.0,
             filled: now,
@@ -106,7 +119,8 @@ impl Share {
             asked: 0,
             through: 0,
             second: VecDeque::new(),
-        }))
+        });
+        Share { line, ways: Arc::new(Semaphore::new(WAYS)) }
     }
 
     /// `n` bytes for the line, to a device or to a site: false when they have
@@ -168,7 +182,7 @@ impl Share {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.line.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn spend_at(&self, n: usize, now: Instant) -> bool {
