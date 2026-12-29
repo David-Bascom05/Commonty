@@ -21,7 +21,9 @@ function question(v) {
   const [nameRow, name] = field("Name", v.host);
   const save = (words, m) => el("button", { className: "go", textContent: words, onclick: press(m) });
   if (v.ok.state === "new") {
-    return [head("Save this login?"), nameRow, userRow, el("footer", {}, never(), no(), save("Save", () => ({ do: "keep", name: name.value, user: user.value })))];
+    const folder = el("select", { ariaLabel: "Folder" }, el("option", { value: "", textContent: "None" }), ...(v.ok.folders ?? []).map((f) => el("option", { value: f.id, textContent: f.name })));
+    const folderRow = v.ok.folders?.length ? el("label", {}, el("span", { textContent: "Folder" }), folder) : "";
+    return [head("Save this login?"), nameRow, userRow, folderRow, el("footer", {}, never(), no(), save("Save", () => ({ do: "keep", name: name.value, user: user.value, folder: folder.value })))];
   }
   const pick = el("select", { ariaLabel: "Login" }, ...v.ok.logins.map((l) => el("option", { value: l.id, textContent: l.user ? `${l.name}, ${l.user}` : l.name })));
   const one = v.ok.logins[0];
@@ -29,8 +31,18 @@ function question(v) {
   return [head("Save the new password?"), which, el("footer", {}, never(), no(), save("Update", () => ({ do: "keep", id: pick.value, user: v.user })))];
 }
 
+// a password pasted here that is kept for another site; the page has seen it
+function warning(v) {
+  const head = el("header", {}, el("img", { src: "icons/32.png", alt: "", width: 24, height: 24 }), el("h1", { textContent: "Is this the right site?" }));
+  const close = el("button", { className: "quiet", textContent: "Close", onclick: press(() => ({ do: "no" })) });
+  if (v.out !== undefined) return [head, el("p", { textContent: v.out ? "Taken out. This page may have read it: if you do not trust the page, change that password." : "It could not be taken out: clear the field yourself." }), el("footer", {}, close)];
+  return [head, el("p", { textContent: `This password is saved for ${v.of.site} (${v.of.name}).` }), el("p", { textContent: `This page is ${v.host}.` }),
+    el("footer", {}, el("button", { className: "quiet", textContent: "Leave it", onclick: press(() => ({ do: "no" })) }), el("button", { className: "go", textContent: "Take it out", onclick: press(() => ({ do: "out" })) }))];
+}
+
 port.onMessage.addListener((v) => {
-  if (v.done) at.replaceChildren(note("Saved in Commonty"));
+  if (v.of || v.out !== undefined) at.replaceChildren(...warning(v));
+  else if (v.done) at.replaceChildren(note("Saved in Commonty"));
   else if (v.ok?.state === "same") at.replaceChildren(note("Already saved in Commonty"));
   else if (v.ok) at.replaceChildren(...question(v));
   else {

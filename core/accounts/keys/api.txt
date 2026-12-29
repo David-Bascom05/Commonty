@@ -24,6 +24,8 @@ crate::content: #[derive(Serialize, Deserialize)] pub struct FileEdit :: pub tim
 crate::content: impl Content<'_>
 crate::content: impl Content<'_> :: pub fn apply_file_edit(&mut self, edit: &FileEdit) -> Result<String, String>
 crate::content: impl Content<'_> :: pub fn file_edit(&self, name: &str, bytes: &[u8], time: u64) -> Result<FileEdit, String>
+crate::content: impl Content<'_> :: pub fn mark(&self, name: &str) -> Result<Option<Key>, String>
+crate::content: impl Content<'_> :: pub fn marked(&self, mark: &Key) -> Result<Option<String>, String>
 crate::content: impl Creation
 crate::content: impl Creation :: pub fn bind_anchors(&mut self, boxes:&[BoxStore]) -> Result<(), String>
 crate::content: impl Creation :: pub fn namespace(&self) -> Namespace
@@ -54,6 +56,7 @@ crate::content: impl<'a> Content<'a> :: pub fn boxes(&self) -> &[BoxStore]
 crate::content: impl<'a> Content<'a> :: pub fn commit(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn delete(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn entries(&self) -> Vec<Entry>
+crate::content: impl<'a> Content<'a> :: pub fn every_entry(&self) -> Vec<Entry>
 crate::content: impl<'a> Content<'a> :: pub fn file_key(&self, name: &str) -> Result<Zeroizing<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::content: impl<'a> Content<'a> :: pub fn namespace(&self) -> &Namespace
@@ -69,12 +72,19 @@ crate::content: impl<'a> Content<'a> :: pub fn reader(&self, name: &str) -> Resu
 crate::content: impl<'a> Content<'a> :: pub fn recovery_protected(&self) -> bool
 crate::content: impl<'a> Content<'a> :: pub fn reencrypt(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn remove(&mut self, name: &str) -> Result<(), String>
+crate::content: impl<'a> Content<'a> :: pub fn rename(&mut self, from: &str, to: &str) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn reseal(&mut self) -> Result<Receipt, String>
+crate::content: impl<'a> Content<'a> :: pub fn room(&self) -> Result<usize, String>
+crate::content: impl<'a> Content<'a> :: pub fn set_second(&mut self, note: &str)
 crate::content: impl<'a> Content<'a> :: pub fn set_store_first(&mut self)
+crate::content: impl<'a> Content<'a> :: pub fn signed(&self, name: &str) -> Result<Option<(Key, u64)>, String>
 crate::content: pub const PURPOSE_ORIGINAL: &str
 crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String>
 crate::content: pub fn reader_public(seed: &Key) -> Key
 crate::content: pub fn reader_seed(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Zeroizing<Key>
+crate::content: pub fn trash_name(name: &str, at: u64) -> String
+crate::content: pub fn trashed(name: &str) -> Option<(u64, &str)>
+crate::content: pub fn with_note(name: &str, note: &str) -> String
 crate::content: pub struct Content<'a>
 crate::content: pub struct Creation
 crate::content: pub struct Prepared

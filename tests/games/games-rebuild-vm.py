@@ -1,4 +1,4 @@
-import base64, json, shlex, time
+import base64, hashlib, json, shlex, time
 
 ID = "0123456789abcdef"
 NODE = "craft.alice"
@@ -215,3 +215,56 @@ with subtest("and it still saves"):
     n = ask(do="save")["save"]
     assert n > max(SAVES) and max(backups()) == n, (n, backups())
     assert inside(f"cat /home/commonty-game/saves/{n:012d}/world/level") == "played on"
+
+
+def refused(o):
+    try:
+        order(o)
+    except Exception:
+        return True
+    return False
+
+
+with subtest("it moves to another box: here the same one, which holds nothing of it any more"):
+    settings = record()["settings"]
+    plays()
+    inside("echo played > /home/container/world/level")
+    order(dict(do="leave", id=ID))
+    assert record()["moving"] == "leaving"
+    assert status()["vm"] is False
+    # kept off, also by a box started again
+    assert refused(dict(do="start", id=ID))
+    box.succeed("systemctl restart commonty-compute.service")
+    box.wait_until_succeeds("test -S /run/commonty-compute/game.sock")
+    assert refused(dict(do="start", id=ID))
+    box.fail(f"systemctl is-active {UNIT}")
+    [last] = game(box=dict(do="backups"))["ok"]["backups"]
+    assert last["final"] is True, last
+    got = game(box={"do": "backup-get", "save": last["save"], "offset": 0})["ok"]
+    assert got["end"] is True, got["total"]
+    world = base64.b64decode(got["bytes_b64"])
+    assert hashlib.sha256(world).hexdigest() == last["sha256"]
+    order(dict(do="delete", id=ID))
+    order(dict(do="purge", id=ID))
+
+    order(dict(do="create", user="dana", ssh_keys=[key], arriving=True, settings=settings))
+    assert "ok" in game(box=dict(do="configure", number=9, settings=kept))
+    until("it is started for its world", lambda: order(dict(do="start", id=ID)))
+    until("its game is installed", lambda: status().get("arrival") == "ready")
+    # nothing plays before its world is there, and a damaged one is not kept
+    assert "moving" in game(req=dict(do="start"))["error"]
+    assert refused(dict(do="arrive", settings=settings))
+    put = {"do": "backup-put", "offset": 0, "bytes_b64": got["bytes_b64"], "end": True}
+    assert "whole" in game(box=dict(put, sha256="0" * 64))["error"]
+    save = game(box=dict(put, sha256=last["sha256"]))["ok"]["save"]
+    ask(do="move-in", save=save)
+    until("its world is read back", lambda: status()["arrived"])
+    assert inside("cat /home/container/world/level") == "played"
+    assert "== up" not in str(ask(do="console", after=0))
+    order(dict(do="arrive", settings=settings))
+    assert status()["vm"] is False
+    order(dict(do="start", id=ID))
+    plays()
+    assert "moving" not in record()
+    SAVES = backups()
+    all_there()

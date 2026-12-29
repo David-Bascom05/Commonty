@@ -173,6 +173,8 @@ controller: box reconnects                         960     the agent's socket ba
 controller: box job-take                        28,800     REPORT_SECONDS, on a hint when slow       scheduling.rs
 controller: box network placements                 160     ASK_EVERY                                 budget test
 users: guests ledger read by members' devices      400     READ_EVERY                                budget test
+users: guests ledger read by boxes                 160     GUESTS_EVERY; BOX_READS an hour a box     accounts tests/service.rs
+users: stamps for asking to be friends              33     STAMP; a check a minute while an ask waits accounts tests/service.rs
 controller: box owner refresh                      960     owner_checked                             budget test
 app: CI scan with a sync (controller, names log) 1,680     with a sync only; QUIET_EVERY quiet       app sync tests
 feed: wakes for devices away                       125     WAKE_EVERY a device, BOX_WAKES a box      storage worker.test
@@ -193,6 +195,8 @@ box's mailbox), at most:
 who                     a minute   a day   where
 a box (repair, book)          10     200   core/storage/net/src/relay_budget.rs BOX
 a member's device             10     100   relay_budget.rs DEVICE
+the scheduled restore test     -   1,000   core/storage/net/src/bare.rs RUN, one run a day
+                                           (restore-test.md), nothing while quiet
 any node, fleet quiet          2      30   relay_budget.rs QUIET, urgent frames only
 each sender, Worker           20     600   workers/storage/worker.js RELAY_FROM, in the
                                            Worker's memory: no object asked to refuse
@@ -200,6 +204,9 @@ each sender, quiet             2      30   RELAY_QUIET_FROM
 each box's mailbox            30   1,000   RELAY_BOX, counted in the object's memory,
                                            the day written every 10 frames
 each box's mailbox, quiet      5     100   RELAY_QUIET_BOX
+guests' devices at one box     6     100   RELAY_GUESTS_BOX, beside the 1,000: only their
+                                           "my servers" ask (games.md)
+a guest's device               4      20   RELAY_GUEST, in the Worker's memory
 one sender at one box          8     250   RELAY_SHARE: a quarter of the box's minute and day
 members' devices at one box          600   all but RELAY_RESERVED (40%), which is kept for
                                            the fleet's boxes, this service and the fleet
@@ -287,6 +294,7 @@ controller: box socket reports             120 s              0 / 108 / 0       
 controller: names log window renewed       600 s              0 / 0 / 432               0 / 0 / 0 / 432
 controller: box reconnects                 1 h                72 / 72 / 360             960 / 960 / 0 / 4,800
 controller: box job-take                   120 s              2,160 / 2,160 / 1,080     28,800 / 28,800 / 2,016,000 / 14,400
+users: stamps for asking to be friends     1 a member a week  0 / 0 / 0                 33 / 33 / 0 / 17
 controller: box owner refresh              3,600 s            72 / 72 / 36              960 / 960 / 0 / 480
 app: online check (users, storage, mail)   1 h                24 / 0 / 0                2,400 / 0 / 0 / 0
 app: CI scan with a sync (controller, log) 1 h (30 min, no box) 17 / 17 / 0             1,680 / 1,680 / 0 / 0
@@ -303,6 +311,7 @@ sites: public visits                       50 a member        50 / 50 / 0       
 The assumptions for 100 members (`USE` in budget.mjs): 2 devices each, the
 app unlocked 4 hours a day, 20 messages in a day, each box busy 12 hours,
 10 git operations and one public CI job a member, 50 site visits a member,
+one ask to be friends a member a week,
 a quarter of app time away from home, a rollout one day a week, five of a
 CI job's twelve controller calls changing it, each box reconnecting hourly;
 for the live change feed (docs/design/feed.md), 5% of app time with no box

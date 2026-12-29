@@ -1,7 +1,7 @@
 //! What commonty-movies-convert promises its dependents: ffmpeg is only ever
 //! asked to read a real video container from this device's session and write
 //! fragmented MP4 to its stdout.
-use commonty_movies_convert::plan::{args, args_copying, demuxer, Copy, Encoder, Target, MOVFLAGS};
+use commonty_movies_convert::plan::{order_byte, sound_of, MOST_SOUNDS, args, args_copying, demuxer, Copy, Encoder, Target, MOVFLAGS};
 use commonty_movies_convert::segments::Segments;
 
 const URL: &str = "http://127.0.0.1:9/t/v";
@@ -65,6 +65,11 @@ fn copy_bytes_mean_one_thing_each() {
         let c = Copy::from_byte(b);
         assert_eq!(Copy::from_byte(c.byte()), c);
         assert!(c.video || (!c.audio && !c.hevc), "nothing copied without the video");
+        let n = sound_of(b);
+        assert!(n < MOST_SOUNDS);
+        let o = order_byte(c, n);
+        assert_eq!((Copy::from_byte(o), sound_of(o)), (c, n), "neither changes the other");
+        assert_eq!(order_byte(c, 0), c.byte(), "the first sound is the order as it was");
     }
 }
 

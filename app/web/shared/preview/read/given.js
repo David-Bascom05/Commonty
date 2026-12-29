@@ -7,13 +7,15 @@ import { Bad, MOST_BYTES } from "./bytes.js";
 // an ArrayBuffer, or base64 as the app's own answers are, in one or in pieces
 function bytesOf(from) {
   if (from instanceof ArrayBuffer) return new Uint8Array(from);
-  const texts = [from].flat().map((t) => atob(t)), out = new Uint8Array(texts.reduce((n, t) => n + t.length, 0));
+  const parts = [from].flat().map((t) => (t instanceof ArrayBuffer ? new Uint8Array(t) : atob(t))), out = new Uint8Array(parts.reduce((n, t) => n + t.length, 0));
   let at = 0;
-  for (const t of texts) for (let i = 0; i < t.length; i++) out[at++] = t.charCodeAt(i);
+  for (const t of parts) {
+    if (typeof t !== "string") { out.set(t, at); at += t.length; } else for (let i = 0; i < t.length; i++) out[at++] = t.charCodeAt(i);
+  }
   return out;
 }
 
-// `read({ kind, name, old, now })`: one of `kinds`, the file's name and the one it had, `old` and `now` the bytes,
+// `read({ kind, name, old, now, edit })`: one of `kinds`, `edit` whether it may be changed, the file's name and the one it had, `old` and `now` the bytes,
 // undefined where there are none; `need` asks for files beside it; `asked(data)` for what the page asks later
 export function serve(kinds, read, asked) {
   let pieces = {}, waits = null;
@@ -27,6 +29,7 @@ export function serve(kinds, read, asked) {
       if (data.got !== undefined) { const got = waits; waits = null; got?.(data.got && bytesOf(data.got)); return; }
       if (data.ask !== undefined) { await asked(data); return; }
       const all = { ...data, ...pieces }, file = { kind: data.kind, name: String(data.name ?? "").slice(-1000) };
+      file.edit = data.edit === true;
       file.from = String(data.from ?? file.name).slice(-1000);
       pieces = {};
       if (!kinds.includes(file.kind)) throw new Bad("This file can't be read.");

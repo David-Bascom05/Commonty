@@ -2729,18 +2729,18 @@ fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
     assert!(!w.rt.block_on(bare.online(std::time::Duration::from_secs(5))));
 }
 
-// A guest (docs/design/games.md, Guests) is served by a box's relay on the
-// pass its invite made: its inviter's chain, the invite one of the
-// inviter's devices signed, and the link key's word for the guest's own key.
-// One key per invite; only while the guests ledger grants the pass's thing
-// to the key (a gate with no ledger serves no guest); refused when run out,
-// signed by a device the chain does not list, or made for another key; and
-// closed when the inviter leaves the users log or the ledger takes the
-// guest off.
+// A guest's device shows its own chain, as a member's does; the box's records
+// decide (`Guests`): served while they have the key on a game server's
+// network, swept out once they do not, and never by a relay whose box holds
+// no records. A member's chain is no way in for a guest's key, and what the
+// records say of guests is no way in for anyone else
 #[test]
-fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
-    use commonty_storage_net::relay_gate::{invite_message, GuestPass, RelayGate};
+fn a_box_relay_serves_a_guest_while_the_boxs_records_have_it_on_a_server() {
+    use commonty_storage::account::Account;
+    use commonty_storage_net::relay_gate::{token, Guests, RelayGate};
+    use commonty_transport::relay::Admit;
     use commonty_transport::{NodeKey, Roster};
+    use std::collections::HashSet;
     let w = World::new(1);
     let mut laptop = w.device("laptop");
     laptop.put("doc", &data(1000, 9)).unwrap();
@@ -2748,87 +2748,59 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
     w.attach(&mut laptop);
     laptop.sync().unwrap();
-    let chain = laptop.account().encode();
-    let device = laptop.device_key();
-    let link_secret = [81u8; 32];
-    let link = commonty_accounts_guests::link_key(&link_secret).verifying_key().to_bytes();
-    let host = w.boxes[0].key.verifying_key().to_bytes();
-    let thing = "games:valheim-1";
-    let pass_for = |thing: &str, until: u64, signer: &dyn KeySigner, guest: &SigningKey| {
-        GuestPass {
-            inviter: chain.clone(),
-            thing: thing.into(),
-            link,
-            host,
-            until,
-            device: signer.public(),
-            sig: signer.sign(invite_message(thing, &link, &host, until).as_bytes()),
-            proof: commonty_accounts_guests::prove(&link_secret, &guest.verifying_key().to_bytes()),
+    // this chain is a guest's here: the roots table lists members alone
+    let (chain, gk) = (laptop.account().encode(), NodeKey(laptop.device_key().public()));
+    #[derive(Default)]
+    struct Records {
+        guest: std::sync::Mutex<Option<[u8; 32]>>,
+        on: std::sync::Mutex<HashSet<[u8; 32]>>,
+        shown: std::sync::Mutex<usize>,
+    }
+    impl Guests for Records {
+        fn shows(&self, a: &Account) -> bool {
+            let is = *self.guest.lock().unwrap() == Some(a.owner);
+            *self.shown.lock().unwrap() += is as usize;
+            is
         }
-        .token()
-    };
-    let pass = |until: u64, signer: &dyn KeySigner, guest: &SigningKey| pass_for(thing, until, signer, guest);
-    let (guest, other) = (key(80), key(82));
-    let (gk, ok) = (NodeKey(guest.verifying_key().to_bytes()), NodeKey(other.verifying_key().to_bytes()));
-    // the guests ledger's word: these keys reach this thing while it holds
-    struct Ledger(Arc<std::sync::Mutex<bool>>, Vec<[u8; 32]>, &'static str);
-    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
-        fn reaches(&self, guest: &[u8; 32], thing: &str) -> Option<bool> {
-            Some(*self.0.lock().unwrap() && self.1.contains(guest) && thing == self.2)
+        fn devices(&self) -> HashSet<[u8; 32]> {
+            self.on.lock().unwrap().clone()
         }
     }
-    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
-    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::from([([9; 32], [9; 32])]))));
     let members = || Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
-    let good = pass(now() + 3600, device.as_ref(), &guest);
-    // no ledger, no guests: a pass alone is not enough
-    assert!(!RelayGate::new(Roster::new(), Some(members())).admit_guest(&gk, &good));
-    let always = Arc::new(std::sync::Mutex::new(true));
-    let gate = RelayGate::new(Roster::new(), Some(members())).with_guests(Arc::new(Ledger(always, vec![gk.0, ok.0], thing)));
+    let shown = token(&chain);
+    // no records, no guests
+    assert!(!RelayGate::new(Roster::new(), Some(members())).admit_device(&gk, &shown));
+    let r = Arc::new(Records::default());
+    let gate = RelayGate::new(Roster::new(), Some(members())).with_guests(r.clone());
     let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k = kicked.clone();
     gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
 
-    assert_eq!(GuestPass::parse(&good).unwrap().token(), good);
-    assert!(gate.admit_guest(&gk, &good));
-    // a thing the ledger grants the guest not, though the pass names it
-    assert!(!gate.admit_guest(&gk, &pass_for("games:other-1", now() + 3600, device.as_ref(), &guest)));
-    // the same pass from another key: the link key vouched for the guest's
-    assert!(!gate.admit_guest(&ok, &good));
-    // the invite's link taken by another key: one key per invite
-    assert!(!gate.admit_guest(&ok, &pass(now() + 3600, device.as_ref(), &other)));
-    // run out, or too far ahead, or signed by a key the chain does not list
-    assert!(!gate.admit_guest(&gk, &pass(now() - 1, device.as_ref(), &guest)));
-    assert!(!gate.admit_guest(&gk, &pass(now() + 365 * 86400, device.as_ref(), &guest)));
-    let stranger = key(83);
-    let signer: Arc<dyn KeySigner> = Arc::new(stranger);
-    assert!(!gate.admit_guest(&gk, &pass(now() + 3600, signer.as_ref(), &guest)));
-    // a guest token is no chain, and a chain no guest pass
-    assert!(!gate.admit_device(&gk, &good));
-    assert!(!gate.admit_guest(&gk, &commonty_storage_net::relay_gate::token(&chain)));
-
-    // a pass lives a day at most
-    assert!(!gate.admit_guest(&gk, &pass(now() + 25 * 3600, device.as_ref(), &guest)));
-
-    // a guest the ledger takes off is refused and swept out at once, pass
-    // or no pass
-    let holds = Arc::new(std::sync::Mutex::new(true));
-    let led = RelayGate::new(Roster::new(), Some(members())).with_guests(Arc::new(Ledger(holds.clone(), vec![gk.0], thing)));
-    let kicked2 = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let k2 = kicked2.clone();
-    led.on_kick(Arc::new(move |key| k2.lock().unwrap().push(*key)));
-    assert!(led.admit_guest(&gk, &good));
-    *holds.lock().unwrap() = false;
-    assert_eq!(led.sweep(), 1);
-    assert_eq!(*kicked2.lock().unwrap(), vec![gk]);
-    assert!(!led.admit_guest(&gk, &good));
-
-    // the inviter leaves the users log: the recheck closes the guest
-    table.lock().unwrap().as_mut().unwrap().clear();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    assert_eq!(gate.recheck(), 1);
+    // no account the records know: refused, though they have the key
+    r.on.lock().unwrap().insert(gk.0);
+    assert!(!gate.admit_device(&gk, &shown));
+    // a guest on no server: the chain is taken in, the key is not
+    *r.guest.lock().unwrap() = Some(w.keys.owner());
+    r.on.lock().unwrap().clear();
+    assert!(!gate.admit_device(&gk, &shown));
+    assert_eq!(*r.shown.lock().unwrap(), 1);
+    // on one: served, and no other key with the same chain
+    r.on.lock().unwrap().insert(gk.0);
+    assert!(gate.admit_device(&gk, &shown));
+    let other = NodeKey(key(82).verifying_key().to_bytes());
+    assert!(!gate.admit_device(&other, &shown));
+    // not by its key alone, nor by a chain that does not check
+    assert!(!gate.admit_device(&gk, "") && !gate.admit_device(&gk, &token(&chain[..chain.len() - 1])));
+    assert_eq!((gate.sweep(), gate.recheck()), (0, 0));
+    // taken off its last server: closed at the next sweep, and refused
+    r.on.lock().unwrap().clear();
+    assert_eq!(gate.sweep(), 1);
     assert_eq!(*kicked.lock().unwrap(), vec![gk]);
-    assert!(!gate.admit_guest(&gk, &good));
+    assert!(!gate.admit_device(&gk, &shown));
+    // once the relay says it ended, it is counted no more
+    gate.left(&gk);
+    assert_eq!(gate.sweep(), 0);
 }
 
 // Which boxes are relays (relay_check): a box offers its relay, a box of
@@ -4830,6 +4802,80 @@ fn a_pass_with_a_round_cut_short_counts_as_whole() {
         assert!(said["completed_since"].as_u64() > Some(0), "cut at look {looks}: {said}");
     }
     assert!(cut_short > 0, "no round was cut between records");
+}
+
+// The restore test over the boxes' real answers, with the recovery key's own
+// signature and nothing else: whole, each fault named, no byte on a disk changed
+#[test]
+fn a_restore_test_reads_the_boxes_and_changes_nothing_on_them() {
+    use commonty_storage::restore::{restore, Amount, Ask, Fault, Outcome, Places, Stop};
+    let mut w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("docs/a.txt", b"first").unwrap();
+    c.put("big.bin", &data(5_000_000, 3)).unwrap();
+    c.flush().unwrap();
+    c.put("docs/a.txt", b"second").unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let ids: Vec<u64> = w.boxes.iter().map(|b| place_id(&b.key.verifying_key().to_bytes())).collect();
+    let owner = w.keys.owner();
+    let places = |signer: &Keys| -> Places {
+        (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(signer.signer().clone()))) as Arc<dyn PieceStore>)).collect()
+    };
+    fn files(dir: &std::path::Path, out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                files(&e.path(), out);
+            } else {
+                out.insert(e.path(), std::fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let on_disks = || {
+        let mut out = Default::default();
+        for b in &w.boxes {
+            files(&b.disk.root().join(owner_prefix(&owner)), &mut out);
+        }
+        out
+    };
+    let ask = |key: &Keys, places: &Places, account| {
+        restore(&Ask { key, account, places, known: Default::default(), amount: Amount::Everything, now: now() })
+    };
+    let before = on_disks();
+    assert!(before.len() > 6);
+    let all = places(&w.keys);
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.restored, r.older_restored), (Outcome::Good, 2, 1), "{:?}", r.lines());
+    assert_eq!(on_disks(), before);
+
+    // a stranger's key is refused by the boxes themselves
+    let other = Keys::generate().unwrap();
+    assert!(matches!(ask(&other, &places(&other), Some(owner)), Err(Stop::WrongKey | Stop::NoBoxAnswered)));
+
+    // a piece gone from a disk, and one changed on it
+    let s = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let at = |i: u64| s.holders.iter().find(|h| h.piece == i).unwrap().place;
+    let path = |i: u64| {
+        let b = &w.boxes[ids.iter().position(|p| *p == at(i)).unwrap()];
+        b.disk.root().join(owner_prefix(&owner)).join(piece_name(&s.bundle, s.k, s.m, i as u32))
+    };
+    let held = std::fs::read(path(0)).unwrap();
+    std::fs::remove_file(path(0)).unwrap();
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::MissingPieces { place: at(0), pieces: 1 }]));
+    let mut bad = held.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(path(0), bad).unwrap();
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::AlteredPieces { place: at(0), pieces: 1 }]));
+    std::fs::write(path(0), held).unwrap();
+
+    // a box that is off, dialed afresh (a stopped one still answers on a
+    // connection it had)
+    w.stop(1);
+    let anew: Places = (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(w.keys.signer().clone()))) as Arc<dyn PieceStore>)).collect();
+    let r = ask(&w.keys, &anew, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::Silent { place: ids[1] }]));
 }
 
 // A removed device's record of other content under the name of `good`, and its

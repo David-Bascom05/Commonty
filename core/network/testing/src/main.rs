@@ -258,7 +258,7 @@ fn run_issue(a: &[String]) {
     recs.extend(head.iter().cloned());
     recs.extend(chains.iter().cloned());
     recs.extend(kept::access_pages(&record, &access));
-    recs.push(ledger.to_string().into_bytes());
+    recs.extend(kept::guest_records(&ledger));
     // the controller places alice's and acme's things; each box's agent asks
     let mut ctl = Controller::new();
     ctl.place(&a, "db.blog", "database", "1");

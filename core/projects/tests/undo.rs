@@ -92,7 +92,7 @@ fn world() -> World {
     let access = access();
     let mut w = device("desk", &access);
     let team = id(ask(&mut w, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })));
-    for (field, value) in [("estimates", json!("points")), ("cycleStart", json!("2025-12-01")), ("cycleWeeks", json!(2))] {
+    for (field, value) in [("estimates", json!("points")), ("cycleStart", json!("2025-12-01")), ("cycleWeeks", json!(2)), ("archiveMonths", json!(6))] {
         ask(&mut w, json!({ "do": "setTeam", "team": team, "field": field, "value": value }));
     }
     let project = id(ask(&mut w, json!({ "do": "newProject", "team": team, "name": "Move" })));
@@ -117,6 +117,7 @@ fn every_action_is_undone_and_done_again() {
     let view = id(ask(w, json!({ "do": "saveView", "team": team, "name": "Bugs", "filter": "label:bug", "group": "status", "order": "manual", "layout": "list" })));
     let own = id(ask(w, json!({ "do": "saveView", "team": team, "mine": true, "name": "Mine", "filter": "", "group": "status", "order": "manual", "layout": "list" })));
     let tpl = json!({ "id": "", "title": "Water the plants", "repeat": { "every": "weeks", "weeks": 1, "weekday": 0 }, "from": "2026-03-01", "status": null, "assignee": null, "labels": [], "stopped": false });
+    let update = id(ask(w, json!({ "do": "postUpdate", "project": project, "health": "onTrack", "text": "Begun" })));
     let both = json!([a, b]);
     let all = vec![
         json!({ "do": "create", "team": team, "title": "Sweep", "project": project, "labels": ["bug"], "parent": a, "due": "2026-01-02" }),
@@ -136,6 +137,7 @@ fn every_action_is_undone_and_done_again() {
         json!({ "do": "delete", "ids": both }),
         json!({ "do": "initiative", "team": team, "name": "A home", "target": "2026-06-01" }),
         json!({ "do": "issueTemplate", "team": team, "name": "Bug", "issue": { "title": "Broken: " } }),
+        json!({ "do": "projectTemplate", "team": team, "project": project, "name": "A move" }),
         json!({ "do": "comment", "id": b, "text": "Done tomorrow" }),
         json!({ "do": "editComment", "issue": a, "id": comment, "text": "Which blue?" }),
         json!({ "do": "relate", "from": a, "to": b, "kind": "relates" }),
@@ -152,6 +154,9 @@ fn every_action_is_undone_and_done_again() {
         json!({ "do": "milestone", "project": project, "name": "Moved in", "date": "2026-02-01" }),
         json!({ "do": "milestone", "project": project, "id": mile, "name": "Packed", "deleted": true }),
         json!({ "do": "postUpdate", "project": project, "health": "atRisk", "text": "Late" }),
+        json!({ "do": "editUpdate", "id": update, "health": "atRisk", "text": "Begun late" }),
+        json!({ "do": "answerUpdate", "id": update, "text": "Why?" }),
+        json!({ "do": "deleteUpdate", "id": update }),
         json!({ "do": "saveView", "team": team, "name": "Late", "filter": "due:<1d", "group": "none", "order": "due", "layout": "list" }),
         json!({ "do": "saveView", "team": team, "id": own, "name": "Mine", "filter": "label:bug", "group": "status", "order": "manual", "layout": "board" }),
         json!({ "do": "deleteView", "team": team, "id": view }),

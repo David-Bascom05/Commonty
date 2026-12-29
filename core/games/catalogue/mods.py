@@ -44,7 +44,7 @@ for g in catalogue["games"]:
     seen["modSay"] = t.get("say")
     seen["noMods"] = t.get("no")
     # whole folders may be its mods, and it may have an order
-    seen["modFolders"] = bool(m) and m.get("kind", "package") == "package" and m["source"] in ("files", "ficsit", "thunderstore")
+    seen["modFolders"] = bool(m) and m.get("kind", "package") in ("package", "packs") and m["source"] in ("files", "ficsit", "thunderstore")
     seen["modOrdered"] = bool(m and (m.get("list") or m.get("ids") or {}).get("ordered"))
     # where the ids of its mods are from
     seen["modSite"] = m and m.get("ids", {}).get("site")
