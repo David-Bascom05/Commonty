@@ -49,7 +49,7 @@
     "allow-crash",
     "allow-backups",
     "allow-buckets",
-    "allow-git-keys",
+    "allow-api-keys",
     "allow-git-save",
     "allow-git-add",
     "allow-open-git-pdf",

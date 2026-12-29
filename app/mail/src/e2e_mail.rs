@@ -372,6 +372,21 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(copy["read"], true);
     let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
+    // for a question asked of them: the mail she has and the one she sent, by
+    // who wrote it; one marked as spam is not given
+    let given = || {
+        let mut all = vec![];
+        crate::said::texts(ann, None, &mut |t| { all.push((t.id.to_string(), t.title.to_string(), t.text.to_string())); true }).unwrap();
+        all
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while given().len() < 2 && std::time::Instant::now() < end { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    let all = given();
+    assert!(all.iter().any(|t| t.0 == id && t.1 == "Your order" && t.2.starts_with("From Shop") && t.2.contains("welcome ann")), "{all:?}");
+    assert!(all.iter().any(|t| t.1 == "lunch" && t.2.contains("to bob") && t.2.contains("thursday at noon?")), "{all:?}");
+    ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) }).unwrap();
+    assert!(given().iter().all(|t| t.0 != id), "spam was given");
+    ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(false) }).unwrap();
     // what she wrote is no spam: refused, and her filter learns nothing of it
     let learnt = || ann.with_client(crate::lists::filter_of).unwrap();
     let before = learnt();
@@ -973,6 +988,48 @@ fn mail_taken_in_on_a_full_disk_is_all_listed_once_there_is_room() {
             assert!(m["text"].as_str().unwrap().contains("casino"));
         }
     }
+}
+
+// Mail is taken in unfiltered while the filter cannot be read: a question asked of the person's own things does not
+// use what no filter looked at (docs/design/ai.md, Your data in chat)
+#[test]
+fn mail_no_filter_looked_at_is_not_given_for_a_question() {
+    use crate::mail::FILTER;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    let comes = |subject: &str| {
+        arrives(&w.mail, subject);
+        ann.test_box_fetch(&ann_box);
+        let l = list(&ann, MailFilter::default());
+        l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == subject).unwrap()["id"].as_str().unwrap().to_string()
+    };
+    let given = |id: &str| {
+        let (mut all, wanted) = (vec![], std::collections::HashSet::from([id.to_string()]));
+        crate::said::texts(&ann, Some(&wanted), &mut |t| { all.push(t.title.to_string()); true }).unwrap();
+        all
+    };
+    let order = comes("order");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while given(&order).is_empty() { assert!(std::time::Instant::now() < end, "its text never came"); std::thread::sleep(std::time::Duration::from_millis(20)); }
+    ann.with_client_mut(|c| c.put(FILTER, b"junk").map(drop).map_err(|e| e.to_string())).unwrap();
+    assert!(given(&order).is_empty(), "given with no filter to look at it");
+    // came in meanwhile, in the inbox as any other: looked at once there is one
+    let prize = comes("zyxprize");
+    let mut f = commonty_app_core::spam::Filter::default();
+    for _ in 0..20 {
+        f.train("zyxprize", true);
+        f.train("meeting", false);
+    }
+    ann.with_client_mut(|c| c.put(FILTER, &f.encode()).map(drop).map_err(|e| e.to_string())).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while given(&order).is_empty() { assert!(std::time::Instant::now() < end, "not given again"); std::thread::sleep(std::time::Duration::from_millis(20)); }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(given(&prize).is_empty(), "spam was given");
+    ann.mail(&Mail::Mark { id: prize.clone(), read: None, spam: Some(false) }).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while given(&prize).is_empty() { assert!(std::time::Instant::now() < end, "what she says is no spam is not given"); std::thread::sleep(std::time::Duration::from_millis(20)); }
 }
 
 // A spam mark that failed and is given again counts the message once

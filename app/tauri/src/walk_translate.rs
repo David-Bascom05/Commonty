@@ -19,6 +19,8 @@ use std::time::Duration;
 static MIC: AtomicU64 = AtomicU64::new(0);
 // the network the files come over: fine, gone, or cut off half way
 static NET: AtomicU8 = AtomicU8::new(0);
+// the talk it was opened for last
+static TALK: AtomicU64 = AtomicU64::new(0);
 // whether the person refuses the microphone
 static REFUSED: AtomicBool = AtomicBool::new(false);
 const FINE: u8 = 0;
@@ -52,7 +54,8 @@ impl Host for Phone {
         if REFUSED.load(Ordering::SeqCst) { Err("Allow the microphone to translate.".into()) } else { Ok(()) }
     }
     fn mic_settings(&self) {}
-    fn mic_start(&self, _: bool) -> Result<(), String> {
+    fn mic_start(&self, _: bool, talk: u64) -> Result<(), String> {
+        TALK.store(talk, Ordering::SeqCst);
         let mine = MIC.fetch_add(1, Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             while MIC.load(Ordering::SeqCst) == mine {
@@ -174,7 +177,7 @@ pub fn translate(action: &Value) -> Result<Value, String> {
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if let Some(held) = action["held"].as_bool() {
-        translator().held(held);
+        translator().held(TALK.load(Ordering::SeqCst), held);
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if action["do"] == "save" {

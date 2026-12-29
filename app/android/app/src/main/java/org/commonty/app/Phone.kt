@@ -557,11 +557,13 @@ object Phone {
     // app in front, once allowed (translateAsk); the screen kept on while it runs
     @JvmStatic
     fun translateMic(context: Context, mode: String): String {
-        val service = Intent(context, TranslateService::class.java).putExtra(TranslateService.ECHO, mode == "echo")
+        val service = Intent(context, TranslateService::class.java)
         if (mode == "off") {
             context.stopService(service)
             return ok()
         }
+        val open = JSONObject(mode)
+        service.putExtra(TranslateService.ECHO, open.getBoolean("echo")).putExtra(TranslateService.TALK, open.getLong("talk"))
         if (!front) return failure("Open Commonty to start translating.")
         askNotifications(context)
         return try {

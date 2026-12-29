@@ -307,6 +307,11 @@ pub enum Action {
         #[serde(default)]
         state: Option<String>,
     },
+    // for an app that links to them (records.rs), never the window's: every
+    // repository of the member's, and what those with these ids hold
+    Records { ids: Vec<String> },
+    // the opaque id of one, made if it has none yet
+    Identify { repo: String },
     Issue {
         #[serde(default)]
         owner: Option<String>,
@@ -1844,6 +1849,11 @@ impl Local {
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
             Action::PublicSave { .. } => Err("only the app's window saves this".into()),
+            Action::Records { ids } => crate::records::read(c, self, &ids),
+            Action::Identify { repo } => {
+                let h = crate::collabapp::held(c, self, &self.username, &repo, true)?.ok_or("no such repository")?;
+                Ok(json!({ "id": crate::record::hex(&h.rid) }))
+            }
             Action::Issues { owner, repo, kind, state } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {

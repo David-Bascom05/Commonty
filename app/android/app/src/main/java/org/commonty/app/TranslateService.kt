@@ -33,13 +33,21 @@ class TranslateService : Service() {
     // the phone will speak: its own voice is to be taken out of what it hears
     private var echo = false
 
+    // the talk the microphone is open for, as the app counts them, and the
+    // start that asked for it last
+    private var talk = 0L
+    private var last = 0
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            // the person's Stop, in the notification: the app is told
-            ended(false)
-            stopSelf()
+            // the person's Stop, in the notification: the app is told. Never
+            // without the id: that ends a start asked for since then too
+            ended(false, talk)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
+        talk = intent?.getLongExtra(TALK, 0) ?: 0
+        last = startId
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(CHANNEL, "Translating", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -63,20 +71,20 @@ class TranslateService : Service() {
             ServiceCompat.startForeground(this, NOTE, note, type)
         } catch (e: Exception) {
             // refused from the background, or the permission taken back
-            ended(true)
-            stopSelf()
+            ended(true, talk)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val wanted = intent?.getBooleanExtra(ECHO, false) ?: false
         if (thread != null && wanted != echo) quiet()
         echo = wanted
-        if (thread == null) listen()
+        if (thread == null) listen(startId)
         return START_NOT_STICKY
     }
 
     // the permission is asked before the service is started (Phone.translateAsk)
     @SuppressLint("MissingPermission")
-    private fun listen() {
+    private fun listen(startId: Int) {
         val format = AudioFormat.CHANNEL_IN_MONO
         val least = AudioRecord.getMinBufferSize(RATE, format, AudioFormat.ENCODING_PCM_16BIT)
         val r = try {
@@ -87,8 +95,8 @@ class TranslateService : Service() {
         }
         if (r == null || r.state != AudioRecord.STATE_INITIALIZED) {
             r?.release()
-            ended(true)
-            stopSelf()
+            ended(true, talk)
+            stopSelf(startId)
             return
         }
         recorder = r
@@ -109,7 +117,7 @@ class TranslateService : Service() {
                     val now = configs.any { it.clientAudioSessionId == r.audioSessionId && it.isClientSilenced }
                     if (recorder !== r || now == was) return
                     was = now
-                    held(now)
+                    held(talk, now)
                 }
             }.also { r.registerAudioRecordingCallback(mainExecutor, it) }
         } else {
@@ -126,10 +134,14 @@ class TranslateService : Service() {
                 if (n > 0 && recorder === r) heard(sound, n)
                 sound.fill(0)
             }
-            // the read failed, and nobody asked it to end
-            if (recorder === r) {
-                ended(true)
-                stopSelf()
+            // the read failed, and nobody asked it to end; looked at again on
+            // the screen's thread, where a later start may be waiting
+            mainExecutor.execute {
+                if (recorder === r) {
+                    quiet()
+                    ended(true, talk)
+                    stopSelf(last)
+                }
             }
             if (Build.VERSION.SDK_INT >= 29 && watch != null) r.unregisterAudioRecordingCallback(watch)
             canceller?.release()
@@ -153,13 +165,14 @@ class TranslateService : Service() {
 
     private external fun heard(sound: ShortArray, length: Int)
 
-    // `lost`: not the person's Stop
-    private external fun ended(lost: Boolean)
+    // `lost`: the microphone of talk `of` failed; else the person's Stop
+    private external fun ended(lost: Boolean, of: Long)
 
-    private external fun held(on: Boolean)
+    private external fun held(of: Long, on: Boolean)
 
     companion object {
         const val ECHO = "echo"
+        const val TALK = "talk"
         private const val CHANNEL = "translating"
         private const val NOTE = 3
         private const val RATE = 16000

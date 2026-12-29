@@ -57,11 +57,11 @@ impl Host for Phone {
             eprintln!("translate: the app's settings: {e}");
         }
     }
-    fn mic_start(&self, echo: bool) -> Result<(), String> {
-        android::translate_mic(if echo { "echo" } else { "on" }).map_err(plain)
+    fn mic_start(&self, echo: bool, talk: u64) -> Result<(), String> {
+        android::translate_mic(Some((echo, talk))).map_err(plain)
     }
     fn mic_stop(&self) {
-        if let Err(e) = android::translate_mic("off") {
+        if let Err(e) = android::translate_mic(None) {
             eprintln!("translate: the microphone: {e}");
         }
     }
@@ -148,12 +148,14 @@ impl Told for Translate {
     fn heard(&self, sound: &[i16]) {
         self.hear(sound);
     }
-    // told on the screen's thread, so the stopping is another's
-    fn ended(self: Arc<Self>, lost: bool) {
-        self.aside(move |t| if lost { t.mic_lost() } else { t.stop() });
+    fn ended(self: Arc<Self>) {
+        self.closed();
     }
-    fn held(self: Arc<Self>, on: bool) {
-        self.aside(move |t| Translate::held(t, on));
+    fn lost(self: Arc<Self>, of: u64) {
+        self.mic_lost(of);
+    }
+    fn held(self: Arc<Self>, of: u64, on: bool) {
+        Translate::held(&self, of, on);
     }
     fn playing(&self, speaker: bool, on: bool) {
         Translate::playing(self, if speaker { Out::Speaker } else { Out::Earbuds }, on);

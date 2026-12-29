@@ -19,11 +19,12 @@ crate: impl OfSitting for Mine
 crate: impl Service for Translator
 crate: impl Translate
 crate: impl Translate :: pub fn choices(&self) -> Choices
+crate: impl Translate :: pub fn closed(self: &Arc<Self>)
 crate: impl Translate :: pub fn earbuds_gone(&self)
 crate: impl Translate :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
 crate: impl Translate :: pub fn hear(&self, sound: &[i16])
-crate: impl Translate :: pub fn held(&self, on: bool)
-crate: impl Translate :: pub fn mic_lost(&self)
+crate: impl Translate :: pub fn held(self: &Arc<Self>, of: u64, on: bool)
+crate: impl Translate :: pub fn mic_lost(self: &Arc<Self>, of: u64)
 crate: impl Translate :: pub fn new(dir: PathBuf, manifest: Manifest, load: Load, host: Box<dyn Host>) -> Translate
 crate: impl Translate :: pub fn over(&self)
 crate: impl Translate :: pub fn playing(&self, out: Out, on: bool)
@@ -48,7 +49,7 @@ crate: pub trait Host: Send + Sync :: fn memory(&self) -> Option<u64>
 crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
 crate: pub trait Host: Send + Sync :: fn mic_ask(&self) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_settings(&self)
-crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool) -> Result<(), String>
+crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool, talk: u64) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_stop(&self)
 crate: pub trait Host: Send + Sync :: fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>
 crate: pub trait Host: Send + Sync :: fn used(&self)

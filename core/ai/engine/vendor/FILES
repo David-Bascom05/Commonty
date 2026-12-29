@@ -5,6 +5,7 @@
 # changed by patches/llama.cpp-shaders-as-text.patch
 # changed by patches/llama.cpp-waiting-threads-sleep.patch
 # changed by patches/whisper.cpp-language-in-the-window.patch
+# changed by patches/whisper.cpp-stop-in-the-middle.patch
 272b66f1e71b0be5bb8a59b2b92dc5f97f1292aba2a72f86c9cb3673362374cc  llama.cpp/CMakeLists.txt
 94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d  llama.cpp/LICENSE
 d5cb300d2a3665eac85370617853a143a4f4a7884977f83d0635b18699f93eee  llama.cpp/cmake/build-info.cmake
@@ -496,4 +497,4 @@ a7d19f7feb5be52426628ff07e0602de28a30dc4312d0d0603e1e536753f76dd  whisper.cpp/in
 9870672ab5115132b47de746a588bb38915abf1c0adc6e49de9603fca0e44c1f  whisper.cpp/src/aneforge/whisper-aneforge.h
 f35cf51d54c4df7e1c504ba8ef3f06012ba483459ddf2a5cba533deb7b85c239  whisper.cpp/src/whisper-arch.h
 7da5eab6a3d0fc05632984491cb1ebe34c397734ec247e8126e7a336ea655efe  whisper.cpp/src/whisper-logging.h
-524d45bafeb2c582e5b7bd10ca59232d3bcd3d4ad5b72c753dff8a538f78a072  whisper.cpp/src/whisper.cpp
+dc6f7931e23348c9076b8ca4095379cfeb8038ac1f6faf735f2d1c9344ce7185  whisper.cpp/src/whisper.cpp

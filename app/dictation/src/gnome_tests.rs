@@ -155,8 +155,8 @@ fn a_held_key_is_one_press_until_it_is_let_go() {
     assert!(h.held() && h.let_go(at(3500)) && !h.held() && !h.let_go(at(4000)), "let go once");
     // pressed again to end what a tap began, and held while the text is written
     assert_eq!(h.came(at(6000)), Came::Press);
-    h.passed(at(6700));
-    assert_eq!(h.came(at(6735)), Came::Again, "nothing new begins with it");
+    assert_eq!((h.came(at(6510)), h.came(at(6545))), (Came::Unsure, Came::Again), "nothing new begins with it");
+    assert_eq!(h.came(at(6735)), Came::Again);
     assert!(h.let_go(at(7300)));
     assert_eq!(h.came(at(7400)), Came::Press);
 }

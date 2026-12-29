@@ -29,6 +29,7 @@ crate: pub mod protect
 crate: pub mod pulls
 crate: pub mod queue
 crate: pub mod record
+crate: pub mod records
 crate: pub mod releases
 crate: pub mod repo
 crate: pub mod rulesets
@@ -98,6 +99,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: E
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentWaiting { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Environments { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Fork { owner: String, repo: String, name: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Identify { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Images { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
@@ -130,6 +132,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Q
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueuePass { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueueSetting { repo: String, depth: Option<u8>, checks: Vec<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Readme { repo: String, reference: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Records { ids: Vec<String> }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Refresh { repo: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseAdd { repo: String, tag: String, files: Vec<(String, PathBuf)>, stored: Vec<crate::releases::Asset>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseDelete { repo: String, tag: String }
@@ -861,6 +864,7 @@ crate::record: pub fn run_id_ok(s: &str) -> bool
 crate::record: pub fn unhex32(s: &str) -> Option<[u8; 32]>
 crate::record: pub fn username_shape(s: &str) -> bool
 crate::record: pub type Key = [u8; 32]
+crate::records: pub fn read(c: &mut dyn Storage, local: &Local, ids: &[String]) -> Result<Value, String>
 crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Asset
 crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Asset :: pub name: String
 crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Asset :: pub oid: String

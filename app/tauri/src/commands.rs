@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::buckets;
-use commonty_app_git::keys as gitkeys;
+use commonty_app_git::keys;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, Noted, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
@@ -443,10 +443,15 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
     let began = std::time::Instant::now();
+    let writes = commonty_app_git::git::writes(&action);
     let r = match space {
         None => device.git(action),
         Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), action),
     };
+    if writes && r.is_ok() {
+        // a pull request opened or merged here moves the issues it names
+        commonty_app_projects::git_changed(&device);
+    }
     // the library's images with how they stand on boxes (images.rs)
     let r = if what == "library" { r.map(|v| device.with_builds(v)) } else { r };
     // a page waits on every call it shows: the slow ones are said, to be fixed
@@ -619,8 +624,7 @@ impl buckets::Holds for Window {
     }
 }
 
-/// Buckets and their keys (docs/design/buckets.md); a key's secret is in the
-/// answer only when it was just made
+/// Buckets (docs/design/buckets.md)
 #[tauri::command(async)]
 pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String> {
     let device = app.state::<Device>();
@@ -668,13 +672,15 @@ pub fn git_add(app: tauri::AppHandle, device: State<'_, Device>, action: serde_j
     }
 })}
 
-/// Keys for git over HTTP on this computer (docs/design/git.md, Programs)
+/// Every key of the account, whichever services it reaches
+/// (docs/design/limited-keys.md); a secret is in the answer only when its key
+/// was just made
 #[tauri::command(async)]
-pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String> {
+pub fn api_keys(app: tauri::AppHandle, action: keys::Action) -> Result<serde_json::Value, String> {
     let device = app.state::<Device>();
     device.in_one_sitting(|| {
     device.unlocked_here()?;
-    gitkeys::act(&Window(app.clone()), gitkeys::PORT, action)
+    keys::act(&Window(app.clone()), buckets::PORT, keys::PORT, action)
 })}
 
 /// Remote computers (docs/design/compute.md): made, listed, started,
@@ -698,6 +704,11 @@ pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::
                 let _ = commonty_app_ai::handle(&device, &serde_json::json!({ "do": "chatgptCancel" }));
                 return Err(e.to_string());
             }
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "openSource") {
+            use tauri_plugin_opener::OpenerExt;
+            app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
             return Ok(serde_json::json!({ "ok": true }));
         }
         Ok(out)
@@ -979,6 +990,11 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let url = action["url"].as_str().filter(|u| commonty_app_pages::web_address(u)).ok_or("not a web address")?;
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
+    }
+    if action["do"] == "share" {
+        // (a photo in a page that is not read yet could not be copied in)
+        let ready = device.pages(&serde_json::json!({ "do": "share_ready", "page": action["page"] }))?;
+        if !ready["waits"].is_null() { return Ok(ready); }
     }
     if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())?; }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };

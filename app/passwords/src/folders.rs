@@ -29,6 +29,9 @@ const NAME: &str = "name";
 const ITEMS: &str = "items/";
 // a folder's entries, and one entry's size: far over what a person has
 const MOST: usize = 5_000;
+// and the most one takes: the space's own list of its files (16 MB) holds
+// about 5000 entries, some with more of them than others
+const TAKES: usize = 4_000;
 const MOST_BYTES: u64 = 1 << 20;
 
 /// One folder as last read: its id (the record and the thing), its name, whose
@@ -314,6 +317,10 @@ fn there(c: &Content<'_>, file: &str) -> Result<Option<Value>, String> {
     entry(file, &bytes).map(Some).map_err(|_| "what is there now is not an entry this app understands, so nothing was changed".into())
 }
 
+fn full() -> String {
+    format!("this folder is full: it takes up to {TAKES} entries, those in its Trash too")
+}
+
 fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
     let ns = space_of(folder)?;
     let id = record["id"].as_str().ok_or("an item has an id")?;
@@ -325,12 +332,22 @@ fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Resu
     beside["name"] = format!("{} (changed at the same time)", record["name"].as_str().unwrap_or("Item")).into();
     let beside_file = file_of(&id)?;
     beside["id"] = id.into();
+    // what nobody would be shown afterwards is not written: the one it is moved from is still there
+    if record.to_string().len().max(beside.to_string().len()) as u64 > MOST_BYTES {
+        return Err("this entry is too large for a shared folder, which takes up to 1 MB of text in one: shorten its notes first".into());
+    }
     let aside = std::cell::Cell::new(false);
     change(d, &ns, &|c| {
         aside.set(there(c, &file)?.is_some_and(|t| opened != Some(&t["revisionDate"]) && t != *record));
         let (file, r) = if aside.get() { (&beside_file, &beside) } else { (&file, record) };
+        let items = c.entries();
+        if items.iter().filter(|e| e.name.starts_with(ITEMS)).count() >= TAKES && !items.iter().any(|e| e.name == *file) {
+            return Err(full());
+        }
         c.put(file, r.to_string().as_bytes(), now())
-    })?;
+    })
+    // that list full sooner, by large entries: nothing was written
+    .map_err(|e| if e.contains("shared manifest is full") { full() } else { e })?;
     // written: what cannot be read back now is not its failure
     if let Err(e) = refresh_one(d, &ns) {
         eprintln!("passwords: a shared folder was changed and not read again: {e}");
