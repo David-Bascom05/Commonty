@@ -283,9 +283,12 @@ pub fn doing(what: &str, app: &str) -> Result<String, String> {
     if what == "state" {
         return Ok(format!("set -- state\n{SCRIPT}"));
     }
-    let r = recipe(app)?;
+    Ok(done(what, &recipe(app)?))
+}
+
+fn done(what: &str, r: &Recipe) -> String {
     let with = if matches!(what, "install" | "update") { r.told() } else { String::new() };
-    Ok(format!("set -- {what} {}\n{with}{SCRIPT}", r.id))
+    format!("set -- {what} {}\n{with}{SCRIPT}", r.id)
 }
 
 /// What the page asks: `apps` says how all are, the others do one thing
@@ -400,5 +403,79 @@ mod tests {
         assert_eq!(go("running", rev - 1, "17", ""), [], "its files are another version's");
         assert_eq!(go("running", rev - 1, series, "it did not start"), [], "not tried again and again");
         assert_eq!(go("stopped", rev - 1, series, ""), []);
+    }
+
+    // on a computer that lacks Valkey, named as `dana@127.0.0.1:2222` with the
+    // seed of a key it lets in, in hex: installed, updated with its data kept,
+    // a broken version put back, stopped, begun, removed, and there again
+    #[test]
+    fn an_app_lives_through_all_that_is_done_to_it() {
+        use crate::keys::between_port;
+        use ed25519_dalek::SigningKey;
+        use std::time::{Duration, Instant};
+        let (Ok(at), Ok(seed)) = (std::env::var("COMMONTY_APPS_AT"), std::env::var("COMMONTY_APPS_KEY")) else {
+            eprintln!("skipped: no computer named");
+            return;
+        };
+        let (user, at) = at.split_once('@').unwrap();
+        let (host, port) = at.rsplit_once(':').unwrap();
+        let (host, port) = (host.to_string(), port.parse().unwrap());
+        let mut key = [0u8; 32];
+        hex::decode_to_slice(seed, &mut key).unwrap();
+        let keys = [SigningKey::from_bytes(&key)];
+        let carry = |s: std::net::TcpStream| {
+            let host = host.clone();
+            std::thread::spawn(move || between_port(s, &host, port));
+        };
+        let login = || Login { ssh: Command::new("ssh"), user, keys: &keys, carry: &carry };
+        let ask = |v: Value| told(login(), &v).unwrap();
+        // what it is once the computer is done with it
+        let settled = || {
+            let from = Instant::now();
+            loop {
+                let all = ask(json!({ "do": "apps" }));
+                let v = all["apps"].as_array().unwrap().iter().find(|a| a["id"] == "valkey").unwrap().clone();
+                if !["installing", "updating", "removing", "starting"].contains(&v["state"].as_str().unwrap()) {
+                    return v;
+                }
+                assert!(from.elapsed() < Duration::from_secs(1200), "{v}");
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        };
+        let password = || ask(json!({ "do": "appPassword", "app": "valkey" }))["password"].as_str().unwrap().to_string();
+        let says = |what: &str| {
+            let script = format!("export CONTAINERS_STORAGE_CONF=$HOME/.config/commonty-apps/storage.conf; podman exec commonty-valkey-main valkey-cli --no-auth-warning -a {} {what} 2>/dev/null", password());
+            login().said(&script).unwrap().trim().to_string()
+        };
+        assert_eq!(settled()["state"], "none");
+        ask(json!({ "do": "appInstall", "app": "valkey" }));
+        assert_eq!(settled()["state"], "running");
+        let first = password();
+        assert_eq!((says("set a 42").as_str(), says("get a").as_str()), ("OK", "42"));
+        let update = |change: &dyn Fn(&mut Recipe)| {
+            let mut r = recipe("valkey").unwrap();
+            change(&mut r);
+            login().said_up_to(MOST_SAID, &done("update", &r)).unwrap();
+            settled()
+        };
+        let v = update(&|r| r.rev += 1);
+        assert_eq!((&v["state"], &v["why"], says("get a").as_str()), (&json!("running"), &json!(""), "42"));
+        let v = update(&|r| {
+            r.rev += 2;
+            r.containers[0].command = vec!["false".into()];
+        });
+        assert_eq!((&v["state"], says("get a").as_str()), (&json!("running"), "42"));
+        assert!(v["why"].as_str().unwrap().contains("the version before is back"), "{v}");
+        ask(json!({ "do": "appStop", "app": "valkey" }));
+        assert_eq!(settled()["state"], "stopped");
+        ask(json!({ "do": "appStart", "app": "valkey" }));
+        assert_eq!(settled()["state"], "running");
+        ask(json!({ "do": "appRemove", "app": "valkey", "wipe": false }));
+        assert_eq!(settled()["state"], "none");
+        ask(json!({ "do": "appInstall", "app": "valkey" }));
+        assert_eq!((&settled()["state"], says("get a").as_str(), password()), (&json!("running"), "42", first));
+        ask(json!({ "do": "appRemove", "app": "valkey", "wipe": true }));
+        assert_eq!(settled()["state"], "none");
+        assert_eq!(login().said("ls -A ~/apps ~/.config/commonty-apps | grep -c valkey; true").unwrap().trim(), "0");
     }
 }

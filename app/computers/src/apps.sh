@@ -64,7 +64,8 @@ state() {
   done
 }
 
-# what goes on after this login ended. One at a time: two that install
+# what goes on after this login ended. One at a time, by a lock that nothing
+# begun here keeps (-o): two that install
 # packages or fill the disk would be in each other's way
 job='set -eu
 umask 077
@@ -100,8 +101,6 @@ up() {
     done
   done <"$me/ups"
 }
-exec 9>"$all/lock"
-flock 9
 # what one cut off left
 rm -rf "$me/failed" "$all"/.new.*
 
@@ -136,9 +135,11 @@ try as_root install -d -m 711 /var/lib/commonty-apps
 try as_root install -d -m 700 -o "$(id -un)" "$store"
 # they run while nobody is logged in
 loginctl enable-linger 2>/dev/null || try as_root loginctl enable-linger "$(id -un)"
-# without root only the last line counts; in the home folder the images would
-# be in every backup
+# older Podmans without root take only the last line, newer ones only the
+# second and warn of the last; in the home folder the images would be in every
+# backup
 printf "[storage]\ndriver = \"overlay\"\ngraphroot = \"%s\"\nrunroot = \"%s/commonty-apps\"\nrootless_storage_path = \"%s\"\n" "$store" "$XDG_RUNTIME_DIR" "$store" >"$CONTAINERS_STORAGE_CONF"
+if podman info 2>&1 >/dev/null | grep -q "rootless_storage_path is deprecated"; then sed -i /^rootless_storage_path/d "$CONTAINERS_STORAGE_CONF"; fi
 at=$(podman info --format "{{.Store.GraphRoot}}" 2>/dev/null || true)
 if [ "$at" != "$store" ]; then fail "Podman keeps its images in ${at:-no place}, not in $store"; fi
 
@@ -198,10 +199,18 @@ mkdir -p "$quadlets"
 mv "$fresh"/*.container "$quadlets/"
 printf "%s\n" "$ups" >"$me/ups"
 # closed to others by the folder above: inside, an app has users of its own
-mkdir -p "$data"
-printf "%s\n" "$keeps" | while read -r k; do if [ ! -d "$data/$k" ]; then mkdir "$data/$k"; chmod 755 "$data/$k"; fi; done
+folders() {
+  mkdir -p "$data"
+  printf "%s\n" "$keeps" | while read -r k; do if [ ! -d "$data/$k" ]; then mkdir "$data/$k"; chmod 755 "$data/$k"; fi; done
+}
+# data of an app that never came up belongs to nobody: a first start cut short, as by
+# the power, leaves what the next one trips over. Never what was there before
+anew() { down; podman unshare rm -rf "$data" && folders; }
+if [ -e "$me/first" ]; then anew; elif [ ! -e "$data" ]; then touch "$me/first"; fi
+folders
 began=$(date +%s)
-if up; then
+if up || { [ -e "$me/first" ] && anew && up; }; then
+  rm -f "$me/first"
   echo "$rev $series $port" >"$me/is"
   rm -f "$me/off"
   if [ "$what" = update ]; then podman unshare rm -rf "$HOME/apps/.$app.before"; fi
@@ -244,7 +253,7 @@ begin() {
     --setenv=CONTAINERS_STORAGE_CONF="$CONTAINERS_STORAGE_CONF" --setenv=PATH="$PATH" \
     --setenv=rev="${rev:-}" --setenv=series="${series:-}" --setenv=opens="${opens:-}" --setenv=had_port="$(cut -d ' ' -f 3 "$me/is" 2>/dev/null || true)" \
     --setenv=images="${images:-}" --setenv=envs="${envs:-}" --setenv=units="${units:-}" --setenv=ups="${ups:-}" --setenv=keeps="${keeps:-}" \
-    /bin/sh -c "$job" sh "$what" "$app" || job "$app" # begun by another at the same moment
+    "$(command -v flock)" -o "$all/lock" /bin/sh -c "$job" sh "$what" "$app" || job "$app" # begun by another at the same moment
 }
 
 mkdir -p "$all"
