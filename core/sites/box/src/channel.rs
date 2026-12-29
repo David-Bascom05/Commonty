@@ -69,8 +69,8 @@ impl Channels {
     }
 
     /// Makes the folder: the VM's `user` makes its socket there, `group` (the
-    /// sites program's) may connect to it, nobody else may even look. Whoever
-    /// starts the VM calls this, and starts it with umask 007.
+    /// sites program's) may connect to it once it is `lent`, nobody else may
+    /// even look. Whoever starts the VM calls this.
     pub fn make(&self, deployment: &str, user: u32, group: u32) -> io::Result<PathBuf> {
         let folder = self.folder(deployment)?;
         fs::DirBuilder::new().mode(0o700).create(&folder)?;
@@ -78,6 +78,13 @@ impl Channels {
         // what is made in it gets its group
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o2750))?;
         Ok(folder)
+    }
+
+    /// Lets the folder's group connect: the hypervisor makes its socket for its
+    /// own user alone, whatever umask it is started with.
+    pub fn lend(&self, deployment: &str) -> io::Result<()> {
+        let socket = found(&self.folder(deployment)?)?;
+        fs::set_permissions(format!("/proc/self/fd/{}", socket.as_raw_fd()), fs::Permissions::from_mode(0o660))
     }
 
     /// A new connection to the server of `deployment`, held to the limits.

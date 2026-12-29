@@ -168,8 +168,7 @@ fn machine(config: &Config, left: &Left) -> io::Result<Command> {
 }
 
 /// Starts what `asked` asks for and keeps it until that connection ends or it
-/// does. To be called with umask 007, so that the sites program's group may
-/// connect to what the VM makes.
+/// does.
 pub async fn run(config: &Config, mut asked: UnixStream) -> io::Result<()> {
     let done = one(config, &mut asked).await;
     if let Err(e) = &done {
@@ -204,6 +203,7 @@ async fn one(config: &Config, asked: &mut UnixStream) -> io::Result<()> {
         _ = vm.wait() => Err(io::Error::other("it ended before it answered")),
         _ = asked.read(&mut more) => Err(io::Error::other("nobody waits for it")),
     };
+    let started = started.and_then(|()| channels.lend(&id));
     if started.is_ok() {
         // the VM has it open: the space goes when the VM does
         let _ = fs::remove_file(&left.disk);

@@ -134,8 +134,9 @@ say so. The others need nothing.
 - **Reached** (`core/sites/box/src/channel.rs`; the box's program does not use it
   yet) over the VM's own vsock, whose host side is a Unix socket (decided by
   David 2026-12-28): the box opens no port. Each deployment's VM has a folder of
-  its own for it. The VM's user makes the socket there, the sites program's
-  group may connect, and nobody else can look inside. The box only ever
+  its own for it. The VM's user makes the socket there and lets the
+  sites program's group connect once the server answers; nobody else can look
+  inside. The box only ever
   connects: the hypervisor hands a guest that connects outwards to a file beside
   the socket, none is ever made, and the sites program could not make one. What
   is in the folder is taken for a stranger's, so a link there is not followed. A

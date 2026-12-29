@@ -110,6 +110,8 @@ impl World {
         tokio::spawn(async move {
             until("started", || number.exists()).await;
             let l = UnixListener::bind(folder.join(SOCKET)).unwrap();
+            // as Cloud Hypervisor makes it
+            fs::set_permissions(folder.join(SOCKET), fs::Permissions::from_mode(0o700)).unwrap();
             while let Ok((s, _)) = l.accept().await {
                 let mut s = BufReader::new(s);
                 let mut line = String::new();
@@ -143,6 +145,7 @@ async fn a_server_runs_from_its_first_word_to_its_last_and_leaves_nothing() {
     let mut hello = String::new();
     vms.connect(&id(1)).await.unwrap().read_to_string(&mut hello).await.unwrap();
     assert_eq!(hello, "hello");
+    assert_eq!(fs::metadata(w.folder(1).join(SOCKET)).unwrap().mode() & 0o777, 0o660, "the sites program may connect, by its group");
     // no way out of it, nothing it may write, and its archive takes no room
     let told = fs::read_to_string(w.dir.path().join("told")).unwrap();
     assert!(!told.contains("--net") && !told.contains("--api-socket") && told.contains("--landlock"), "{told}");
