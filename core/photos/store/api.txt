@@ -175,6 +175,7 @@ crate::library: impl Photos :: pub fn settle(&self)
 crate::library: impl Photos :: pub fn settled(&self) -> bool
 crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
 crate::library: impl Photos :: pub fn take(&mut self, l: Look) -> Option<bool>
+crate::library: impl Photos :: pub fn timeline(&self) -> Vec<&Item>
 crate::library: impl Photos :: pub fn trash_days(&self) -> u32
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn undrawn(&self, b: &dyn Blobs) -> Result<Vec<[u8; 32]>, String>

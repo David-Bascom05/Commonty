@@ -17,6 +17,7 @@ use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
+use crate::photos_search;
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 use crate::photos_saves as saves;
@@ -449,6 +450,27 @@ fn settle(device: &Device, lib: &Photos) {
             if ["local_shared_t_", "local_shared_s_", "local_shared_m_"].iter().any(|p| n.starts_with(p)) { let _ = std::fs::remove_file(e.path()); }
         }
     }
+}
+
+type Suggested = Vec<(&'static str, String, String, usize)>;
+/// A search's photos in the grid's order, each with its month, and what may
+/// be meant by what is typed. Looked for again as it is opened (`anew`), and
+/// kept from then on for its months
+fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos_search::Found, Suggested), String> {
+    let s = device.this_sitting().ok_or("locked")?;
+    if !anew {
+        if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
+    }
+    let lib = p.read();
+    let (albums, query) = (lib.albums_shown(false), photos_search::Query::of(typed));
+    let of = photos_search::albums_of(&albums);
+    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    entries.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+    let ids = Arc::new(entries.iter().map(|e| (e.month(), e.id)).collect::<Vec<_>>());
+    let suggested = if anew { photos_search::suggest(typed, &all) } else { Vec::new() };
+    s.memory(|m: &mut photos_search::Last| m.0 = Some((typed.to_string(), ids.clone()))).ok_or("locked")?;
+    Ok((ids, suggested))
 }
 
 fn view(v: &Value) -> Result<View, String> {
@@ -930,7 +952,24 @@ impl PhotosExt for Device {
             opened(self)?.deep.leave(&action["edit"].as_i64().map_or(i, |e| with_edits_id(&i, e)));
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "album" | "places" | "trashKept") {
+        if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
+            let found = found(self, &p, typed, what == "open")?;
+            let lib = p.read();
+            // one hidden or put in Trash since is not shown
+            let month = |m: u32| found.0.iter().filter(|(of, _)| *of == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
+                .map(|i| entry(&lib, &commonty_photos_core::library::entry(i))).collect::<Vec<_>>();
+            if what == "month" {
+                return Ok(json!(month(action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?)));
+            }
+            let mut months: Vec<(u32, usize)> = Vec::new();
+            for (m, _) in found.0.iter() {
+                match months.last_mut() { Some(l) if l.0 == *m => l.1 += 1, _ => months.push((*m, 1)) }
+            }
+            return Ok(json!({ "token": opened(self)?.token, "summary": months.iter().map(|(m, n)| json!({ "month": m, "count": n })).collect::<Vec<_>>(),
+                "first": months.first().map(|(m, _)| json!({ "month": m, "entries": month(*m) })),
+                "suggest": found.1.iter().map(|(what, name, search, n)| json!({ "what": what, "name": name, "search": search, "count": n })).collect::<Vec<_>>() }));
+        }
+        if matches!(what, "open" | "session" | "summary" | "month" | "named" | "details" | "albums" | "album" | "places" | "trashKept") {
             let lib = p.read();
             checked(&lib, action, shown)?;
             return match what {
@@ -953,6 +992,10 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
+                // for Files: every photo of the timeline by a name a person
+                // reads, never a hidden one, whether Hidden is open or not
+                "named" => Ok(json!(crate::photos_named::named(lib.timeline()).into_iter().map(|(name, i)| json!({ "id": hex::encode(i.id), "name": name,
+                    "size": i.bytes, "time": i.taken, "media": i.media, "w": i.width, "h": i.height })).collect::<Vec<_>>())),
                 "trashKept" => Ok(json!({ "days": lib.trash_days() })),
                 "details" => {
                     let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
@@ -1522,5 +1565,36 @@ mod whose {
         }
         let names: Vec<String> = Store(&d).list("photos/").unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, [own]);
+    }
+
+    // Files' names for them: said by the library, with the stored names as
+    // they are, and never of a photo that is hidden or in Trash
+    #[test]
+    fn photos_are_named_for_files_and_nothing_stored_changes() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let jpeg = |n: u8| {
+            let mut out = Vec::new();
+            image::RgbImage::from_pixel(64, 48, image::Rgb([n, 120, 30])).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).unwrap();
+            out
+        };
+        // 2026-12-24 18:02:05 UTC
+        let t = 1_798_135_325;
+        let r = d.photos_add(vec![("lake.jpg".into(), jpeg(10), t), ("lake.jpg".into(), jpeg(90), t + 60), ("".into(), jpeg(170), t + 120), ("secret.jpg".into(), jpeg(210), t), ("gone.jpg".into(), jpeg(250), t)]).unwrap();
+        let ids: Vec<Value> = r.as_array().unwrap().iter().map(|a| a["id"].clone()).collect();
+        d.photos(&json!({ "do": "hide", "id": ids[3], "on": true })).unwrap();
+        d.photos(&json!({ "do": "trash", "id": ids[4] })).unwrap();
+        d.photos_open_hidden(&Some(zeroize::Zeroizing::new("654321".into()))).unwrap();
+        let stored = || Store(&d).list("photos/").unwrap();
+        let before = stored();
+        let mut named: Vec<(String, Value)> = d.photos(&json!({ "do": "named" })).unwrap().as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().into(), p["id"].clone())).collect();
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+        let want = [("2026-12-24 18.04.05.jpg", 2), ("lake (2).jpg", 1), ("lake.jpg", 0)].map(|(n, i)| (format!("Photos/2026/12 December/{n}"), ids[i].clone()));
+        assert_eq!(named, want);
+        assert_eq!(stored(), before);
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(d.photos(&json!({ "do": "named" })).is_err());
     }
 }

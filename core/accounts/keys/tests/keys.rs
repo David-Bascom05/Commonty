@@ -1574,6 +1574,23 @@ fn durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotent
         let mut wrong = serde_json::from_slice::<commonty_accounts_keys::content::FileEdit>(&serde_json::to_vec(&edit).unwrap()).unwrap();
         wrong.namespace.thing = hex::encode([44;32]);
         assert!(c.apply_file_edit(&wrong).is_err());
+        // the app says whose version it is and when. One kept under its number
+        // by an earlier version of the app is not stored again
+        c.set_second("ann's version, 26 Dec 16.20");
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), conflict);
+        c.remove(&conflict).unwrap();
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), "notes (ann's version, 26 Dec 16.20).txt");
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), "notes (ann's version, 26 Dec 16.20).txt", "the same one again is there");
+        // another in the same minute: nobody's bytes give way
+        let mut next = c.file_edit("notes.txt", b"a second offline edit", 2).unwrap();
+        next.base = None;
+        assert_eq!(c.apply_file_edit(&next).unwrap(), "notes (ann's version, 26 Dec 16.20, 2).txt");
+        c.commit().unwrap();
+        assert_eq!(c.get("notes.txt").unwrap(), b"concurrent remote edit");
+        assert_eq!(c.get("notes (ann's version, 26 Dec 16.20).txt").unwrap(), b"offline edit");
+        assert_eq!(c.get("notes (ann's version, 26 Dec 16.20, 2).txt").unwrap(), b"a second offline edit");
+        let named = |n| commonty_accounts_keys::content::with_note(n, "x");
+        assert_eq!([named("a.b/plan"), named("a/.env"), named("a/b.tar.gz")], ["a.b/plan (x)", "a/.env (x)", "a/b.tar (x).gz"]);
     }
 }
 
@@ -2074,7 +2091,8 @@ fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_co
     }
     let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&boxes).unwrap();
     c.put("streamed",b"concurrent change",9).unwrap();c.commit().unwrap();
-    let target=c.finish_streaming_edit(&progress).unwrap();assert!(target.starts_with("streamed.conflict-"));c.commit().unwrap();
+    c.set_second("ann's version, 26 Dec 16.20");
+    let target=c.finish_streaming_edit(&progress).unwrap();assert_eq!(target,"streamed (ann's version, 26 Dec 16.20)");c.commit().unwrap();
     assert_eq!(c.finish_streaming_edit(&progress).unwrap(),target,"lost response retry must be idempotent");
     let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
     assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");

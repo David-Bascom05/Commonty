@@ -127,6 +127,83 @@ These diagnostic clocks never authorize retention expiry. See
 [retention protocol](storage-retention-protocol.md) for persisted results and
 independent expiry evidence.
 
+## Testing a restore
+
+A backup counts once it has been brought back. `restore::restore`
+(`core/storage/store/src/restore.rs`) does that from the recovery key and the
+boxes alone, holding nothing of the account beforehand. It is one piece of
+code for the scheduled run and for a person who asks. The scheduled run
+([restore-test](../internal/restore-test.md)) finds the boxes from the
+recovery key too (`core/storage/net/src/bare.rs`): the storage Worker's signed
+list, then where each answers in the boxes' own words.
+
+It takes the newest valid account chain any box has, opens every key
+generation with the recovery key, takes in the devices' catalogs by the app's
+rules (none of a retired device's, no version deleted for good), and picks
+files: a random sample up to a number of bytes, or everything, older versions
+included. For each bundle of those files it reads every piece, the spares too,
+rebuilds the bundle, and compares each file with its recorded hash. Recovery
+commits are not needed: they exist only with home-loss protection on.
+
+| Threat | Met by |
+| --- | --- |
+| The test itself harms the account | the boxes are reached through a type that can only fetch and list; nothing is written on the device |
+| A green result over a loss | every piece is read, not just enough of them; an account with no file to bring back is never good |
+| A cleanup took a file's records, and it looks like one still being sent | a current file not whole on the boxes a day after it was saved has failed |
+| A box lost a device's catalog | named while another box has it, if the device is on the account and knew the box |
+| A box gives back an older state | each box's chain and catalogs are held against the other boxes', each catalog's mark, what other devices took in, and what the asker knew before |
+| All boxes give back the same older state | found only by what the asker knew before; said as not proved |
+| A write or a repair during the test looks like a fault | a fault counts only if the account stood still; if it moved, the test begins again, once |
+| A log or an artifact tells of the person | what is printed has no key and no name of a file, a device or a box |
+| The scheduled run is given a person's key | refused unless the users log says it is a declared test account's |
+| The app's test holds up a sync or a save | it takes no lock on the storage client, and its requests are background ones |
+| The key stays behind after the app's test | held by its thread alone; a lock ends it, and nothing of it is kept |
+| "Good" in the app is read as more than it says | files not whole on the boxes stand beside it, and all it did not prove on its page |
+| Boxes not asked, to save Cloudflare's day, look lost | then the app says "not tested" |
+| The scheduled run uses up Cloudflare's day | its relay requests are capped, and what was not asked is said |
+
+It ends in one of: good; weakened (every file came back, and something is
+wrong: a missing or altered piece, a silent box, an old or altered record);
+failed (a file or an older version did not come back, or a current file is not
+whole on the boxes a day after it was saved); nothing to test. Without a
+readable account it says why: no box answered, a wrong key, a replaced key, or
+an altered record. With each result it says what it did not prove: files not
+read, newer files and older versions not whole on the boxes, the loss of a
+home, what others share with the account, and anything newer that every box
+holds back.
+
+A person runs it with **Test my recovery** (Settings, Account): the recovery
+key typed, a random sample of at most 64 MB (32 on a phone), behind the window
+(`app/device/src/recovery_test.rs`). It uses nothing the device holds to reach
+or open a file; the device adds only how far it knows the others had come. The
+result stays on that device, sealed, with when it was and what it did not
+prove.
+
+A silent box is asked twice, then not waited for again. The boxes know the
+account by its first root, so after a replaced recovery key the account's name
+is needed beside the key.
+
+Tests: `core/storage/store/tests/restore.rs` puts in each fault;
+`core/storage/net/tests/net.rs` runs it over real box servers and compares
+their disks before and after; `core/storage/net/tests/restore_run.rs` runs the
+scheduled command whole, against the stand-in Workers, and with a missing piece,
+an altered one, an old catalog, a wrong key and a silent box.
+`app/device/src/e2e_homes.rs` runs the app's test on the real path.
+
+Files that come back are not yet apps that work. In
+`app/tauri/src/e2e_every_device_lost.rs` a person has something of every kind in
+Files, Photos, Pages, Passwords, Mail, Projects, Git and Music, loses every
+device, and signs in on a new one with the recovery key: each app must show
+what it showed before, by content. `shared` beside it does the same for spaces
+of several people. What they leave out is said there.
+
+`away` beside it is the opposite case: a device is changed offline in every
+app, is off for 200 days while the person goes on elsewhere, and comes back.
+Nothing it had not sent is lost, and nothing old takes the place of something
+newer. The
+same for a member of a shared space (`away/member.rs`), from which another
+member is taken out meanwhile.
+
 ## How it is built
 
 - Our own thin layer, in Rust. Nothing existing fits: the systems that encrypt
@@ -1301,6 +1378,12 @@ measured through the relay, not checked. Numbers: core/storage/BENCHMARKS.md.
 | Listing 10,000 files | Under 100 ms, from the local index |
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |
+| A sync with nothing new | The same work however many files there are |
+
+What a sync works out from the whole catalog is kept until the catalog
+changes (`store/src/memo.rs`). Still growing with the files, but not at every
+sync: the catalog told again each hour, and the copy of it made at most once
+a minute, while the app reads it, to note when boxes last answered.
 
 ## Reading on the device
 

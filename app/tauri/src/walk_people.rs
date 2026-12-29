@@ -24,7 +24,15 @@ struct World {
     no_key: bool,
     // what friends see of the walk's person
     face: Face,
+    // ann with the longest names there are, and a picture
+    long: bool,
 }
+
+// 40 characters, as long as a name may be, and the longest username
+const LONG: &str = "Maximiliana Alexandrina von Hohenzollern";
+const LONG_USER: &str = "maximiliana-von-hohenzollern-mm1";
+// a small red and blue JPEG
+const PICTURE: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCABgAGADASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAAAAMEAgH/xAAiEAEBAAICAQQDAQAAAAAAAAAAAQIDETFRBCFBcRIigZH/xAAZAQEBAQEBAQAAAAAAAAAAAAAABQEEAwL/xAAcEQEBAAMBAQEBAAAAAAAAAAAAAQIDEQQhEyL/2gAMAwEAAhEDEQA/AMYDlWQAAAAAAAAAAAAHOzL8MLf8bJbeRlsxna82bJr7974Qy353riJ23K8280UMNGOM+/albPTnnfl5FJvzndl+4tr2zP26vhlOum56MMp8nGa/Rnhft7G4cas/zw9+527TssbjeVVxymUmUAGPoAAQ9TfbGfC6PqMecJfD102TZOvD0S3VeM4CmjgAK+mv72fHDSh6bHvL+Lp3os/Sq3llmqdAHg6QAAs5ll6oAybdd13zPiuG7vtPLRhfM+nbh6ZzmSfs8l73Blda8LnlxP7V5ownfN+6rJJOJOIZ+mc/lmvyXvc3mOMxxknUeg4re/VGTk5AAAAAAAAAAAAAAAAAAAAAAAAAAH//2Q==";
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
 
@@ -41,6 +49,7 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
         away: false,
         no_key: false,
         face: Face::default(),
+        long: false,
     }))
 }
 
@@ -56,6 +65,12 @@ pub fn set(value: &Value) {
     }
     if let Some(show) = value["friendsShow"].as_bool() {
         with(|w| w.show = show);
+    }
+    if value["friendsLong"] == true {
+        with(|w| {
+            (w.long, w.face.name) = (true, LONG.into());
+            stand(w, "aa", "friend");
+        });
     }
     if value["friendAsks"] == true {
         with(|w| stand(w, "ee", "wants"));
@@ -83,8 +98,9 @@ pub fn blocked(name: &str) -> bool {
 fn list(w: &World) -> Value {
     let at = commonty_app_people::now();
     // ann set a name, cleo nothing
-    let face = |p: &Person| if p.1 == "ann" { json!({ "name": "Ann Lindqvist" }) } else { json!({}) };
-    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at, "face": face(p), "servers": u8::from(["ann", "cleo"].contains(&p.1) && s == "friend") })).collect() };
+    let long = |p: &Person| w.long && p.0 == "aa";
+    let face = |p: &Person| if long(p) { json!({ "name": LONG, "picture": PICTURE }) } else if p.1 == "ann" { json!({ "name": "Ann Lindqvist" }) } else { json!({}) };
+    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": if long(p) { LONG_USER } else { p.1 }, "at": at, "face": face(p), "servers": u8::from(["ann", "cleo"].contains(&p.1) && s == "friend") })).collect() };
     json!({ "me": "david", "face": w.face, "friends": of("friend"), "asks": of("wants"), "asked": of("asked"), "blocked": of("blocked"),
         "links": w.links.iter().map(|a| json!({ "address": a, "until": at + 86_400 })).collect::<Vec<_>>(),
         "who": w.who, "unsent": w.unsent, "away": w.away, "noKey": w.no_key, "usedUp": false })
@@ -95,6 +111,10 @@ pub fn people(action: &Value) -> Result<Value, String> {
         let id = action["person"].as_str().unwrap_or("");
         match action["do"].as_str().unwrap_or("") {
             "list" | "listAgain" => {}
+            "acceptOrg" => {
+                crate::walk_org::ACCEPTED.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Ok(Value::Null);
+            }
             "setName" => w.face.name = face::name(action["name"].as_str().unwrap_or(""))?,
             "setPicture" => {
                 let tries: Vec<String> = serde_json::from_value(action["pictures"].clone()).map_err(|e| e.to_string())?;

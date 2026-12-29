@@ -14,7 +14,7 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
@@ -25,6 +25,7 @@ import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
+import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -477,20 +478,21 @@ export function side(at) {
 export const photos = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render(p) {
     if (inOrg()) {
       const page = photoShared.render({ space: currentSpace() });
       photos.leave = photoShared.leave;
       return page;
     }
-    const view = p.view ?? "timeline";
+    let view = p.view ?? "timeline";
     photos.leave = leftHidden;
     if (hiddenView(view) && !hiddenOpen) return hiddenAsk(side("hidden"));
     inHidden = hiddenView(view);
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view];
+    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
     const other = hiddenView(view) ? el("c-button", { variant: "secondary", size: "small", label: view === "hidden" ? "Trash" : "Back to Hidden",
       onclick: () => go("photos", { view: view === "hidden" ? "hiddenTrash" : "hidden" }) }) : null;
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
@@ -508,12 +510,14 @@ export const photos = {
       ask.el.querySelector(".quiet").focus();
     } }) : null;
     const count = el("span", { className: "ph-count" });
-    const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, other, view === "timeline" ? add : null);
+    const heading = el("h1", { text: titleOf() }), meant = el("div", { className: "ph-suggest" });
+    const head = el("div", { className: "ph-head" }, heading, count, el("span", { className: "grow" }), empty, other, view === "timeline" || typedIn(view) !== null ? add : null);
+    add.hidden = view !== "timeline";
     // quiet word on the page when the device is slow or could not answer:
     // the grid stays as it was
     const note = el("span", { className: "ph-note", role: "status" });
     head.insertBefore(note, head.querySelector(".grow"));
-    const page = el("div", { className: "ph-page ph-timeline" }, side(hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, scroller));
+    const page = el("div", { className: "ph-page ph-timeline" }, side(hiddenView(view) ? "hidden" : typedIn(view) === null ? view : "timeline"), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
     const sel = view === "timeline" || view === "favourites" ? librarySelect({ scroller, head, view, months: () => summary }) : null;
@@ -556,7 +560,7 @@ export const photos = {
     // a drag while some are still being made
     let glancesAt = -Infinity, reading = false;
     const readGlances = (wait = 5000) => {
-      if (hiddenView(view) || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
+      if (hiddenView(view) || typedIn(view) !== null || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
       glancesAt = performance.now();
       reading = true;
       fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
@@ -838,6 +842,7 @@ export const photos = {
     let shown = "";
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
+      meant.replaceChildren(...suggestions(o.suggest, choose));
       const key = JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;
@@ -849,7 +854,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -863,13 +868,16 @@ export const photos = {
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
     let asking = 0, again = 0;
+    let wants = view; // what is typed since is looked for on this same page
     const open = () => {
       if (left) return;
+      const of = wants;
       const n = ++asking;
       const slow = setTimeout(() => { if (n === asking) note.textContent = "Waiting for this device"; }, SLOW_OPEN);
-      invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+      invoke("photos", { action: { do: "open", view: of, dpr: devicePixelRatio } }).then((o) => {
         clearTimeout(slow);
-        if (n !== asking) return;
+        if (n !== asking || left) return;
+        if (of !== view) turn(of);
         if (!/^Importing/.test(note.textContent)) note.textContent = "";
         opens.set(view, o);
         show(o);
@@ -882,6 +890,34 @@ export const photos = {
         again = setTimeout(open, 3000);
       });
     };
+    const turn = (to) => {
+      if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
+      view = p.view = to;
+      p.query = typedIn(to) ?? "";
+      heading.textContent = titleOf();
+      add.hidden = view !== "timeline";
+      shown = "";
+      scroller.scrollTop = 0;
+    };
+    const typing = new AbortController();
+    const header = document.querySelector("c-header"), field = () => header.querySelector("input[type=search]");
+    // back from a photo that was found: the words are in the field again
+    if (typedIn(view) !== null && field() !== document.activeElement) field().value = typedIn(view);
+    let soon = 0;
+    const look = (typed) => {
+      const to = viewOf(typed);
+      clearTimeout(soon);
+      if (to === wants) return;
+      soon = setTimeout(() => {
+        if (left) return;
+        // Trash, Favourites and Hidden are pages of their own
+        if (view !== "timeline" && typedIn(view) === null) { go("photos", { view: to, query: typed }); return; }
+        wants = to;
+        open();
+      }, 80);
+    };
+    function choose(search) { field().value = search; field().focus(); look(search); }
+    header.addEventListener("input", (e) => { if (e.target.matches("input[type=search]")) look(e.target.value); }, { signal: typing.signal });
     open();
     // another device's photos: read again and drawn in place, where the grid
     // was scrolled to
@@ -914,7 +950,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel?.leave(); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel?.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -949,6 +985,7 @@ const libraries = new Map();
 export const photoShared = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render(p) {
     // a space's family library: an album everyone in the space has, by month
     const space = p.space ?? null;

@@ -11,6 +11,7 @@ import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
+import { searched } from "./search.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
 
@@ -52,6 +53,7 @@ const empty = (text) => el("div", { className: "empty", text });
 export const photoAlbums = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render(p) {
     const t0 = performance.now();
     window.__albums = { first: -1 };
@@ -276,6 +278,7 @@ function progress(box) {
 export const photoAlbum = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render(p) {
     const id = p.album;
     let a = null;
