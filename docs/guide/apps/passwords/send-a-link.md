@@ -21,5 +21,24 @@ passwords. If you change the login later, the link still shows what it was.
 Until the link is opened or has ended, it can also be opened from Files on your
 devices while Passwords is locked.
 
-Links in Files says when it was opened. If the person you sent it to says it
+## Share a text or a file from Passwords
+
+**Shared links** in Passwords is for what more than one person should open, such
+as the Wi-Fi password for guests.
+
+1. Open **Passwords**, then **Shared links**, and press **New link**.
+2. Type a name and the text, and choose when it is deleted.
+3. Press **Save**, then **Copy** beside the link.
+
+You can also make one in a Bitwarden app, under **Send**, with a text or a file.
+Commonty then opens with the link to copy. Use that link: the one the Bitwarden
+app shows opens for nobody else. Set a password in Commonty, not in the
+Bitwarden app.
+
+People see the name and the text or the file, not your notes. If you change it,
+the same link shows the new text. If you delete it, the link stops working.
+
+## Who opened it
+
+Links in Files says when a link that opens once was opened. If the person you sent it to says it
 had already ended, someone else opened it: change the password.

@@ -118,7 +118,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "emergency" => Ok(json!({ "available": false })),
         "items" if OPEN.load(Ordering::SeqCst) && FIFTY.load(Ordering::SeqCst) => Ok(fifty()),
         "sends" if OPEN.load(Ordering::SeqCst) && FIFTY.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [{ "id": "22222222-2222-4222-8222-222222222222", "type": 0, "name": "Wifi for guests",
-            "text": "made up", "link": "https://links.example/#made-up", "deletionDate": "2027-01-02T10:00:00.000Z", "accessCount": 1, "maxAccessCount": 3 }] })),
+            "text": "made up", "link": "l1", "address": "https://links.example/#made-up", "until": 1_798_884_000, "hidden": false, "maxAccessCount": 3 }] })),
         // the first use holds nothing; a login saved is the walk's one item, Bank
         "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
         "fifty" => {

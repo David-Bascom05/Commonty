@@ -73,6 +73,7 @@ crate::api: impl Api :: pub fn open_now(&self) -> bool
 crate::api: impl Api :: pub fn refuse(&self, id: &str)
 crate::api: impl Api :: pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String>
 crate::api: impl Api :: pub fn screen(&self, action: &Value) -> Result<Value, String>
+crate::api: impl Api :: pub fn send_given(&self, id: &str) -> Result<Option<(String, crate::sends::Given)>, String>
 crate::api: impl Api :: pub fn set_minutes(&self, m: u32)
 crate::api: impl Api :: pub fn sign_out(&self, id: &str)
 crate::api: impl Api :: pub fn signed_in(&self) -> Vec<(String, &'static str, String)>
@@ -446,15 +447,27 @@ crate::rush: pub const LOGINS: usize
 crate::rush: pub const SHOWN: usize
 crate::rush: pub const SITES: usize
 crate::rush: pub fn say(h: Held) -> Result<Value, String>
+crate::sends: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Stands
+crate::sends: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Stands :: pub address: String
+crate::sends: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Stands :: pub link: String
+crate::sends: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Stands :: pub password: bool
+crate::sends: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Stands :: pub until: i64
 crate::sends: pub const MOST_FILE: usize
+crate::sends: pub const MOST_OPENS: u32
 crate::sends: pub const MOST_TEXT: usize
+crate::sends: pub enum Given
+crate::sends: pub enum Given :: File(String, Zeroizing<Vec<u8>>)
+crate::sends: pub enum Given :: Text(String, bool)
+crate::sends: pub fn given(r: &Value, sealed_file: Option<&[u8]>) -> Result<Given, String>
 crate::sends: pub fn open(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, String>
-crate::sends: pub fn public_blob(r: &Value, sealed_file: Option<&[u8]>, password: Option<&str>) -> Result<Vec<u8>, String>
-crate::sends: pub fn response(r: &Value, user: &SymKey) -> Result<Value, String>
+crate::sends: pub fn refused(body: &Value) -> Option<&'static str>
+crate::sends: pub fn response(r: &Value, user: &SymKey, password: bool) -> Result<Value, String>
+crate::sends: pub fn until(r: &Value) -> i64
 crate::sends: pub trait Links: Send + Sync
-crate::sends: pub trait Links: Send + Sync :: fn link(&self, access_id: &str, secret_b64: &str) -> String
-crate::sends: pub trait Links: Send + Sync :: fn publish(&self, access_id: &str, blob: &[u8], expires: Option<i64>, max_opens: Option<u32>) -> Result<(), String>
-crate::sends: pub trait Links: Send + Sync :: fn withdraw(&self, access_id: &str) -> Result<(), String>
+crate::sends: pub trait Links: Send + Sync :: fn all(&self) -> Result<BTreeMap<String, Stands>, String>
+crate::sends: pub trait Links: Send + Sync :: fn end(&self, send: &str) -> Result<(), String>
+crate::sends: pub trait Links: Send + Sync :: fn made(&self, send: &str)
+crate::sends: pub trait Links: Send + Sync :: fn put(&self, send: &str, until: i64, opens: Option<u32>, password: Option<&str>) -> Result<(), String>
 crate::sharing: #[derive(Debug, Clone)] pub struct Folder
 crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub account: String
 crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub account_name: String

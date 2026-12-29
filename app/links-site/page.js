@@ -98,12 +98,13 @@ function shown(got) {
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
-  list.opens = Number.isSafeInteger(got.opens) && got.opens > 0;
+  list.opens = Number.isSafeInteger(got.opens) && got.opens > 0 ? got.opens : 0;
   document.title = list.title || "Commonty";
   // looking at what it is costs nothing: only the button opens it. (what a
   // program that follows links fetches has no key, and is not this)
   if (list.opens && list.items.length && !list.coming) { once(); return; }
-  if (got.kind === "music" && list.items[0]?.parts.songs) first = () => songs(list.items[0]);
+  if (got.kind === "passwords" && list.items[0]?.parts.rows && !list.coming) first = () => told(list.items[0]);
+  else if (got.kind === "music" && list.items[0]?.parts.songs) first = () => songs(list.items[0]);
   else if (got.kind === "pages" && list.items[0]?.parts.lines) first = () => written(list.items[0]);
   else if (list.films.length === 1 && !list.coming && !list.adds) first = () => one(list.films, 0);
   else if (list.items.length === 1 && !list.coming && !list.adds) first = () => one(list.items, 0); else first = all;
@@ -200,7 +201,18 @@ async function songs(item) {
   seen();
 }
 
-// what opens once: said before it is, and then shown for as long as the page is open
+// what an entry or a text says, line by line
+const rowsOf = async (item, mine) => JSON.parse(await new Blob(await mine.whole(item.parts.rows)).text());
+async function told(item) {
+  const mine = opened;
+  draw(el("div", { className: "lk-mid" }, el("span", { className: "c-spin" })));
+  try {
+    const [rows] = await Promise.all([rowsOf(item, mine), script("../kit/copyfield.js")]);
+    if (mine === opened) entry(item, rows);
+  } catch (e) { if (mine === opened) failed(e); }
+}
+
+// what opens so many times: said before it is, and then shown for as long as the page is open
 function once() {
   const button = el("c-button", { label: "Open it", full: true, onclick: async () => {
     const mine = opened, item = list.items[0];
@@ -208,11 +220,11 @@ function once() {
     try {
       await script("../kit/copyfield.js"); // before it is opened, which is once
       mine.open();
-      const rows = item.parts.rows ? JSON.parse(await new Blob(await mine.whole(item.parts.rows)).text()) : null;
+      const rows = item.parts.rows ? await rowsOf(item, mine) : null;
       if (mine === opened) entry(item, rows);
     } catch (e) { if (mine === opened) failed(e); }
   } });
-  card(list.title, el("p", { text: "This opens once. Have somewhere ready to keep it." }), button);
+  card(list.title, el("p", { text: `This opens ${list.opens === 1 ? "once" : `${list.opens} times in all, whoever opens it`}. Have somewhere ready to keep it.` }), button);
 }
 function entry(item, rows) {
   if (!Array.isArray(rows)) { one(list.items, 0); return; }
@@ -222,7 +234,7 @@ function entry(item, rows) {
     f.addEventListener("copy", () => navigator.clipboard.writeText(value).then(() => { f.copy = "Copied"; setTimeout(() => { f.copy = "Copy"; }, 2000); }, () => { f.copy = "Select it"; }));
     return f;
   };
-  card(list.title, el("div", { className: "lk-entry" }, rows.map(row)), el("p", { text: "Close this page and it is gone." }));
+  card(list.title, el("div", { className: "lk-entry" }, rows.map(row)), list.opens ? el("p", { text: list.opens === 1 ? "Close this page and it is gone." : "Close this page and it takes another opening to see it." }) : null);
   view.querySelector(".lk-card").classList.add("wide");
 }
 

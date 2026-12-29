@@ -508,33 +508,28 @@ master password to reset): access is view and copy.
 A Send (a secret or a file shared by link with anyone) is a Commonty
 sharing link, as Photos' "anyone with the link" links are (photos.md):
 
-- Made in the Passwords screen or in a Bitwarden app's Send tab: text or a
-  file, an expiry, an optional
-  password, an optional number of opens. The content is sealed under a
-  fresh key that rides only in the link's `#` part, which never reaches a
-  server; the link opens on Commonty's public link page in any browser.
-- The record in `sends/` keeps what the member needs to list, copy again or
-  delete it. Deleting a Send, or its expiry passing, deletes the link's
-  file on the boxes; a password is stretched in the opener's browser and
-  goes into the key (links.md, Decided: PBKDF2, which every browser has).
-- The number of opens is counted by the box that serves it: a promise an
-  honest box keeps, not a lock. Whoever opened it may have kept it.
-- A Send made in a Bitwarden app (David, 2026-12-20: Send stays on there):
-  the app encrypts it under a fresh Send key it puts in the link it shows.
-  The server opens it with the device's keys, stores it as the Commonty
-  link's file (sealed under that same Send key, so the app's own link
-  opens it) and keeps the record in `sends/`. For the app's link to point
-  at Commonty's public link page rather than `https://127.0.0.1`, the
-  server names that page as the Send address the app builds links from;
-  which field of the config or environment each pinned client reads for
-  it is checked in step 14, and where a client cannot be pointed there,
-  the Passwords screen shows the working link to copy. The
-  `/api/sends` endpoints (list, make, the file upload, change, delete,
-  remove password) are implemented for this.
-
-- Built: a link to one entry that opens once (links.md, Passwords), from the
-  entry in the Passwords screen. Sends of the Bitwarden apps are not yet
-  Commonty links.
+- Made in the Passwords screen (a text) or in a Bitwarden app's Send tab (a
+  text or a file): a last day, and if wanted a number of opens, 10 at most.
+- The app encrypts a Send under a fresh key that it puts in the link it shows.
+  Our server opens it with the device's keys and keeps the record in `sends/`,
+  and a file still sealed under that key. The links service seals the name and
+  the text or file again under a key of the link's own (links.md, Passwords).
+  The notes are the member's own and go nowhere.
+- **The link the app shows opens nothing for anyone else.** The apps build it
+  from the server's address, which here is this computer, and pointing that
+  elsewhere would break signing in. So Commonty's window comes forward with the
+  link that works, and the app's own link says where to find it. The person
+  copies it from Passwords, Shared links.
+- An app sends only a hash of a Send's password, which whoever opens the link
+  could not type. So a password asked for in an app is refused, with the words
+  that it is set in Commonty, and so are a limit to e-mail addresses and more
+  than 10 opens: left out in silence, the Send would open to more people than
+  the person chose. A password set in Commonty stays through an app's edits,
+  and an app can take it off.
+- Turned off in an app, its link ends. Turned on again, it has a new one.
+- Deleting a Send ends its link. Past its deletion day it is listed nowhere and
+  its link has ended; its record stays in `sends/` until the person deletes it.
+- Also built: a link to one entry that opens once (links.md, Passwords).
 
 ### Passkeys
 
@@ -999,9 +994,8 @@ Each with the test that holds it. Tests live in `core/passwords` (unit),
   wait, after a refusal, or with Roughtime disagreeing is not released;
   one holder alone gives nothing readable.
 - A Send link passed on. The key is only in the `#` part; expiry deletes it
-  on the boxes. Test: `send_link`: no request carries the key; an expired
-  Send is gone from every box; a password-protected one does not open
-  without it.
+  on the boxes, and a password-protected one does not open without it. Tests:
+  links.md, Passwords (A Send).
 - Website icons used to reach the local network or track. Only public
   addresses, size and type checks, cached on the device, and nothing
   through Commonty. Test: `icon_fetch_rules`: names resolving to private,
@@ -1069,16 +1063,15 @@ Steps 8 and 9 (Windows, macOS, Android) follow their platform pieces.
 
 ## Built against what is not there yet
 
-Sends, shared folders and emergency access are built against the interfaces
+Shared folders and emergency access are built against the interfaces
 the project's other parts are held to, with tests standing in for them, so
 that when those parts land only the app's side of each interface is left
-(`Links`, `Shared`, `Emergency` in `core/passwords`; the app returns none of
-them until then, and the screen and the apps say so rather than keep what
+(`Shared` and `Emergency` in `core/passwords`; the app returns neither
+until then, and the screen and the apps say so rather than keep what
 no one can open):
 
-- `Links` (the public link page and the boxes serving it): publish a sealed
-  file under a link id with an end and a most-opens, withdraw it, and give
-  the address with the key after `#`.
+- `Links` (links for people without Commonty) is there: the app's side is
+  `app/passwords/src/passwords_links.rs` (Sends).
 - `Shared` (the `vault` namespace and grants, through MLS): the folders the
   member's grants reach, with their items; a write is checked by the storage
   edge and on every device again.

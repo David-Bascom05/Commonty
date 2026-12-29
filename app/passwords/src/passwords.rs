@@ -80,6 +80,11 @@ pub(crate) fn left() {
     }
 }
 
+/// What the link of a Send shows, while Passwords is open
+pub(crate) fn send_given(dir: &Path, id: &str) -> Result<Option<(String, commonty_passwords::sends::Given)>, String> {
+    server(dir).api().ok_or("Passwords is closed")?.send_given(id)
+}
+
 pub(crate) fn synced(dir: &Path) {
     server(dir).synced();
 }
@@ -88,7 +93,7 @@ pub(crate) fn synced(dir: &Path) {
 pub struct PwHost(pub Arc<dyn Shell>);
 
 impl PwHost {
-    fn with<R>(&self, f: impl FnOnce(&Device) -> R) -> Option<R> {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&Device) -> R) -> Option<R> {
         let mut f = Some(f);
         let mut out = None;
         self.0.device(&mut |d| {
@@ -97,6 +102,13 @@ impl PwHost {
             }
         });
         out
+    }
+
+    /// The window comes forward with the link that opens a Send a Bitwarden app made
+    pub(crate) fn send_made(&self, id: &str) {
+        self.0.show();
+        let detail = serde_json::json!({ "id": id });
+        self.0.tell(&format!("window.dispatchEvent(new CustomEvent('commonty-passwords-send', {{ detail: {detail} }}));"));
     }
 }
 
@@ -125,6 +137,10 @@ impl Host for PwHost {
 
     fn closed(&self) {
         self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
+    }
+
+    fn links(&self) -> Option<Arc<dyn commonty_passwords::sends::Links>> {
+        self.with(|d| d.links_there())?.then(|| Arc::new(crate::passwords_links::Sends(PwHost(self.0.clone()))) as Arc<dyn commonty_passwords::sends::Links>)
     }
 
     fn icons_on(&self) -> bool {
@@ -446,6 +462,7 @@ impl PasswordsExt for Device {
             }
         });
         look_through(self);
+        self.links_now();
         Ok(())
     }
 
@@ -458,7 +475,9 @@ impl PasswordsExt for Device {
             minutes,
             || self.passwords_check(pin),
             |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )
+        )?;
+        self.links_now();
+        Ok(())
     }
 
     fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String> {

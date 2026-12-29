@@ -9,7 +9,7 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, go, size, status, take, when, isOpen } from "../../app.js";
-import { linkPopup, linksWith, offered } from "../../shared/links.js";
+import { ask as askLinks, linkPopup, linksWith, offered, options } from "../../shared/links.js";
 import { lockCard } from "../signin/signin.js";
 import { passwordsSettings, setUpApps } from "./settings.js";
 import { popup } from "../../kit/popup.js";
@@ -674,8 +674,11 @@ function begin(page) {
 }
 
 async function load(page) {
+  linksWith({ invoke, fail, size, when, go });
   const d = await ask({ do: "items" });
   data = d;
+  if (arrived && !editing && !sendEditing) { kind = "links"; sendPicked = arrived; }
+  arrived = null;
   // Shared links are in the sidebar only where the link page exists
   linking = (await offered()).on;
   sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
@@ -692,18 +695,26 @@ function sendsView(page) {
   const x = sends?.sends.find((y) => y.id === sendPicked);
   if (!x) return el("div", { className: "empty", text: "" });
   const said = (label, value) => cf({ label, value, copy: "" });
-  const rows = [cf({ ...copying("Link", x.link ?? ""), mono: true })];
+  const rows = [x.address ? cf({ ...copying("Link", x.address), mono: true }) : said("Link", x.disabled ? "Turned off in the Bitwarden app" : "Ended: it opens for nobody")];
   if (x.type === 0 && x.text) rows.push(said("Text", x.text));
   if (x.type === 1) rows.push(said("File", x.fileName ?? ""));
-  rows.push(said("Deleted on", day(x.deletionDate)), said("Opened", `${x.accessCount ?? 0}${x.maxAccessCount ? ` of ${x.maxAccessCount}` : ""} times`));
+  rows.push(said("Last day", day(x.until ? new Date(x.until * 1000).toISOString() : x.deletionDate)));
+  if (x.maxAccessCount) rows.push(said("Opens", x.maxAccessCount === 1 ? "Once" : `${x.maxAccessCount} times in all`));
   if (x.hasPassword) rows.push(said("Password", "Asked for when it is opened"));
   if (x.notes) rows.push(said("Notes", x.notes));
+  const lock = el("c-row", { icon: "padlock", title: "Password", action: x.hasPassword ? "Change" : "Set" });
+  lock.onaction = async () => {
+    try {
+      const l = (await askLinks({ do: "list" })).links.find((y) => y.id === x.link);
+      if (l) options(l, async () => { try { sends = await ask({ do: "sends" }); redraw(page); } catch (e) { fail(e); } });
+    } catch (e) { fail(e); }
+  };
   const del = el("c-row", { icon: "trash", title: "Delete", action: "Delete", danger: true, confirm: "Delete this shared link? It stops working." });
   del.onaction = async () => { try { await ask({ do: "sendDelete", id: x.id }); sendPicked = null; sends = await ask({ do: "sends" }); redraw(page); toast("Deleted"); } catch (e) { fail(e); } };
   return el("div", { className: "pw-item" }, toList(page, () => { sendPicked = null; }),
     el("div", { className: "pw-ihead" }, tile(x), el("div", { className: "pw-it" }, el("h1", { text: x.name }), el("span", { className: "pw-sub", text: "Anyone with the link can open it" })),
-      x.type === 0 ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { startSend({ id: x.id, name: x.name, text: x.text ?? "", notes: x.notes, deleteInDays: 7, maxAccessCount: x.maxAccessCount, hidden: false }); redraw(page); } }) : null),
-    el("div", { className: "card pw-card" }, ...rows), el("div", { className: "rows" }, del));
+      x.type === 0 ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { startSend({ id: x.id, name: x.name, text: x.text ?? "", notes: x.notes, deleteInDays: 7, maxAccessCount: x.maxAccessCount, hidden: x.hidden === true }); redraw(page); } }) : null),
+    el("div", { className: "card pw-card" }, ...rows), el("div", { className: "rows" }, x.address ? lock : null, del));
 }
 
 function sendEditor(page, x) {
@@ -712,7 +723,7 @@ function sendEditor(page, x) {
   const card = el("div", { className: "card pw-form" },
     input("Text", x.text, (v) => { x.text = v; }, { lines: 4 }),
     days,
-    input("Most opens (optional)", x.maxAccessCount, (v) => { x.maxAccessCount = v ? Number(v) : null; }, { placeholder: "No limit", type: "number", min: 1 }),
+    input("Most opens (optional)", x.maxAccessCount, (v) => { x.maxAccessCount = v ? Number(v) : null; }, { placeholder: "No limit", type: "number", min: 1, max: 10 }),
     sendPassword(x));
   const name = input("Name", x.name, (v) => { x.name = v; }, { placeholder: "Name" });
   name.classList.add("pw-name-input");
@@ -796,4 +807,11 @@ export const passwords = {
 };
 
 export const screens = { passwords, passwordsSettings };
+// a Bitwarden app made a Send: the link it shows opens nothing, so the one that does is shown here
+let arrived = null;
+window.addEventListener("commonty-passwords-send", (e) => {
+  if (editing || sendEditing) { toast("The link is in Passwords, Shared links"); return; }
+  arrived = e.detail.id;
+  go("passwords");
+});
 window.addEventListener("commonty-passwords-closed", () => { data = null; drop(); if (document.querySelector(".pw")) go("home"); });

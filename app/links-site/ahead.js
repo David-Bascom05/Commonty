@@ -15,6 +15,7 @@ async function ahead(opened, got) {
   const [item] = got.items, one = got.items.length === 1 && !got.coming && !got.adds;
   const ask = (part) => { if (sound(part)) opened.ahead(part); };
   if (got.kind === "photos") ask(got.items.find((i) => i.parts?.tile)?.parts.tile);
+  else if (got.kind === "passwords" && item?.parts?.rows) ask(item.parts.rows);
   else if (got.kind === "music") ask(item?.parts?.songs);
   else if (got.kind === "pages") { ask(item?.parts?.lines); await Promise.all([import("./lines.js"), import("../shared/kit/tones.js")]); }
   else if (one) {

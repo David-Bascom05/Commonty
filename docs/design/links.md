@@ -16,7 +16,7 @@ what is shown and how its page draws it.
 | Adding through a link (`core/links/src/inbox.rs`, `app/device/src/links/added.rs`) | built |
 | Photos: a photo, one's own album, an album shared in an organisation (`app/photos/src/photos_links.rs`) | built |
 | Passwords: a login or a secure note, opened once (`app/passwords/src/passwords_links.rs`) | built |
-| Passwords: Sends made in a Bitwarden app (passwords.md) | to do |
+| Passwords: Sends, made here or in a Bitwarden app (`app/passwords/src/passwords_links.rs`, passwords.md) | built |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
 | Pages: a page, alone or with the pages inside (`app/pages/src/pages_shown.rs`) | built |
 | Movies: a film or a season of one's own (`app/movies/src/movies_links.rs`) | built |
@@ -315,6 +315,23 @@ unless the person chooses another end.
 | Someone at an unlocked computer sends themselves an entry that asks for the PIN each time | `app/passwords/tests/links.rs`, `a_password_opens_once_and_is_gone` |
 | More than the login is given; a link to a secret stays open; its owner is not told | `a_password_opens_once_and_is_gone` (`app/passwords/tests/links.rs`) |
 | Looking at the page uses it up | `tests/links/page.mjs`, `once` |
+
+**A Send** (passwords.md, Sends) has a link of its own, with this design's key
+and address, that Passwords looks after itself (`link_keep`, `links.rs`):
+
+- It is made, changed and ended with the Send, and changed under the same
+  address. The app is asked what it shows once for each change, so it opens
+  while Passwords is closed. Nothing of what it was stays beside what it is.
+- It opens for anyone until its last day, or 1 to 10 times in all, as chosen.
+- It gives the name and the text or the file, never the Send's notes.
+- Its password is set in Commonty. Its last day is changed in Passwords only.
+
+| Threat | Test |
+| --- | --- |
+| The notes go out with it | `sends` and `file_sends` (`core/passwords/tests/server.rs`), `app/passwords/tests/sends.rs` |
+| What it was is still there after an edit; an edit takes the password off; it opens more often than chosen, or after it was deleted | `a_send_opens_for_a_stranger_as_it_is_now_and_no_longer_than_chosen` (`app/passwords/tests/sends.rs`) |
+| An app says who may open it, and the link does not keep to that | `what_a_link_does_not_do_is_refused_and_not_left_out` (`core/passwords/src/sends.rs`) |
+| Its text is run by a stranger's browser | `tests/links/page.mjs`, `sent` |
 
 ## An app's part
 

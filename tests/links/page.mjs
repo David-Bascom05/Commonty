@@ -553,6 +553,30 @@ async function once() {
   await p.close(); await other.close();
 }
 
+// ---- a text shared from Passwords: open to anyone for as long as it is there, or so many times
+
+async function sent() {
+  const rows = [{ label: "Text", value: "<i>made-up</i> 2", secret: true }];
+  const items = [["Wifi.txt", Buffer.from("x"), null, { rows: Buffer.from(JSON.stringify(rows)) }]];
+  const l = await link({ title: "Wifi", kind: "passwords", items });
+  links.set(l.id, l);
+  for (let i = 0; i < 2; i++) {
+    const p = await open(l.hash, { width: 390, height: 780 });
+    await p.until("document.querySelectorAll('.lk-entry c-copyfield').length === 1", "the text, with nothing to press first");
+    check("hidden until shown, and nothing says it is gone", !(await words(p)).includes("made-up") && !(await words(p)).includes("gone"), await words(p));
+    await p.run("[...document.querySelectorAll('.lk-entry button')].find((b) => b.textContent.trim() === 'Show').click()");
+    check("it is words, never a page", (await words(p)).includes("<i>made-up</i> 2") && await p.run("!document.querySelector('.lk-entry i:not([class])')"));
+    await shot(p, "sent");
+    await p.close();
+  }
+  const three = await link({ title: "Wifi", kind: "passwords", opens: 3, items });
+  links.set(three.id, three);
+  const p = await open(three.hash);
+  await p.until("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Open it')", "the button");
+  check("how often it opens is said before it is", (await words(p)).includes("3 times in all") && !(await words(p)).includes("opens once"), await words(p));
+  await p.close();
+}
+
 // ---- a film
 
 async function movies() {
@@ -758,7 +782,7 @@ async function phone() {
   await m.close();
 }
 
-for (const f of [vectors, soon, phone, outside, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, soon, phone, outside, adds, photos, movies, music, written, once, sent, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

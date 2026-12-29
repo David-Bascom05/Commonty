@@ -26,7 +26,7 @@ export async function copyLink(link) {
 }
 
 // whether a link made now would open, and whether there are any
-export const offered = () => ask({ do: "on" }).catch(() => ({ on: false, any: false }));
+export const offered = () => ask({ do: "on" }).then((r) => r ?? { on: false, any: false }, () => ({ on: false, any: false }));
 
 const files = (n) => (n === 1 ? "1 file" : `${n} files`);
 
@@ -52,7 +52,7 @@ const howAdded = (l) => {
   return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
 };
 
-const holds = (l) => (l.times ? "opens once" : l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : l.app === "movies" ? (l.from?.[0]?.startsWith("show/") ? "season" : "film") : files(l.files));
+const holds = (l) => (l.times ? (l.times === 1 ? "opens once" : `opens ${l.times} times`) : l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : l.app === "movies" ? (l.from?.[0]?.startsWith("show/") ? "season" : "film") : files(l.files));
 export const about = (l) => (l.state === "opened" ? stateOf(l) : [holds(l), l.times ? null : size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · "));
 
 export function endLink(l, ended) {
@@ -68,7 +68,7 @@ const dayOf = (s) => { const d = new Date(s * 1000); return [d.getFullYear(), St
 export function options(link, changed) {
   let l = link;
   const said = el("p", { className: "lk-said", role: "status", text: stateOf(l) });
-  const address = el("c-copyfield", { label: l.times ? "Whoever opens this link first sees it, once" : "Anyone with this link can open it", value: l.address, mono: true });
+  const address = el("c-copyfield", { label: l.times === 1 ? "Whoever opens this link first sees it, once" : l.times ? `This link opens ${l.times} times, whoever opens it` : "Anyone with this link can open it", value: l.address, mono: true });
   address.addEventListener("copy", async () => { if (!await copyLink(l)) toast("The link could not be copied", { tone: "error" }); });
 
   const switched = (label, on, field) => {
@@ -87,7 +87,9 @@ export function options(link, changed) {
   open.hidden = !l.added?.count || !go;
   const adds = switched("Others may add files", Boolean(l.adds), el("div", { className: "lk-adds" }, into, open));
 
-  adds.row.hidden = Boolean(l.times);
+  adds.row.hidden = Boolean(l.times || l.own);
+  // one its app looks after goes on the day chosen there
+  ends.row.hidden = Boolean(l.own);
 
   // said where it is made and where it is changed: the Passwords lock does not hold it (links.md, Passwords)
   const outside = l.app === "passwords" ? el("p", { className: "lk-said", text: "Until this link is opened or has ended, it can also be opened from Files on your devices while Passwords is locked." }) : null;
@@ -95,7 +97,7 @@ export function options(link, changed) {
   const save = el("c-button", { label: "Save", onclick: async () => {
     const password = locks.t.checked ? word.value.normalize("NFC") : null;
     if (password === "") { word.error = "Type a password, or turn it off"; return; }
-    const until = ends.t.checked ? (day.value ? dayEnd(day.value) : NaN) : 0;
+    const until = l.own ? l.until : ends.t.checked ? (day.value ? dayEnd(day.value) : NaN) : 0;
     if (Number.isNaN(until)) { day.error = "Choose a day"; return; }
     save.disabled = true;
     try {

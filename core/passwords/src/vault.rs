@@ -164,8 +164,19 @@ pub fn iso(ms: i64) -> String {
 /// The milliseconds of a date the apps sent (fractions of any length, `Z`
 /// or no zone meaning UTC); None for anything else
 pub fn parse_iso(s: &str) -> Option<i64> {
-    let s = s.strip_suffix('Z').unwrap_or(s);
-    let (date, time) = s.split_once('T')?;
+    let (date, time) = s.strip_suffix('Z').unwrap_or(s).split_once('T')?;
+    // or its own distance from UTC, as the command line client writes it: +00:00
+    let (time, away) = match time.find(['+', '-']) {
+        Some(at) => {
+            let (h, m) = time[at + 1..].split_once(':')?;
+            let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+            if h > 23 || m > 59 {
+                return None;
+            }
+            (&time[..at], (h * 60 + m) * if time[at..].starts_with('-') { -1 } else { 1 })
+        }
+        None => (time, 0),
+    };
     let mut d = date.split('-');
     let (y, mo, da): (i64, u32, u32) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
     let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
@@ -175,7 +186,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
         return None;
     }
     let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
-    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms)
+    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi - away) * 60_000 + se * 1000 + ms)
 }
 
 /// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
@@ -954,6 +965,10 @@ mod tests {
         }
         assert_eq!(parse_iso("2026-12-25T17:28:32Z"), Some(1_798_219_712_000));
         assert_eq!(parse_iso("2026-12-25T17:28:32.1234567Z"), Some(1_798_219_712_123));
+        for same in ["2026-12-25T17:28:32.123+00:00", "2026-12-25T19:28:32.123+02:00", "2026-12-25T11:58:32.123-05:30"] {
+            assert_eq!(parse_iso(same), Some(1_798_219_712_123), "{same}");
+        }
+        assert!(["2026-12-25T17:28:32+", "2026-12-25T17:28:32+0000", "2026-12-25T17:28:32+24:00"].iter().all(|bad| parse_iso(bad).is_none()));
         for bad in ["", "2026-13-01T00:00:00Z", "2026-12-25 17:28:32", "2026-12-25T17:28:32.x1Z"] {
             assert!(parse_iso(bad).is_none(), "{bad}");
         }

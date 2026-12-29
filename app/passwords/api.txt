@@ -32,4 +32,6 @@ crate::passwords: pub trait Shell: Send + Sync
 crate::passwords: pub trait Shell: Send + Sync :: fn device(&self, f: &mut dyn FnMut(&Device))
 crate::passwords: pub trait Shell: Send + Sync :: fn show(&self)
 crate::passwords: pub trait Shell: Send + Sync :: fn tell(&self, js: &str)
+crate::passwords_links: impl Links for Sends
+crate::passwords_links: impl Sends
 crate::prelude: pub use crate::passwords::PasswordsExt

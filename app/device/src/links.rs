@@ -184,8 +184,9 @@ impl Seen {
 
     fn of(&self, d: &Device, r: &Record, shown: &Shown) -> Result<(String, Vec<Want>), String> {
         // what opens so many times is what it was as the link was made: whoever
-        // got the link was given that, also once its app is locked or it changed
-        if r.opens > 0 && !shown.items.is_empty() && shown.coming == 0 {
+        // got the link was given that, also once its app is locked or it changed.
+        // And what an app looks after changes when the app says so
+        if (r.opens > 0 || r.edition > 0) && shown.edition == r.edition && !shown.items.is_empty() && shown.coming == 0 {
             let same = |i: &One| Want { name: i.name.clone(), version: i.version.clone(), thing: None, size: i.sealed.size, about: i.about.clone(), from: From::Made(Box::new(|_| Err("it is not made again".into()))) };
             return Ok((shown.title.clone(), shown.items.iter().map(same).collect()));
         }
@@ -213,6 +214,10 @@ struct Record {
     /// How many may open it, each once; 0 for any number.
     #[serde(default, skip_serializing_if = "no_count")]
     opens: u32,
+    /// How often its app said what it is to show (`link_keep`), and only then
+    /// is the app asked; 0 for a link the person made.
+    #[serde(default, skip_serializing_if = "no_count")]
+    edition: u32,
     /// Opened as often as it may be: when, and what it was headed with. It has
     /// ended, and the person is told so until they take it out of the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,6 +266,18 @@ struct Shown {
     next: u32,
     /// What the ordered index says of it.
     ordered: Option<Entry>,
+    /// The record's edition this was made by.
+    #[serde(default, skip_serializing_if = "no_count")]
+    edition: u32,
+}
+
+/// A link its app looks after itself, as the app is told of it.
+pub struct Kept {
+    pub id: String,
+    pub from: String,
+    pub address: String,
+    pub until: u64,
+    pub password: bool,
 }
 
 /// One part of a pack that is being made.
@@ -406,18 +423,12 @@ impl Device {
                 }
                 let there = self.link_records(&seen)?;
                 // one that opens once is for one person: the next gets its own
-                let old = there.iter().filter(|_| *opens == 0).find(|(_, r)| r.app == *app && r.from == *from && r.opens == 0 && !r.ended && !past(r));
+                let old = there.iter().filter(|_| *opens == 0).find(|(_, r)| r.app == *app && r.from == *from && r.opens == 0 && r.edition == 0 && !r.ended && !past(r));
                 made = Some(match old {
                     Some((id, _)) => id.clone(),
                     None => {
-                        if there.values().filter(|r| !r.ended).count() >= commonty_links::index::MOST_LINKS {
-                            return Err("These are as many links as one can have. End one first.".into());
-                        }
-                        let link = Link::new()?;
-                        let id = hex::encode(link.id());
-                        let host = site().split_once("://").map(|(_, h)| h.to_string()).unwrap_or_default();
-                        let address = link.address(&host).to_string();
-                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: *until, password: None, adds: false, opens: *opens, opened: None, ended: false, gone: false, by: self.link_device()? };
+                        let (id, mut r) = self.link_new(&there, app, from.clone())?;
+                        (r.until, r.opens) = (*until, *opens);
                         self.keep_link(&path(&id, "link"), &r)?;
                         id
                     }
@@ -429,8 +440,12 @@ impl Device {
                 }
                 let seen = self.links_seen()?;
                 let mut r = self.link_record(&seen, id)?.filter(|r| !r.ended).ok_or("This link has ended")?;
-                if *adds && r.opens > 0 {
-                    return Err("Nothing is added through a link that opens once".into());
+                // its app says when it goes, and would not know of another day
+                if r.edition > 0 && *until != r.until {
+                    return Err("Its last day is changed where it was made".into());
+                }
+                if *adds && (r.opens > 0 || r.edition > 0) {
+                    return Err("Nothing is added through this link".into());
                 }
                 if *adds && !r.adds {
                     self.link_takes(&seen, id, &r)?;
@@ -451,6 +466,63 @@ impl Device {
         }
         let links = self.links_said()?;
         Ok(json!({ "links": links, "made": made }))
+    }
+
+    /// One more link, not written down yet.
+    fn link_new(&self, there: &BTreeMap<String, Record>, app: &str, from: Vec<String>) -> Result<(String, Record), String> {
+        if there.values().filter(|r| !r.ended).count() >= commonty_links::index::MOST_LINKS {
+            return Err("These are as many links as one can have. End one first.".into());
+        }
+        let link = Link::new()?;
+        let host = site().split_once("://").map(|(_, h)| h.to_string()).unwrap_or_default();
+        let address = link.address(&host).to_string();
+        let r = Record { app: app.into(), from, address, made: now(), until: 0, password: None, adds: false, opens: 0, edition: 0, opened: None, ended: false, gone: false, by: self.link_device()? };
+        Ok((hex::encode(link.id()), r))
+    }
+
+    /// Whether there are links at all. Asks nobody.
+    pub fn links_there(&self) -> bool {
+        !site().is_empty()
+    }
+
+    /// A link its app looks after itself, to `from`: made, or changed to this.
+    /// Only written down: the app, which may hold its own things while it says
+    /// so, is asked behind the window what the link shows, once for each time
+    /// this is said. `password`: None leaves it, "" takes it off.
+    pub fn link_keep(&self, app: &str, from: &str, until: u64, opens: u32, password: Option<&str>) -> Result<(), String> {
+        self.unlocked_here()?;
+        if opens > commonty_links::opens::MOST_OPENS || until > 0 && until <= now() {
+            return Err("A link cannot be made so".into());
+        }
+        let there = self.link_records(&self.links_seen()?)?;
+        let old = there.iter().find(|(_, r)| kept(r, app) && r.from == [from]);
+        let (id, mut r) = match old {
+            Some((id, r)) => (id.clone(), r.clone()),
+            None => self.link_new(&there, app, vec![from.into()])?,
+        };
+        (r.until, r.opens, r.edition, r.by) = (until, opens, r.edition + 1, self.link_device()?);
+        if let Some(p) = password {
+            r.password = Some(p.to_string()).filter(|p| !p.is_empty());
+        }
+        self.keep_link(&path(&id, "link"), &r)?;
+        self.links_now();
+        Ok(())
+    }
+
+    /// Ends what `link_keep` made, if it has not ended.
+    pub fn link_let_go(&self, app: &str, from: &str) -> Result<(), String> {
+        let all = self.link_records(&self.links_seen()?)?;
+        for (id, r) in all.into_iter().filter(|(_, r)| kept(r, app) && r.from == [from]) {
+            self.keep_link(&path(&id, "link"), &Record { ended: true, opened: None, ..r })?;
+        }
+        self.links_now();
+        Ok(())
+    }
+
+    /// The links an app looks after that still open. Asks no app anything.
+    pub fn links_kept(&self, app: &str) -> Result<Vec<Kept>, String> {
+        let all = self.link_records(&self.links_seen()?)?;
+        Ok(all.into_iter().filter(|(_, r)| kept(r, app) && !past(r)).map(|(id, r)| Kept { id, from: r.from.concat(), address: r.address, until: r.until, password: r.password.is_some() }).collect())
     }
 
     /// Nobody is given a way to make a link that opens nowhere. What was found
@@ -641,7 +713,7 @@ impl Device {
             let (files, size) = if known { (wants.len(), wants.iter().map(|w| w.size).sum::<u64>()) } else { (shown.items.len(), shown.items.iter().map(|i| i.sealed.size).sum()) };
             let there: BTreeSet<&str> = shown.items.iter().map(|i| i.version.as_str()).collect();
             let whole = wants.iter().all(|w| there.contains(w.version.as_str()));
-            let as_chosen = shown.password == r.password && shown.adds == self.link_adds(&seen, &id, &r)? && shown.ordered.as_ref().is_some_and(|e| e.until == r.until && e.lock == shown.lock);
+            let as_chosen = shown.edition == r.edition && shown.password == r.password && shown.adds == self.link_adds(&seen, &id, &r)? && shown.ordered.as_ref().is_some_and(|e| e.until == r.until && e.lock == shown.lock);
             let state = match () {
                 _ if r.ended => "ending",
                 _ if !known => "sending",
@@ -650,7 +722,7 @@ impl Device {
                 _ => "sending",
             };
             out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": files, "size": size,
-                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "times": r.opens, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
+                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "times": r.opens, "own": r.edition > 0, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
                 "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
         }
         Ok(out)
@@ -912,8 +984,8 @@ impl Device {
         let left: Vec<One> = shown.items.iter().filter(|i| !asked.contains_key(i.version.as_str()) && !names.get(i.name.as_str()).is_some_and(|w| w.was(i))).cloned().collect();
         let renamed = shown.items.iter().any(|i| asked.get(i.version.as_str()).is_some_and(|w| w.name != i.name));
         let adds = self.link_adds_now(s, seen, id, r, shown.adds.as_ref())?;
-        let chosen = shown.password == r.password && shown.adds == adds && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
-        let same = missing.is_empty() && left.is_empty() && !renamed && shown.coming == waiting && shown.title == title && !wants.is_empty();
+        let chosen = shown.edition == r.edition && shown.password == r.password && shown.adds == adds && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
+        let same = missing.is_empty() && left.is_empty() && !renamed && shown.coming == waiting && shown.title == title && !wants.is_empty() && shown.ordered.as_ref().is_none_or(|e| e.opens == r.opens);
         let ordered = shown.parts.as_ref().zip(shown.ordered.as_ref()).is_some_and(|(p, e)| hex::encode(digest(&p.bytes())) == e.parts);
         if same && chosen && ordered || wants.is_empty() && shown.items.is_empty() && ordered {
             s.memory(|l: &mut Looking| l.since.remove(id));
@@ -926,7 +998,8 @@ impl Device {
         if !mine && since < GRACE * 5 {
             return Ok(more);
         }
-        let keep_left = !left.is_empty() && since < GRACE;
+        // what an app looks after is what the app said, whole
+        let keep_left = !left.is_empty() && since < GRACE && r.edition == 0;
         if keep_left && missing.is_empty() && !renamed && chosen && ordered && shown.coming == waiting {
             return Ok(more);
         }
@@ -945,6 +1018,7 @@ impl Device {
         s.memory(|l: &mut Looking| *l.said.entry(id.to_string()).or_default() = Said { sent: 0, of: total, failed: None });
         // made and not ordered yet, or only its end was changed
         if same && shown.password == r.password && shown.adds == adds && shown.parts.is_some() {
+            shown.edition = r.edition;
             return self.link_ordered(s, id, r, &mut shown).map(|_| more);
         }
         // one that was made and whose order failed is ordered first: packs go
@@ -979,7 +1053,7 @@ impl Device {
         let old = shown.items.clone();
         let show = |shown: &mut Shown, new: &BTreeMap<String, One>| -> Result<(), String> {
             let (items, coming) = view(new, &old);
-            (shown.items, shown.coming, shown.title) = (items, coming, title.clone());
+            (shown.items, shown.coming, shown.title, shown.edition) = (items, coming, title.clone(), r.edition);
             self.link_show(&job, shown)
         };
         // with much to send, the link opens at once and says more is coming
@@ -1296,7 +1370,7 @@ impl Device {
         let made = shown.parts.as_ref().ok_or("nothing was made of it")?;
         let entry = Entry { lock: shown.lock.clone(), adds: shown.adds.is_some(), opens: r.opens, ..made.entry(r.until, None) };
         let known = shown.ordered.is_some();
-        if r.opens > 0 && !known {
+        if r.opens > 0 && shown.ordered.as_ref().is_none_or(|e| e.opens == 0) {
             self.link_counts()?;
         }
         let after = self.link_order(&|links| {
@@ -1337,6 +1411,11 @@ impl Device {
         let space = self.link_space(false)?.ok_or("no space")?;
         self.with_shared(space, false, |content| Ok(pack_there(content, &unhex(id)?, pack).is_some()))
     }
+}
+
+/// One the app `app` looks after itself, and that has not ended.
+fn kept(r: &Record, app: &str) -> bool {
+    r.edition > 0 && r.app == app && !r.ended
 }
 
 /// Past its end by this device's clock: not worked on and not shown.
@@ -1400,7 +1479,7 @@ mod tests {
 
     #[test]
     fn a_clock_that_is_ahead_ends_no_link() {
-        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, adds: false, opens: 0, opened: None, ended, gone: false, by: String::new() };
+        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, adds: false, opens: 0, edition: 0, opened: None, ended, gone: false, by: String::new() };
         let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0, adds: false, opens: 0 };
         // the device thinks it is past, the signed time says not yet
         assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));
