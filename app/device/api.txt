@@ -610,6 +610,7 @@ crate::held: impl Device :: pub fn room_twice(&self, size: u64) -> bool
 crate::held: impl Opens for Account
 crate::held: impl Saves
 crate::held: impl Saves :: pub fn add_file(&self, name: &str, size: Option<u64>, from: &mut dyn Read) -> Result<Where, String>
+crate::held: impl Saves :: pub fn held(&self, name: &str) -> bool
 crate::held: impl Saves :: pub fn on_boxes(&self, names: &[String], most: std::time::Duration) -> Result<(), String>
 crate::held: impl Saves :: pub fn waits_for_room(&self) -> bool
 crate::held: impl Saves :: pub fn without_room<T>(&self, f: impl FnOnce() -> T) -> T

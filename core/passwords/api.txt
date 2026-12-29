@@ -660,7 +660,7 @@ crate::vault: pub trait Store: Send + Sync :: fn get_range(&self, name: &str, fr
 crate::vault: pub trait Store: Send + Sync :: fn has(&self, name: &str) -> bool
 crate::vault: pub trait Store: Send + Sync :: fn load(&self) -> Result<Vec<Stored>, String>
 crate::vault: pub trait Store: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::vault: pub trait Store: Send + Sync :: fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
+crate::vault: pub trait Store: Send + Sync :: fn put_from(&self, name: &str, _size: u64, reader: &mut dyn std::io::Read) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String>
 crate::vault: pub trait Store: Send + Sync :: fn put_on(&self, name: &str, bytes: &[u8], _made_from: Option<&str>) -> Result<Option<String>, String>
 crate::versions: #[derive(Debug, Default)] pub struct Choice
