@@ -17,6 +17,7 @@ crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
+crate: pub mod later
 crate: pub mod lfs
 crate: pub mod manual
 crate: pub mod mirrors
@@ -177,6 +178,7 @@ crate::app: impl Local :: pub fn order_all(&self, c: &mut dyn Storage) -> Result
 crate::app: impl Local :: pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String>
 crate::app: impl Local :: pub fn public_file(&self, owner: &str, repo: &str, oid: &str, out: &mut dyn std::io::Write) -> Result<(), String>
 crate::app: impl Local :: pub fn quick(&self, a: &Action) -> Option<Result<Value, String>>
+crate::app: impl Local :: pub fn replaced(&self, a: &Action) -> Result<(), String>
 crate::app: impl Local :: pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String>
 crate::app: impl Local :: pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String>
 crate::app: impl Local :: pub fn uncopied(&self) -> Vec<String>
@@ -556,6 +558,21 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Again
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Again :: pub commits: Option<u64>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub again: Option<Again>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub asked: u64
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub default_branch: Option<String>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub description: Option<String>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub from: Vec<String>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub name: Option<String>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub public: Option<bool>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub rid: Option<[u8; 16]>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub said: Option<String>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub topics: Option<Vec<String>>
+crate::later: impl Later
+crate::later: pub const ASKED_AGAIN: u64
 crate::left_out: #[derive(Default)] pub struct Held
 crate::left_out: impl Area for Over<'_>
 crate::left_out: impl At<'_>
@@ -892,6 +909,7 @@ crate::repo: pub const EVERY_BOX: &str
 crate::repo: pub const MOST_FILE: u64
 crate::repo: pub const REPAIR_BYTES: u64
 crate::repo: pub fn area<'a>(c: &'a mut dyn Storage, repo: &str, public: bool) -> Box<dyn Area + 'a>
+crate::repo: pub fn awaited(c: &mut dyn Storage, repo: &str) -> bool
 crate::repo: pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String>
 crate::repo: pub fn create(c: &mut dyn Storage, repo: &str, username: &str, description: &str, public: bool, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn create_fork(c: &mut dyn Storage, repo: &str, username: &str, description: &str, default_branch: &str, from: crate::record::ForkOf, fresh: &Fresh) -> Result<Meta, String>
@@ -971,6 +989,7 @@ crate::rulesets: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub 
 crate::rulesets: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Set :: pub rules: Vec<One>
 crate::rulesets: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Set :: pub tags: bool
 crate::rulesets: impl Set
+crate::rulesets: pub const NAME_STAYS: &str
 crate::rulesets: pub fn delete(c: &mut dyn Storage, local: &Local, repo: &str, name: &str) -> Result<Value, String>
 crate::rulesets: pub fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
 crate::rulesets: pub fn save(c: &mut dyn Storage, local: &Local, repo: &str, set: &Set) -> Result<Value, String>

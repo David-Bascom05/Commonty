@@ -392,6 +392,8 @@ impl GitExt for Device {
             return answer;
         }
         if changes(&action) {
+            // before it waits for the storage: what is taken back is not begun meanwhile
+            local.replaced(&action)?;
             self.order_ready();
         }
         // the number counter, for a new issue or pull request: the users

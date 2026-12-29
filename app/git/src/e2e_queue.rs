@@ -578,3 +578,28 @@ fn issues_and_pull_requests_stay_with_their_repository() {
     ask(&w, json!({ "do": "visibility", "repo": "meadow", "public": false }));
     assert_eq!(titles("meadow"), ["Which apples", "Which beans", "beans"]);
 }
+
+// Checks and other people's approvals stay with the name they were given to:
+// while a rule asks for one, or a branch came in under such a rule, so does
+// the repository. A rule that asks for neither moves with it
+#[test]
+fn a_name_stays_while_a_rule_needs_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let set = |rules: serde_json::Value| json!({ "name": "main", "tags": false, "enforcement": "active", "include": ["~DEFAULT_BRANCH"], "exclude": [], "rules": rules, "bypass": [] });
+    let save = |rules| ask(&w, json!({ "do": "rulesetSave", "repo": "garden", "set": set(rules) }));
+    let rename = |to: &str| json!({ "do": "rename", "repo": "garden", "to": to });
+    for rule in [
+        json!({ "type": "checks", "names": ["test"], "strict": false, "elsewhere": false }),
+        json!({ "type": "pullRequest", "approvals": 1, "dismissStale": false, "codeOwners": false, "lastPush": false, "resolved": false, "methods": ["merge"] }),
+    ] {
+        save(json!([rule]));
+        let e = refused(&w, rename("orchard"));
+        assert!(e.contains("keeps its name"), "{e}");
+    }
+    // the same name in another case moves nothing
+    ask(&w, rename("Garden"));
+    save(json!([{ "type": "nonFastForward" }]));
+    ask(&w, rename("orchard"));
+}

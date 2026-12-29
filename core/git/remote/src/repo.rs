@@ -1151,6 +1151,9 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    if public && awaited(c, repo) {
+        return Err(AWAITED.into());
+    }
     let doing = if public { "Making this repository public" } else { "Making this repository private" };
     let held = crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
     // what its owner wrote in issues and pull requests while public, read
@@ -1263,6 +1266,14 @@ fn finish_move(
     let mut old = area(c, repo, was_public);
     if was_public {
         old.put_all(None, &[(meta_name, mb)])?;
+        // nothing goes before all of it is on the boxes: the next look at
+        // the repository, on any device, clears what stays until then
+        drop(old);
+        if !public && !arrived(c, &m) {
+            purge_public(c, repo, &m, proof, seen);
+            return Ok(m);
+        }
+        old = area(c, repo, was_public);
     }
     for p in old.names("packs") {
         old.delete(&format!("packs/{p}"))?;
@@ -1292,12 +1303,62 @@ fn finish_move(
     Ok(m)
 }
 
+// Whether this device's own storage has the private record `m`, and the one
+// its public copy was left with: a record written on top of that one before
+// it came stands for no files
+fn followed(c: &mut dyn Storage, m: &Meta) -> bool {
+    let (owner, signers, gone) = (c.owner(), c.signers(), deleted_at(c, &m.repo));
+    let left = Loaded::load_some(&mut Public::of(c, &m.repo), &owner, &m.repo, &signers, None, false).meta;
+    let left = left.map(|(_, l)| l).filter(|l| !l.public && l.seq > gone);
+    let base = format!("git/{}/meta/", commonty_git_core::name::repo_key(&m.repo));
+    let here: BTreeSet<String> = c.list().into_iter().filter_map(|l| l.path.strip_prefix(&base).map(str::to_string)).collect();
+    std::iter::once(m).chain(&left).all(|m| here.contains(&hex(&id_of(&m.encode()))))
+}
+
+/// Whether a repository is private by a record another device is still
+/// sending: nothing is written on top of it here before it came (later.rs)
+pub fn awaited(c: &mut dyn Storage, repo: &str) -> bool {
+    matches!(locate(c, repo).0, Some((_, m)) if !m.public && !followed(c, &m))
+}
+
+/// The commits the public copy of an awaited repository was left at: what
+/// this device showed of it
+pub(crate) fn left_public(c: &mut dyn Storage, repo: &str) -> Vec<String> {
+    let (owner, signers) = (c.owner(), c.signers());
+    targets(&Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers))
+}
+
+/// Said by a function here that would write on top of such a record; a
+/// person's change is kept instead (later.rs)
+pub(crate) const AWAITED: &str = "another device is still sending this repository";
+
+// Whether the private repository `m` is the record of is on the boxes: that
+// very record in this device's storage, and every file beside it on the
+// boxes. A device that has not heard of the record yet has not heard of the
+// files either: another device is still sending them
+fn arrived(c: &mut dyn Storage, m: &Meta) -> bool {
+    let private = format!("git/{}/", commonty_git_core::name::repo_key(&m.repo));
+    let there = |c: &mut dyn Storage| followed(c, m) && c.on_boxes(&private);
+    if there(c) {
+        return true;
+    }
+    if let Err(e) = c.sync() {
+        eprintln!("git {}: not synced: {e}", m.repo);
+    }
+    there(c)
+}
+
 // A private repository's public copy a box kept while it was away goes
 // now, and every box purges it, retained versions too: a purge a box missed,
 // or one cut short, is done now. Going private again runs it; so does the
 // app's look at the repository.
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
+    if !arrived(c, m) {
+        // written down, for when it is
+        purge_public(c, repo, m, false, fresh.seen_meta);
+        return Ok(());
+    }
     let mut p = Public::of(c, repo);
     let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
         .iter()
@@ -1347,11 +1408,17 @@ fn purges_dir(c: &dyn Storage) -> std::path::PathBuf {
     c.dir().join("git-purges")
 }
 
+// a repository's own purge; no name of a repository has a ~, and `history` is
+// a folder
+fn purge_at(c: &dyn Storage, key: &str) -> std::path::PathBuf {
+    purges_dir(c).join(if key == "history" { "history~" } else { key })
+}
+
 // where a purge is written down: history purges in a folder of their own
 fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
     let key = commonty_git_core::name::repo_key(&p.repo);
     if !p.history {
-        return purges_dir(c).join(key);
+        return purge_at(c, &key);
     }
     // one file a history purge, named by what it drops
     let mut h = blake3::Hasher::new();
@@ -1366,7 +1433,8 @@ fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
 fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
     let at = pending_at(c, p);
     std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
-    let tmp = at.with_extension("new");
+    // no repository's name starts with a dot
+    let tmp = at.with_file_name(format!(".{}", at.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::write(&tmp, serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     commonty_storage::boxes::sync_file(&tmp).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &at).map_err(|e| e.to_string())
@@ -1380,7 +1448,7 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen:
     if m.public {
         return;
     }
-    let at = purges_dir(c).join(commonty_git_core::name::repo_key(repo));
+    let at = purge_at(c, &commonty_git_core::name::repo_key(repo));
     let held: Option<Pending> = std::fs::read(&at).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if held.as_ref().is_some_and(|h| h.seq > m.seq) {
         return;
@@ -1420,15 +1488,9 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
             return;
         }
     }
-    let private = format!("git/{}/", commonty_git_core::name::repo_key(&repo));
-    if !c.on_boxes(&private) {
-        if let Err(e) = c.sync() {
-            eprintln!("git {repo}: not synced: {e}");
-        }
-        if !c.on_boxes(&private) {
-            eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
-            return;
-        }
+    if !arrived(c, &m) {
+        eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
+        return;
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&repo));
     let purge = commonty_storage::purge::Purge::sign(c.owner(), &prefix, p.seq, c.device_key().as_ref()).encode();
@@ -1524,12 +1586,12 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, Stri
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
-        .filter(|e| e.path().is_file() && e.path().extension().is_none())
+        .filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| Some((e.path(), serde_json::from_slice::<Pending>(&std::fs::read(e.path()).ok()?).ok()?)))
         .filter_map(|(at, p)| {
             // kept where this device would write it, so it is found again
             let want = pending_at(c, &p);
-            (at == want || std::fs::rename(&at, &want).is_ok()).then_some(p)
+            (at == want || !want.exists() && std::fs::rename(&at, &want).is_ok()).then_some(p)
         })
         .collect();
     for p in held {
@@ -1688,6 +1750,21 @@ fn transfer_lfs(
     Ok(())
 }
 
+pub(crate) const DESCRIBED: &str = "a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name";
+pub(crate) const NAMES: &str = "a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit";
+
+pub(crate) fn described(m: &mut Meta, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>) {
+    if let Some(d) = description {
+        m.description = d;
+    }
+    if let Some(t) = topics {
+        m.topics = t;
+    }
+    if let Some(b) = default_branch {
+        m.default_branch = b;
+    }
+}
+
 // a newer repository record with what changed
 pub fn describe(
     c: &mut dyn Storage,
@@ -1704,20 +1781,14 @@ pub fn describe(
     let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
     if public {
         fresh.may_publish(c, Some(&m))?;
+    } else if awaited(c, repo) {
+        return Err(AWAITED.into());
     }
-    if let Some(d) = description {
-        m.description = d;
-    }
-    if let Some(t) = topics {
-        m.topics = t;
-    }
-    if let Some(b) = default_branch {
-        m.default_branch = b;
-    }
+    described(&mut m, description, topics, default_branch);
     m.seq += 1;
     m.time = now();
     if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &signers) {
-        return Err("a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name".into());
+        return Err(DESCRIBED.into());
     }
     let m = fresh.record(c, m)?;
     let b = m.encode();
@@ -2012,7 +2083,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
     let seq = (m.seq / AFTER + 1) * AFTER;
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
-    let _ = std::fs::remove_file(purges_dir(c).join(&key));
+    let _ = std::fs::remove_file(purge_at(c, &key));
     Ok(match finish_delete(c, &key) {
         Ok(waiting) => Deleted { waiting, finished: true },
         Err(e) => {
@@ -2033,7 +2104,10 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
 // hold alone
 pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
-        return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
+        return Err(NAMES.into());
+    }
+    if awaited(c, repo) {
+        return Err(AWAITED.into());
     }
     let owner = c.owner();
     let signers = c.signers();
@@ -2059,6 +2133,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
+    if crate::rulesets::needs_others(c, repo) {
+        return Err(crate::rulesets::NAME_STAYS.into());
+    }
     // what stayed private when it went public is cleared under the old name too
     let doing = "Renaming this repository";
     let was_public = locate(c, repo).1;
