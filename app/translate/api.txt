@@ -2,6 +2,8 @@
 crate: #[cfg(target_os = "android")] pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String>
 crate: #[cfg(target_os = "android")] pub use selftest::run as phone_test
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub faster: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub into: String
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub listen_only: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub mobile_data: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub own_speaker: bool
@@ -116,15 +118,15 @@ crate::typed: impl Typed :: pub fn failed(&mut self, of: u64, why: String)
 crate::typed: impl Typed :: pub fn made(&mut self, next: &Next, made: String)
 crate::typed: impl Typed :: pub fn next(&mut self) -> Option<Next>
 crate::typed: impl Typed :: pub fn said(&self) -> (String, String)
-crate::typed: impl Typed :: pub fn set(&mut self, text: &str) -> bool
+crate::typed: impl Typed :: pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, yours: Lang) -> bool
 crate::typed: impl Typed :: pub fn text(&self) -> &str
-crate::typed: impl Typed :: pub fn to(&self) -> Option<Lang>
+crate::typed: impl Typed :: pub fn to(&self) -> Option<&'static Tongue>
 crate::typed: pub const MOST: usize
 crate::typed: pub struct Next
 crate::typed: pub struct Next :: pub at: usize
-crate::typed: pub struct Next :: pub from: Lang
 crate::typed: pub struct Next :: pub of: u64
 crate::typed: pub struct Next :: pub text: String
+crate::typed: pub struct Next :: pub to: &'static Tongue
 crate::unsaid: pub fn said(text: &str, lang: Lang) -> String
 crate::unsaid: pub fn something(text: &str) -> bool
 crate::voice: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Out
@@ -145,14 +147,17 @@ crate::voice: impl Queue :: pub fn clear(&mut self)
 crate::voice: impl Queue :: pub fn done(&mut self, id: u64)
 crate::voice: impl Queue :: pub fn hush(&mut self, out: Out)
 crate::voice: impl Queue :: pub fn late(&self, now: Instant) -> bool
+crate::voice: impl Queue :: pub fn pace(&mut self, faster: bool) -> Vec<(u64, u32)>
 crate::voice: impl Queue :: pub fn piece(&mut self, line: u64, solid: &str) -> Option<String>
 crate::voice: impl Queue :: pub fn ready(&mut self, now: Instant) -> Vec<Utterance>
 crate::voice: pub const FASTEST: u32
 crate::voice: pub const LATE: Duration
+crate::voice: pub const NORMAL: u32
 crate::voice: pub trait Voice: Send + Sync
 crate::voice: pub trait Voice: Send + Sync :: fn can(&self) -> bool
 crate::voice: pub trait Voice: Send + Sync :: fn earbuds(&self) -> bool
 crate::voice: pub trait Voice: Send + Sync :: fn hush(&self)
 crate::voice: pub trait Voice: Send + Sync :: fn missing(&self, lang: Lang) -> bool
+crate::voice: pub trait Voice: Send + Sync :: fn pace(&self, id: u64, speed: u32)
 crate::voice: pub trait Voice: Send + Sync :: fn say(&self, utterance: &Utterance)
 crate::voice: pub trait Voice: Send + Sync :: fn settings(&self)

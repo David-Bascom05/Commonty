@@ -17,7 +17,8 @@ use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_storage::kept;
-use commonty_translate::{Engine, Error, Event, Lang, Talk};
+use commonty_translate::tongues::TONGUES;
+use commonty_translate::{Engine, Error, Event, Lang, Talk, Tongue};
 use models::{Fetch, Manifest, Stopped};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -73,11 +74,16 @@ pub struct Choices {
     pub speak: bool,
     /// without earbuds, theirs may be spoken on the phone's speaker
     pub own_speaker: bool,
+    /// the voice may go up to `voice::FASTEST` in ordinary talk too
+    pub faster: bool,
+    /// the language picked for typed text (`Tongue::code`); empty: the other
+    /// one of the two
+    pub into: String,
 }
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false }
+        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false, faster: false, into: String::new() }
     }
 }
 
@@ -272,7 +278,8 @@ impl Translate {
             if self.over.load(Ordering::SeqCst) {
                 return Err("locked".into());
             }
-            typed.set(text)
+            let c = self.choices();
+            typed.set(text, Tongue::of(&c.into), c.yours)
         };
         self.left.store(false, Ordering::SeqCst);
         if begin {
@@ -292,7 +299,7 @@ impl Translate {
         loop {
             let Some(next) = lock(&self.typed).next() else { break };
             let made = self.write_engine().and_then(|engine| {
-                engine.write(next.from, other(next.from), &next.text, &mut |made| lock(&self.typed).drafted(next.of, made)).map_err(|e| {
+                engine.write(next.to, &next.text, &mut |made| lock(&self.typed).drafted(next.of, made)).map_err(|e| {
                     // the next one reads the models again; a talk that began has them
                     if e != Error::Busy {
                         self.unload();
@@ -372,7 +379,11 @@ impl Translate {
                 return Ok(());
             }
             talk.clear(Some(c.yours));
-            lock(&self.speech).clear();
+            {
+                let mut speech = lock(&self.speech);
+                speech.clear();
+                speech.pace(c.faster);
+            }
             self.running.store(true, Ordering::SeqCst);
             talk.id
         };
@@ -687,7 +698,7 @@ impl Translate {
         let typed = {
             let t = lock(&self.typed);
             let (said, draft) = t.said();
-            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to(), "working": t.working, "error": t.error })
+            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name]).collect::<Vec<_>>(), "working": t.working, "error": t.error })
         };
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };
@@ -741,7 +752,23 @@ impl Translate {
                 if let Some(b) = action["ownSpeaker"].as_bool() {
                     c.own_speaker = b;
                 }
+                if let Some(b) = action["faster"].as_bool() {
+                    c.faster = b;
+                }
+                if let Some(into) = action["into"].as_str().and_then(Tongue::of) {
+                    c.into = into.code.into();
+                }
                 self.keep(&c)?;
+                let paced = lock(&self.speech).pace(c.faster);
+                for (id, speed) in paced {
+                    self.host.voice().pace(id, speed);
+                }
+                if action.get("into").is_some() {
+                    let text = zeroize::Zeroizing::new(lock(&self.typed).text().to_string());
+                    if !text.is_empty() {
+                        self.write(&text)?;
+                    }
+                }
                 if action.get("speak").is_some() || action.get("ownSpeaker").is_some() {
                     self.hush();
                     if self.running() {

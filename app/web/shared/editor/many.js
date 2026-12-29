@@ -94,7 +94,8 @@ export function manyLines({ body, rows, lines, whole, shut, back, act, copied, p
       const next = step(e.shiftKey || up > 0 ? to : tops()[0].id, up);
       if (next && e.shiftKey) extend(next); else if (next) choose([lines()[at(next)]], next, next);
       see(next ?? to);
-    } else if (key === "Tab") does(e.shiftKey ? "out" : "in");
+    } else if (key === " " && ids.size === 1) done = does("look");
+    else if (key === "Tab") does(e.shiftKey ? "out" : "in");
     else if (key === "Delete" || key === "Backspace") does("delete");
     else if (key === "Enter") { const id = to; clear(); back(id); }
     else if (key === "Escape") { const id = to; clear(); if (leaves) done = false; else back(id, true); }

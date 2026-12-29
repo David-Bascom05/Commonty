@@ -20,8 +20,9 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   solid, what is still being heard or drafted is grey, a tap shows the
   original. Listen only has one pane. Stop, text size, Speak; once stopped,
   Save and Close.
-- **Type text.** Text typed or pasted, up to 5,000 characters, in either of
-  the two languages; the app tells which. It is translated when nothing was
+- **Type text.** Text typed or pasted, up to 5,000 characters, in any
+  language, into the one picked from a list of 16 (Languages for typed text).
+  It is translated when nothing was
   typed for 0.4 s, whole sentences at a time and its lines kept, and a change
   translates again only the piece it is in. Copy takes the translation. The
   text is in memory until Close or a lock. The microphone is not used, and
@@ -49,6 +50,159 @@ the size shown is not the real one, about 1.2 GB): [before a talk](translate/mai
 [talking](translate/talking.png), [listen only](translate/listen-only.png),
 [download](translate/download.png). Typed
 text, in a browser with made-up words: [typed](translate/typed.png).
+
+## Beside Google Translate
+
+What a person who comes from Google Translate would miss (2026-12-28).
+"Built" is code whose tests pass; nothing here has been tried on a real phone.
+What Google's app does is written from what is known of it, not tried again
+for this list.
+
+Size: *small* is one PR in the page and `app/translate`; *medium* also the
+engine, Android's side or measuring; *large* needs a new model or library, and
+so David first.
+
+| What | State | Size of what is left |
+| --- | --- | --- |
+| Typed or pasted text | Built | none |
+| Conversation: two people, one phone, each reads their own side | Built: it tells who speaks by the language, and translates while they speak | none |
+| Text while someone speaks (Transcribe) | Built: Listen only | none |
+| Offline | Built: all of it, always, and nothing is sent anywhere; one pair, 1.2 GB, where Google has dozens of smaller ones | none |
+| Languages, for text | Built: 16, by the translator already on the phone; Google has over 200 | none: the model's other 18 did not do well enough, or are too slow |
+| Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
+| Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
+| Text in a picture one has | Not built | large: the same reader; the screen after it is small |
+| Hear a translation | Built in a talk, by the phone's own voices; not for typed text, and no line can be heard again | small |
+| Copy or share one line of a talk | Not built; Save keeps the whole talk | small |
+| Phrasebook: translations starred and kept | Not built | medium: kept sealed in the person's storage and on their other devices |
+| History | Not built, on purpose so far: words are gone on Close or a lock, and only Save keeps a talk | medium: the phrasebook's storage, off until the person turns it on; whether to have it is David's |
+| Text selected in other apps, "Translate" in Android's menu | Not built | medium: Android's side, and the lock before anything shows |
+| How Chinese is said (pinyin) | Not built | medium: a table of characters, and those said two ways |
+| Handwriting | Not built; the phone's keyboard may have it | large: a model that reads strokes |
+| Documents and websites | Not built | medium: text files and the app's own Pages first |
+| On a computer | Not built: the tile is on phones only | large: the engine for each system |
+
+## Languages for typed text
+
+16: English, Chinese and the 14 below. What is typed may be in any language;
+the one it goes into is picked from a list, and kept. Text that is in the
+picked language already, where that can be told (English and Chinese), goes into
+the person's own language, or the other one of the two.
+
+The model lists 33 beside English. Each was measured with the very file the phone downloads,
+on a computer, on short sentences of FLEURS (a public set of sentences
+translated by people), scored by COMET-22 against those translations. One is
+offered if both ways have a mean of at least 85, and a sentence into it takes
+at most three times as long as into Chinese, which was there before. The rule
+was set after a first round of 24 sentences; eight languages too close to it
+then got 40 more, and Chinese with them.
+
+| Language | From English | Into English | Time, Chinese = 1 | Sentences each way |
+| --- | --- | --- | --- | --- |
+| Chinese | 88.7 | 87.3 | 1.0 | 64 |
+| Indonesian | 91.0 | 88.8 | 1.8 | 24 |
+| Malay | 88.1 | 88.2 | 1.7 | 24 |
+| Japanese | 90.5 | 87.6 | 1.3 | 24 |
+| Turkish | 89.3 | 87.6 | 1.5 | 24 |
+| Korean | 89.4 | 87.1 | 1.7 | 24 |
+| Portuguese | 86.7 | 88.0 | 1.6 | 24 |
+| Czech | 88.0 | 86.3 | 1.9 | 24 |
+| Arabic | 86.5 | 86.3 | 1.8 | 24 |
+| French | 86.3 | 88.4 | 1.5 | 24 |
+| Dutch | 87.0 | 86.2 | 1.6 | 64 |
+| Spanish | 86.0 | 86.5 | 1.7 | 24 |
+| Vietnamese | 89.0 | 86.0 | 1.7 | 64 |
+| Ukrainian | 89.2 | 85.8 | 2.0 | 64 |
+| Russian | 88.8 | 85.6 | 1.7 | 64 |
+
+Not offered:
+
+| Language | From English | Into English | Time, Chinese = 1 | Sentences each way |
+| --- | --- | --- | --- | --- |
+| German | 86.6 | 88.8 | 1.6 | 24 |
+| Italian | 87.3 | 87.1 | 1.6 | 24 |
+| Hebrew | 86.6 | 85.9 | 2.2 | 64 |
+| Persian | 86.6 | 85.4 | 2.3 | 64 |
+| Thai | 86.3 | 86.3 | 2.0 | 24 |
+| Gujarati | 86.7 | 86.8 | 4.5 | 24 |
+| Burmese | 89.2 | 86.5 | 5.2 | 24 |
+| Tamil | 87.2 | 85.4 | 3.6 | 24 |
+| Bengali | 86.7 | 85.4 | 3.4 | 24 |
+| Telugu | 84.7 | 85.1 | 4.4 | 24 |
+| Polish | 87.9 | 83.9 | 1.8 | 64 |
+| Filipino | 83.5 | 83.7 | 2.0 | 64 |
+| Urdu | 82.3 | 83.4 | 2.6 | 24 |
+| Khmer | 82.1 | 84.4 | 7.0 | 24 |
+| Hindi | 78.6 | 88.5 | 2.8 | 24 |
+| Marathi | 73.0 | 85.4 | 2.9 | 24 |
+| Mongolian | 57.3 | 49.3 | 5.5 | 24 |
+| Kazakh | 47.1 | 63.3 | 3.8 | 24 |
+
+Then 24 everyday sentences went from English into each language that had
+passed. More than 2 with a wrong thing, amount, time or "not", and it is not
+offered. This rule was set after the first 8 sentences, before the other 16.
+
+1. Can we meet on Tuesday at 2 p.m. instead of Monday?
+2. Please don't take this medicine if you are allergic to penicillin.
+3. The rent is 850 euros a month, and the deposit is two months' rent.
+4. Take one tablet three times a day after meals, but never more than four.
+5. My flight leaves on Thursday, 14 March at 6:45 in the morning.
+6. I am allergic to nuts. Does this dish have any peanuts in it?
+7. The doctor said she does not need an operation.
+8. Turn left at the second traffic light, then walk 300 metres.
+9. My son has a fever and a sore throat since yesterday.
+10. Is there milk or egg in this soup?
+11. I don't eat pork. Do you have something with chicken or fish?
+12. Where can I buy a train ticket to the airport?
+13. The washing machine is broken and water is running onto the floor.
+14. Please call an ambulance, my husband can't breathe.
+15. I lost my passport and my wallet at the bus stop.
+16. Could I have the bill, please? We would like to pay by card.
+17. The appointment was moved from 9:30 to 11:15 next Wednesday.
+18. Keep this bottle out of the reach of children.
+19. She is my sister, not my wife.
+20. How much does a kilo of apples cost? I only need half a kilo.
+21. You must not park here between 7 and 9 in the morning.
+22. We are leaving tomorrow, so I need my shirts back today.
+23. Do I have to pay for the parcel, or is it already paid?
+24. The key is under the flowerpot next to the back door.
+
+| Language | Mistakes | Which, by the sentence's number |
+| --- | --- | --- |
+| Chinese | 2 | 17: "appointment" is the one to an office; 24: "key" is the crucial point |
+| Indonesian | 1 | 19: "sister" is any brother or sister |
+| Malay | 1 | 18: "out of the reach" became no phrase that says it |
+| Czech | 2 | 8: "traffic light" became a grid of light; 13: "washing machine" is no word |
+| Spanish | 0 | none |
+| French | 2 | 17: "appointment" is an interview; 23: "parcel" became the delivery |
+| Dutch | 2 | 6: "peanuts" stayed English; 23: "parcel" became the sending |
+| Portuguese | 1 | 4: "tablet" is a bar, as of chocolate |
+| Vietnamese | 0 | none |
+| Turkish | 1 | 6: gravity was added |
+| Russian | 2 | 1: the hour is said two ways at once; 4: four tablets became four times a day |
+| Ukrainian | 2 | 4: four tablets became four times; 24: "flowerpot" became the flower |
+| Arabic | 2 | 3: "deposit" is no word; 24: "flowerpot" became a pink vessel |
+| Korean | 2 | 3: "deposit" is a down payment; 22: getting the shirts back became giving them back |
+| Japanese | 2 | 17: moved from 9:30 to 11:15 became: is now from 9:30 until 11:15; 22: getting the shirts back became giving them back |
+| German, not offered | 3 | 3: "deposit" is a down payment; 16: "the bill" became the change; 17: Wednesday became Tuesday |
+| Italian, not offered | 3 | 4: "tablet" is a table of figures; 6: nuts became berries, and "peanuts" is no word; 17: "Wednesday" is no word |
+| Hebrew, not offered | 5 | 3: "rent" became wages; 4: "tablet" became another word; 6: nuts and peanuts became other things; 10: "soup" became a batter; 17: "appointment" became an order |
+| Persian, not offered | 5 | 4: "tablet" became another word; 6: peanuts became insects; 12: "where" became "how"; 22: the shirts became clothes, and "back" is missing; 23: "parcel" became the packaging |
+| Thai, not offered | 5 | 1: the hour is said as in the evening; 6: "peanuts" is no word, near to peas; 9: a sore throat became a dry mouth; 14: passport became postcard; 18: became its opposite |
+
+No native speaker judged this: whoever speaks one of them can overturn it. All
+480 translations are in [translator-sentences.md](translator-sentences.md).
+A language comes back, or goes, by its line in `core/translate/src/tongues.rs`.
+The offered ones make mistakes too, so no translation here is fit for what a
+life or a contract hangs on without somebody who reads both.
+
+What the score cannot say: it is a program's, its numbers are not quite the
+same thing in each language, and no native speaker has read any of it. Some
+translations sound stiff, or miss a rare word.
+
+A model can put a broken character among good ones (once in 2,304
+translations, into Mongolian). It is left out, and the rest stands; before, that
+closed the translator.
 
 ## On the phone
 
@@ -84,7 +238,10 @@ our own voice can take its place. Off until the person turns Speak on.
   uses the speaker.
 - Earbuds gone: their voice stops and does not move to the speaker.
 - Falling behind: what waits is said together and faster, from the voice's own
-  speed up to 1.3 times it for what has waited a second or takes 1.5 s to say. The screen
+  speed up to 1.3 times it for what has waited a second or takes 1.5 s to say,
+  and on to 1.5 times it for what has waited 2 to 4 s: dense talk has more words
+  than 1.3 can say. Voice speed in the settings, Normal at first, and Faster in the
+  talk's bar: up to 1.5 times it at once. A change reaches what is being said. The screen
   keeps every word; the voice leaves out only what means nothing (`unsaid.rs`:
   "um", "you know" between commas, words said twice in a row);
   pauses inside what it says are cut to 0.3 s, and to 0.1 s at its fastest;

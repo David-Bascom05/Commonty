@@ -115,21 +115,25 @@ function setup() {
 // how long nothing is typed before it is translated
 const PAUSE = 400;
 
-// text typed or pasted, in either language, and what it means in the other.
+// text typed or pasted, in any language, and what it means in the one picked.
 // The box stays the same while the rest is drawn: what is typed is not lost
 function typed() {
   const box = el("c-field", { label: "Text", bare: true, lines: 6, maxlength: 5000, placeholder: "Type or paste text" });
   box.value = seen.typed.text;
   const send = () => act({ do: "write", text: box.value });
   box.addEventListener("input", () => { clearTimeout(late); late = setTimeout(send, PAUSE); });
-  const means = el("div", { className: "tr-means" });
+  const into = el("c-select", { label: "Translate into", bare: true, value: seen.typed.lang, options: seen.typed.tongues.map(([value, label]) => ({ value, label })) });
+  // what was typed since the last pause goes first
+  into.addEventListener("change", async (e) => { clearTimeout(late); await act({ do: "write", text: box.value }); act({ do: "set", into: e.detail }); });
+  const means = el("div", { className: "tr-means", dir: "auto" });
   const copy = button("Copy", async () => {
     try { await navigator.clipboard.writeText(seen.typed.said); toast("Copied"); } catch { fail("Could not copy"); }
   }, { full: true, className: "tr-copy" });
   const close = button("Close", () => { clearTimeout(late); typing = null; act({ do: "clear" }); }, { variant: "secondary", full: true });
-  return { box, all: [box, means, copy, close], draw() {
+  return { box, all: [box, into, means, copy, close], draw() {
     const t = seen.typed;
     const none = !t.said && !t.draft;
+    into.value = t.lang; // text that is in the picked language already goes into the other
     means.replaceChildren(...[
       el("span", { className: "solid", text: t.said }),
       el("span", { className: "grey", text: none && t.working ? "Translating…" : t.draft }),
@@ -178,6 +182,7 @@ function talk() {
       try { const s = await call({ do: "save", when: when() }); toast(`Saved to Files: ${s.saved}`, "long"); } catch (e) { fail(e); }
     }, { variant: "secondary", size: "small" }) : null,
     seen.voice.can ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
+    seen.running && seen.voice.can && c.speak ? button("Faster", () => act({ do: "set", faster: !c.faster }), { variant: c.faster ? "primary" : "secondary", size: "small", className: "tr-faster" }) : null,
     seen.running ? null : button("Close", () => act({ do: "clear" }), { variant: "quiet", size: "small" }));
   return [
     c.listenOnly ? null : pane("theirs", theirs),

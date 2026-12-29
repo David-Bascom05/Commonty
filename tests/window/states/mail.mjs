@@ -18,7 +18,7 @@ const APP = `(() => {
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
+    status: () => ({ setUp: true, unlocked: !window.__locked, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
@@ -102,11 +102,18 @@ const APP = `(() => {
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
-    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
+    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends, goes: Boolean(window.__sends) } : was(a) ?? { ok: true };
   })(answers.mail);
-  // a notice pressed on the phone, taken once
-  answers.opened_note = () => { const n = window.__note ?? null; window.__note = null; return n; };
+  // notices pressed on the phone, each there until the page has done it
+  window.__notes = [];
+  const pressed = (done) => { if (done && !window.__locked) window.__notes = window.__notes.filter((n) => n.id !== done.id || n.act !== done.act); 
+    const first = structuredClone(window.__notes[0] ?? null);
+    // the app locks as the phone gives it, and the answer comes after the lock
+    if (first && window.__lockNow) { window.__locked = true; return new Promise((r) => { window.__give = () => r(first); }); }
+    return window.__locked ? Promise.reject("locked") : Promise.resolve(first);
+  };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "opened_note") return pressed(args.done);
     if (name === "mail") {
       window.__mail.push(args.action);
       // one act that fails, or that is answered only when the check says so
@@ -127,7 +134,7 @@ await look({
     ["list", "mail", {}, "", { full: [["About the boiler", true]], empty: [["Inbox is empty", true]], refused: [["Inbox is empty", false], [why, true], ["Try again", true]], waiting: [["Inbox is empty", false]] }],
     ["message", "mail", { open: "2" }],
     ["compose", "compose", { to: "bob", subject: "Re: About the boiler" }],
-    ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
+    ["addresses", "mailSettings", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
     ["settings", "mailSettings", {}, "", { full: [["48.3 MB, to read without a connection", true], ["Mark read, Never in Spam", true], ["is not an mbox file", true]], empty: [["None on this device", true], ["From Google Takeout, or any .mbox file", true], ["No filters yet", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
@@ -135,7 +142,7 @@ await look({
   also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
-    const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
+    const until = async (is) => { let said = await items(); for (const end = Date.now() + 10000; Date.now() < end && !is(said);) { await p.run("new Promise(requestAnimationFrame)"); said = await items(); } return is(said) ? null : said; };
     const expect = async (is, words) => { const said = await until(is); if (said !== null) found.push(`${words}: ${JSON.stringify(said.slice(0, 60))}`); return said === null; };
     const press = (name) => p.run(PRESS(name));
     const mail = async () => { await p.run(`import("./app.js").then((m) => { m.go("mail"); })`); await press("Inbox"); };
@@ -148,8 +155,8 @@ await look({
       }
     }
     if (mode === "full") {
-      const see = async (is, words) => { for (let i = 0; i < 50; i++) { if (await p.run(is)) return; await p.run("new Promise((r) => setTimeout(r, 100))"); } found.push(words); };
-      const pause = () => p.run("new Promise((r) => setTimeout(r, 300))");
+      const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
+      const pause = () => p.settled();
       const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
       const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
       const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
@@ -391,7 +398,7 @@ await look({
         await see(`document.querySelector(".mail .msg")`, "a new email does not close");
         if (await p.run(saves) !== before) found.push("a new email with a signature alone is kept as a draft");
         await p.run(`import("./app.js").then((m) => { m.go("mailSettings"); })`);
-        const act = (name) => p.run(`[...document.querySelectorAll(".aset .sect:nth-child(2) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector(".aset .sect:nth-child(2)")?.innerText`;
+        const act = (name) => p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(4) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector("c-settings .sect:nth-child(4)")?.innerText`;
         await see(`${says}?.includes("Ann Bell, Garden 4") && ${says}.includes("From another device")`, "the settings do not show the signature and the other");
         await act("Use");
         await see(`${says}?.includes("From another device") && window.__signed.text.startsWith("A. Bell") && window.__signed.copies[0].text.startsWith("Ann Bell")`, "the other signature is not taken");
@@ -462,33 +469,35 @@ await look({
       if (await p.run(`(() => { const r = window.__rules.at(-1); return r.from !== "bob" || r.folder !== "Bob" || r.trash || r.archive || r.read; })()`)) found.push("a filter is not saved as it was made");
       // in the settings: changed, deleted and back
       await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
-      const listed = (n) => `[...document.querySelectorAll(".aset c-row")].filter((r) => r.textContent.includes("Change")).length === ${n}`;
+      const listed = (n) => `[...document.querySelectorAll("c-settings c-row")].filter((r) => r.textContent.includes("Change")).length === ${n}`;
       await see(listed(2), "the filters are not listed");
-      await p.run(`[...document.querySelectorAll(".aset .sect:first-child c-row button")].findLast((b) => b.textContent === "Delete").click()`);
+      await p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(3) c-row button")].findLast((b) => b.textContent === "Delete").click()`);
       await see(listed(1), "a filter is not deleted");
       await undoes();
       await see(listed(2), "Undo does not bring a filter back");
       // old mail out of a file, and stopped
-      const press1 = (name) => p.run(`[...document.querySelectorAll(".aset c-row button")].find((b) => b.textContent === "${name}").click()`);
+      const press1 = (name) => p.run(`[...document.querySelectorAll("c-settings c-row button")].find((b) => b.textContent === "${name}").click()`);
       await press1("Choose files");
-      await see(`document.querySelector(".aset").innerText.includes("12% read, 3,400 added, 12 from Spam, Trash and Drafts left out")`, "old mail does not say how far it is");
+      await see(`document.querySelector("c-settings").innerText.includes("12% read, 3,400 added, 12 from Spam, Trash and Drafts left out")`, "old mail does not say how far it is");
       await p.run(`window.__old = { ...window.__old, percent: 40, noRoom: true }`);
-      await see(`document.querySelector(".aset").innerText.includes("Waiting for room on this device, 3,400 added")`, "old mail stands still on the screen");
+      await see(`document.querySelector("c-settings").innerText.includes("Waiting for room on this device, 3,400 added")`, "old mail stands still on the screen");
       await press1("Stop");
-      await see(`document.querySelector(".aset").innerText.includes("Stopped: 3,400 added")`, "old mail does not stop");
+      await see(`document.querySelector("c-settings").innerText.includes("Stopped: 3,400 added")`, "old mail does not stop");
       // and straight from another mailbox: refused, let in, on its way
       await press1("Connect");
       const fill = (password) => p.run(`(() => { const f = document.querySelectorAll(".mailbox-form input"); f[0].value = "ann.with.a.long.name@old.example"; f[1].value = "${password}"; f[1].dispatchEvent(new Event("input", { bubbles: true })); document.querySelector(".mailbox-form").requestSubmit(); })()`);
       await fill("wrong");
       await see(`document.querySelector(".c-popup .wrong:not([hidden])")?.textContent.includes("Invalid credentials")`, "a mailbox that refuses says nothing");
+      // asked how far it is every 300 ms, so the page has no rest: twice asked, and the form stays
+      const asked = `window.__mail.filter((a) => a.do === "oldState").length`, already = await p.run(asked);
       await fill("right");
-      await pause();
+      await see(`${asked} >= ${already + 2}`, "nobody asks how far another mailbox is");
       if (!(await p.run(`Boolean(document.querySelector(".mailbox-form"))`))) found.push("the form goes before the mailbox let this in");
       await p.run(`window.__old = { ...window.__old, connecting: false, percent: 7, new: 200 }`);
-      await see(`!document.querySelector(".mailbox-form") && document.querySelector(".aset").innerText.includes("ann.with.a.long.name@old.example: 7% read, 200 added")`, "another mailbox does not say how far it is");
+      await see(`!document.querySelector(".mailbox-form") && document.querySelector("c-settings").innerText.includes("ann.with.a.long.name@old.example: 7% read, 200 added")`, "another mailbox does not say how far it is");
       if (!(await p.run(`window.__mail.some((a) => a.do === "bringFrom" && a.server === null)`))) found.push("a server not named is not left to be found");
       await press1("Stop");
-      await see(`document.querySelector(".aset").innerText.includes("Stopped: 200 added")`, "another mailbox does not stop");
+      await see(`document.querySelector("c-settings").innerText.includes("Stopped: 200 added")`, "another mailbox does not stop");
       await press1("Change");
       await see(`document.querySelector(".filter-form input")?.value === "@a-shop-with-a-long-name.example.org" && document.querySelector(".filter-count")?.textContent === "No email here matches. 3 emails not on this device may match too"`, "a filter is not opened as it is");
       await p.run(`document.querySelector(".c-popup-x").click()`);
@@ -605,7 +614,8 @@ await look({
           await see(there("1"), "the first message is not listed");
           await push("1", by, 0, async () => {
             if (process.argv[4]) writeFileSync(`${process.argv[4]}/pushed${by}-${width}.png`, await p.shot());
-            if (!await p.run(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === innerWidth + ${by}); })()`)) found.push("what a pushed message uncovers is not beside it");
+            // the finger is still down: the last move is waited for
+            await see(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === document.querySelector(".items").clientWidth + ${by}); })()`, "what a pushed message uncovers is not beside it");
           });
           await see(`!${there("1")} && !${opened} && window.__mail.some((a) => a.do === "markAll" && a.archived === true && a.ids.join() === "41,40,1")`, "a message pushed aside is not archived");
           await undo();
@@ -731,6 +741,9 @@ await look({
         const loads = await p.run("window.__loads");
         if (loads !== 1) found.push(`an HTML message is loaded ${loads} times as it opens, not once`);
         const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
+        // the frame is being shown: a click into one that was loaded and not
+        // drawn yet goes nowhere, and Chromium may never say it was taken
+        await p.drawn("Words");
         await p.click(x, y);
         await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
         // not waited for: the frame it is pressed in goes with it, and Chromium
@@ -827,20 +840,20 @@ await look({
       await slowly();
       await see(`document.querySelector(".reply .send button")?.disabled && document.querySelector(".reply .send").textContent === "Sending" && document.querySelector(".reply textarea").readOnly`, "a mail being sent does not say so");
       // left while it is sent: the person stays where they went, and hears of it
-      await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
-      await see(`document.querySelector(".addresses")`, "Addresses does not open");
+      await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
+      await see(`document.querySelector('c-settings[data-app=mail]')`, "Addresses does not open");
       await p.run("window.__held = null; window.__answer()");
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.trim().startsWith("Sent"))`, "a mail sent after its screen was left is not said to be");
       await pause();
-      if (!await p.run(`Boolean(document.querySelector(".addresses"))`)) found.push("a mail sent late takes the person off the screen they went to");
+      if (!await p.run(`Boolean(document.querySelector('c-settings[data-app=mail]'))`)) found.push("a mail sent late takes the person off the screen they went to");
       await mail();
       await open1();
       await answer();
       await writes("the whole answer");
       await slowly();
       await see(`document.querySelector(".reply textarea").readOnly`, "a mail being sent can be typed in");
-      await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
-      await see(`document.querySelector(".addresses")`, "Addresses does not open");
+      await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
+      await see(`document.querySelector('c-settings[data-app=mail]')`, "Addresses does not open");
       await p.run(`window.__held = null; window.__fails = "send"; window.__why = "the line is down"`);
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the line is down"))`, "a mail that was not sent, its screen left, is not said to be");
       await p.run("window.__fails = null; window.__answer()");
@@ -994,6 +1007,7 @@ await look({
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-open-${width}.png`, await p.shot());
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value += " or not"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`!${notes} && window.__sends === null`, "a mail that was changed still goes by itself");
+      await see(`(({ body, goes }) => body.endsWith(" or not") && goes === false)(window.__mail.findLast((x) => x.do === "draftSave").text)`, "a mail that was changed is still kept as one that goes by itself");
       // nothing answers: it waits, says so under Drafts, and goes by itself
       await mail();
       await open1();
@@ -1026,7 +1040,7 @@ await look({
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
       if (await p.run(`document.querySelector(".items").innerText.includes("Waiting to send")`)) found.push("a draft nobody sent says that it waits");
       // no key acts on the inbox behind the drafts
-      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
+      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await window.__settled(); } })()`);
       const before = await p.run("window.__mail.length");
       for (const k of ["e", "!", "u"]) await keys("a", k);
       await pause();
@@ -1055,7 +1069,7 @@ await look({
         await p.run(`document.querySelector("#view .label-field")?.remove()`);
         // its notice pressed: from another folder, and for a message that is
         // only now taken in
-        const notice = (act) => p.run(`window.__note = { id: "1", act: "${act}" }; document.dispatchEvent(new Event("visibilitychange"))`);
+        const notice = (act) => p.run(`window.__notes = [{ id: "1", act: "${act}" }]; document.dispatchEvent(new Event("visibilitychange"))`);
         await mail();
         await press("Sent");
         await notice("reply");
@@ -1069,6 +1083,27 @@ await look({
         await see(there("1"), "Undo does not bring back what a notice archived");
         await notice("open");
         await see(shows("About the boiler", "1"), "a notice does not open its message");
+        await see("!window.__notes.length", "a notice done is not let go");
+        // two at once, before the page asks
+        await mail();
+        await p.run(`window.__notes = [{ id: "1", act: "archive" }, { id: "2", act: "archive" }]; document.dispatchEvent(new Event("visibilitychange"))`);
+        await see(`!window.__notes.length && !${there("1")} && !${there("2")}`, "of two notices at once only one is archived");
+        await p.run(`(async () => { for (const id of ["1", "2"]) await window.__TAURI__.core.invoke("mail", { action: { do: "markAll", ids: [id], archived: false } }); })()`);
+        await mail();
+        await see(`${there("1")} && ${there("2")}`, "the two are not back");
+        await mail();
+        // the app is locked as the phone gives the notice: it opens after the unlock
+        const again = () => p.run(`window.dispatchEvent(new Event("commonty-account"))`);
+        const look = `import("./app.js").then((m) => m.refresh()).then(() => null)`;
+        await p.run(`window.__lockNow = true; window.__notes = [{ id: "1", act: "open" }]; ${look}`);
+        await see(`window.__locked === true`, "the phone is not asked for its notice");
+        await p.run(look);
+        await see(`Boolean(document.querySelector(".locked"))`, "a locked app does not say so");
+        await p.run(`window.__give(); new Promise((r) => setTimeout(r, 50))`);
+        if (await p.run(shows("About the boiler", "1"))) found.push("a notice opens its message in a locked app");
+        await p.run(`window.__lockNow = false; window.__locked = false`);
+        await again();
+        await see(shows("About the boiler", "1"), "a notice pressed as the app locked is lost");
         await mail();
       }
       await row("2");
@@ -1286,12 +1321,12 @@ await look({
       if (!await expect(list, "the list is not there")) return found;
       await p.run(`window.__asked = 0; window.__mode = "refused"; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       if (!list(await items())) found.push("the list that stood is gone");
       // Drafts asks for the inbox's list beside its own: neither stands for the other
       await press("Drafts");
       await expect((d) => d.includes("Half a letter"), "Drafts, read before and refused now, shows");
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       await press("Inbox");
       await expect((said) => said.includes(why) && !said.includes("Half a letter"), "the inbox after Drafts, refused, shows");
       await press("Sent");
