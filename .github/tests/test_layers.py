@@ -228,6 +228,7 @@ WRITES = {
     "app/photos/src/photos.rs": (0, 10, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
+    "app/passwords/src/folders.rs": (2, 3, "no: a shared folder's entries, on its boxes before the person is told it is saved, refused without them; the files: a copy of what was read there"),
     "app/passwords/src/passwords.rs": (1, 3, "no: an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),
     "app/people/src/faces.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
     "app/people/src/kept.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
