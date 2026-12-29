@@ -1744,6 +1744,35 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         along
     }
 
+    /// What this log took out and its writer has made again since: it stood in a
+    /// batch that counts nowhere, which this device had read without knowing.
+    /// To be taken out once more, as the person did. It is the same where its
+    /// writer, its time and what it says are; `same` tells whether two logs are
+    /// one writer's
+    pub fn taken_again(&self, same: impl Fn(&LogId, &LogId) -> bool) -> Vec<Op> {
+        let mut out: Vec<Op> = Vec::new();
+        if !self.held.keys().any(|(log, n)| *log != self.log && *n >= self.upto(log)) {
+            return out;
+        }
+        for ((_, n), v) in self.held.range((self.log, 0)..=(self.log, u64::MAX)) {
+            for h in v.iter().filter(|h| h.own) {
+                for o in self.ops(&self.log, *n, h).iter().filter(|o| o.value.is_none()) {
+                    let key = Key { table: o.table.as_str().into(), record: o.record, field: o.field.as_str().into(), member: o.member.clone(), kind: o.kind };
+                    let Some(there) = self.fold.cells.get(&key) else { continue };
+                    let was = |r: &OpRef| -> Vec<Op> {
+                        let held = self.held.get(&(r.log, r.n)).filter(|_| r.log != self.log && r.n >= self.upto(&r.log));
+                        held.into_iter().flatten().filter_map(|h| self.ops(&r.log, r.n, h).get(r.index as usize).cloned()).filter(|was| in_cell(was, &key)).collect()
+                    };
+                    let again = o.replaces.iter().any(|r| was(r).iter().any(|w| there.iter().any(|v| v.at.log != r.log && same(&v.at.log, &r.log) && v.at.n >= h.batch.saw(&v.at.log) && v.time == w.time && w.value.as_ref() == Some(&v.bytes))));
+                    if again && !out.iter().any(|x| in_cell(x, &key)) {
+                        out.push(Op { replaces: Vec::new(), ..o.clone() });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Own writes that do not count, for a device that must join again with a
     /// new log: from batch `from` on, those that may be written again as they
     /// are (`safe`), and the rest, for the person to choose (`unsure`).

@@ -1097,6 +1097,11 @@ impl Syncing<'_> {
             for b in &able {
                 self.left_on(*b)?;
             }
+            let signers = &self.chain.signers;
+            let again = self.replica.taken_again(|a, b| signers.get(a).is_some_and(|s| signers.get(b) == Some(s)));
+            if !again.is_empty() && self.admitted() {
+                self.write_again(again)?;
+            }
         }
         self.answered()?;
         // written before joining a store that has since cleaned up: written

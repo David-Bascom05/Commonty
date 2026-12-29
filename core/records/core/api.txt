@@ -237,6 +237,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn still_here(&mut s
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_back(&mut self, n: u64, sealed: &[u8])
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn taken_again(&self, same: impl Fn(&LogId, &LogId) -> bool) -> Vec<Op>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn top(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> Option<(Vec<Op>, Vec<Op>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool

@@ -6225,8 +6225,13 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
     const TAGS: Set = Set::new("tags");
     let id = [1; 16];
     let mut wrong = Vec::new();
-    for way in 0..64 {
+    for way in 0..128 {
         let on = |bit: u32| way >> bit & 1 == 1;
+        // the first hears of it only once it has made the tag again
+        let late = on(6);
+        if late && (on(2) || on(5)) {
+            continue;
+        }
         let d = tempfile::TempDir::new().unwrap();
         let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
@@ -6252,7 +6257,9 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
         sync(&mut c, &boxes, days(190));
         assert_eq!(c.members(&T, id, TAGS).len(), 1, "it sees the tag");
         c.edit(&T, |e| e.remove(id, TAGS, "tag")).unwrap();
-        sync(&mut c, &boxes, days(190));
+        if !late {
+            sync(&mut c, &boxes, days(190));
+        }
         if on(2) {
             sync(&mut a, &boxes, days(190));
             assert!(a.members(&T, id, TAGS).is_empty(), "taken out here too");
@@ -6268,6 +6275,9 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
         }
         drop((a, c));
         let (mut a, mut c) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("c"), 13, 1));
+        if late {
+            sync(&mut a, &boxes, days(191));
+        }
         for _ in 0..5 {
             let mut all = [&mut a, &mut c, &mut e];
             if on(3) {
@@ -6282,7 +6292,7 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
         }
         let shown = [&a, &c, &e].map(|db| db.members(&T, id, TAGS).len());
         if shown != [0; 3] && a.unsent().is_empty() && c.unsent().is_empty() {
-            wrong.push(format!("way {way:06b}: the tag is back at a, c, e: {shown:?}, not asked"));
+            wrong.push(format!("way {way:07b}: the tag is back at a, c, e: {shown:?}, not asked"));
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
