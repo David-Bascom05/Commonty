@@ -439,7 +439,7 @@ const all1 = all;
 
 async function outside() {
   const size = { width: 390, height: 780 }, down = "[...document.querySelectorAll('.lk-stage c-button')].find((b) => b.textContent.trim() === 'Download')";
-  const trip = await link({ title: "Trip", items: [["Plans/a.txt", Buffer.from("a")], ["Plans/Old/b.txt", Buffer.from("b")], ["budget.xlsx", Buffer.alloc(2_000_000, 7)], ["code.py", Buffer.from("def a():\n    return 1\n")],
+  const trip = await link({ title: "Trip", items: [["Plans/a.txt", Buffer.from("a")], ["Plans/Old/b.txt", Buffer.from("b")], ["budget.xlsx", Buffer.alloc(2_000_000, 7)], ["code.py", Buffer.from("def a():\n    return 1\n")], ["costs.csv", Buffer.from("tent,40\n")],
     ["notes.md", Buffer.from("# Boat\n\n| Day | Tide |\n| --- | --- |\n| Fri | 14:10 |\n")], ["song.webm", film, { length: 40_000 }, { tile: items[0][1] }], ["tide.mp3", Buffer.alloc(3000)], ["words.txt", Buffer.from("under the blue pot")]] });
   const none = await link({ title: "Nothing yet", items: [] });
   for (const l of [trip, none]) links.set(l.id, l);
@@ -458,7 +458,7 @@ async function outside() {
   // light words on dark, dark words on light
   const reads = (what) => p.run(`(() => { const light = (c) => { const [r, g, b] = c.match(/[\\d.]+/g).map(Number); return (r + g + b) / 765; }; let e = document.querySelector(${JSON.stringify(what)}); const ink = light(getComputedStyle(e).color);
     while (/^(transparent|rgba\\(0, 0, 0, 0\\))$/.test(getComputedStyle(e).backgroundColor)) e = e.parentElement; return Math.abs(ink - light(getComputedStyle(e).backgroundColor)); })()`);
-  for (const [name, what] of [["code.py", ".lk-stage .t"], ["words.txt", ".lk-stage .plain"], ["notes.md", ".lk-stage td"], ["budget.xlsx", ".lk-none b"]]) {
+  for (const [name, what] of [["code.py", ".lk-stage .t"], ["words.txt", ".lk-stage .plain"], ["costs.csv", ".lk-stage .plain"], ["notes.md", ".lk-stage td"], ["budget.xlsx", ".lk-none b"]]) {
     await show(name);
     const got = await reads(what);
     check(`${name} can be read`, got > 0.5, got);
