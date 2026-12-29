@@ -400,7 +400,8 @@ mod tests {
         d.saves("mail").add_file(N, None, &mut &b"file"[..]).unwrap();
         // as the disk is now, in a folder no app has open; a file in the
         // making can go from under the copy
-        let left = tmp.path().join("left");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let left = elsewhere.path().join("left");
         let _ = std::process::Command::new("cp").arg("-a").arg(&d.dir).arg(&left).output().unwrap();
         drop(sync);
         until_stored(&d);
