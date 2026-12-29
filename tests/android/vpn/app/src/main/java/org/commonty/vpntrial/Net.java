@@ -120,6 +120,8 @@ public class Net extends VpnService {
     }
 
     private synchronized String make() throws Exception {
+        // as Vpn.kt: only then is this app the phone's VPN
+        if (prepare(this) != null) return "no: not allowed";
         for (int i = 0; under == null && i < 50; i++) Thread.sleep(100);
         Builder b = new Builder().setSession("Trial").setMtu(1280).setBlocking(true)
             .addAddress("fd63:6f6d:6d01::7", 128).addAddress("100.77.0.7", 32)
@@ -129,7 +131,7 @@ public class Net extends VpnService {
         if (is("all=1")) b.addRoute("0.0.0.0", 0).addRoute("::", 0);
         binds();
         ParcelFileDescriptor now = b.establish();
-        if (now == null) return "no: not allowed";
+        if (now == null) return "no: not made";
         ParcelFileDescriptor old = tun;
         tun = now;
         new Thread(() -> carries(now)).start();
