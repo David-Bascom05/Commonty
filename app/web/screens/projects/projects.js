@@ -2391,6 +2391,9 @@ function react(v, c, emoji, of = { issue: v.issue.id }) {
   ask({ do: "react", ...of, id: c.id, emoji, on }).then(refresh, (e) => { c.reactions = was; draw(); fail(e); });
 }
 
+// how a text begins, in one line without its marks
+const firstWords = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1").replace(/[*_`#>~]/gu, "").split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? "";
+
 // a thread is settled and folds to a line, or is open again; shown at once
 function settleThread(v, c) {
   const was = c.resolved, on = !was;
@@ -2430,14 +2433,14 @@ function drawThread(v) {
     return el("li", { className: `pj-comment${done ? " done" : ""}`, dataset: { id: c.id } },
       // (written by another in the team it came from: on the word of who moved it)
       el("div", { className: "who" }, face(c.copied ?? c.name), el("strong", { text: c.copied ?? c.name }), c.copied ? el("span", { className: "copied", text: `copied by ${c.name}` }) : null, el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
-        done ? el("span", { className: "settled" }, icon("status-done", 14), el("span", { text: `Resolved by ${c.resolved}${shut && answers.length ? ` · ${answers.length} ${answers.length === 1 ? "reply" : "replies"}` : ""}` })) : null,
-        el("span", { className: "gap" }),
-        done ? el("c-iconbutton", { className: `pj-unfold${shut ? "" : " open"}`, icon: "down", label: shut ? "Show thread" : "Hide thread", size: "small", onclick: fold }) : null,
-        saved && answers ? el("c-iconbutton", { className: "pj-settle", icon: done ? "undo" : "check", label: done ? "Open thread again" : "Resolve thread", size: "small", onclick: () => settleThread(v, c) }) : null,
+        shut ? el("span", { className: "first", text: firstWords(c.text) }) : null,
+        el("span", { className: "acts" }, done ? el("c-iconbutton", { className: `pj-unfold${shut ? "" : " open"}`, icon: "down", label: shut ? "Show thread" : "Hide thread", size: "small", onclick: fold }) : null,
+        saved && answers ? el("c-iconbutton", { className: "pj-settle", icon: "check", pressed: done, label: done ? "Resolved: open again" : "Resolve thread", size: "small", onclick: () => settleThread(v, c) }) : null,
         saved && !shut ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
         saved && answers && !shut ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
         c.mine && !c.deleted && !c.copied && !shut ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
-        c.mine && !c.deleted && !shut ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
+        c.mine && !c.deleted && !shut ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null)),
+      done ? el("p", { className: "settled" }, icon("status-done", 14), el("span", { text: `Resolved by ${c.resolved}${shut && answers.length ? ` · ${answers.length} ${answers.length === 1 ? "reply" : "replies"}` : ""}` })) : null,
       ...(shut ? [] : [c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
       c.deleted ? null : reactions(v, c),
       answers?.length ? el("ol", { className: "pj-answers" }, ...answers.map((a) => one(a))) : null,
