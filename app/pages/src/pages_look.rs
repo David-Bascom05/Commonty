@@ -121,7 +121,9 @@ mod tests {
             let l = look(&mut p, home["id"].as_str().unwrap());
             assert!(l["cover"]["file"].is_string(), "{l}");
             // and its first line, a picture, stands as it did
-            let b = p.handle(&json!({ "do": "read", "page": home["id"] })).unwrap()["blocks"][0].clone();
+            let lines = p.handle(&json!({ "do": "read", "page": home["id"] })).unwrap()["blocks"].clone();
+            assert_eq!(lines[1]["text"], "theirs");
+            let b = &lines[0];
             assert_eq!((&b["type"], &b["width"], &b["align"], &b["caption"], &b["alt"]), (&json!("file"), &json!(40), &json!("center"), &json!("The sea"), &json!("Waves")));
             assert_eq!((&l["cover"]["y"], &l["font"], &l["small"], &l["wide"], &l["lock"]), (&json!(30), &json!("serif"), &json!(true), &json!(true), &json!(true)));
         }
