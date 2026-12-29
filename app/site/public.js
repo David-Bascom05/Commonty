@@ -49,7 +49,7 @@ function ask(what, where, then) {
 
 const need = (label, iconName, what, where, then, cls = "") => {
   const b = btn(label, iconName, () => ask(what, where, then), cls);
-  b.opens = "dialog";
+  b.popup = "dialog";
   return b;
 };
 
