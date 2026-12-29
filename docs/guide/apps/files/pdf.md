@@ -140,6 +140,14 @@ To let the numbers run on over several PDFs, such as the papers of one case:
 
 If one of them cannot be numbered, because it is signed, damaged or has a password, Commonty names it and numbers none.
 
+## Do the same to several PDFs
+
+1. In Files, pick the PDFs, right-click one of them and choose **Change several PDFs**.
+2. Choose **Make them smaller**, **Lock them with a password** or **Put a watermark on them**.
+3. Choose **Save**. Each PDF gets a copy beside it, and stays as it is.
+
+One that cannot be changed is named with the reason, and the others are still saved. Commonty does not keep the password: if you forget it, no one can open the copies.
+
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.

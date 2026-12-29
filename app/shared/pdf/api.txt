@@ -97,6 +97,7 @@ crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) ->
 crate: impl Viewer :: pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn totals(&self, action: &Value) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn typed(&self, n: usize) -> Result<Value, Failure>
+crate: impl Viewer :: pub fn watermarked(&self, text: &str, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn with_file(&self, name: &str, bytes: &[u8], cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn with_password(&self, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn without_password(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
