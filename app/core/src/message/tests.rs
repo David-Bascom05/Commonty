@@ -568,6 +568,22 @@ fn a_mailing_says_where_it_is_left() {
     assert_eq!(show(raw.as_bytes()).links, ["https://shop.example/a", "https://shop.example/off"]);
 }
 
+#[test]
+fn a_mailing_says_the_mail_it_is_left_by() {
+    let left = |header: &str| show(format!("From: Shop <news@shop.example>\r\nList-Unsubscribe: {header}\r\n\r\nNews").as_bytes()).unsubscribe_mail;
+    let mail = |to: &str, subject: &str, body: &str| Some(LeaveMail { to: to.into(), subject: subject.into(), body: body.into() });
+    assert_eq!(left("<mailto:off@shop.example>"), mail("off@shop.example", "", ""));
+    assert_eq!(left("<MAILTO:off%2Bann@shop.example?Subject=leave%20caf%C3%A9&body=a%0D%0Ab&cc=eve@else.example&bcc=x@y.example>"), mail("off+ann@shop.example", "leave café", "a\nb"));
+    assert_eq!(left("<mailto:off@shop.example?subject=a-long\r\n -one>"), mail("off@shop.example", "a-long-one", ""));
+    // a page is the shorter way
+    assert_eq!(left("<mailto:off@shop.example>, <https://shop.example/off>"), None);
+    // several people, no address, another field's line smuggled in, no text, too long
+    for none in ["<mailto:a@shop.example,b@shop.example>", "<mailto:a@shop.example%2Cb@shop.example>", "<mailto:off>", "<mailto:>", "<mailto:off@local>", "<mailto:off@shop.example%0D%0ABcc:x>", "<mailto:off@shop.example?subject=a%0D%0ABcc:x@y.example>", "<mailto:off@shop.example?body=%00>", "<mailto:off@shop.example?subject=%FF>", "mailto:off@shop.example", "<tel:off@shop.example>"] {
+        assert_eq!(left(none), None, "{none}");
+    }
+    assert_eq!(left(&format!("<mailto:off@shop.example?subject={}>", "a".repeat(3000))), None);
+}
+
 fn html_mail(body: &str) -> Vec<u8> {
     format!("From: Shop <news@shop.example>\r\nContent-Type: text/html\r\n\r\n{body}").into_bytes()
 }

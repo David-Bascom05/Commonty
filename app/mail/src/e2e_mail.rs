@@ -726,6 +726,19 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(bob.mail(&to_alias(Some("ann"))).unwrap()["ok"], true);
     assert_eq!(ann.test_box_fetch(ann_box), 1);
 
+    // a mailing left by a mail: offered where it came to her own address. Written
+    // from there, one that came to an alias would tell its sender whose that is
+    for (to, offered) in [("ann@commonty.org", true), ("shop.x7f2@commonty.org", false)] {
+        let raw = format!("From: Shop <shop@example.net>\r\nTo: {to}\r\nSubject: News for {to}\r\nList-Unsubscribe: <mailto:off@example.net?subject=leave%207>\r\n\r\nnews\r\n");
+        let r = agent.post(&format!("{mail}/test/email")).header("x-from", "shop@example.net").header("x-to", to).send(raw.as_bytes()).unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert_eq!(ann.test_box_fetch(ann_box), 1);
+        let l = list(ann, MailFilter::default());
+        let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == format!("News for {to}")).unwrap();
+        let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true }).unwrap();
+        assert_eq!(m["unsubscribeMail"], if offered { json!({ "to": "off@example.net", "subject": "leave 7", "body": "" }) } else { Value::Null }, "{to}");
+    }
+
     ann.mail(&Mail::SwitchAlias { name: "shop.x7f2".into(), on: false }).unwrap();
     assert_eq!(ann.mail(&Mail::Aliases).unwrap()[0]["on"], false);
 

@@ -928,6 +928,7 @@ impl MailExt for Device {
                     html: shown.html,
                     links: shown.links,
                     unsubscribe: shown.unsubscribe,
+                    unsubscribe_mail: shown.unsubscribe_mail.filter(|_| self.bound().is_some_and(|b| e.to == b.username || e.to == format!("{}@{}", b.username, self.cfg.domain))),
                     parts: shown.parts,
                     emoji: shown.emoji,
                     attachments: shown.attachments,
