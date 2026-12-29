@@ -1,4 +1,5 @@
 # commonty-app-org: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(test, feature = "testing"))] pub mod testing
 crate: pub mod org
 crate: pub mod prelude
 crate::org: impl OrgExt for Device
@@ -40,3 +41,4 @@ crate::org: pub type AskAgain<'a> = dyn Fn(&Option<Zeroizing<String>>) -> Result
 crate::org: pub type Pins = std::collections::BTreeMap<Key, Key>
 crate::org: pub use commonty_app_device::shared::ORGANISATIONS
 crate::prelude: pub use crate::org::OrgExt
+crate::testing: pub fn agree(d: &Device, id: &str) -> Value
