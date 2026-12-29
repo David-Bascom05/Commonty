@@ -6556,3 +6556,84 @@ fn what_stands_on_one_who_began_again_is_not_held_up() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A log is closed low by a folder put back from a copy. Its writer has settled
+/// a checkpoint that counts more of it, and cannot read the next, under the new
+/// keys, which counts still more: what the first one leaves out may count there,
+/// and is not added again unasked
+#[test]
+fn a_play_under_a_later_checkpoint_not_yet_readable_is_counted_once() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
+        let mut plays = 0;
+        let mut play = |b: &mut Db, n: u64| {
+            for _ in 0..1 + way % 2 {
+                b.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+                plays += 1;
+                sync(b, &boxes, days(n));
+            }
+        };
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(0));
+        }
+        play(&mut b, 0);
+        sync(&mut c, &boxes, days(0));
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        let mut c = open_with_keys(&home("c"), 13, 0);
+        play(&mut b, 1);
+        for _ in 0..if on(1) { 2 } else { 1 } {
+            b.checkpoint(&boxes).unwrap();
+            c.checkpoint(&boxes).unwrap();
+            a.checkpoint(&boxes).unwrap();
+        }
+        sync(&mut b, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+        play(&mut b, 1);
+        // the next is offered under the old keys, and settled under the new
+        b.checkpoint(&boxes).unwrap();
+        c.checkpoint(&boxes).unwrap();
+        drop((a, c));
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        a.checkpoint(&boxes).unwrap();
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+        }
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open_with_keys(&home("c"), 13, 0);
+        // it hears nothing of the others for half a year, and closes their logs
+        for n in if on(2) { &[10, 250][..] } else { &[10, 100, 250] } {
+            let _ = c.syncer().unwrap().sync_at(&boxes, days(*n));
+            c.refresh().unwrap();
+        }
+        if on(3) {
+            b.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+            plays += 1;
+        }
+        let _ = b.syncer().unwrap().sync_at(&boxes, days(251));
+        drop((b, c));
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 1));
+        for _ in 0..5 {
+            let mut all = [&mut a, &mut b, &mut c];
+            if on(4) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(252));
+            }
+        }
+        let shown = [&a, &b, &c].map(|db| db.total(&T, [7; 16], PLAYS));
+        let asked = b.unsent().iter().any(|u| u.field == "plays");
+        if shown.iter().any(|n| *n > plays || *n < plays && !asked) {
+            wrong.push(format!("way {way:05b}: a, b and c show {shown:?} of {plays} plays, asked {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

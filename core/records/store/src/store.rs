@@ -117,6 +117,9 @@ pub(crate) struct There {
     /// settled checkpoints, whose pages are here
     pub(crate) heads: Vec<Vec<u8>>,
     pub(crate) batches: Vec<(LogId, u64, Vec<u8>)>,
+    /// a settled checkpoint there is under keys that are yet to come: what it
+    /// counts cannot be told from what can be read
+    pub(crate) ahead: bool,
 }
 
 pub struct Store {
@@ -1657,6 +1660,7 @@ impl Syncing<'_> {
             // cannot be read yet: the person says
             if self.keys.sealed_ahead(&name, &bytes).is_some_and(|signer| self.chain.signers.get(&log) == Some(&signer)) {
                 self.keep_local("uncounted", &[1])?;
+                there.ahead = true;
             }
             let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { continue };
             if self.chain.signers.get(&log) != Some(&signer) {

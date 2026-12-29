@@ -636,6 +636,7 @@ Each was red before its mend.
 | 136 | C1 | A folder was put back without the new keys, and sent a note under a number a settled checkpoint covers. Put back once more, only the box had it: nobody read it, and the next clean-up took it off the box with the batches that count. What goes now is what the checkpoint counts, told by its last batch; the rest stays, and its device makes it again |
 | 137 | C1 | A device wrote on what one self of a folder had sent, where another self's counts. It began again in a new log, but never closed the old one, as not all of that counted yet; it never could. What a second device had written on top of it waited for good. Such a log is closed now where it stops counting |
 | 138 | C3 | A device without the new keys took a tag out that stood in a log closed under them. Its writer, who had not heard of that yet, made the tag again in a new log, and it was back for all. Who took it out sees that it is the same one, and takes it out again |
+| 139 | C3 | A log was closed low by a folder put back from a copy. Its writer had settled a checkpoint that counts more of it, and took that for all that counts; a later one, under keys it did not have yet, counted more. The plays between the two were added once more. While such a one is on a box, the person is asked |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

@@ -1091,7 +1091,7 @@ impl Store {
             access.end_at(old.log, end.count, end.last);
             self.replica.replace_access(access);
         }
-        let counted = counted || old.along(from, &self.replica).known;
+        let counted = counted || !there.ahead && old.along(from, &self.replica).known;
         let remade = self.remake(old, from, counted, false);
         if other.is_some() {
             self.replica.replace_access(own(&self.chain, self.replica.log));
