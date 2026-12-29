@@ -251,3 +251,23 @@ fn the_stars_given_before_follow_a_hidden_list() {
     }
     assert_eq!(ask(&d, json!({ "do": "star", "repo": "starred-garden" })).unwrap()["starred"], true);
 }
+
+/// The walk's own Git reads as the app's does: from the copy, while a change or
+/// a sync has the client
+#[test]
+fn the_walks_reads_never_wait_for_who_has_the_client() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = crate::gitworld::World::at(tmp.path(), "david").unwrap();
+    let act = |v: Value| crate::git::action(v).unwrap();
+    w.run(act(json!({ "do": "create", "repo": "garden" }))).unwrap();
+    let lent = w.lend().unwrap();
+    let repos = std::thread::scope(|s| {
+        let (tell, told) = channel();
+        let w = &w;
+        s.spawn(move || tell.send(w.run(act(json!({ "do": "repos" })))));
+        let repos = told.recv_timeout(Duration::from_secs(30));
+        drop(lent);
+        repos
+    });
+    assert_eq!(repos.expect("the read waited for the client").unwrap()[0]["name"], "garden");
+}
