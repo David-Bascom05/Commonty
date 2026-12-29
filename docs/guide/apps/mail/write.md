@@ -13,6 +13,7 @@ description: Send mail to one or several members.
 6. Click **Send**. To send it at another time, click **Send later** and choose one.
 
 **Reply** on an open message answers its sender, **Reply all** everyone it names.
+**Quote** puts the message you answer into your text.
 **Forward** makes a new mail with its text and files. **Discard** throws the draft away.
 
 ## Send later

@@ -10,6 +10,8 @@ description: Open messages, view and save attachments, follow links and search.
 - The list's filter shows **All**, **Unread** or **From members**.
 - Type in the search box at the top to search.
 - **Mark unread** or **Mark read** changes its mark.
+- Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.
+- On a computer, press `?` to see the keys.
 
 ## Attachments
 
