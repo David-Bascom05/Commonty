@@ -1018,6 +1018,35 @@ party   31 Dec to 1 Jan
 - The particle orb is used only as the voice mode's visual in the AI app (and
   in the panel while a voice chat runs); it is no longer the assistant's body.
 
+### Mania mode
+
+Off until the person turns it on. Monty then writes little programs of his
+own: something he wears, or a scene of a few seconds. Built so far: the sealed
+box they run in (`app/web/monty/box`), which nothing opens yet.
+
+- **The language** looks like JavaScript, since a model writes that well, and
+  is read (`read.js`) and carried out step by step (`run.js`) by our own code.
+  The browser never runs any of it. A record is a Map and a list answers only
+  to its places and a table of ways, so no name in a program reaches anything
+  of the browser's. No `class`, `new`, `this`, `import` or `async`.
+- **The place** is a worker with everything a worker has besides the language
+  taken out of it, under the window's own policy. Out come two pictures, one
+  behind him and one in front, and his pose, whose numbers the page checks again.
+- **He draws** with a canvas's own words (`pen.js`): paths, gradients, turning,
+  blending, glow, dashes. No text and no picture from elsewhere. `onHead()`
+  puts what follows on his head, so that it leans and hops with him; `face({ })`
+  sets his look, lids, brows, eyes, mouth, tilt and hop.
+- **He knows** his size, where his head, eyes, mouth, ears and sides are, the
+  room to draw in, the season and the hour. Nothing of the person or the page.
+- **Limits**: 12 000 letters; 300 000 steps, 800 inks and 8 000 points a frame;
+  4 million numbers kept in all; 12 seconds; half a second for a frame, or the
+  page ends the worker. A press, a key, a lock or a hidden window ends it too.
+- **Tried first, unseen**: only what flashes (a quarter of the picture, more
+  than three times a second), draws nothing, or is worn and does not lie on his
+  head is refused, with why. Flashing is watched for as it plays too. What a
+  scene is about is his: a silly one is fine.
+- With reduced motion no scene plays.
+
 ### Tucking and peeking
 
 - The member can drag the button to the screen edge, or use "Hide Monty" in
