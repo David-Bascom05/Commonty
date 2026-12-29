@@ -565,7 +565,7 @@ fn untold(a: &Asked, e: &Entry, search: &mut Search) -> bool {
 }
 
 fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {
-    let read = |e: &Entry| c.get(&message_file(e)).ok().map(|raw| (e.id.clone(), message::text_of(&raw)));
+    let read = |e: &Entry| c.get(&message_file(e)).ok().map(|raw| (e.id.clone(), message::searched(&raw)));
     std::thread::scope(|s| {
         let all: Vec<_> = of.iter().map(|e| s.spawn(|| read(e))).collect();
         all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()

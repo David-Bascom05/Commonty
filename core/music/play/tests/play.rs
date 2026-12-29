@@ -835,3 +835,27 @@ fn what_was_listened_to_is_told_once_with_how_long_it_sounded() {
     p.clear();
     assert_eq!(told(), [(refs[1].id.clone(), 2)]);
 }
+
+#[test]
+fn an_episode_is_said_faster_from_where_it_is_and_a_song_never() {
+    let mut lib = Lib::default();
+    let song = steady(&mut lib, "song", 3000, 8192, None);
+    steady(&mut lib, "talk", 20_000, 8192, None);
+    let talk = commonty_music_core::entry::TrackRef::new("said", "talk");
+    let (p, clock) = player(R, 2);
+    let sec = R as usize;
+    p.set_speed("said", 200);
+    p.set_queue(LockedQueue::build(&lib, &[song, talk]).unwrap(), 0).unwrap();
+    clock.take(sec);
+    assert_eq!((p.status().speed, p.status().position_ms), (100, 1000), "a song as it was made");
+    p.play_item(1).unwrap();
+    assert!(clock.take(2 * sec).iter().all(|s| (s - 0.25).abs() < 0.01), "nothing of it is louder or missing");
+    assert_eq!((p.status().speed, p.status().position_ms), (200, 4000));
+    p.set_speed("said", 100);
+    assert_eq!(p.status().position_ms, 4000, "it goes on from there");
+    clock.take(sec);
+    assert_eq!(p.status().position_ms, 5000);
+    p.set_speed("said", 300);
+    clock.take(5 * sec + sec / 2);
+    assert!(!p.status().playing, "over in a third of the time");
+}

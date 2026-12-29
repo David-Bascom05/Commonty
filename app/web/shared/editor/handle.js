@@ -49,7 +49,7 @@ export function handle({ body, rows, items, drop, sides, menu, add, takes }) {
   holder.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag && !holder.contains(document.activeElement)) off(); });
   body.addEventListener("focusin", (e) => { cursor = rowOf(e)?.dataset.id ?? null; off(); beside(rowOf(e)); });
   const place = () => rows().indexOf(row);
-  const show = () => { if (row?.isConnected) menu(button, items(place()), { label: "Line" }); };
+  const show = () => { if (row?.isConnected) menu(button, items(place()), { label: "Line", search: "Search actions" }); };
   // the place before the line whose upper half is under `y`, and where that is: among
   // the lines of the column at `x`, or beside the line whose right end is there
   const gapAt = (x, y) => {

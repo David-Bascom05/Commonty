@@ -260,7 +260,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     breadth = pages.clientWidth;
     if (other && read && sizes.length && !pages.hidden) { putBack(read); shown(); }
     sharpen();
-  });
+  }, { press: true });   // a jump to a page meanwhile was put back
   room.observe(pages);
   const row = watchSizes(fit);
   row.observe(root);

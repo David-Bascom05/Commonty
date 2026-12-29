@@ -123,6 +123,7 @@ crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_play
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
 crate::android: pub fn app_settings() -> Result<(), String>
 crate::android: pub fn background_test()
+crate::android: pub fn battery() -> Option<u8>
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
@@ -137,6 +138,7 @@ crate::android: pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String
 crate::android: pub fn media_look() -> bool
 crate::android: pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String>
 crate::android: pub fn memory() -> Option<u64>
+crate::android: pub fn memory_short() -> bool
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
@@ -664,6 +666,7 @@ crate::hooks: pub fn client_synced(device: &Device)
 crate::hooks: pub fn closing(device: &Device)
 crate::hooks: pub fn ended_for(dir: &Path) -> Vec<String>
 crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static
+crate::hooks: pub fn given_back()
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
 crate::hooks: pub fn keep_keys(device: &Device)
 crate::hooks: pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String>
@@ -997,6 +1000,7 @@ crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
 crate::reads: pub const MAIL_FOLDERS: &str
+crate::reads: pub const MAIL_GROUPS: &str
 crate::reads: pub const MAIL_INDEX: &str
 crate::reads: pub const MAIL_LABELS: &str
 crate::reads: pub const MAIL_LATER: &str
@@ -1063,7 +1067,7 @@ crate::saves: impl Held
 crate::saves: impl Kept
 crate::saves: impl Of
 crate::saves: impl Saves
-crate::saves: impl Saves :: pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String>
+crate::saves: impl Saves :: pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String>
 crate::saves: impl Saves :: pub fn delete(&self, name: &str) -> Result<(), String>
 crate::saves: impl Saves :: pub fn grow(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn here(&self, prefix: &str) -> Result<BTreeSet<String>, String>
@@ -1071,6 +1075,7 @@ crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) ->
 crate::saves: impl Saves :: pub fn kept(&self, name: &str) -> Result<Option<Option<Vec<u8>>>, String>
 crate::saves: impl Saves :: pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String>
+crate::saves: impl Saves :: pub fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String>
 crate::saves: impl Saves :: pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String>
 crate::saves: impl Saves :: pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String>
 crate::saves: impl Saves :: pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
@@ -1083,6 +1088,7 @@ crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Opt
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self, name: Option<&str>) -> (usize, Option<String>)
 crate::saves: impl Saves :: pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String>
 crate::saves: impl Saves :: pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String>
+crate::saves: impl Saves :: pub fn stands(&self, name: &str) -> Result<bool, String>
 crate::saves: impl Saves :: pub fn update<T: Mergeable + Send + Sync + 'static>(&self, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String>
 crate::saves: impl Saves :: pub fn update_here(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
@@ -1131,6 +1137,7 @@ crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Resul
 crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
 crate::shared: impl Device :: pub fn space_writes(&self) -> bool
+crate::shared: impl Device :: pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker)
 crate::shared: impl Device :: pub fn takes_kind(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> Result<bool, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
@@ -1289,6 +1296,7 @@ crate::testing: impl Authenticator for Plugged
 crate::testing: impl Drop for Held
 crate::testing: impl Slow
 crate::testing: impl Slow :: pub fn asked(&self) -> usize
+crate::testing: impl Slow :: pub fn back(&self)
 crate::testing: impl Slow :: pub fn each(&self, ms: u64)
 crate::testing: impl Slow :: pub fn halve(&self, on: bool)
 crate::testing: impl Slow :: pub fn hold(&self)
@@ -1317,6 +1325,7 @@ crate::testing: pub fn arranging(device: &Device, on: bool)
 crate::testing: pub fn between(reads: impl FnOnce(&Device))
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf
+crate::testing: pub fn comes_in(boss: &Device, who: &Device, record: &Key, op: &serde_json::Value)
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
 crate::testing: pub fn disk(d: &Device, faults: &Arc<commonty_storage::boxes::Faults>)
 crate::testing: pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dyn Fn(&Device) -> String + Sync))

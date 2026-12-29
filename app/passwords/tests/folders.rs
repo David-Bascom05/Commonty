@@ -129,7 +129,9 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     sync(&ann).unwrap();
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
-    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    commonty_app_org::testing::agree(&ravi, family.as_str());
+    let people = org(json!({ "do": "read", "id": family }));
     let ravi_key = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
     let say = |d: &Device, v: Value| ask(d, &v).unwrap();
 
@@ -255,7 +257,22 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     // who sees it, and one no longer in the family has nothing of it left
     let people = say(&ann, json!({ "do": "sharedPeople", "folder": folder })).unwrap();
     assert_eq!(people["members"].as_array().unwrap().len(), 2, "{people}");
+    let reader = |thing: &str| ann.users().unwrap().content_gate(&commonty_accounts_worker::content::Namespace { thing: thing[64..].into(), ..ns.clone() }).unwrap().reader();
+    let before = [reader(&folder), reader(&full)];
     org(json!({ "do": "remove", "id": family, "person": ravi_key, "pin": PIN }));
+    // the upkeep names each folder's new reader key, one folder a round, with
+    // nobody opening them
+    let cycle = ann.dir.join("shared/maintenance-cycle.json");
+    for _ in 0..4 {
+        let mut c: Value = serde_json::from_slice(&std::fs::read(&cycle).unwrap()).unwrap();
+        assert!(c["next_at"].is_u64(), "{c}");
+        c["next_at"] = 0.into();
+        std::fs::write(&cycle, c.to_string()).unwrap();
+        let _ = ann.shared_maintenance();
+    }
+    let after = [reader(&folder), reader(&full)];
+    println!("readers named: {:?} before, {:?} after", before, after);
+    assert!(after.iter().all(|k| k.is_some() && !before.contains(k)), "a folder's new reader key is not named");
     refresh(&ravi).unwrap();
     assert!(kept(&ravi).is_empty());
     assert!(commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up"), None).is_err());

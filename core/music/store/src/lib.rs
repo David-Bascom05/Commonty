@@ -31,7 +31,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::{kept::sized, Blobs};
-use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Covers, Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -100,6 +100,7 @@ own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
 own!(Settings, |_: &Settings| true);
+own!(Covers, |_: &Covers| true);
 
 // two versions of a record, joined, as storage folds conflict copies (none if a side is not the record)
 fn join_of<T: Joinable>(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
@@ -121,6 +122,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::free().as_str() { Some(join_of::<Free>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
+    else if name == Personal::covers().as_str() { Some(join_of::<Covers>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
     else if name.starts_with("music/p/marks/") { Some(join_of::<Marks>) }
     else if name.starts_with("music/p/h/") { Some(join_history) }
@@ -311,6 +313,8 @@ struct Own {
     free: Free,
     #[serde(default)]
     settings: Settings,
+    #[serde(default)]
+    covers: Option<Covers>,
 }
 
 /// A view of the library kept aside (`Music::before`).
@@ -1007,6 +1011,8 @@ impl Music {
             }
         } else if n == Personal::settings().as_str() {
             if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = own.settings.merge(&s); }
+        } else if n == Personal::covers().as_str() {
+            if let Ok(c) = serde_json::from_slice::<Covers>(bytes) { own.covers = Some(match &own.covers { Some(here) => here.merge(&c), None => c }); }
         }
     }
 
@@ -1835,6 +1841,19 @@ impl Music {
             change(&mut s);
             s
         })?;
+        self.save()
+    }
+
+    /// Whether covers are looked up; none: the person has not said, and none is
+    pub fn covers_chosen(&self) -> Option<bool> { self.local.own.covers.as_ref().map(|c| c.on) }
+
+    /// The person's answer to it: the newest word, whatever the clocks say
+    pub fn choose_covers(&mut self, mine: &Mine, on: bool, now: i64) -> Result<(), String> {
+        let here = self.local.own.covers.clone();
+        self.local.own.covers = Some(Self::write_own(mine, Personal::covers().as_str(), &|there: Option<Covers>| {
+            let was = there.iter().chain(&here).map(|c| c.changed).max();
+            Covers { on, changed: after(now, was) }
+        })?);
         self.save()
     }
 

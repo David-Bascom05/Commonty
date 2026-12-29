@@ -531,6 +531,50 @@ struct Waits {
     /// when Send was pressed (seconds)
     #[serde(default)]
     at: u64,
+    /// until when its Undo stands: it does not go by itself before
+    #[serde(default)]
+    undo: u64,
+    /// the aliases the person confirmed and whom each reaches, as `sealed_name`
+    #[serde(default)]
+    confirm: Vec<String>,
+}
+
+/// how long a mail that Send was pressed for has its Undo (mail.js, HELD)
+const UNDO: u64 = 6;
+
+// an alias and whom it reaches, for a file that is not sealed: a hash that
+// nobody without the account's key can guess at
+fn sealed_name(d: &Device, alias: &str, whom: &str) -> Result<String, String> {
+    let key = blake3::derive_key("commonty mail 2026-12-29 aliases confirmed for a mail that waits", &d.account_key()?);
+    Ok(blake3::keyed_hash(&key, format!("{alias}\0{whom}").as_bytes()).to_hex().to_string())
+}
+
+/// Whether the person confirmed each of these for the draft that waits
+pub(crate) fn confirmed(d: &Device, id: &str, whose: &BTreeMap<String, String>) -> bool {
+    let Ok(Some(w)) = waits_of(d, id) else { return false };
+    whose.iter().all(|(alias, whom)| sealed_name(d, alias, whom).is_ok_and(|h| w.confirm.contains(&h)))
+}
+
+/// Send was pressed for the draft kept here, and its Undo stands; none: taken
+/// back
+pub(crate) fn pressed(d: &Device, id: &str, confirm: Option<&BTreeMap<String, String>>) -> Result<(), String> {
+    let Some(confirm) = confirm else { return no_note(d, id) };
+    let all = texts(&saves(d), &name_of(id)?)?;
+    let [(t, _, _)] = &all[..] else { return Err("this draft is gone, or has two versions".into()) };
+    write_press(d, id, &content_of(&t.text), confirm, UNDO)
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn undo_passed(d: &Device, id: &str) {
+    let w = waits_of(d, id).unwrap().unwrap();
+    write_waits(d, id, &Waits { undo: 1, ..w }).unwrap();
+}
+
+/// Whether its Undo still stands. (Never for longer than it can: a clock put
+/// back holds up no mail)
+pub(crate) fn undo_stands(d: &Device, id: &str) -> bool {
+    let now = crate::records::now();
+    matches!(waits_of(d, id), Ok(Some(w)) if w.undo > now && w.undo <= now + UNDO)
 }
 
 pub(crate) fn waits_file(id: &str) -> Result<String, String> {
@@ -557,10 +601,16 @@ fn overtaken(d: &Device, id: &str, w: &Waits) -> bool {
 }
 
 /// Written before it is tried, so that an app that ends meanwhile goes on
-pub(crate) fn wait(d: &Device, id: &str, of: &str) -> Result<(), String> {
+pub(crate) fn wait(d: &Device, id: &str, of: &str, confirm: &BTreeMap<String, String>) -> Result<(), String> {
+    write_press(d, id, of, confirm, 0)
+}
+
+fn write_press(d: &Device, id: &str, of: &str, confirm: &BTreeMap<String, String>, undo: u64) -> Result<(), String> {
+    let now = crate::records::now();
     // (another device's clock may be ahead)
-    let at = crate::records::now().max(crate::later::chosen(d, id, of).unwrap_or(0));
-    write_waits(d, id, &Waits { of: of.into(), held: false, at })
+    let at = now.max(crate::later::chosen(d, id, of).unwrap_or(0));
+    let confirm = confirm.iter().map(|(alias, whom)| sealed_name(d, alias, whom)).collect::<Result<_, _>>()?;
+    write_waits(d, id, &Waits { of: of.into(), held: false, at, undo: if undo > 0 { now + undo } else { 0 }, confirm })
 }
 
 /// The draft kept here goes by itself from `when` on, while it says what it
@@ -606,7 +656,7 @@ pub(crate) fn time_has_come(d: &Device, id: &str, of: &str) -> Result<(), String
     }
     let all = texts(&saves(d), &name_of(id)?)?;
     if all.len() == 1 && content_of(&all[0].0.text) == of {
-        wait(d, id, of)?;
+        wait(d, id, of, &BTreeMap::new())?;
     }
     Ok(())
 }
@@ -616,7 +666,7 @@ pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
     // one that goes by itself has a note only while it is held
     if let Some((_, when, of)) = crate::later::sends(d).into_iter().find(|s| s.0 == id) {
         if held {
-            return write_waits(d, id, &Waits { of, held, at: crate::records::now() });
+            return write_waits(d, id, &Waits { of, held, at: crate::records::now(), undo: 0, confirm: vec![] });
         }
         if when > crate::records::now() {
             waits_no_more(d, id);
