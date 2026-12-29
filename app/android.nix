@@ -354,7 +354,14 @@ in
   # a UnifiedPush distributor for the emulator test only (tests/android/distributor)
   testDistributor = testApp "distributor" ../tests/android/distributor;
   # and the smallest app with a VPN like ours (tests/android/vpn.sh)
-  vpnTrial = testApp "vpn" ../tests/android/vpn;
+  # with the app's own code for names
+  vpnTrial = testApp "vpn" (
+    pkgs.runCommand "vpn-trial" { } ''
+      cp -r ${../tests/android/vpn} $out
+      chmod -R u+w $out
+      install -D ${./android/app/src/main/java/org/commonty/app/Names.java} $out/app/src/main/java/org/commonty/app/Names.java
+    ''
+  );
   # the same, for a real phone (the test phone; arm64)
   phone = apk {
     abis = [ "arm64-v8a" ];

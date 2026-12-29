@@ -2,6 +2,7 @@
 # site, a relay and a made-up box at a home. Each writes down who asked it for
 # what. While <folder>/off is there the box says nothing, and while
 # <folder>/portal is there the Wi-Fi wants to be signed in to.
+# A name asked at the Wi-Fi's own server is `direct`, at any other `strange`.
 #   vpn.py <folder>
 import os, socket, struct, sys, threading
 
@@ -29,7 +30,9 @@ def named(q, who):
     known = name.endswith(".site.test")
     a = q[:2] + b"\x81" + (b"\x80" if known else b"\x83") + b"\0\1" + (b"\0\1" if known and kind == 1 else b"\0\0") + b"\0\0\0\0" + q[12:i + 5]
     if known and kind == 1:
-        a += b"\xc0\x0c\0\1\0\1\0\0\0\1\0\4" + socket.inet_aton(RELAY if name.startswith("relay") else SITE)
+        one = b"\xc0\x0c\0\1\0\1\0\0\0\1\0\4" + socket.inet_aton(RELAY if name.startswith("relay") else SITE)
+        n = 100 if name.startswith("long") else 1
+        a = a[:6] + struct.pack("!H", n) + a[8:] + one * n
     return a
 
 
@@ -128,6 +131,6 @@ def relay(_):
     return b"the relay"
 
 
-for f, a in ((udp, (5353, lambda q: named(q, "direct"))), (udp, (7482, box)), (udp, (9009, site)), (tcp, (8081, page)), (tcp, (8443, relay))):
+for f, a in ((udp, (5353, lambda q: named(q, "direct"))), (udp, (5354, lambda q: named(q, "strange"))), (udp, (7482, box)), (udp, (9009, site)), (tcp, (8081, page)), (tcp, (8443, relay))):
     threading.Thread(target=f, args=a).start()
 print("there", flush=True)

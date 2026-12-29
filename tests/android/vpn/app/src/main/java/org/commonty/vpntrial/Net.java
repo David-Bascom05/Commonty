@@ -20,7 +20,6 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -148,7 +147,7 @@ public class Net extends VpnService {
             DatagramSocket old = box;
             box = s;
             if (old != null) old.close();
-            new Thread(() -> hears(s, true)).start();
+            new Thread(() -> hears(s)).start();
         } catch (IOException e) {
             yes = false;
         }
@@ -204,43 +203,46 @@ public class Net extends VpnService {
             answers(p, a);
             return;
         }
-        waits.put(at(q, 0), p);
         if (is("all=1")) {
+            waits.put(at(q, 0), p);
             byte[] d = new byte[q.length + 1];
             d[0] = 'D';
             System.arraycopy(q, 0, d, 1, q.length);
             box.send(new DatagramPacket(d, d.length, InetAddress.getByName(BOX), PORT));
         } else {
-            Network n = under;
-            for (InetAddress to : getSystemService(ConnectivityManager.class).getLinkProperties(n).getDnsServers()) {
-                DatagramSocket s = new DatagramSocket();
-                n.bindSocket(s);
-                s.setSoTimeout(5000);
-                s.send(new DatagramPacket(q, q.length, new InetSocketAddress(to, 53)));
-                new Thread(() -> hears(s, false)).start();
-            }
+            // the app's own code
+            new Thread(() -> {
+                byte[] a = org.commonty.app.Names.ask(this, q);
+                try {
+                    if (a != null) {
+                        System.arraycopy(q, 0, a, 0, 2);
+                        answers(p, a);
+                    }
+                } catch (IOException e) {
+                    // the interface was made anew
+                }
+            }).start();
         }
     }
 
-    private void hears(DatagramSocket s, boolean fromBox) {
+    private void hears(DatagramSocket s) {
         byte[] b = new byte[2000];
         try {
-            do {
+            while (true) {
                 DatagramPacket d = new DatagramPacket(b, b.length);
                 s.receive(d);
                 byte[] p = Arrays.copyOf(b, d.getLength());
-                if (!fromBox || p[0] == 'D') {
-                    byte[] a = fromBox ? Arrays.copyOfRange(p, 1, p.length) : p;
+                if (p[0] == 'D') {
+                    byte[] a = Arrays.copyOfRange(p, 1, p.length);
                     byte[] asked = waits.remove(at(a, 0));
                     if (asked != null) answers(asked, a);
                 } else if ((p[0] & 0xf0) == 0x40 || (p[0] & 0xf0) == 0x60) {
                     gives(p);
                 }
-            } while (fromBox);
+            }
         } catch (IOException e) {
-            // its place was taken, or nobody answered
+            // its place was taken
         }
-        if (!fromBox) s.close();
     }
 
     // the answer `a` to the question that came in the packet `asked`

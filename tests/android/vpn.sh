@@ -52,7 +52,8 @@ names() {
 pings() { local r; r=$(phone "ping -c1 -W3 $1"); if [[ $r == *" 0% packet loss"* ]]; then echo yes; else echo no; fi; }
 ways() {
   answer "$1: the service to its box" "$(tell Net udp 81.2.69.142:7482:!hello)"
-  answer "$1: the service to a relay, by name" "$(tell Net tcp relay$((nth += 1)).site.test:443:hello)"
+  nth=$((nth + 1))
+  answer "$1: the service to a relay, by name" "$(tell Net tcp relay$nth.site.test:443:hello)"
   answer "$1: the app itself to a site" "$(tell App udp 93.184.215.14:9009:app)"
   answer "$1: a program to a site" "$(phone "echo shell | nc -u -w 3 93.184.215.14 9009")"
 }
@@ -74,7 +75,7 @@ up() { [[ $(phone 'ip -o link') == *tun[0-9]* ]]; }
 # Only what leaves by a real interface, so what goes into the VPN is untouched
 leads() {
   local to
-  for to in "udp --dport 53 :5353" "udp -d 93.184.215.14 --dport 9009 :9009" "tcp -d 93.184.215.14 --dport 80 :8081" "udp -d 81.2.69.142 --dport 7482 :7482" "tcp -d 81.2.69.143 --dport 443 :8443"; do
+  for to in "udp -d 10.0.2.3 --dport 53 :5353" "udp --dport 53 :5354" "udp -d 93.184.215.14 --dport 9009 :9009" "tcp -d 93.184.215.14 --dport 80 :8081" "udp -d 81.2.69.142 --dport 7482 :7482" "tcp -d 81.2.69.143 --dport 443 :8443"; do
     root "iptables -w -t nat -A trial -p ${to% :*} -j DNAT --to-destination 10.0.2.2:${to##*:}"
   done
 }
@@ -100,11 +101,37 @@ allowed() { phone "appops set $own ACTIVATE_VPN allow" >&2; }
 allowed
 say "the phone's networks: $(phone 'ip -o -4 addr' | awk '{ print $2, $4 }' | tr '\n' ' ')"
 
+# the phone's Wi-Fi away, and back: a command may be lost, so it is looked at
+# and told again. Nothing after this says anything without it
+wifi_off() {
+  local t
+  for t in $(seq 30); do
+    phone "svc wifi disable" > /dev/null; sleep 1
+    [[ $(phone 'ip -o -4 addr show wlan0') != *inet* ]] && return
+  done
+  say "it could not be asked: the Wi-Fi does not go away"; exit 1
+}
+wifi_on() {
+  local t
+  for t in $(seq 45); do
+    if (( t % 15 == 1 )); then phone "svc wifi enable; cmd wifi set-wifi-enabled enabled" >&2; fi
+    if (( t % 15 == 8 )); then phone "cmd wifi connect-network AndroidWifi open" >&2; fi
+    if [[ $(phone 'ip -o -4 addr show wlan0') == *inet* ]]; then
+      say "the Wi-Fi is there again after ${t} looks"
+      sleep 8
+      return
+    fi
+    sleep 2
+  done
+  phone "settings get global wifi_on; cmd wifi status; dumpsys connectivity | grep -m5 NetworkAgentInfo" >&2
+  say "it could not be asked: the Wi-Fi does not come back"; exit 1
+}
+
 hotel() {
   touch "$at/portal"
   root "settings put global captive_portal_mode 1"
-  phone "svc data disable; svc wifi disable" > /dev/null; sleep 3
-  phone "svc wifi enable" > /dev/null; sleep 20
+  phone "svc data disable" > /dev/null; wifi_off; sleep 3
+  wifi_on; sleep 12
   answer "$1: Android finds the page" "$(phone "dumpsys connectivity" | grep -c 'CAPTIVE_PORTAL') times named, asked: $(count '^direct http check')"
   phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
   local spot
@@ -117,7 +144,7 @@ hotel() {
   phone "input keyevent KEYCODE_HOME; cmd statusbar collapse" > /dev/null
   rm "$at/portal"
   sed -i 's/^direct http/before http/' "$at/heard"
-  phone "svc wifi disable" > /dev/null; sleep 2; phone "svc wifi enable; svc data enable" > /dev/null; sleep 10
+  wifi_off; sleep 2; phone "svc data enable" > /dev/null; wifi_on
   root "settings put global captive_portal_mode 0"
 }
 
@@ -132,6 +159,9 @@ most=90 until_ok "the made-up world" reached || {
   exit 1
 }
 names "names without a VPN"
+# more than a packet of the network's holds
+long() { nth=$((nth + 1)); answer "$1" "$(tell App name "long$nth.site.test")"; }
+long "a long answer without a VPN"
 # what a sign-in page is like with no VPN at all
 hotel "no VPN"
 
@@ -142,6 +172,8 @@ answer "our name server is asked and answers its own" "$(phone "ping -c1 -W1 des
 names "names, our server refusing the others (as built)"
 make "names=pass bound=1"
 names "names, our server passing the others on"
+long "a long answer passed on"
+answer "and our own still" "$(phone "ping -c1 -W1 desk.internal" | head -1); asked elsewhere: $(count 'name .*internal')"
 make "names=none"
 names "names, no server of ours given"
 
@@ -166,12 +198,20 @@ root "head -3 /data/local/tmp/seen" >&2
 
 say "4. another network"
 # the emulator has no other than its Wi-Fi: away, and there again as a new one
-phone "svc wifi disable" > /dev/null
+wifi_off
 sleep 8
 ways "Wi-Fi off"
-phone "svc wifi enable" > /dev/null
-sleep 15
+wifi_on
 ways "Wi-Fi back"
+names "Wi-Fi back: names"
+make "names=pass bound=1"
+names "Wi-Fi back, the own network alone: names"
+wifi_off
+sleep 3
+names "no network at all, the own network alone: names"
+wifi_on
+names "Wi-Fi back once more, the own network alone: names"
+make "names=pass all=1 bound=1"
 
 say "5. one interface in the place of another"
 gapless() {
@@ -232,6 +272,7 @@ restarts() {
   sleep 30
   answer "$1: the VPN is there 30s after the start, nothing opened" "$(up && echo yes || echo no)"
   settle || true
+  wifi_on
   answer "$1: through home" "$(back)"
 }
 make "names=pass all=1 bound=1"
