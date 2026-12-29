@@ -114,6 +114,10 @@ object Phone {
         return if (fd < 0) failure("the VPN interface was not made") else JSONObject().put("fd", fd).toString()
     }
 
+    // a question for a name that is not one of the private networks'
+    @JvmStatic
+    fun names(context: Context, question: ByteArray): ByteArray = Names.ask(context, question) ?: ByteArray(0)
+
     @JvmStatic
     fun vpnStop(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         PrivnetVpn.stop(context)

@@ -234,8 +234,11 @@ apart: to the networks' addresses as today, all else to the box.
   person starts another VPN later, or ends ours in Android's settings, that is
   their word: this is off, and one notice says so.
 - **Names.** Android asks one VPN's name server for every name. Ours answers
-  `.internal` and passes every other name to the box; while this is off, to the
-  name servers of the network the phone is on.
+  `.internal` and passes every other name to the box. While this is off it has
+  them asked as the phone would have without us (built, `Names.java`): on the
+  Wi-Fi or by the carrier it is on, at the name servers it got there, with the
+  person's "Private DNS". Never at a server we chose, and with no network there is
+  no answer. `.internal` never leaves the phone.
 - **Apps cannot go round it**: we never allow Android's bypass. Our service's own
   connections go directly, and only those of that process. The app itself goes
   through home, as on a computer.

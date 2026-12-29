@@ -399,6 +399,9 @@ pub struct Phone {
     pub ask: fn() -> bool,
     /// starts the service: its folder, its socket and the app's release
     pub serve: fn(&Path, &Path, &str) -> Result<(), String>,
+    /// a question for a name asked where the phone itself would, on the
+    /// network it is on; None: nobody answered. It waits
+    pub names: fn(&[u8]) -> Option<Vec<u8>>,
     /// the service itself, which can ask nobody
     pub service: bool,
 }
@@ -699,6 +702,8 @@ mod system {
         let config = json!({ "addresses": addrs, "routes": routes, "dns": dns, "mtu": commonty_network::packet::MTU });
         let fd = tokio::task::spawn_blocking(move || phone().and_then(|p| (p.start)(&config.to_string()))).await.ok()??;
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        // Android asks the VPN's name server alone, for every name
+        router.set_elsewhere(std::sync::Arc::new(|q| Box::pin(async move { tokio::task::spawn_blocking(move || phone().and_then(|p| (p.names)(&q))).await.ok().flatten() })));
         let ports = local.iter().filter_map(|(i, n)| router.attach(i, n)).collect();
         let r = router.clone();
         let carried = tokio::spawn(async move {

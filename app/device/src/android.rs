@@ -98,13 +98,23 @@ fn yes(method: &str) -> bool {
     }
 }
 
+// `Phone.names(Context, ByteArray): ByteArray`, empty for no answer
+fn names(q: &[u8]) -> Option<Vec<u8>> {
+    let a = with_phone(|env, class, context| {
+        let q = env.byte_array_from_slice(q)?;
+        let out = env.call_static_method(class, "names", "(Landroid/content/Context;[B)[B", &[JValue::Object(context), JValue::Object(&q)])?.l()?;
+        env.convert_byte_array(jni::objects::JByteArray::from(out))
+    });
+    a.ok().filter(|a| !a.is_empty())
+}
+
 /// What the private networks ask of the phone, in the app
 pub fn phone_for_networks() -> Phone {
     let serve = |folder: &Path, socket: &Path, release: &str| {
         let how = serde_json::json!({ "folder": folder, "socket": socket, "release": release });
         call("networkStart", &how.to_string()).map(|_| ())
     };
-    Phone { start: vpn_start, stop: vpn_stop, allowed: || yes("vpnAllowed"), ask: || yes("vpnAsk"), serve, service: false }
+    Phone { start: vpn_start, stop: vpn_stop, allowed: || yes("vpnAllowed"), ask: || yes("vpnAsk"), serve, names, service: false }
 }
 
 /// The private networks while Commonty is locked (Vpn.kt, `NetworkVpn`): this
@@ -125,7 +135,7 @@ pub extern "system" fn Java_org_commonty_app_NetworkVpn_serve<'a>(mut env: JNIEn
         });
         let start = |config: &str| call("networkVpn", config).ok()?["fd"].as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 0);
         let never = |_: &Path, _: &Path, _: &str| Err("a service starts no service".to_string());
-        commonty_app_network::set_phone(Phone { start, stop: || {}, allowed: || yes("vpnAllowed"), ask: || false, serve: never, service: true });
+        commonty_app_network::set_phone(Phone { start, stop: || {}, allowed: || yes("vpnAllowed"), ask: || false, serve: never, names, service: true });
         commonty_app_network::drive::carrying::started(&args)
     }));
     let why = match ran {

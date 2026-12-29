@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit
 
 // The private networks through the system (docs/design/compute.md,
 // Networking): one VPN interface carrying every network this phone is on,
-// its addresses and routes only theirs, `.internal` names asked of their
-// DNS addresses. The person approves it once with the system's own dialog
+// its addresses and routes only theirs, names asked of their DNS addresses,
+// which pass all but `.internal` on to the phone's own network (Names.java). The person approves it once with the system's own dialog
 // (VpnService.prepare); its descriptor goes to the app's router (privnet.rs).
 // Two services have it, one at a time: PrivnetVpn the app's own, until it
 // locks, and NetworkVpn a person's own networks, whether it is locked or not.

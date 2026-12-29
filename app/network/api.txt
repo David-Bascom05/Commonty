@@ -6,6 +6,7 @@ crate: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod service
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub allowed: fn() -> bool
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub ask: fn() -> bool
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub names: fn(&[u8]) -> Option<Vec<u8>>
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub serve: fn(&Path, &Path, &str) -> Result<(), String>
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub service: bool
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub start: fn(&str) -> Option<i32>
