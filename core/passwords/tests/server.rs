@@ -900,10 +900,18 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     assert_eq!(r["folderId"], home.as_str());
     // one deleted since it was named: the login is saved all the same
     api.screen(&json!({ "do": "deleteFolder", "id": work })).unwrap();
+    // pasted on a site: whose password it is, where that is another's, and a few times a minute
+    let pasted = |origin: &str, password: &str| api.screen(&json!({ "do": "elsewhere", "origin": origin, "password": password }));
+    ask("keep", json!({ "user": "long", "password": "made-up-shop", "name": "Shop" })).unwrap();
+    assert_eq!(pasted("https://evil.example", "made-up-shop").unwrap(), json!({ "of": { "name": "Shop", "site": "shop.example" } }));
+    assert_eq!(pasted("https://shop.example", "made-up-shop").unwrap(), json!({ "of": null }));
+    assert!(pasted("not a site", "made-up-shop").is_err());
+    let held = (0..12).map(|i| pasted("https://evil.example", &format!("made-up-{i}"))).filter(|r| r.is_err()).count();
+    assert_eq!(held, 4, "ten in all, whatever the site");
     let late = ask("keep", json!({ "user": "late", "folder": work })).unwrap();
     let items = api.screen(&json!({ "do": "items" })).unwrap();
     assert_eq!(items["items"].as_array().unwrap().iter().find(|r| r["id"] == late["id"]).unwrap()["folderId"], Value::Null);
-    for i in 0..7 {
+    for i in 0..6 {
         ask("keep", json!({ "user": format!("u{i}") })).unwrap();
     }
     assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));

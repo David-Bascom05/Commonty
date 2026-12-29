@@ -31,7 +31,7 @@ function ask(what, person = false) {
 
 const rest = () => { if (!waiting.size && !sent.size) { port?.disconnect(); port = null; } };
 
-const FILES = ["ownframe.js", "find.js", "read.js", "box.js", "details.js", "page.js", "sent.js"];
+const FILES = ["ownframe.js", "find.js", "read.js", "box.js", "details.js", "page.js", "sent.js", "pasted.js"];
 // what fits a site; for a field that takes a code, the logins that have one
 const fits = async (site, code, person = false) => {
   const v = await ask({ do: "passwords.fits", origin: site }, person);
@@ -203,6 +203,11 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
       const { origin: site, tab } = from;
       if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
       else either(site, origin(tab.url), "save").then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
+    }
+  } else if (m.do === "pasted") {
+    if (origin(from.origin) && ownFrame(from.origin, origin(from.tab.url), ...m.up ?? [])) {
+      const { origin: site, tab, documentId } = from;
+      either(site, origin(tab.url), "paste").then((no) => { if (!no) pasted(tab.id, { site, document: documentId, n: String(m.n) }, String(m.text)); });
     }
   } else if (m.do === "passkey") {
     passkeys(m, from).then(answer);
@@ -473,6 +478,7 @@ const forget = (tab) => {
 
 // `asked`: by a person's right-click, who is answered whatever comes of it
 async function login(tab, site, user, password, asked = false) {
+  unwarned(tab); // sent all the same: the person has decided
   // the first step of two: its user name is the second's
   if (!password && !asked) return void names.set(tab, { site, user });
   const first = names.get(tab);
@@ -510,6 +516,8 @@ async function bar(tab) {
 }
 
 function keep(p, token) {
+  const [on, w] = [...pastes].find(([, w]) => w.token === token) ?? [];
+  if (w) return warn(p, on, w);
   const [tab, s] = [...sent].find(([, s]) => s.token === token) ?? [];
   if (!s || s.port) return p.disconnect();
   p = s.port = seenBy(p, tab, token, { documentId: s.document });
@@ -536,6 +544,50 @@ function keep(p, token) {
     }
   });
   say(s.first);
+}
+
+// ---- a password pasted that is kept for another site ----
+
+// by tab: { site, document, n, token, of }: where, and whose it is. Never the
+// password: it goes to the app, and is not held
+const pastes = new Map();
+const unwarned = (tab) => {
+  const s = pastes.get(tab);
+  pastes.delete(tab);
+  if (s?.top) chrome.tabs.sendMessage(tab, { do: "close", token: s.token }, { documentId: s.top }).catch(() => {});
+};
+async function pasted(tab, at, text) {
+  unwarned(tab);
+  const s = { ...at, token: crypto.randomUUID() };
+  pastes.set(tab, s);
+  // locked, closed or away: no word of it, as nobody asked for anything
+  s.of = (await ask({ do: "passwords.elsewhere", origin: s.site, password: text })).ok?.of;
+  if (pastes.get(tab) !== s) return;
+  if (!s.of) return void pastes.delete(tab);
+  try {
+    const [top] = await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["box.js"] });
+    if (pastes.get(tab) !== s || origin((await chrome.tabs.get(tab)).url) === null) return;
+    s.top = top.documentId;
+    await chrome.tabs.sendMessage(tab, { do: "bar", token: s.token }, { documentId: s.top });
+  } catch { pastes.delete(tab); }
+}
+chrome.tabs.onRemoved.addListener((tab) => pastes.delete(tab));
+
+function warn(p, tab, s) {
+  if (s.port) return p.disconnect();
+  p = s.port = seenBy(p, tab, s.token, { documentId: s.top });
+  const page = (m) => chrome.tabs.sendMessage(tab, { token: s.token, ...m }, { documentId: s.top }).catch(() => {});
+  const end = () => { if (pastes.get(tab) === s) unwarned(tab); };
+  p.onDisconnect.addListener(() => { if (pastes.get(tab) === s) pastes.delete(tab); });
+  p.onMessage.addListener(async (m) => {
+    if (m.do === "size") page({ do: "size", height: m.height });
+    else if (m.do === "no") end();
+    else if (m.do === "out") {
+      const did = await chrome.tabs.sendMessage(tab, { do: "unpaste", n: s.n }, { documentId: s.document }).catch(() => false);
+      p.postMessage({ out: did === true });
+    }
+  });
+  p.postMessage({ of: s.of, host: new URL(s.site).host });
 }
 
 // ---- a site that asks for a passkey ----

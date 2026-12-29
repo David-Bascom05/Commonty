@@ -788,6 +788,15 @@ impl Api {
             }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too
+            // a password pasted on a site: whether it is another's
+            Some("elsewhere") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let now = Instant::now();
+                if let Err(h) = o.rush.site(now, &page.host).and_then(|()| o.rush.paste(now)) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "of": crate::fit::elsewhere(o.vault.items.values(), &page, action["password"].as_str().unwrap_or_default()) }));
+            }
             Some("known") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {

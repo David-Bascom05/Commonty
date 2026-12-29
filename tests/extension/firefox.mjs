@@ -225,6 +225,17 @@ const TESTS = {
     for (let y = b.y + b.height - 24; !kept().length && y > b.y + 60; y -= 24) { await press(b.x + b.width - 50, y); await wait(250); }
     assert.equal(kept()[0], 'keep https://library.test dee made-up-dee "library.test" None');
   },
+  "a password pasted on another site": async () => {
+    await visit("/", "https://evil.test"); await on("#u"); await key(..."made-up-bank");
+    const held = (k) => call("POST", "/actions", { actions: [{ type: "key", id: "k", actions: [{ type: "keyDown", value: CTRL }, { type: "keyDown", value: k }, { type: "keyUp", value: k }, { type: "keyUp", value: CTRL }] }] });
+    const CTRL = process.platform === "darwin" ? "\uE03D" : "\uE009";
+    await held("a"); await held("x"); await on("#p"); await held("v");
+    const b = await up();
+    assert.deepEqual(await values(), ["", "made-up-bank"]);
+    await shot("pasted");
+    for (let y = b.y + b.height - 24; (await values())[1] && y > b.y + 60; y -= 24) { await press(b.x + b.width - 50, y); await wait(250); }
+    assert.deepEqual(await values(), ["", ""], "taken out");
+  },
   "a one-time code": async () => { await visit("/code"); await on("#u"); await row(0); await until(async () => /^\d{6}$/.test((await values())[0]), "the code"); },
   "a covered menu takes no press": async () => {
     for (const [path, say, does] of [
