@@ -273,6 +273,7 @@ MAY = {
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
     },
     "core/music/store/src/lib.rs": {
+        ASKED: "clear_history",
         OWN: "drop_cache",
         "marked long enough by both clocks, no date ahead of now, storage read again first": "free_due",
     },

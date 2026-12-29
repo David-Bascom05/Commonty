@@ -17,6 +17,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_shared_take::picked::Picked;
 use commonty_photos_import::{ente, plan::{self, Found}};
 use crate::photos::Bring;
 use commonty_photos_store::{library::{Upload, BIG}, Added, Given};
@@ -230,7 +231,7 @@ impl PhotosImportExt for Device {
         let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
         let size = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.name))?.len();
         let one = if size >= BIG {
-            Bring::Big(f.path.clone(), up)
+            Bring::Big(Picked::at(f.path.clone()), up)
         } else {
             Bring::Whole(Upload { bytes: std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?, ..up })
         };
@@ -316,7 +317,7 @@ impl PhotosImportExt for Device {
                     continue;
                 }
                 if let Err(e) = f.unchanged() { set(&|p| { p.failed.push(e.clone()); p.done += 1; }); done[i] = true; continue; }
-                if f.size >= BIG { batch.push((i, Bring::Big(f.path.clone(), f.upload(Vec::new())))); held = BIG; continue; }
+                if f.size >= BIG { batch.push((i, Bring::Big(Picked::at(f.path.clone()), f.upload(Vec::new())))); held = BIG; continue; }
                 match std::fs::read(&f.path) {
                     Ok(bytes) => {
                         let hash = blake3::hash(&bytes).to_hex().to_string();

@@ -5,6 +5,7 @@
 //! engine's (`engine::files`); `place` says where an entry was. Nothing here
 //! touches the window.
 
+pub mod again;
 pub mod folders;
 pub mod place;
 pub mod progress;

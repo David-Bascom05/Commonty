@@ -174,11 +174,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_lock_during_a_write_keeps_one_whole_queue_and_the_next_write_goes_in() {
-        let _one = crate::music::tests::one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         write(&d, &queue(&["a"], 0, 0, 1)).unwrap();
         // a write just before
         write(&d, &queue(&["a"], 0, 500, 2)).unwrap();
@@ -190,7 +189,7 @@ mod tests {
             write(&d, &locking).unwrap();
             let _ = behind.join().unwrap();
         });
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let got = read(&d).unwrap();
         assert!(got == playing || got == locking, "a mix: {got:?}");
         let next = queue(&["d"], 0, 0, 5);
@@ -202,17 +201,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_kept_queue_is_there_after_a_restart() {
-        let _one = crate::music::tests::one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert!(read(&d).is_none(), "nothing kept yet");
         let q = queue(&["a", "b", "c"], 1, 42_000, 5);
         write(&d, &q).unwrap();
         drop(d);
-        let d = commonty_app_device::testing::again(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::again(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(read(&d), Some(q));
     }
 
@@ -220,16 +218,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_place_kept_at_a_lock_is_there_after_the_unlock() {
-        let _one = crate::music::tests::one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         write(&d, &queue(&["a", "b"], 0, 1_000, 5)).unwrap();
         let at_lock = queue(&["a", "b"], 1, 61_000, 6);
         d.lock(commonty_app_core::lock::Why::Asked);
         write(&d, &at_lock).unwrap();
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(read(&d), Some(at_lock));
     }
 

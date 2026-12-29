@@ -97,10 +97,28 @@ appears. Replies to outside addresses are not built yet; the message says so.
   shown in a sandboxed frame. The email's own scripts are never run: the
   frame runs only the app's fixed click script, allowed by its hash, which
   tells the app which link was clicked and which key was pressed (Mail's keys
-  work on after a click into the message), and nothing else. Nothing remote is
-  ever loaded, so no tracking pixels: images are shown only when they are
-  part of the message. Links show their real target and open in the system
+  work on after a click into the message), and nothing else. The frame
+  loads nothing remote, so no tracking pixels: images are shown only when
+  they are part of the message, or asked for (Pictures from other servers).
+  Links show their real target and open in the system
   browser only from the app, after a click.
+- Pictures from other servers are fetched only when the person presses Show
+  pictures, for that one message, and never in Spam. Beside the button stands
+  "The sender can see that you opened it." Nothing is remembered: the message
+  opened again shows none, and neither do others from that sender. Those that
+  stand in a message are printed with it, from the app's memory: nothing is
+  fetched for a print, and a lock empties it.
+  - The app fetches them, not the frame, whose policy stays as it is: it gets
+    them as data. No cookies, no referrer, no name of the person or the device.
+  - Only https, on its own port and without a login in the address; an http
+    address is asked for over https. The app looks the name up itself, and a
+    name with even one private address among its answers is refused whole; the
+    connection goes to the addresses that passed. Redirects, at most three,
+    are followed one by one under the same rules. This is one piece with the
+    website icons of Passwords and the link cards of Pages (`core/web`).
+  - At most 100 pictures, 5 MB each and 15 MB together, within 20 seconds.
+  - PNG, JPEG, GIF and WebP, known by their first bytes, of at most 40
+    megapixels. No SVG.
 - A conversation is mail to and from one member under one subject. It is
   worked out from the list at each look and kept nowhere; a subject without
   its "Re:" begins another, and a search shows each message it finds. Its row
@@ -168,13 +186,30 @@ appears. Replies to outside addresses are not built yet; the message says so.
   it goes back by taking the label off. What is in the Trash is in no other
   folder, count, conversation or search. A version that does not know it shows
   the message where it was, with `trash` as a label on it.
+- **Printing** (`app/tauri/src/print.rs`). The message's frame keeps its limits
+  and cannot print. The app makes a page of its own (`message::print_page`): who
+  it is from and to, the date, the names of attached files, then the message as
+  it was cleaned. It opens in a window that runs no script, is named by no
+  capability, so no command answers it, gets its page once, and goes nowhere
+  else. The app prints it through the web view's own print call, and it goes at a
+  lock, the system's dialog with it. On Linux that window is never shown. On
+  Windows the dialog is drawn inside the window and on macOS it hangs from it, so
+  there it shows and the person closes it. Android's web view has no such call:
+  Print is not offered on a phone.
 - Attachments are listed with name, type and size, and saved where the
   person picks; no other program is ever started with one. A file that has a
   viewer ([previews.md](previews.md)) can be looked at in its message: only
   when the person asks, read in the viewer's worker as every file there, and
   held by the app no longer than its last piece or the lock.
+- **Save all** writes a message's files into the folder the person picks, each
+  under the next free name, so nothing there is written over. A phone's dialog
+  takes one file: there they are one zip, named as the subject.
 - Files are attached from the system's dialog or dropped on the window while a
   mail is written; the app keeps their paths, the window never names one.
+- A mail whose own words say that a file is attached, and that has none, is
+  asked about once before it goes (`screens/mail/forgotten.js`): English words
+  only, on the device, and rather silent than wrong. What is quoted, forwarded
+  or in the signature is not asked about.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
