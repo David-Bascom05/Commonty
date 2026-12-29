@@ -1,7 +1,7 @@
 //! Hostile bytes into every decoder: no panic, no hang, and nothing built
 //! bigger than what was sent could hold. Thousands of inputs a run;
 //! `RECORDS_FUZZ=<n>` for a night of them.
-use commonty_records::batch::{Batch, Kind, Op, OpRef};
+use commonty_records::batch::{Extra, Stamp, Batch, Kind, Op, OpRef};
 use commonty_records::checkpoint::{gather, page_names, read_cell, tree, Checkpoint, Head};
 use commonty_records::disk::{entries, frame};
 use commonty_records::{Cells, ListKeys, MemPages, PageStore};
@@ -36,6 +36,7 @@ fn samples() -> Vec<Vec<u8>> {
         creates: i % 2 == 0,
         value: (i % 4 != 0).then(|| vec![i; 9]),
         replaces: vec![OpRef { log: [i; 16], n: 3, index: 1 }; usize::from(i % 3)],
+        extra: (i % 4 == 1).then(|| Box::new(Extra { first: (i % 3 != 1).then_some(Stamp { num: 300, at: OpRef { log: [i; 16], n: 2, index: 700 } }), unknown: vec![(0, vec![]), (9, vec![i; 5])] })),
     };
     let ops: Vec<Op> = (0..12).map(|i| op(i, Kind::from(i % 5).unwrap())).collect();
     let batch = Batch { log: [1; 16], n: 5, num: 900, prev: [4; 32], seen: vec![([2; 16], 7), ([3; 16], 1)], ack: Some([8; 32]), ops: ops.clone() };
@@ -119,4 +120,21 @@ fn hostile_bytes() {
         // past the magic, so random bytes reach the fields
         decode_all(&[&base[..4], &random[..]].concat());
     }
+}
+
+/// What a change carries that this version does not know goes on byte for byte,
+/// from the batch into the checkpoint; items out of order, twice, or cut are refused
+#[test]
+fn what_a_change_carries_besides_is_kept_as_it_came() {
+    let at = OpRef { log: [7; 16], n: 1, index: 2 };
+    let extra = Extra { first: Some(Stamp { num: 5, at }), unknown: vec![(0, vec![1]), (300, vec![2; 40])] };
+    assert_eq!(Extra::decode(&extra.encode()), Some(extra.clone()));
+    for bad in [&[][..], &[0, 0, 0, 0], &[2, 0, 0, 0], &[0, 9, 1], &[1, 0], &[0x80, 0, 0]] {
+        assert_eq!(Extra::decode(bad), None, "{bad:?}");
+    }
+    let mut cells = commonty_records::Cells::default();
+    let mut op = commonty_records::replica::set("t", [1; 16], "f", Kind::Latest, b"", Some(b"x"));
+    op.extra = Some(Box::new(extra.clone()));
+    cells.apply(&op, 9, at);
+    cells.each(|_, v| assert_eq!(v[0].extra.as_deref(), Some(&extra)));
 }

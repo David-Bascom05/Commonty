@@ -25,6 +25,8 @@ struct One<'a> {
     at: OpRef,
     time: u64,
     bytes: &'a [u8],
+    /// the write it repeats, if that is older
+    first: Option<(u64, OpRef)>,
 }
 
 /// Every cell these batches make, those of deleted records too
@@ -46,12 +48,12 @@ pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone) -> View {
             if forged(b, op) || op.kind.replaces() && (op.value.is_none() || replaced.contains(&(name(op), at))) {
                 continue;
             }
-            cells.entry(name(op)).or_default().push(One { num: b.num, at, time: op.time, bytes: op.value.as_deref().unwrap_or_default() });
+            cells.entry(name(op)).or_default().push(One { num: b.num, at, time: op.time, bytes: op.value.as_deref().unwrap_or_default(), first: op.first().map(|f| (f.num, f.at)).filter(|f| f.0 < b.num) });
         }
     }
     let mut out = View::new();
     for (name, mut values) in cells {
-        let stamp = |v: &One| (v.num, v.at.log, v.at.n, v.at.index);
+        let stamp = |v: &One| { let own = (v.num, v.at); (v.first.unwrap_or(own), own) };
         values.sort_by_key(stamp);
         if !name.4.replaces() {
             values.drain(..values.len() - 1);

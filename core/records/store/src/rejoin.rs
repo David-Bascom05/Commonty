@@ -294,14 +294,15 @@ impl Store {
         let (safe, mut unsure) = self.replica.unsent(twice.unwrap_or(cut), &self.replica).ok_or(Error::Keys)?;
         unsure.extend(safe);
         if !unsure.is_empty() {
-            self.keep_unsent(&unsure)?;
+            // apart from the rest: were it let in again, it makes them again itself
+            self.keep_asked("asked", &unsure)?;
         }
         self.keep_local("told", &self.replica.log)
     }
 
     /// The changes waiting for the person, after this device came back
     pub fn unsent(&self) -> Vec<Unsent> {
-        let plain = self.read_local("unsent");
+        let plain = [self.read_local("unsent"), self.read_local("asked")].concat();
         let mut r = Reader(&plain);
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         std::iter::from_fn(|| {
@@ -320,11 +321,16 @@ impl Store {
 
     /// The person has chosen: nothing is waiting any more
     pub fn dismiss_unsent(&mut self) -> Result<(), Error> {
+        self.keep_local("asked", &[])?;
         self.keep_local("unsent", &[])
     }
 
     fn keep_unsent(&self, more: &[Op]) -> Result<(), Error> {
-        let mut w = Writer(self.read_local("unsent"));
+        self.keep_asked("unsent", more)
+    }
+
+    fn keep_asked(&self, name: &str, more: &[Op]) -> Result<(), Error> {
+        let mut w = Writer(self.read_local(name));
         for op in more {
             w.bytes(op.table.as_bytes());
             w.raw(&op.record);
@@ -335,7 +341,7 @@ impl Store {
                 w.bytes(v);
             }
         }
-        self.keep_local("unsent", &w.0)
+        self.keep_local(name, &w.0)
     }
 
 
@@ -696,6 +702,9 @@ impl Store {
     fn switched(&self) -> Result<(), Error> {
         self.keep_local("fork", &[])?;
         self.keep_local("uncounted", &[])?;
+        // what the person was asked about as the old log counted no more is made
+        // again in the new one, or asked about anew
+        self.keep_local("asked", &[])?;
         // last: while it is there, the next open does this again
         self.keep_local("next", &[])
     }
@@ -864,7 +873,7 @@ mod tests {
         };
         let mut a = open();
         let write = |a: &mut Store, text: &[u8]| {
-            let op = Op { table: "t".into(), record: [1; 16], field: "f".into(), kind: Kind::Latest, member: Vec::new(), value: Some(text.to_vec()), creates: false, replaces: Vec::new(), time: 0 };
+            let op = Op { table: "t".into(), record: [1; 16], field: "f".into(), kind: Kind::Latest, member: Vec::new(), value: Some(text.to_vec()), creates: false, replaces: Vec::new(), time: 0, extra: None };
             a.write(vec![op], 1).unwrap();
         };
         write(&mut a, b"one");
@@ -892,7 +901,7 @@ mod tests {
             Store::open(dir.path(), keys, Box::new(|_| crate::store::Standing::Now)).unwrap()
         };
         let mut a = open();
-        let op = Op { table: "t".into(), record: [1; 16], field: "f".into(), kind: Kind::Latest, member: Vec::new(), value: Some(b"one".to_vec()), creates: false, replaces: Vec::new(), time: 0 };
+        let op = Op { table: "t".into(), record: [1; 16], field: "f".into(), kind: Kind::Latest, member: Vec::new(), value: Some(b"one".to_vec()), creates: false, replaces: Vec::new(), time: 0, extra: None };
         a.write(vec![op], 1).unwrap();
         a.keep_local("next", &a.log()).unwrap();
         a.move_on(true, false, There::default()).unwrap();

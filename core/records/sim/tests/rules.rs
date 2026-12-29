@@ -535,10 +535,10 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
             });
     }
     let mut firsts = std::collections::BTreeSet::new();
-    for more in 0..8 {
+    for more in 0..16 {
         let acc = access(&[A, B, C]);
         let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
-        put(&mut a, "f", "a");
+        put(&mut a, "f", &format!("a{more}"));
         put(&mut b, "g", &format!("b{more}"));
         let of_a = a.make_checkpoint().unwrap();
         let of_b = b.make_checkpoint().unwrap();
@@ -875,4 +875,23 @@ fn what_is_written_while_the_list_lacks_a_writer_counts_after_it() {
     a.replace_access(whole);
     exchange(&mut a, &mut b);
     assert_eq!([&a, &b].map(|d| value(d, "f")), [(); 2].map(|()| Some("meanwhile".to_string())), "a may write on: {:?}", a.write(vec![op("f", "later")], 0));
+}
+
+/// A member says it saw a batch of another's log, under a number no higher than
+/// that one's. What an honest device writes having read it still shows to all
+#[test]
+fn a_member_who_numbers_low_hides_no_ones_changes() {
+    let (one, two, liar) = ([1; 16], [2; 16], [3; 16]);
+    let acc = access(&[one, two, liar]);
+    let (mut a, mut b, mut l) = (device(one, &acc), device(two, &acc), Liar::new(liar));
+    put(&mut a, "first", "of a");
+    exchange(&mut a, &mut b);
+    l.say(1, &[(one, 1)], None, vec![op("lie", "x")], &mut [&mut a, &mut b]);
+    put(&mut b, "honest", "of b");
+    for _ in 0..3 {
+        exchange(&mut a, &mut b);
+    }
+    assert_eq!(value(&b, "honest").as_deref(), Some("of b"));
+    assert_eq!(value(&a, "honest"), value(&b, "honest"), "b's change never shows to a");
+    assert_eq!(value(&a, "lie"), value(&b, "lie"), "the member's own differs");
 }

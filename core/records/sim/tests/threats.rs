@@ -143,7 +143,7 @@ fn lying_checkpoint() {
         }
     });
     let (key, at) = (key.unwrap(), at.unwrap());
-    let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: Some(b"True".to_vec()), replaces: vec![at] };
+    let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: Some(b"True".to_vec()), replaces: vec![at], extra: None };
     cells.apply(&op, 1_000, at);
     lie.root = commonty_records::checkpoint::tree(&cells, &keys, &*a.disk.pages()).unwrap();
     assert!(!b.verify(&lie));
