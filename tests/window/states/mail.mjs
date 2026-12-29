@@ -142,7 +142,7 @@ await look({
   also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
-    const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
+    const until = async (is) => { let said = await items(); for (const end = Date.now() + 10000; Date.now() < end && !is(said);) { await p.run("new Promise(requestAnimationFrame)"); said = await items(); } return is(said) ? null : said; };
     const expect = async (is, words) => { const said = await until(is); if (said !== null) found.push(`${words}: ${JSON.stringify(said.slice(0, 60))}`); return said === null; };
     const press = (name) => p.run(PRESS(name));
     const mail = async () => { await p.run(`import("./app.js").then((m) => { m.go("mail"); })`); await press("Inbox"); };
@@ -155,8 +155,8 @@ await look({
       }
     }
     if (mode === "full") {
-      const see = async (is, words) => { for (let i = 0; i < 50; i++) { if (await p.run(is)) return; await p.run("new Promise((r) => setTimeout(r, 100))"); } found.push(words); };
-      const pause = () => p.run("new Promise((r) => setTimeout(r, 300))");
+      const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
+      const pause = () => p.settled();
       const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
       const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
       const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
@@ -488,8 +488,10 @@ await look({
       const fill = (password) => p.run(`(() => { const f = document.querySelectorAll(".mailbox-form input"); f[0].value = "ann.with.a.long.name@old.example"; f[1].value = "${password}"; f[1].dispatchEvent(new Event("input", { bubbles: true })); document.querySelector(".mailbox-form").requestSubmit(); })()`);
       await fill("wrong");
       await see(`document.querySelector(".c-popup .wrong:not([hidden])")?.textContent.includes("Invalid credentials")`, "a mailbox that refuses says nothing");
+      // asked how far it is every 300 ms, so the page has no rest: twice asked, and the form stays
+      const asked = `window.__mail.filter((a) => a.do === "oldState").length`, already = await p.run(asked);
       await fill("right");
-      await pause();
+      await see(`${asked} >= ${already + 2}`, "nobody asks how far another mailbox is");
       if (!(await p.run(`Boolean(document.querySelector(".mailbox-form"))`))) found.push("the form goes before the mailbox let this in");
       await p.run(`window.__old = { ...window.__old, connecting: false, percent: 7, new: 200 }`);
       await see(`!document.querySelector(".mailbox-form") && document.querySelector("c-settings").innerText.includes("ann.with.a.long.name@old.example: 7% read, 200 added")`, "another mailbox does not say how far it is");
@@ -612,7 +614,8 @@ await look({
           await see(there("1"), "the first message is not listed");
           await push("1", by, 0, async () => {
             if (process.argv[4]) writeFileSync(`${process.argv[4]}/pushed${by}-${width}.png`, await p.shot());
-            if (!await p.run(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === innerWidth + ${by}); })()`)) found.push("what a pushed message uncovers is not beside it");
+            // the finger is still down: the last move is waited for
+            await see(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === document.querySelector(".items").clientWidth + ${by}); })()`, "what a pushed message uncovers is not beside it");
           });
           await see(`!${there("1")} && !${opened} && window.__mail.some((a) => a.do === "markAll" && a.archived === true && a.ids.join() === "41,40,1")`, "a message pushed aside is not archived");
           await undo();
@@ -738,6 +741,9 @@ await look({
         const loads = await p.run("window.__loads");
         if (loads !== 1) found.push(`an HTML message is loaded ${loads} times as it opens, not once`);
         const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
+        // the frame is being shown: a click into one that was loaded and not
+        // drawn yet goes nowhere, and Chromium may never say it was taken
+        await p.drawn("Words");
         await p.click(x, y);
         await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
         // not waited for: the frame it is pressed in goes with it, and Chromium
@@ -1034,7 +1040,7 @@ await look({
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
       if (await p.run(`document.querySelector(".items").innerText.includes("Waiting to send")`)) found.push("a draft nobody sent says that it waits");
       // no key acts on the inbox behind the drafts
-      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
+      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await window.__settled(); } })()`);
       const before = await p.run("window.__mail.length");
       for (const k of ["e", "!", "u"]) await keys("a", k);
       await pause();
@@ -1315,12 +1321,12 @@ await look({
       if (!await expect(list, "the list is not there")) return found;
       await p.run(`window.__asked = 0; window.__mode = "refused"; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       if (!list(await items())) found.push("the list that stood is gone");
       // Drafts asks for the inbox's list beside its own: neither stands for the other
       await press("Drafts");
       await expect((d) => d.includes("Half a letter"), "Drafts, read before and refused now, shows");
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       await press("Inbox");
       await expect((said) => said.includes(why) && !said.includes("Half a letter"), "the inbox after Drafts, refused, shows");
       await press("Sent");

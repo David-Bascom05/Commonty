@@ -190,7 +190,35 @@ fn fitting(r: &Value, page: &Site) -> Option<Value> {
         Fit::Here => None,
         Fit::Near(h) => Some(h),
     };
-    Some(json!({ "id": r["id"], "name": name(r), "user": user(r), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some() }))
+    Some(json!({ "id": r["id"], "name": name(r), "user": user(r), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some(), "more": has_more(r) }))
+}
+
+// whether a login has a note or fields of its own to show
+fn has_more(r: &Value) -> bool {
+    r["notes"].as_str().is_some_and(|n| !n.trim().is_empty()) || own(r).next().is_some()
+}
+
+// a login's own fields that hold something, each with its place among all of
+// them; one that stands for another (type 3) is that other
+fn own(r: &Value) -> impl Iterator<Item = (usize, &Value)> {
+    r["fields"].as_array().into_iter().flatten().enumerate().filter(|(_, f)| f["type"] != 3 && f["value"].as_str().is_some_and(|v| !v.is_empty()))
+}
+
+/// A login's note and its own fields, for a person who looks at them in the
+/// popup. Of a hidden one only the name: the app copies it (`own_field`)
+pub fn more(r: &Value, page: &Site) -> Result<Value, String> {
+    may(r, page, true)?;
+    told(r, false)?;
+    let fields: Vec<Value> = own(r).map(|(at, f)| json!({ "at": at, "name": f["name"], "value": if f["type"] == 1 { &Value::Null } else { &f["value"] } })).collect();
+    Ok(json!({ "notes": r["notes"], "fields": fields }))
+}
+
+/// One of a login's own fields, to be copied by the app
+pub fn own_field(r: &Value, page: &Site, at: usize) -> Result<Value, String> {
+    may(r, page, true)?;
+    told(r, false)?;
+    let (_, f) = own(r).find(|(i, _)| *i == at).ok_or("no such field")?;
+    Ok(json!({ "value": f["value"] }))
 }
 
 /// The most logins one search answers with
@@ -216,7 +244,7 @@ pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, tex
             }
             let (rank, v) = match page.and_then(|p| fitting(r, p)) {
                 Some(v) => (u8::from(!v["near"].is_null()), v),
-                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": first_page(r), "asks": asks(r), "code": codes(r).is_some() })),
+                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": first_page(r), "asks": asks(r), "code": codes(r).is_some(), "more": has_more(r) })),
             };
             Some((rank, !of[0].starts_with(&text), r["favorite"] != true, of[0].clone(), v))
         })
@@ -370,6 +398,30 @@ mod tests {
         assert_eq!(k("https://login.shop.example", "ana", "new")["state"], "new", "and never changed from there");
         assert_eq!(k("https://evil.example", "ana", "one")["state"], "new", "nothing said of another site");
         assert!(!k("https://shop.example", "ana", "new").to_string().contains("one"), "without a secret");
+    }
+
+    // a hidden field is a name alone until the app copies it; nothing for
+    // another site, of one that asks for the PIN, or from the Trash
+    #[test]
+    fn a_note_and_own_fields_are_shown_and_a_hidden_one_is_not() {
+        let own = json!({ "notes": "at the desk", "fields": [{ "name": "Member", "value": "L-1", "type": 0 }, { "name": "Empty", "value": "", "type": 0 }, { "name": "PIN", "value": "hush", "type": 1 }, { "name": "User", "value": "x", "type": 3 }] });
+        let with = |k: &str, v: Value| {
+            let mut o = own.clone();
+            o[k] = v;
+            made("a", "ana", "one", o)
+        };
+        let (r, here) = (made("a", "ana", "one", own.clone()), Site::origin("https://shop.example").unwrap());
+        assert_eq!(more(&r, &here).unwrap(), json!({ "notes": "at the desk", "fields": [{ "at": 0, "name": "Member", "value": "L-1" }, { "at": 2, "name": "PIN", "value": null }] }));
+        assert_eq!(own_field(&r, &here, 2).unwrap()["value"], "hush");
+        assert!([1, 3, 4].iter().all(|at| own_field(&r, &here, *at).is_err()), "empty, another's, none");
+        let told = list([&r].into_iter(), &here);
+        assert_eq!(told[0]["more"], true);
+        assert!(!json!(told).to_string().contains("L-1") && !json!(told).to_string().contains("desk"), "a list says only that there is more");
+        assert_eq!(list([&made("b", "bo", "two", json!({ "notes": " ", "fields": null }))].into_iter(), &here)[0]["more"], false);
+        for (r, page) in [(&r, "https://evil.example"), (&with("reprompt", 1.into()), "https://shop.example"), (&with("deletedDate", "2026-01-01T00:00:00.000Z".into()), "https://shop.example")] {
+            let page = Site::origin(page).unwrap();
+            assert!(more(r, &page).is_err() && own_field(r, &page, 0).is_err());
+        }
     }
 
     // whatever is sent as the password, the answer is the same: nobody can
@@ -569,7 +621,7 @@ mod tests {
         let v = find("a");
         assert!(!Value::from(v.clone()).to_string().contains("s3cret") && !Value::from(v.clone()).to_string().contains("SEED"));
         assert_eq!(v[0], list(items.iter(), &page)[0], "one that fits is told as in the list");
-        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443/in", "asks": false, "code": false }));
+        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443/in", "asks": false, "code": false, "more": true }));
         assert_eq!(find("card")[0]["site"], Value::Null);
         assert!(values(&items[1], &page, true, true).is_err(), "found, and still not filled here");
         let many: Vec<Value> = (0..20).map(|n| made(&n.to_string(), "u", "p", json!({}))).collect();

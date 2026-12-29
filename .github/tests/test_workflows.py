@@ -111,6 +111,29 @@ class Workflows(unittest.TestCase):
         self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", vm), ["nix-kept-"] * 2)
         self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("vm-plan.py run")[0])
 
+    def test_one_file_names_the_rust_of_every_job(self):
+        self.assertRegex((GITHUB.parent / "rust-toolchain.toml").read_text(), r'(?m)^channel = "\d+\.\d+\.\d+"$')
+        for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
+            text = path.read_text()
+            if path.name == "release.yml":  # no action of its own (test_release.py): the same file, read there
+                text = text.replace("uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable\n        with:\n"
+                                    "          toolchain: ${{ steps.rust.outputs.channel }}\n", "uses: ./.github/actions/rust\n")
+            if path.parent.name != "rust":
+                self.assertNotRegex(text, r"rust-toolchain@|rustup (default|update|toolchain install (?!\"\$NIGHTLY\"))|toolchain: ", path.name)
+            for name, job in jobs(text).items() if path.parent == WORKFLOWS else ():
+                if re.search(r"\bcargo (build|test|check|clippy|run|install|tauri|miri)\b|app-build\.sh|test-run\.py", re.sub(r"(?m)^ *#.*", "", job)):
+                    self.assertIn("uses: ./.github/actions/rust\n", job, f"{path.name}, {name}")
+
+    def test_the_version_is_read_where_the_job_stands(self):
+        for path in (GITHUB / "actions/rust/action.yml", WORKFLOWS / "release.yml"):
+            text = path.read_text()
+            step = re.search(r"(?m)^( +)channel=\$\(sed .*\n(?:\1.*\n)+", text)
+            with tempfile.TemporaryDirectory() as d:
+                out = pathlib.Path(d, "out")
+                subprocess.run(["bash", "-euc", step[0]], cwd=d, check=True,
+                               env={"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": str(GITHUB.parent), "GITHUB_OUTPUT": str(out)})
+                self.assertRegex(out.read_text(), r"^channel=\d+\.\d+\.\d+\n$", path.name)
+
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             if path.name != "release.yml":
@@ -209,7 +232,7 @@ class App(unittest.TestCase):
         self.assertNotIn(many, json.dumps(units.shards([])))
         # what compiles is left out when the build is handed over, and only then
         steps = walk.split("\n      - ")[1:]
-        for own in ("dtolnay/rust-toolchain", "actions/cargo-unify", "actions/cargo-cache", "app-build.sh"):
+        for own in ("actions/rust\n", "actions/cargo-unify", "actions/cargo-cache", "app-build.sh"):
             found = [s for s in steps if own in s]
             self.assertTrue(found, own)
             for s in found:
