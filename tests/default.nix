@@ -561,6 +561,42 @@ in
 
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
+  # AI on a box is off until its owner turns it on in the app: nothing a
+  # release sets starts it (os/services/ai)
+  ai-config =
+    let
+      box = storageOf {
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersUrl = "https://users.invalid";
+      } {
+        storage = {
+          region = "us-east";
+          home = "house";
+        };
+        cpus = 24;
+        memory = 32 * 1024 * 1024 * 1024;
+      } null;
+      mark = box.commonty.storage.ai.on;
+      units = [ "commonty-ai" "commonty-ai-files" ];
+      made = builtins.filter (pkgs.lib.hasInfix mark) box.systemd.tmpfiles.rules;
+    in
+    assert box.commonty.ai.enable;
+    assert builtins.all (
+      n:
+      let
+        s = box.systemd.services.${n};
+      in
+      s.wantedBy == [ ]
+      && s.requiredBy == [ ]
+      && s.unitConfig.ConditionPathExists == mark
+      && box.systemd.paths.${n}.pathConfig == { PathExists = mark; }
+    ) units;
+    assert made == [ ];
+    pkgs.writeText "ai-config" "ok";
   mail-config =
     let
       service = {
@@ -807,6 +843,7 @@ in
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -897,6 +934,10 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -1008,6 +1049,8 @@ in
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
   # friends: the list, and what travels between two people
   people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
+  # and whole, over two made-up members, the real users Worker and a made-up clock
+  friends-whole = pkgs.callPackage ./friends-whole { };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1180,6 +1223,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then
