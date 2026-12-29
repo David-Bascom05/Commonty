@@ -501,6 +501,7 @@ crate::sharing: pub fn check(r: &Value) -> Result<(), String>
 crate::sharing: pub trait Shared: Send + Sync
 crate::sharing: pub trait Shared: Send + Sync :: fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String>
 crate::sharing: pub trait Shared: Send + Sync :: fn folders(&self) -> Vec<Folder>
+crate::sharing: pub trait Shared: Send + Sync :: fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String>
 crate::sharing: pub trait Shared: Send + Sync :: fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String>
 crate::sso: #[derive(Debug, Clone)] pub struct Ask
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub app: App

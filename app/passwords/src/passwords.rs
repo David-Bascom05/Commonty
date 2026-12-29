@@ -109,6 +109,26 @@ pub(crate) fn folders_read(d: &Device, one: Option<&Namespace>) {
     }
 }
 
+/// What was changed in the shared folders goes into them behind the window, with
+/// Passwords closed or turned off too: a person's change is kept
+pub(crate) fn carry_shared(d: &Device) {
+    if !crate::folders::any_waiting(d) {
+        return;
+    }
+    d.behind("passwords", |s| {
+        let d = s.device();
+        match crate::folders::carry(d) {
+            Ok(true) => {
+                if let Some(api) = server(&d.dir).api() {
+                    api.shared_changed();
+                }
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("passwords: a change to a shared folder waits: {e}"),
+        }
+    });
+}
+
 /// The server's host: the window's events and the member's storage
 pub struct PwHost(pub Arc<dyn Shell>);
 
@@ -929,7 +949,18 @@ impl PasswordsExt for Device {
                 }
                 Ok(done)
             }
-            Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
+            // what a shared folder refused comes back as an unfinished entry, and is told once
+            Some("draftRead") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                let keep = |e: Option<(&str, serde_json::Value)>| e.is_none_or(|(name, item)| api.draft(&self.dir, &serde_json::json!({ "do": "draftKeep", "name": name, "item": item })).is_ok());
+                let said = if api.is_open() { crate::folders::give_back(self, keep).unwrap_or_default() } else { vec![] };
+                let mut found = api.draft(&self.dir, action)?;
+                if !said.is_empty() {
+                    found["said"] = serde_json::json!(said);
+                }
+                Ok(found)
+            }
+            Some("draftKeep" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
             Some("trash") => {
                 let done = p.api().ok_or("the app is still starting")?.screen(action)?;
                 look_through(self);
@@ -1866,6 +1897,14 @@ mod tests {
         typed["login"]["password"] = "made-up-2".into();
         ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
         ask(json!({ "do": "draftKeep", "name": "new-1", "item": { "type": 2, "name": "", "notes": "typed, never named" } }));
+        // a change a shared folder refused: told once, and an unfinished entry from then on
+        crate::folders::keep_waiting(d, vec![json!({ "folder": "f", "id": "i", "record": { "id": "i", "type": 1, "name": "Gate", "login": { "password": "made-up-3" } }, "seen": [], "beside": "refused-1", "why": "no room" })]).unwrap();
+        let read = ask(json!({ "do": "draftRead" }));
+        let gate = read["drafts"].as_array().unwrap().iter().find(|x| x["name"] == "refused-1").unwrap()["item"].clone();
+        assert_eq!((read["said"].clone(), gate["login"]["password"].as_str(), gate["_why"].as_str(), gate["_shared"]["folder"].as_str()), (json!(["no room"]), Some("made-up-3"), Some("no room"), Some("f")));
+        let read = ask(json!({ "do": "draftRead" }));
+        assert_eq!((read["said"].clone(), read["drafts"].as_array().unwrap().len()), (Value::Null, 3));
+        ask(json!({ "do": "draftDrop", "name": "refused-1" }));
         // closed: they cannot be saved now, nor are they lost
         ask(json!({ "do": "close" }));
         let v = ask(json!({ "do": "turn", "on": false }));

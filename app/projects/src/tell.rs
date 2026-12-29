@@ -53,12 +53,12 @@ pub fn news(sitting: &Sitting) {
     wait(device);
 }
 
-/// Waits for the reminders to come, while there are any, and says each at its
-/// time. A look every few seconds, not one sleep: another may be chosen
+/// Waits for the reminders and for what is told of an issue together, while
+/// there are any, and says each at its time. A look every few seconds, not one sleep: another may be chosen
 /// meanwhile, the computer may have slept, and a lock ends it
 pub(crate) fn wait(device: &Device) {
     let Some(s) = device.this_sitting() else { return };
-    let next = |o: &mut Open| o.ws.as_ref().and_then(|w| w.next_reminder(now()));
+    let next = |o: &mut Open| o.ws.as_ref().and_then(|w| w.next_to_say(now()));
     if s.memory(|o: &mut Open| next(o).is_none() || std::mem::replace(&mut o.waiting, true)).unwrap_or(true) {
         return;
     }
@@ -68,7 +68,7 @@ pub(crate) fn wait(device: &Device) {
         loop {
             std::thread::sleep(LOOK);
             let from = std::mem::replace(&mut looked, now());
-            let Some(come) = s.memory(|o: &mut Open| o.ws.as_ref().and_then(|w| w.next_reminder(from)).is_some_and(|t| t <= now())) else { return };
+            let Some(come) = s.memory(|o: &mut Open| o.ws.as_ref().and_then(|w| w.next_to_say(from)).is_some_and(|t| t <= now())) else { return };
             if come {
                 news(s);
                 s.device().tell_page(APP);

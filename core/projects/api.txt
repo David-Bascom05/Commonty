@@ -187,10 +187,11 @@ crate::inbox: impl Workspace :: pub fn due_on(&self, day: crate::date::Date, now
 crate::inbox: impl Workspace :: pub fn given(&mut self, teams: impl IntoIterator<Item = String>)
 crate::inbox: impl Workspace :: pub fn load_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn merge_personal(&mut self) -> Result<(), String>
-crate::inbox: impl Workspace :: pub fn next_reminder(&self, now: i64) -> Option<i64>
+crate::inbox: impl Workspace :: pub fn next_to_say(&self, now: i64) -> Option<i64>
 crate::inbox: impl Workspace :: pub fn notice(&mut self)
 crate::inbox: impl Workspace :: pub fn sync_git(&mut self, now: i64)
 crate::inbox: impl Workspace :: pub fn to_say(&mut self, now: i64) -> Vec<Say>
+crate::inbox: pub const TOGETHER: i64
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event :: Merged
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event :: Pushed
@@ -693,13 +694,14 @@ crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::notify: #[derive(Default)] pub struct MemoryFile(pub Option<Vec<u8>>)
 crate::notify: impl Default for Personal
 crate::notify: impl NoteKind
+crate::notify: impl NoteKind :: pub fn joins(self) -> bool
 crate::notify: impl NoteKind :: pub fn word(self) -> &'static str
 crate::notify: impl Personal
 crate::notify: impl Personal :: pub fn auto_sub(&mut self, issue: &str, at: i64)
 crate::notify: impl Personal :: pub fn drafts(&self) -> impl Iterator<Item = (&str, i64, &serde_json::Value)>
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
 crate::notify: impl Personal :: pub fn merge(&mut self, other: &Personal)
-crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note) -> bool
+crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note, theirs: bool) -> bool
 crate::notify: impl Personal :: pub fn reminders(&self) -> impl Iterator<Item = (&str, i64)>
 crate::notify: impl Personal :: pub fn set_draft(&mut self, of: &str, words: serde_json::Value, now: i64) -> Result<i64, String>
 crate::notify: impl Personal :: pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64)

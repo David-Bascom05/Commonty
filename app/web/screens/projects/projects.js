@@ -979,8 +979,8 @@ const GROUPED = { Status: "status", Priority: "priority", Assignee: "assignee", 
 function rowSymbols(r, m, still) {
   return ["Labels", "Project", "Estimate", "Cycle", "Due date"].flatMap((name) => {
     const v = r[SYMBOLS[name].key];
-    if (!SYMBOLS[name].word(m, v) || (GROUPED[name] && shape().group === GROUPED[name]) || (name === "Project" && place.kind === "project")) return [];
-    return [symbol(name, m, v, { still, cls: `${name === "Due date" ? `due${isLate(r) ? " late" : ""}` : SYMBOLS[name].key}` })];
+    if (!SYMBOLS[name].word(m, v) || (GROUPED[name] && shape().group === GROUPED[name]) || (name === "Project" && place.kind === "project") || (name === "Cycle" && place.kind === "cycle")) return [];
+    return [symbol(name, m, v, { still, words: "few", cls: `${name === "Due date" ? `due${isLate(r) ? " late" : ""}` : SYMBOLS[name].key}` })];
   });
 }
 // what a group or a column stands for, as its issues would show it

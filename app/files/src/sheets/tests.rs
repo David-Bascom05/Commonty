@@ -2,30 +2,31 @@ use super::*;
 use commonty_app_core::lock::Why;
 use commonty_app_device::testing::{alone, PIN};
 
-const N: &str = "School/Budget.xlsx";
-const FILE: &[u8] = include_bytes!("../../../tauri/src/walk_files/budget.xlsx");
+pub(super) const N: &str = "School/Budget.xlsx";
+pub(super) const FILE: &[u8] = include_bytes!("../../../tauri/src/walk_files/budget.xlsx");
 
-fn device(dir: &std::path::Path) -> Device {
+pub(super) fn device(dir: &std::path::Path) -> Device {
+    crate::register();
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     d.save_file(N, FILE).unwrap();
     d
 }
 // as the window asks it
-fn ask(d: &Device, ask: Value) -> Result<Value, String> {
+pub(super) fn ask(d: &Device, ask: Value) -> Result<Value, String> {
     sheet(d, &serde_json::from_value(ask).unwrap())
 }
-fn opened(d: &Device) -> u64 {
+pub(super) fn opened(d: &Device) -> u64 {
     ask(d, json!({ "do": "open", "name": N, "sum": commonty_sheets::sum(&d.get_file(N).unwrap()) })).unwrap()["session"].as_u64().unwrap()
 }
-fn set(d: &Device, session: u64, cells: Value) -> Result<Value, String> {
+pub(super) fn set(d: &Device, session: u64, cells: Value) -> Result<Value, String> {
     ask(d, json!({ "do": "set", "session": session, "sheet": "Budget", "cells": cells, "order": "mdy", "now": 46382.5 }))
 }
-fn holds(d: &Device, row: u32, column: u32) -> Holds {
+pub(super) fn holds(d: &Device, row: u32, column: u32) -> Holds {
     let b = Book::open(d.get_file(N).unwrap()).unwrap();
     b.value(b.sheet("Budget").unwrap(), row, column)
 }
-fn heads(d: &Device) -> usize {
+pub(super) fn heads(d: &Device) -> usize {
     d.with_client(|c| Ok(c.heads_of(N).len())).unwrap()
 }
 
@@ -105,6 +106,127 @@ fn a_formula_is_typed_copied_and_saved_with_its_result() {
 }
 
 #[test]
+fn a_new_spreadsheet_is_empty_can_be_typed_in_and_writes_over_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let made = |name: &str| crate::new_sheet(&d, name).unwrap()["name"].as_str().unwrap().to_string();
+    let was = d.get_file(N).unwrap();
+    let stem = N.trim_end_matches(".xlsx");
+    assert_eq!(made(N), format!("{stem} (2).xlsx"));
+    assert_eq!(d.get_file(N).unwrap(), was);
+    // without its ending it gets it, in a folder too
+    assert_eq!((made("Plans/Next year"), made("Loud.XLSX")), ("Plans/Next year.xlsx".to_string(), "Loud.XLSX".to_string()));
+    let name = "Plans/Next year.xlsx";
+    let s = ask(&d, json!({ "do": "open", "name": name, "sum": commonty_sheets::sum(&d.get_file(name).unwrap()) })).unwrap()["session"].as_u64().unwrap();
+    ask(&d, json!({ "do": "set", "session": s, "sheet": "Sheet1", "cells": [[0, 0, "=1+1"]], "order": "mdy", "now": 46382.5 })).unwrap();
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(Book::open(d.get_file(name).unwrap()).unwrap().formula(0, 0, 0).as_deref(), Some("1+1"));
+    // one that was deleted leaves its name to the next, and stays in Trash
+    d.with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    assert_eq!(made(name), name);
+    assert_eq!(Book::open(d.get_file(name).unwrap()).unwrap().formula(0, 0, 0), None);
+    d.lock(commonty_app_core::lock::Why::Asked);
+    assert!(crate::new_sheet(&d, "x").is_err());
+}
+
+#[test]
+fn sheets_are_put_in_named_moved_taken_out_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let book = || Book::open(d.get_file(N).unwrap()).unwrap();
+    let does = |what: Value| { let mut a = json!({ "session": s, "now": 46382.5 }); a.as_object_mut().unwrap().extend(what.as_object().unwrap().clone()); ask(&d, a) };
+    let out = does(json!({ "do": "add", "sheet": "Budget" })).unwrap();
+    let new = out["at"][0].as_str().unwrap().to_string();
+    assert!(out["file"].is_string() && out["at"] == json!([new, 0, 0]));
+    does(json!({ "do": "rename", "sheet": new, "name": "Plan & more" })).unwrap();
+    ask(&d, json!({ "do": "set", "session": s, "sheet": "Plan & more", "cells": [[0, 0, "=Budget!H1"]], "order": "mdy", "now": 46382.5 })).unwrap();
+    does(json!({ "do": "move", "sheet": "Plan & more", "before": "Budget" })).unwrap();
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    let b = book();
+    assert_eq!((b.sheet("Plan & more"), b.sheet("Budget"), b.sheet(&new)), (Some(0), Some(1), None));
+    assert_eq!(b.formula(0, 0, 0).as_deref(), Some("Budget!H1"));
+    // what can't be says why, and one that is not there is none
+    assert!(does(json!({ "do": "rename", "sheet": "Budget", "name": "plan & MORE" })).unwrap_err().contains("already"));
+    assert!(does(json!({ "do": "delete", "sheet": "Nowhere" })).is_err() && does(json!({ "do": "move", "sheet": "Budget", "before": "Nowhere" })).is_err());
+    does(json!({ "do": "delete", "sheet": "Plan & more" })).unwrap();
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(book().sheet("Plan & more"), None);
+    // over the save too
+    let back = ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+    assert!(back["file"].is_string() && back["at"][0] == "Plan & more" && back["unsaved"] == true);
+}
+
+#[test]
+fn cells_are_merged_and_rows_frozen_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let does = |what: Value| { let mut a = json!({ "session": s, "sheet": "Budget", "now": 46382.5 }); a.as_object_mut().unwrap().extend(what.as_object().unwrap().clone()); ask(&d, a) };
+    does(json!({ "do": "set", "cells": [[40, 0, "a"], [40, 1, "b"], [41, 1, "c"]], "order": "mdy" })).unwrap();
+    let out = does(json!({ "do": "merge", "area": [40, 0, 41, 1], "how": "center" })).unwrap();
+    assert!(out["file"].is_string() && out["lost"] == 2 && out["at"] == json!(["Budget", 40, 0]));
+    does(json!({ "do": "freeze", "rows": 2, "columns": 1 })).unwrap();
+    for bad in [json!({ "do": "merge", "area": [40, 0, 41, 1], "how": "all" }), json!({ "do": "merge", "area": [41, 0, 40, 1], "how": "one" }), json!({ "do": "freeze", "rows": 2_000_000, "columns": 0 })] {
+        assert!(does(bad.clone()).is_err(), "{bad}");
+    }
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 40, 0), holds(&d, 41, 1)), (commonty_sheets::Value::Text("a".into()), commonty_sheets::Value::Empty));
+    // typed into one that is under another: why not; and all of it back over the save
+    assert!(does(json!({ "do": "set", "cells": [[41, 1, "x"]], "order": "mdy" })).unwrap_err().contains("merged"));
+    for _ in 0..2 { ask(&d, json!({ "do": "undo", "session": s })).unwrap(); }
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(holds(&d, 41, 1), commonty_sheets::Value::Text("c".into()));
+}
+
+#[test]
+fn a_chart_is_made_put_elsewhere_taken_out_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let does = |what: Value| { let mut a = json!({ "session": s, "sheet": "Budget", "now": 46382.5 }); a.as_object_mut().unwrap().extend(what.as_object().unwrap().clone()); ask(&d, a) };
+    let place = json!([9, 0.0, 20, 0.5, 15, 3.0, 30, 0.0]);
+    let out = does(json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "lines", "place": place })).unwrap();
+    let made = out["chart"].as_str().unwrap().to_string();
+    assert!(out["file"].is_string() && out["unsaved"] == true);
+    does(json!({ "do": "chartPut", "chart": made, "place": [1, 0.0, 2, 0.0, 5, 0.0, 9, 0.0] })).unwrap();
+    // what the window makes up is refused
+    for bad in [json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "</c:chart>", "place": place }), json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "pie", "place": [1.5, 0.0, 2, 0.0, 5, 0.0, 9, 0.0] }),
+        json!({ "do": "chart", "area": [4, 0, 0, 2], "kind": "pie", "place": place }), json!({ "do": "chartPut", "chart": "rId99", "place": place }), json!({ "do": "chartPut", "chart": made, "place": [5, 0.0, 2, 0.0, 1, 0.0, 9, 0.0] }), json!({ "do": "chartDelete", "chart": "\"/>" }),
+        json!({ "do": "chartKind", "chart": made, "kind": "radar" }), json!({ "do": "chartKind", "chart": "rId99", "kind": "pie" }), json!({ "do": "chartTitle", "chart": made, "text": "x".repeat(300) })] {
+        assert!(does(bad.clone()).is_err(), "{bad}");
+    }
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    let mut b = Book::open(d.get_file(N).unwrap()).unwrap();
+    b.chart(0, &commonty_sheets::Chart::Delete { chart: made.clone() }, 0.0).unwrap();
+    // another title and kind
+    assert!(does(json!({ "do": "chartKind", "chart": made, "kind": "pie" })).unwrap()["file"].is_string());
+    assert!(does(json!({ "do": "chartTitle", "chart": made, "text": "Spent </a:t>" })).unwrap()["file"].is_string());
+    // taken out, and back over the save
+    does(json!({ "do": "chartDelete", "chart": made })).unwrap();
+    assert!(does(json!({ "do": "chartDelete", "chart": made })).is_err());
+    assert!(ask(&d, json!({ "do": "undo", "session": s })).unwrap()["file"].is_string());
+    does(json!({ "do": "chartDelete", "chart": made })).unwrap();
+}
+
+#[test]
+fn a_note_is_written_saved_and_taken_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let note = |row: u32, text: &str| ask(&d, json!({ "do": "note", "session": s, "sheet": "Budget", "row": row, "column": 1, "text": text, "now": 46382.5 }));
+    let out = note(2, "Ask <Ann>").unwrap();
+    assert!(out["file"].is_string() && out["unsaved"] == true);
+    assert!(note(2_000_000, "x").is_err() && note(2, &"x".repeat(40_000)).is_err());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    let mut b = Book::open(d.get_file(N).unwrap()).unwrap();
+    // the same words are there: nothing changes
+    assert!(b.note(0, 2, 1, "Ask <Ann>", 0.0).unwrap().file.is_none());
+    assert!(note(2, "").unwrap()["file"].is_string());
+    assert!(ask(&d, json!({ "do": "undo", "session": s })).unwrap()["unsaved"] == false);
+}
+
+#[test]
 fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
     use base64::Engine;
     let tmp = tempfile::tempdir().unwrap();
@@ -155,6 +277,36 @@ fn rows_are_filtered_and_saved_so() {
 }
 
 #[test]
+fn cells_are_drawn_on_and_the_page_is_told_how_far() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "1"], [121, 0, "2"], [122, 0, "3"], [120, 1, "Mon"]])).unwrap();
+    let series = |area: Value, to: Value, other: bool| ask(&d, json!({ "do": "series", "session": s, "sheet": "Budget", "area": area, "to": to, "other": other, "now": 46382.5 }));
+    let out = series(json!([120, 1, 120, 1]), Value::Null, false).unwrap();
+    assert_eq!((&out["area"], &out["at"]), (&json!([120, 1, 122, 1]), &json!(["Budget", 121, 1])));
+    assert_eq!(series(json!([120, 0, 122, 0]), json!([120, 0, 123, 0]), false).unwrap()["area"], json!([120, 0, 123, 0]));
+    assert!(series(json!([120, 0, 122, 0]), json!([0, 0, 0, 0]), false).is_err());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 122, 1), holds(&d, 123, 0)), (Holds::Text("Wed".into()), Holds::Number(4.0)));
+}
+
+#[test]
+fn words_are_found_replaced_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "Zebra 1"], [121, 0, "zebra 2"], [122, 0, "=LEN(\"zebra\")"]])).unwrap();
+    let base = |more: Value| { let mut a = json!({ "session": s, "sheet": "Budget", "what": "zebra", "case": false, "whole": false, "order": "mdy", "now": 46382.5 }); a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); ask(&d, a) };
+    assert_eq!(base(json!({ "do": "find" })).unwrap(), json!({ "cells": [[120, 0], [121, 0], [122, 0]], "more": false }));
+    assert!(base(json!({ "do": "find", "what": "" })).is_err());
+    let out = base(json!({ "do": "replace", "cells": [[120, 0], [122, 0]], "with": "Ox" })).unwrap();
+    assert_eq!((&out["replaced"], &out["at"]), (&json!([2, 0]), &json!(["Budget", 120, 0])));
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 120, 0), holds(&d, 121, 0), holds(&d, 122, 0)), (Holds::Text("Ox 1".into()), Holds::Text("zebra 2".into()), Holds::Number(2.0)));
+}
+
+#[test]
 fn a_look_is_given_told_to_the_page_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());
@@ -165,7 +317,14 @@ fn a_look_is_given_told_to_the_page_and_saved() {
     assert_eq!((&style[2]["bold"], &style[2]["colour"], &style[2]["ground"], &style[2]["across"]), (&json!(true), &json!("#c00000"), &json!(null), &json!("center")));
     assert!(style[2]["code"].as_str().unwrap().contains('€') && out["sheets"]["Budget"] == json!([[0, 7, null, style[0], 0]]), "{out}");
     assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap()["style"], style[0]);
-    for bad in [json!({ "colour": "red" }), json!({ "colour": "#12345é" }), json!({ "across": "up" }), json!({ "numbers": "[$x]" })] {
+    let out = dress(json!({ "borders": "outside" })).unwrap();
+    assert_eq!((&out["styles"][0][2]["left"], &out["styles"][0][2]["bottom"]), (&json!([1, "solid", "#000000"]), &json!([1, "solid", "#000000"])));
+    let out = dress(json!({ "borders": "none" })).unwrap();
+    assert!(out["sheets"]["Budget"][0][3].is_number() && out["file"].is_null());
+    // with another size the file is shown anew
+    assert!(dress(json!({ "size": 18.5 })).unwrap()["file"].is_string());
+    ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+    for bad in [json!({ "size": 0 }), json!({ "size": 1e300 }), json!({ "size": -4 }), json!({ "borders": "double" }), json!({ "colour": "red" }), json!({ "colour": "#12345é" }), json!({ "across": "up" }), json!({ "numbers": "[$x]" })] {
         assert!(dress(bad).is_err());
     }
     assert!(serde_json::from_value::<Sheet>(json!({ "do": "dress", "session": s, "sheet": "Budget", "area": [0, 7, 0, 7], "look": { "font": "x" } })).is_err());

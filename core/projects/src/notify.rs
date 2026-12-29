@@ -46,6 +46,11 @@ pub const KINDS: [NoteKind; 10] = [
 ];
 
 impl NoteKind {
+    /// Said of an issue's course: several within a while are told as one
+    pub fn joins(self) -> bool {
+        matches!(self, NoteKind::Comments | NoteKind::Status)
+    }
+
     /// Its name as it is stored
     pub fn word(self) -> &'static str {
         match self {
@@ -159,8 +164,7 @@ impl Settings {
 
     pub fn reach_of(&self, k: NoteKind) -> Reach {
         self.reach.get(&k).copied().unwrap_or(match k {
-            // the last two only of issues they follow: what they made, were
-            // given or spoke on
+            // the last two only of issues that are theirs (`theirs`, below)
             NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due | NoteKind::Comments | NoteKind::Status => Reach::Popup,
             _ => Reach::Inbox,
         })
@@ -406,12 +410,15 @@ impl Personal {
     }
 
     /// A note, when the settings let it through; kept once
-    pub fn push(&mut self, mut n: Note) -> bool {
+    /// `theirs`: about an issue they made, have or wrote on. A comment or a
+    /// status on any other they follow stays in the inbox, unless they chose
+    /// pop-ups for it themselves
+    pub fn push(&mut self, mut n: Note, theirs: bool) -> bool {
         let reach = self.settings.decide(n.kind, &n.team, n.project.as_deref(), n.issue.as_deref());
         if reach == Reach::Off || self.inbox.iter().any(|x| x.id == n.id) {
             return false;
         }
-        n.popup = reach == Reach::Popup;
+        n.popup = reach == Reach::Popup && (theirs || !n.kind.joins() || self.settings.reach.contains_key(&n.kind));
         self.add(n);
         true
     }
@@ -759,10 +766,14 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         }
     }
     // comments
+    let mut wrote = HashSet::new();
     let mut comments_now = HashSet::new();
     for i in &issues {
         for c in team.comments(&i.id) {
             comments_now.insert(c.id.clone());
+            if c.by == me && !c.deleted {
+                wrote.insert(i.id.clone());
+            }
             if seen.comments.contains(&c.id) || c.deleted {
                 continue;
             }
@@ -846,7 +857,8 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
     seen.updates = updates_now;
     seen.ready = true;
     seen.version = team.version;
-    made.into_iter().filter(|n| p.push(n.clone())).collect()
+    let theirs = |n: &Note| issues.iter().any(|i| n.issue.as_ref() == Some(&i.id) && (i.creator == me || i.assignee.as_deref() == Some(me) || wrote.contains(&i.id)));
+    made.into_iter().filter(|n| p.push(n.clone(), theirs(n))).collect()
 }
 
 // ---- previews for phones ----

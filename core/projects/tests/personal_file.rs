@@ -309,13 +309,13 @@ fn a_reminder_is_told_once_at_its_time_on_each_device() {
     assert!(ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW }), NOW).is_err(), "a time that is past");
     ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW + 3600 }), NOW).unwrap();
     assert_eq!(ask(&mut w, json!({ "do": "issue", "id": door }), NOW).unwrap()["reminder"], NOW + 3600);
-    assert_eq!(w.next_reminder(NOW), Some(NOW + 3600));
+    assert_eq!(w.next_to_say(NOW), Some(NOW + 3600));
     assert!(w.to_say(NOW + 3599).is_empty());
     let mut other = w.personal.clone();
     let said = w.to_say(NOW + 3600);
     assert_eq!(said.iter().map(|n| (n.title.as_str(), n.text.as_str())).collect::<Vec<_>>(), [("Reminder: HM-1", "Paint the door")]);
     assert!(w.to_say(NOW + 3700).is_empty(), "told once");
-    assert_eq!(w.next_reminder(NOW + 3600), None);
+    assert_eq!(w.next_to_say(NOW + 3600), None);
     assert_eq!(ask(&mut w, json!({ "do": "issue", "id": door }), NOW + 3700).unwrap()["reminder"], Value::Null);
     // in the inbox as one note, read and archived as any other
     let inbox = ask(&mut w, json!({ "do": "inbox" }), NOW + 3700).unwrap();
