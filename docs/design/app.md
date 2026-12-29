@@ -74,8 +74,9 @@ people's homes, so private things open only in code installed on the device.
   sync moves no catalog when nothing changed: each device's catalog has a
   mark beside it naming what it holds (`index/<device>.<change key>`), one
   list reads the marks, and only a catalog whose mark moved is read; a
-  device's own is sent only when it changed, or an hour on (storage's
-  client.rs). Still to come: a box's hint over a socket, so a change shows
+  device's own is sent only when it changed, or an hour on, and not to a
+  box where another device's catalog says the same already, so one change
+  is written once however many devices take it in (storage's client.rs). Still to come: a box's hint over a socket, so a change shows
   sooner.
 - It runs in the background and starts with the computer, quietly in the tray,
   each with a setting to turn it off. While locked it can still save and
