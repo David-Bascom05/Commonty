@@ -4,7 +4,9 @@ import "./tip.js";
 
 // A button that is only an icon: `icon`, `label` (its name, and its tooltip),
 // `size` small (32), usual (40) or large (44); `variant` plain, edge or
-// primary; `pressed` true or false makes it one that stays down; `count` a
+// primary; `keys` that do the same, shown in the tooltip; `pressed` true or
+// false makes it one that stays down; `expanded` says whether what it shows is
+// open; `count` a
 // number on its corner; `disabled`, `busy`
 adopt("iconbutton", `
 c-iconbutton { display: inline-flex; flex: none; }
@@ -31,7 +33,7 @@ class IconButton extends Kit {
   build() {
     for (const c of ["edge", "primary", "small", "large"]) this.classList.toggle(c, c === this.opt("variant") || c === this.opt("size"));
     const label = this.opt("label", "");
-    this.button = el("button", { type: "button", ariaLabel: label, dataset: { tip: label } });
+    this.button = el("button", { type: "button", ariaLabel: label, ariaKeyShortcuts: this.opt("keys") ?? null, dataset: { tip: label, ...(this.opt("keys") ? { keys: this.opt("keys") } : {}) } });
     this.append(this.button);
     this.shows();
   }
@@ -43,14 +45,14 @@ class IconButton extends Kit {
     b.ariaBusy = this._busy ? "true" : null;
     b.ariaPressed = this._pressed === undefined ? null : String(Boolean(this._pressed));
     b.ariaHasPopup = this._popup ?? null;
-    b.ariaExpanded = this._popup ? String(Boolean(this._expanded)) : null;
+    b.ariaExpanded = this._popup || this._expanded !== undefined ? String(Boolean(this._expanded)) : null;
     const n = this._count;
     b.replaceChildren(this._busy ? el("span", { className: "c-spin" }) : icon(this.opt("icon", "more"), 20),
       ...(n ? [el("span", { className: "count", text: n > 99 ? "99+" : String(n) })] : []));
   }
   focus(o) { this.button?.focus(o); }
 }
-prop(IconButton, "icon", "label", "size", "variant");
+prop(IconButton, "icon", "label", "size", "variant", "keys");
 for (const name of ["disabled", "busy", "pressed", "count", "popup", "expanded"]) {
   Object.defineProperty(IconButton.prototype, name, {
     get() { return this[`_${name}`]; },

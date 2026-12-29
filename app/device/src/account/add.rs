@@ -4,7 +4,7 @@
 //! digits (commonty_storage::adding). The new device types no username.
 use super::*;
 use commonty_app_core::commands::{Adding, ADD_LINK};
-use commonty_storage::adding::{self, Ask, Asking, Offer};
+use commonty_storage::adding::{self, tv, Ask, Asking, Offer};
 use commonty_storage::client::{finish_join_as, join_mailbox_name, join_mailbox_name_for};
 
 /// How long a code shown on a signed-in device is good for
@@ -48,6 +48,8 @@ impl Waiting {
 pub struct Offering {
     code: String,
     mine: bool,
+    /// the code is a TV's: what it lets in is no device of the account
+    tv: bool,
     offer: Offer,
     asking: Option<Asking>,
     check: Option<String>,
@@ -65,7 +67,12 @@ impl Offering {
             kind: self.asking.as_ref().map(|a| a.kind.words().to_string()).unwrap_or_default(),
             check: self.check.clone(),
             older: self.asking.as_ref().is_some_and(Asking::older),
+            tv: self.tv,
         }
+    }
+
+    fn withdraw(&self, mailbox: &dyn PieceStore) {
+        if self.tv { tv::withdraw(&self.code, mailbox) } else { adding::withdraw(&self.code, mailbox) }
     }
 }
 
@@ -305,7 +312,7 @@ impl Device {
         let offer = self.my_offer(name)?;
         let code = adding::new_short_code().map_err(|e| e.to_string())?;
         adding::post_offer(&code, &offer, self.approvers_mailbox(users, me).as_ref()).map_err(plain)?;
-        Ok(self.keep_offering(Offering { code, mine: true, offer, asking: None, check: None, until: now() + CODE_SECS }))
+        Ok(self.keep_offering(Offering { code, mine: true, tv: false, offer, asking: None, check: None, until: now() + CODE_SECS }))
     }
 
     pub(super) fn read_code(
@@ -317,18 +324,26 @@ impl Device {
     ) -> Result<Step, String> {
         let code = code.trim().to_ascii_uppercase();
         commonty_storage::client::parse_join_code(&code).map_err(plain)?;
+        let mailbox = self.approvers_mailbox(users, me);
+        // of the codes a device to let in shows, only a TV's is short
         if adding::is_short_code(&code) {
-            return Err("That is a signed-in device's code: type or scan it on the new device.".into());
+            let asking = tv::look(&code, mailbox.as_ref())
+                .map_err(plain)?
+                .ok_or("That is a signed-in device's code: type or scan it on the new device. If a TV shows it, make a new one there.")?;
+            self.deny(users, me);
+            let offer = self.my_offer(name)?;
+            tv::post_offer(&code, &offer, mailbox.as_ref()).map_err(plain)?;
+            tv::challenge(&code, &asking, mailbox.as_ref()).map_err(plain)?;
+            return Ok(self.keep_offering(Offering { code, mine: false, tv: true, offer, asking: Some(asking), check: None, until: now() + CODE_SECS }));
         }
         self.deny(users, me);
-        let mailbox = self.approvers_mailbox(users, me);
         let asking = adding::look(&code, mailbox.as_ref())
             .map_err(plain)?
             .ok_or("No device is waiting with that code. Check the code on the new device.")?;
         let offer = self.my_offer(name)?;
         adding::post_offer(&code, &offer, mailbox.as_ref()).map_err(plain)?;
         adding::challenge(&code, &asking, mailbox.as_ref()).map_err(plain)?;
-        Ok(self.keep_offering(Offering { code, mine: false, offer, asking: Some(asking), check: None, until: now() + CODE_SECS }))
+        Ok(self.keep_offering(Offering { code, mine: false, tv: false, offer, asking: Some(asking), check: None, until: now() + CODE_SECS }))
     }
 
     pub(super) fn watch(&self, users: &Arc<Users>, me: &Arc<dyn DeviceKey>) -> Result<Step, String> {
@@ -340,7 +355,7 @@ impl Device {
             .ok_or("no code is showing: make a new one")?;
         let mailbox = self.approvers_mailbox(users, me);
         if now() >= o.until {
-            adding::withdraw(&o.code, mailbox.as_ref());
+            o.withdraw(mailbox.as_ref());
             return Ok(Step { adding: Some(o.view("expired")), ..Step::default() });
         }
         let state = match Self::look_again(&mut o, mailbox.as_ref()) {
@@ -357,6 +372,12 @@ impl Device {
     }
 
     fn look_again(o: &mut Offering, mailbox: &dyn PieceStore) -> Result<&'static str, commonty_storage::Error> {
+        if let (true, Some(asking)) = (o.tv, &o.asking) {
+            if o.check.is_none() {
+                o.check = tv::check(&o.code, asking, &o.offer, mailbox)?;
+            }
+            return Ok(if o.check.is_some() { "ready" } else { "asking" });
+        }
         let way = format!("{}.way", join_mailbox_name_for(&o.code)?);
         if o.asking.is_none() {
             let Some(asking) = adding::look(&o.code, mailbox)? else { return Ok("waiting") };
@@ -385,6 +406,9 @@ impl Device {
             };
         }
         let o = self.offering.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("no device is waiting")?;
+        if o.tv {
+            return self.let_tv_in(users, account, me, o);
+        }
         let only = o.asking.as_ref().map(|a| a.sign).ok_or("no device is waiting")?;
         let mut adding = o.view("added");
         let mut done = self.let_in(users, account, me, &o.code, Some(only))?;
@@ -395,9 +419,26 @@ impl Device {
 
     pub(super) fn deny(&self, users: &Arc<Users>, me: &Arc<dyn DeviceKey>) -> Step {
         if let Some(o) = self.offering.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            adding::withdraw(&o.code, self.approvers_mailbox(users, me).as_ref());
+            o.withdraw(self.approvers_mailbox(users, me).as_ref());
         }
         Step::default()
+    }
+
+    // a TV is let in: it gets its letter, and its record is kept. What it may
+    // play goes to the boxes after the next sync (tvs.rs)
+    fn let_tv_in(&self, users: &Arc<Users>, account: &Key, me: &Arc<dyn DeviceKey>, o: Offering) -> Result<Step, String> {
+        let asking = o.asking.as_ref().ok_or("no TV is waiting")?;
+        let given = [("movies".to_string(), serde_json::json!("all"))].into();
+        let record = self.tv_record(account, asking.sign, &asking.name, given)?;
+        let letter = self.tv_letter(&o.offer.name, &record)?;
+        if let Err(e) = tv::let_in(&o.code, asking, &o.offer, &letter, self.approvers_mailbox(users, me).as_ref()) {
+            // still shown, to be approved or not
+            self.keep_offering(o);
+            return Err(plain(e));
+        }
+        self.keep_tv(&record)?;
+        self.sync_soon();
+        Ok(Step { adding: Some(o.view("added")), done: true, ..Step::default() })
     }
 
     // the decision: the device under `code` is added at the boxes and at the

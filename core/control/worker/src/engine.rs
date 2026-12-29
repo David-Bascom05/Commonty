@@ -363,6 +363,7 @@ impl Engine {
                             // server whose pool no longer covers it stops
                             let policy = engine.compute_policy.clone();
                             engine.set_allowances(None, now, &tagger(signer));
+                            engine.settle_moves(now);
                             engine.compute.settle_games(&policy, now);
                         }
                         let node = &engine.state.nodes[&id];
@@ -381,6 +382,10 @@ impl Engine {
                             id: String,
                             #[serde(rename = "do")]
                             what: String,
+                            // a game server's move: the SSH keys it is made
+                            // with on its new box
+                            #[serde(default)]
+                            ssh_keys: Vec<String>,
                             // a game server's resize
                             #[serde(default)]
                             cpu_millis: Option<u64>,
@@ -402,7 +407,7 @@ impl Engine {
                         }
                         let change: Option<Change> = if matches!(req.operation.as_str(), "computer-change" | "game-change") {
                             let c: Change = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?;
-                            if req.operation == "computer-change" && (c.cpu_millis.is_some() || c.memory.is_some() || c.disk.is_some()) {
+                            if req.operation == "computer-change" && (c.cpu_millis.is_some() || c.memory.is_some() || c.disk.is_some() || !c.ssh_keys.is_empty()) {
                                 return Err(refuse(400, "bad-request", "the change does not read"));
                             }
                             Some(c)
@@ -419,7 +424,7 @@ impl Engine {
                         // member winding down (export only), so nothing keeps
                         // running for them
                         let purpose = match (req.operation.as_str(), change.as_ref().map(|c| c.what.as_str())) {
-                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize")) => Purpose::JobSubmit,
+                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize" | "move" | "move-check")) => Purpose::JobSubmit,
                             ("game-chip-in", _) if chip.as_ref().is_some_and(|c| c.cpu_millis != 0 || c.memory != 0) => Purpose::JobSubmit,
                             _ => Purpose::ReadExisting,
                         };
@@ -476,6 +481,16 @@ impl Engine {
                                 // the owner sees each giver
                                 "chipIns": k.chips.iter().map(|(a, r)| serde_json::json!({ "account": a, "cpuMillis": r.cpu_millis, "memory": r.memory })).collect::<Vec<_>>(),
                                 "chipped": { "cpuMillis": chipped.cpu_millis, "memory": chipped.memory },
+                                "moving": k.moving.as_ref().map(|m| serde_json::json!({
+                                    "step": m.step, "since": m.since, "ours": m.to_ours, "boxKey": m.to_key,
+                                    "box": e.state.nodes.get(&m.to).map(|n| n.name.clone()).unwrap_or_default(),
+                                    "node": format!("{}{}.{me}", crate::moves::ARRIVING, k.name),
+                                })),
+                                "moveFailed": k.move_failed,
+                                "left": e.compute.left_of(id).filter(|l| l.fate == crate::moves::Fate::Trash).map(|l| serde_json::json!({
+                                    "box": e.state.nodes.get(&l.box_id).map(|n| n.name.clone()).unwrap_or_default(),
+                                    "since": l.since, "started": l.started,
+                                })).collect::<Vec<_>>(),
                             })
                         };
                         match req.operation.as_str() {
@@ -499,7 +514,21 @@ impl Engine {
                                 };
                                 let policy = engine.compute_policy.clone();
                                 engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &policy).map_err(|e| refuse(409, "not-changed", &e))?;
-                                let k = engine.compute.change_game(&account, &member, &c.id, &c.what, size, &boxes, &policy, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                let no = |e: String| refuse(409, "not-changed", &e);
+                                let k = match c.what.as_str() {
+                                    "move" => {
+                                        let arriving = engine.compute.kept.get(&c.id).map(|k| format!("{owner}/{}{}", crate::moves::ARRIVING, k.name));
+                                        if arriving.is_some_and(|a| engine.net.things.get(&a).is_some_and(|p| p.gone_until == 0)) {
+                                            return Err(no("something of yours has the address it would move by".into()));
+                                        }
+                                        engine.compute.move_game(&account, &member, &c.id, &c.ssh_keys, &boxes, &policy, now).map_err(no)?
+                                    }
+                                    "move-check" => engine.compute.check_move(&account, &c.id, now).map_err(no)?,
+                                    "move-stay" => engine.compute.stay(&account, &c.id, now).map_err(no)?,
+                                    "move-clear" => engine.compute.clear_left(&account, &c.id, now).map_err(no)?,
+                                    what => engine.compute.change_game(&account, &member, &c.id, what, size, &boxes, &policy, now).map_err(no)?,
+                                };
+                                engine.settle_moves(now);
                                 // in Trash it is off the networks; back, on them again
                                 match c.what.as_str() {
                                     "delete" => engine.net.remove(&owner, &k.name, now),
@@ -538,7 +567,17 @@ impl Engine {
                             }
                             "games" => {
                                 let me = crate::compute::label(&member()?);
-                                let list: Vec<serde_json::Value> = engine.compute.games_of(&owner).map(|(id, k)| shown_game(engine, id, k, &me)).collect();
+                                let list: Vec<serde_json::Value> = engine.compute.games_of(&owner).map(|(id, k)| {
+                                    let mut s = shown_game(engine, id, k, &me);
+                                    // where it would move now, or why it cannot
+                                    if k.moving.is_none() && k.trashed == 0 && !k.unmade {
+                                        s["move"] = match engine.compute.move_to(id, &boxes, &engine.compute_policy) {
+                                            Ok(b) => serde_json::json!({ "box": b.name, "ours": b.ours }),
+                                            Err(e) => serde_json::json!({ "no": e }),
+                                        };
+                                    }
+                                    s
+                                }).collect();
                                 let named = |hex_owner: &str| accounts.names.accounts.iter().find(|a| hex::encode(a.key) == hex_owner)
                                     .map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned()).unwrap_or_default();
                                 let given: Vec<serde_json::Value> = engine.compute.chipped_in_by(&owner).map(|(_, k, mine)| {
@@ -1392,6 +1431,23 @@ impl Engine {
     /// What is done goes: jobs a day after they were accepted or canceled,
     /// boxes out of placement once nothing refers to them, joined boxes a
     /// month after they left. Nothing here is needed for a decision.
+    /// Moves of game servers go on, and the addresses they changed with them
+    /// (moves.rs)
+    fn settle_moves(&mut self, now: u64) {
+        self.compute.settle_moves(now);
+        for p in std::mem::take(&mut self.compute.placing) {
+            match p.on {
+                // what is placed was named by a server kept already
+                Some(on) => {
+                    if let Err(e) = self.net.place(&p.owner, &p.name, crate::compute::KIND_GAME, &on, now) {
+                        eprintln!("a moved server's address: {e}");
+                    }
+                }
+                None => self.net.remove(&p.owner, &p.name, now),
+            }
+        }
+    }
+
     fn forget(&mut self, now: u64) {
         let referenced: std::collections::BTreeSet<String> = self.state.assignments.values()
             .filter_map(|a| a.job.as_ref().map(|j| j.job.clone())).collect();
@@ -1413,6 +1469,7 @@ impl Engine {
             .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active).map(|n| n.key.clone()).collect();
         self.net.forget(&active, now);
         self.compute.forget(now);
+        self.settle_moves(now);
         // a box's jobs mail is its ownership's: gone when the box leaves or
         // is added again (a new ownership has a new mailbox)
         let live: std::collections::BTreeSet<String> = self.fleet.boxes.iter()

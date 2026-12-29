@@ -1,11 +1,39 @@
 # commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod daemon
+crate: pub mod audio
+crate: pub mod hls
 crate: pub mod plan
 crate: pub mod segments
 crate: pub use commonty_storage_convert as order
 crate: pub use commonty_storage_ffmpeg::
+crate::audio: impl Drop for Reaped
+crate::audio: pub const MOST_SECONDS: usize
+crate::audio: pub const RATE: usize
+crate::audio: pub fn demuxer(extension: &str) -> Option<&'static str>
+crate::audio: pub fn pcm_of(extension: &str, total: u64, read: serve::Ranges, wait: Duration) -> Option<Vec<f32>>
+crate::audio: pub fn pcm_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, wait: Duration) -> Option<Vec<f32>>
 crate::daemon: pub const RANGE_WAIT: Duration
 crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
+crate::hls: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cuts
+crate::hls: impl Cuts
+crate::hls: impl Cuts :: pub fn ask(&self, n: usize) -> f64
+crate::hls: impl Cuts :: pub fn at_keyframes(keys: &[u64], end_ms: u64) -> Option<Cuts>
+crate::hls: impl Cuts :: pub fn even(end_ms: u64) -> Cuts
+crate::hls: impl Cuts :: pub fn holding(&self, secs: f64) -> usize
+crate::hls: impl Cuts :: pub fn is_empty(&self) -> bool
+crate::hls: impl Cuts :: pub fn left_ms(&self, n: usize) -> u64
+crate::hls: impl Cuts :: pub fn len(&self) -> usize
+crate::hls: impl Cuts :: pub fn playlist(&self) -> String
+crate::hls: impl Cutter
+crate::hls: impl Cutter :: pub fn at(&self) -> usize
+crate::hls: impl Cutter :: pub fn end(&mut self) -> (usize, Vec<u8>)
+crate::hls: impl Cutter :: pub fn init(&mut self, mut b: Vec<u8>) -> Result<Vec<u8>, String>
+crate::hls: impl Cutter :: pub fn new(cuts: &Cuts, from: usize) -> Cutter
+crate::hls: impl Cutter :: pub fn push(&mut self, mut b: Vec<u8>) -> Result<Vec<(usize, Vec<u8>)>, String>
+crate::hls: pub const PIECE_MS: u64
+crate::hls: pub fn master(bits: u64, codecs: &str, subs: &[String], on: Option<usize>) -> String
+crate::hls: pub fn subtitle(n: usize, end_ms: u64) -> String
+crate::hls: pub struct Cutter
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub audio: bool
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub hevc: bool
@@ -26,11 +54,14 @@ crate::plan: impl Target :: pub const COPY: Target
 crate::plan: impl Target :: pub fn asked(height: u32, kbps: u32) -> Target
 crate::plan: impl Target :: pub fn for_link(kbps: u32) -> Target
 crate::plan: pub const MIME: &str
+crate::plan: pub const MOST_SOUNDS: u32
 crate::plan: pub const MOVFLAGS: &str
 crate::plan: pub const SEGMENT_SECONDS: u32
 crate::plan: pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Result<Vec<String>, String>
 crate::plan: pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>, copy: Copy) -> Result<Vec<String>, String>
+crate::plan: pub fn order_byte(copy: Copy, sound: u32) -> u8
 crate::plan: pub fn retimes(from: f64, burn: Option<u32>, copy: Copy) -> bool
+crate::plan: pub fn sound_of(b: u8) -> u32
 crate::plan: pub use commonty_storage_convert::demuxer
 crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece
 crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece :: Init(Vec<u8>)

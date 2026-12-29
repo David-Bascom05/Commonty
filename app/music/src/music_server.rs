@@ -149,6 +149,7 @@ fn kind(t: &Track) -> (&'static str, &'static str) {
         (Codec::Flac, _) => ("flac", "audio/flac"),
         (Codec::Opus, _) => ("opus", "audio/ogg"),
         (Codec::Vorbis, _) => ("ogg", "audio/ogg"),
+        (Codec::Aac, Container::Unknown) => ("aac", "audio/aac"), // with no container (tags/adts.rs)
         (Codec::Aac | Codec::Alac, _) => ("m4a", "audio/mp4"),
         (_, Container::Wav) => ("wav", "audio/wav"),
         (_, Container::Aiff) => ("aif", "audio/aiff"),
@@ -281,7 +282,7 @@ fn state_json(device: &Device) -> Value {
     v
 }
 
-/// The server's own actions for the window (Settings, Music): turning it
+/// The server's own actions for the window (Music settings): turning it
 /// on and replacing its login ask the PIN, as Hidden does.
 pub(crate) fn act(device: &Device, app: &tauri::AppHandle, o: &Opened, action: &Value,
     pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {

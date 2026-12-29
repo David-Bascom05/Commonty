@@ -4,9 +4,11 @@
 // the box a computer, site, database or game server runs on). A packet is
 // taken only from the key that carries its source address, and only to a node
 // its sender may reach: on a member's or an organisation's network any other
-// node, on a game server's network the server and nobody else.
+// node, on a game server's network the server and nobody else; a guest of it
+// only its open ports, held by the box it runs on (`guest_may`).
 
 use crate::addr::{node4, node6, NetId};
+use crate::packet::{flow, Flow};
 use commonty_transport::NodeKey;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -25,6 +27,36 @@ pub enum Role {
     Hub,
     /// a player's device on a game server's network: reaches the hub only
     Spoke,
+    /// a guest's device there: reaches the hub's open ports only (`Open`)
+    Guest,
+}
+
+impl Role {
+    pub fn plays(self) -> bool {
+        matches!(self, Role::Spoke | Role::Guest)
+    }
+}
+
+/// The ports of a game server a guest may reach, as the box it runs on says
+/// (games.md, How a guest's device reaches its server).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Open {
+    pub tcp: Vec<u16>,
+    pub udp: Vec<u16>,
+}
+
+/// Whether packet `p` may go between a guest and a server with these ports
+/// open: to one of them, or (`answer`) from one of them. None: not known,
+/// and closed.
+pub fn guest_may(open: Option<&Open>, p: &[u8], answer: bool) -> bool {
+    let Some(open) = open else { return false };
+    match flow(p) {
+        Some(Flow::Later) => true,
+        Some(Flow::Tcp { from, to }) => open.tcp.contains(if answer { &from } else { &to }),
+        Some(Flow::Udp { from, to }) => open.udp.contains(if answer { &from } else { &to }),
+        None => false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,8 +148,9 @@ pub fn may(net: &Network, a: usize, b: usize) -> bool {
         return false;
     };
     a != b && match (x.role, y.role) {
-        (Role::Spoke, Role::Hub) | (Role::Hub, Role::Spoke) => true,
-        (Role::Spoke, _) | (_, Role::Spoke) => false,
+        (x, Role::Hub) if x.plays() => true,
+        (Role::Hub, y) if y.plays() => true,
+        (x, y) if x.plays() || y.plays() => false,
         _ => true,
     }
 }
@@ -187,6 +220,79 @@ mod tests {
         assert!(peers(std::slice::from_ref(&n), &NodeKey([1; 32]), &NodeKey([2; 32])));
         assert!(!peers(std::slice::from_ref(&n), &NodeKey([2; 32]), &NodeKey([3; 32])));
         assert!(!peers(&[n], &NodeKey([1; 32]), &NodeKey([9; 32])));
+    }
+
+    fn cut(mut p: Vec<u8>, offset: u16) -> Vec<u8> {
+        // the same IPv4 packet as a fragment at `offset` (in 8 bytes)
+        p[6..8].copy_from_slice(&(offset | 0x2000).to_be_bytes());
+        p
+    }
+
+    #[test]
+    fn a_guest_reaches_open_ports_and_nothing_else() {
+        use crate::packet::make_udp;
+        let open = Open { tcp: vec![25565], udp: vec![2456, 2457] };
+        for (s, d) in [("100.70.0.2", "100.70.0.1"), ("fd00::2", "fd00::1")] {
+            let u = |from, to| make_udp(s.parse().unwrap(), from, d.parse().unwrap(), to, b"hi").unwrap();
+            let as_tcp = |mut p: Vec<u8>| {
+                let at = if p[0] >> 4 == 4 { 9 } else { 6 };
+                p[at] = 6;
+                p
+            };
+            assert!(guest_may(Some(&open), &u(4000, 2456), false) && guest_may(Some(&open), &u(4000, 2457), false));
+            assert!(!guest_may(Some(&open), &u(4000, 25565), false), "open for TCP only");
+            assert!(!guest_may(Some(&open), &u(2456, 22), false), "a source port opens nothing");
+            assert!(guest_may(Some(&open), &as_tcp(u(4000, 25565)), false));
+            assert!(!guest_may(Some(&open), &as_tcp(u(4000, 2456)), false) && !guest_may(Some(&open), &as_tcp(u(4000, 25575)), false));
+            // the server answers from them, and opens nothing at the guest
+            assert!(guest_may(Some(&open), &u(2456, 4000), true));
+            assert!(!guest_may(Some(&open), &u(5000, 2456), true));
+            // not known: closed
+            assert!(!guest_may(None, &u(4000, 2456), false));
+            // ping, and a packet cut before its ports
+            let mut ping = u(4000, 2456);
+            let (at, icmp) = if ping[0] >> 4 == 4 { (9, 1) } else { (6, 58) };
+            ping[at] = icmp;
+            assert!(!guest_may(Some(&open), &ping, false));
+            let short = u(4000, 2456);
+            let head = if short[0] >> 4 == 4 { 20 } else { 40 };
+            assert!((0..head + 4).all(|n| !guest_may(Some(&open), &short[..n], false)));
+        }
+        // fragments: the first is held to its ports, the others are nothing alone
+        let v4 = |to| make_udp("100.70.0.2".parse().unwrap(), 9, "100.70.0.1".parse().unwrap(), to, &[0; 64]).unwrap();
+        assert!(guest_may(Some(&open), &cut(v4(2456), 0), false) && !guest_may(Some(&open), &cut(v4(22), 0), false));
+        assert!(guest_may(Some(&open), &cut(v4(22), 3), false) && !guest_may(None, &cut(v4(22), 3), false));
+        let v6 = |to: u16, offset: u16| {
+            let mut p = make_udp("fd00::2".parse().unwrap(), 9, "fd00::1".parse().unwrap(), to, &[0; 64]).unwrap();
+            p[6] = 44;
+            let mut frag = vec![17, 0];
+            frag.extend_from_slice(&(offset << 3 | 1).to_be_bytes());
+            frag.extend_from_slice(&[0, 0, 0, 7]);
+            p.splice(40..40, frag);
+            p
+        };
+        assert!(guest_may(Some(&open), &v6(2456, 0), false) && !guest_may(Some(&open), &v6(22, 0), false) && guest_may(Some(&open), &v6(22, 5), false));
+        // IPv4 options are refused whole
+        let mut options = v4(2456);
+        options[0] = 0x46;
+        assert!(!guest_may(Some(&open), &options, false));
+    }
+
+    #[test]
+    fn a_guest_and_a_player_reach_only_the_hub() {
+        let n = Network::new(
+            NetId::of("game", b"srv"),
+            Kind::Game,
+            "alice",
+            vec![e("srv", "alice", 1, Role::Hub), e("phone", "bob", 2, Role::Spoke), e("pc", "gus", 3, Role::Guest), e("tab", "gil", 4, Role::Guest)],
+        );
+        let i = |name: &str| n.nodes.iter().position(|x| x.name == name).unwrap();
+        for a in ["phone", "pc", "tab"] {
+            assert!(may(&n, i(a), i("srv")) && may(&n, i("srv"), i(a)));
+            for b in ["phone", "pc", "tab"] {
+                assert!(!may(&n, i(a), i(b)), "{a} {b}");
+            }
+        }
     }
 
     #[test]

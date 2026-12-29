@@ -73,12 +73,14 @@ only opaque, padded objects.
   byte-for-byte check, and nothing is ever deleted or merged for it.
 - Phone-friendly copies (`movies/c/<id>`), when made (Playing).
 - Subtitles (`movies/s/<id>/<n>`): sidecar files that came with a video,
-  and ones found later (Subtitles).
-- Trash: removing a title says so with Undo, and Settings, Movies lists what
+  and ones found later (Subtitles). Those made from the sound are
+  `movies/s/<id>/<hash>-made`: made again, they replace only each other.
+- Trash: removing a title says so with Undo, and Movies settings lists what
   was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
-  counted again just before).
+  counted again just before). A file another device added to a title already
+  in Trash goes with the title, its days counted from when it was added.
 
 Kept on the device, sealed under its own key as Photos does: the library's
 index, every title's details, every poster and backdrop at the sizes drawn,
@@ -154,7 +156,7 @@ As the old system (M2):
   a title. A box must not do the look-ups, since it would then learn every
   title. When TMDB refuses the token the device forgets it and asks the
   Worker again. The device sends it to TMDB with no account and no
-  cookie. Settings, Movies has
+  cookie. Movies settings has
   "Look up posters and details" (on); off, nothing is asked of TMDB and
   every title shows its own still.
 - TMDB learns, from the device's address, the titles and years it asks
@@ -295,6 +297,9 @@ Always per person (M5), never shared, even in a shared library:
   the title is in: no one else in a family, and no box, reads it.
 - Saved on pause, on close, every two minutes while playing, and kept on
   the device at once; the later of two devices' records wins per video.
+- A rating and My list are kept on the device at once too. What the person's
+  own storage cannot take now, offline or with the boxes away, is never
+  refused: it is marked, and sent with the next sync.
 - Continue watching: titles part-way watched, newest first; a show stands
   for its newest episode part-way watched, else the one after the last
   watched. Play on a show plays its next episode; the end of an episode
@@ -354,11 +359,22 @@ The Import screen (M4):
 ## Player
 
 - The picture fills the window. Over it, by the bar: play, ten seconds back
-  and on, the sound, the time; subtitles, speed, a TV when one answers, picture
+  and on, the sound, the time; the soundtrack when the film has
+  several, subtitles, speed, a TV when one answers, picture
   in picture where the window can, the whole screen. Each is an icon with its
   name for a pointer that rests on it. All fade after 3 s of a still pointer.
+- The soundtrack chosen plays on from the same place, and its language is the
+  person's (`movies/prefs`): a film that has it opens with it, else with its
+  first. An MP4 the window plays itself needs no converter for this. A box is
+  told in the order's copy byte; one from before this plays the first. A TV
+  plays the first.
 - Paused, the picture steps back behind the film's name, its year, length and
-  quality, and what it is about.
+  quality, what it is about, and what to do: Play, Start over and, for an
+  episode, Next episode (also in the row while it plays). They stand low at the
+  left; nothing stands in the middle of the picture, and the captions move over
+  the words, however many lines these take.
+- The bar is thin until a pointer is on it; its knob stands where the played part
+  ends, and shows under a pointer, by the keyboard and while paused.
 - While it plays the overlay stays small and is drawn once: each large
   see-through layer over the picture made a jump 50 to 100 ms slower where no
   graphics chip draws (2026-12-26).
@@ -367,9 +383,9 @@ The Import screen (M4):
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
-300 ms elsewhere; the bar moves at once (the window's own `currentTime` is the
-new place the moment it is set). The walk's PlayerJumpTimes measures them (the
-frame drawn after the jump has landed; three of each, the median judged;
+300 ms elsewhere; the clock and the bar move at once, before the picture. The
+walk's PlayerJumpTimes measures them until the player says it has landed;
+PlayerJumpSeen measures the same jumps until the new picture stands on the page (three of each near by, two far, the median judged;
 `WALK_RTT_MS` makes the link to wherever the film is converted a home network's
 (5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
 that made them).
@@ -378,20 +394,89 @@ that made them).
 - Far on, where nothing is loaded: the conversion is asked for and answers
   (one round trip), its first piece is fetched (another), appended, and the
   window seeks and draws: two round trips and a start of ffmpeg more than a
-  jump inside what is loaded.
-- The pointer resting on the bar for 0.4 s begins the conversion for where it is
-  and fetches its first piece; a click within two seconds of that place takes
-  it, and pays no round trip. A box converts for others too, so: one such
+  jump inside what is loaded. It is asked for at the click, while the picture
+  before the jump is made to stand.
+- Two conversions are kept, so a jump on another's heels ends the older. Its
+  refusal ("no such session") is not the film's end, which only "the end" is:
+  taken for it, the film's length was cut to what was loaded and the jump landed
+  there.
+- The pointer resting on the bar for 0.4 s begins the conversion from a second
+  before where it is (the bar lands on whole seconds) and fetches its first
+  piece; a click there or up to a second and a half after it takes it, and pays no
+  round trip. A box converts for others too, so: one such
   stream at a time per player; none while another conversion of this player has
-  not answered; a new one only 1.5 s after the last was asked for (the pointer
+  not answered or a jump waits for its picture; a new one only 1.5 s after the last was asked for (the pointer
   moving along the bar starts none after another); it is let go if the pointer
   leaves for 1.5 s, if nothing takes it in 15 s, and at once on an error, on
   casting, on closing the player, on the next video and on a lock (a lock ends
   the player). If it failed by the time a click takes it, the jump asks again the
   ordinary way, and only that failing is said.
+- A film played as it is (MP4, shared/video/video.js): its pictures are given to the
+  window at the time its edit list says, not at the file's raw time. x264 and
+  phones write them two pictures late; the window reads no edit list of a piece,
+  so a jump to a key picture's own second began at the key picture before it and
+  a whole group was decoded and thrown away (85 to 113 ms, now 30).
+- A jump out of the stretch being read lets go of what the window holds once the
+  jump has begun and before the new pieces are given. Given over pictures it was
+  playing from, they left its decoder without their key picture: grey blocks
+  until the next one, one jump back and on again in 120. Not before the jump:
+  with nothing held, one to where it already was set its clock wrong.
 - A touch has no hover: a tap on the bar is a far jump with nothing asked ahead.
   A finger dragged along the bar and held still for 0.4 s before it lifts goes
   through the same handler (pointer events of a touch drag), untried on a phone.
+- The window drops its picture as a jump begins, and shows black until the new
+  one is there: a moment while it plays; paused, now and then until it plays on.
+  To hold the old picture meanwhile costs a copy and the frames until it stands
+  (some 95 ms drawn in software; a frame less, and black shows): not done until
+  it costs a frame at most.
+- No decoder is given a picture without the ones it is made from
+  (`app/web/shared/video/pieces.js`), or it shows a broken one until the next
+  key picture, or stops:
+  - Each piece of a rewrapped or converted stream is written again without
+    composition offsets under zero: the window (GStreamer's qtdemux) moves a
+    piece by its own lowest one, and a key picture moved onto its neighbour's
+    time was dropped, in plain playing too. The film's first pictures are decoded
+    in quicker succession, so none is decoded before 0 (such were dropped too).
+  - The pictures shown before the first key picture after a jump, which are made
+    from ones before it (open groups, as on discs), are cut. For H.264 what the
+    window holds is let go first, as it begins jumps inside it by itself.
+  - A piece that ends just before the place jumped to, or lacks just that
+    picture, is appended together with the next one.
+  - A jump to where what is loaded ends (0.2 s before to 0.5 s after): the window
+    takes the place as loaded and gives its decoder the next pictures without
+    their key picture (H.264 smeared, AV1 waited for good, a rewrapped film's
+    decoder stopped). That end is let go before the jump and read anew.
+  - A file played as it is is read until 20 s ahead of the place by where the
+    reading has come, not by what the buffers hold: sound from an earlier jump
+    hid a hole in the picture, and the film stood there for good.
+  - The next of several jumps begins once the picture of the one before is out
+    (a quarter of a second at most): begun as it landed, it hung the window's
+    player.
+  - A jump in a file played as it is resets the window's buffers (`abort`)
+    before it feeds them from the new place.
+- If the window's decoder stops all the same, the film goes on from the same
+  place, encoded anew, and that film is encoded anew while the app runs.
+  One case is known: GStreamer 1.24.2's software H.264 decoder stops when it
+  begins at a key picture of an open group (it makes up the pictures before it
+  and loses count of them; `gst-launch-1.0` alone shows it, with nothing cut).
+- A film's pieces do not each begin with a key picture. While a jump waits for
+  a place not loaded, the stream it left adds nothing more: the window took that
+  piece for the one it waited for, AV1's decoder refused every picture of it and
+  the film stood there on a wrong picture (`tests/movies/jumps.py --edge` makes
+  such jumps: two in 23 before, none since).
+- A jump whose place is loaded and that has not landed in 3 s is made again;
+  if that does not land in 3 s either, the player is begun again there, playing
+  or paused as it was (AV1, now and then: WebKitGTK's player never landed any
+  jump again), three times in half a minute at most.
+- `tests/movies/jumps.py` makes 200 jumps in each of fifteen films made for it
+  (H.264, HEVC, 10 bit, AV1; open and closed groups, and one with ten seconds between its key pictures; played as they are,
+  rewrapped and converted) and reads the window's screen about 60 times a second:
+  no green, half or foreign picture, and none that differs from what ffmpeg
+  decodes in software. Black fails it too; with `--black MS` black for up to that
+  long after a jump is told and not failed. It says what short and long jumps take until the screen shows them. Run by a person, not in CI: it takes
+  up to an hour. `--hand` skips about with the display's own keyboard and mouse:
+  arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes,
+  `--green` for one that shows wrong pictures: films at the sizes films have, the wrong pictures kept, the decoder named.
 - Tried and not kept: keeping the ranges of what was played when a jump begins
   another stream (a jump back is then inside what is loaded). A jump into the
   end of an earlier stream's range stalled, and the ranges fragmented over a
@@ -407,8 +492,7 @@ M7:
   2013) are read by the device at import and shown by the page as WebVTT
   cues; ASS's styling is dropped, its text kept. A track in a compression
   this cannot undo (bzip2, lzo, encryption), one that unpacks to more than
-  64 KB a line or 16 MB in all and the text tracks of an MP4
-  (mov_text, not read) are kept as unreadable with the reason, and the
+  64 KB a line or 16 MB in all, and those of an MP4 stored in pieces are kept as unreadable with the reason, and the
   Subtitles menu lists them as such: a film whose subtitles cannot be shown
   says so, it never shows nothing, and one without any says "No captions in
   this film".
@@ -416,17 +500,28 @@ M7:
   of one that came from another device, and read from there: a read never
   waits on a sync or a slow box. One that cannot be loaded is said in the
   player, and playback goes on.
+- The timed text (tx3g) of an MP4 is read the same way, from its index and the
+  text's own places. A film added before its own subtitles could be read (an
+  MP4's, or compressed ones in a Matroska file, of which nothing was said) has
+  them read behind the window from the stored original, a film at a time, with
+  nothing held: a Matroska file's by its index, never the whole film. One the
+  index does not list is said. The film being watched does not wait its turn:
+  the player asks for its own as it opens, says in the menu that they are being
+  read, shows them there as they come, and turns on the person's language.
 - Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
   "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
   kept with the video and listed by their language.
 - Image subtitles (PGS, VobSub) are shown by having them burned in by a
-  converting box or device, for that viewing only.
-- Optional OpenSubtitles search, off by default (Settings, Movies): the
+  converting box or device, for that viewing only; where nothing converts, the
+  menu says so.
+- Optional OpenSubtitles search, off by default (Movies settings): the
   device asks with the title, year, season, episode and language, never
   the file or its hash, and keeps the chosen file with the video. It needs
   the person's own OpenSubtitles account (entered in Settings, kept sealed
   in their storage) for downloads.
-- The subtitle language and size are remembered per person.
+- Captions come on by themselves: in the language chosen last, else the app's
+  own, else the first the film has. Off, once chosen, stays off. The language
+  and size are remembered per person.
 
 ## Downloads
 
@@ -437,7 +532,7 @@ M7:
   offline. Downloads play by the same paths, from the device.
 - The phone-friendly copy is downloaded when there is one and the device is
   a phone; else the original.
-- Optional auto-remove (Settings, Movies, off by default): a download is
+- Optional auto-remove (Movies settings, off by default): a download is
   removed once watched to the end, and a show's next episodes are
   downloaded in its place, up to a number of episodes the person sets.
 - A space limit per device (default a quarter of the free space), and the
@@ -464,52 +559,47 @@ M6, built last:
   relays the segments.
 - Accepted: anyone on the home network who can see the traffic sees that
   film while it is cast. The video leaves the app only to the receiver.
-- Built (2026-12-10, `app/tauri/src/movies_cast.rs`): one mDNS question
-  for `_googlecast._tcp` and `_airplay._tcp`, its answers read by hand
-  (names compressed, any bytes taken without a panic); the player's TV
-  button lists what answered. No receiver is handed a film's link until it
-  has proved what it is, on the connection the link then goes over (the
-  code's `Proven` type is the only way to it); a receiver that cannot is
-  told nothing but the question.
-- Chromecast (`movies_cast_auth.rs`): TLS to port 8009, then Cast device
-  authentication before anything else: a fresh 16-byte nonce, and the
-  answer must carry a device certificate chain reaching one of Google's two
-  Cast root CAs, pinned byte for byte as Chromium ships them
-  (`cast_roots/`, BSD licence), every certificate in date, the device
-  certificate allowed to sign, our nonce echoed, and the device key's
-  RSA SHA-256 signature over the nonce and the TLS certificate of this very
-  connection. As in Chromium, the chain may be signed with SHA-1, and a
-  chain of long-term certificates (over five years) that has run out is
-  checked as of a week before it did (Chromecasts shipped with chains that
-  have since run out, and Google's senders still take them); unlike
-  Chromium, a missing nonce or a SHA-1 answer is refused, and no revocation
-  list is read. Then CastMessages written by hand, launching the Default
-  Media Receiver, loading the URL at the point in the film, then play,
-  pause, seek and stop, the receiver's pings answered and its status read
-  for the time shown.
-- AirPlay (`movies_airplay.rs`): paired once with the PIN the TV shows
-  (`/pair-pin-start`, then HomeKit pair-setup: SRP-6a over the 3072-bit
-  group with SHA-512, user `Pair-Setup`, then Ed25519 long-term keys
-  swapped and each one's signature checked). Never on its own, and each
-  step the person's: the window names the TV and its device id and says
-  the PIN must be on that TV's own screen, with "No PIN appeared" to stop;
-  a PIN is tried once; the TV's key is kept only after the person approves
-  its fingerprint (eight bytes of its SHA-256). A failed or abandoned
-  pairing makes the next one with that TV wait, 15 seconds doubling to 15
-  minutes. (A receiver posing as the TV learns at most whether one guess
-  at the PIN was right: SRP gives it no way to test PINs offline.) The TV's key and this
-  device's key for it are kept sealed to the device key in
-  `movies/tvs.sealed`, by the TV's own id (`deviceid`). Before every cast,
-  pair-verify (X25519, HKDF-SHA-512, ChaCha20-Poly1305): the TV must sign
-  the exchange with the key paired here under the same pairing id. A TV
-  whose key changed is refused and the window says so; it is paired again
-  only after the person chooses to forget it. Then, on that connection,
-  `/play` with the URL and start position, `/rate`, `/scrub`, `/stop`.
-  Receivers that play only over AirPlay 2's encrypted control channel take
-  the pairing but refuse `/play`; the window says so.
-- Only MP4 or MOV with H.264 or HEVC and AAC is cast; anything else says
-  so and plays here (converting for a TV is not built). Closing the player leaves the TV playing; the TV
-  button again stops it and the film goes on here from where it got to.
+- Finding TVs, the proof of what one is and playing on it are the casting
+  every app shares ([casting.md](casting.md)); `movies_cast.rs` keeps the
+  paired TVs, says what is played, and ends the cast at a lock.
+- Closing the player leaves the TV playing; the TV button again stops it
+  and the film goes on here from where it got to. Play and pause on the
+  TV's own remote show in the window.
+- A film the TV does not play as it is (`movies_cast_film.rs`): MP4 or MOV
+  with H.264 or HEVC and AAC goes as the file. Any other goes as HLS, in
+  pieces of fMP4 made where the window's own conversions are (a box, or this
+  device): H.264 of eight bits and HEVC are copied, cut at the film's own
+  keyframes (`core/movies/core/src/keyframes.rs` reads them from the file),
+  with the sound made AAC; anything else is encoded again, in even pieces.
+  A TV that refuses a film is given it encoded again, once; if it refuses
+  that too, the window says so.
+- The list names the whole film from the start
+  (`core/movies/convert/src/hls.rs`), and a piece is made when the TV asks
+  for it. So a jump, from the window or the TV's remote, is the TV asking
+  for another piece: the conversion before it ends and one begins there. A
+  film paused past the ten minutes above is loaded anew where it stood.
+- Subtitles: a Chromecast is given the text ones beside the film and told
+  which to show; an AirPlay TV gets them in the HLS list, so a film with
+  one chosen goes in pieces there. Picture ones are burned in, which encodes
+  the film again. They can be changed while the TV plays.
+
+Threats of the pieces, each with a test (`movies_cast_film_test.rs`,
+the shared casting's own, `hls.rs`, `keyframes.rs`, ffmpeg's `sandbox.rs`):
+
+- Someone else on the network asks for a piece, or guesses at one: every
+  name is under the same random address, to the one TV, and none answers
+  once the cast ends or the film is loaded anew
+  (`a_tvs_pieces_go_to_the_tv_alone`,
+  `a_refused_picture_is_converted_and_the_old_address_ends`).
+- A TV jumping about keeps a box busy: one conversion at a time, the one
+  before ended first, and requests at once share it
+  (`a_jump_begins_another_conversion_and_ends_the_one_before`,
+  `requests_at_once_share_one_conversion`).
+- A damaged film's index or a conversion's bytes: refused, never a panic,
+  and lengths are bounded (`a_damaged_index_is_none_and_never_a_panic`,
+  `damage_is_said_and_never_a_panic`).
+- A receiver that is not the TV: it must prove itself (casting.md) before
+  an address is sent, and nothing is served before that.
 - Later, kept open: an Android TV app. The library, metadata, progress and
   players are the app's own code, so an Android TV build is the same app
   with a layout for a remote control; nothing in the library or the
@@ -537,8 +627,7 @@ drawn first on a canvas for David:
   back and on, the sound (mute and a level, kept in the person's
   choices), subtitles, cast, the whole screen. The controls and the
   cursor go after three seconds with the pointer still while it plays and
-  come back with any movement or key; paused, a play button stands in the
-  middle and the controls stay. A click on the picture plays or pauses, a
+  come back with any movement or key; paused, the controls stay. A click on the picture plays or pauses, a
   double click is the whole screen, and Space or K pauses whichever
   control was used last. The element is held to what the person asked:
   a play from anything else (a player readied ahead, a stream begun
@@ -553,7 +642,7 @@ drawn first on a canvas for David:
   once. A place saved on another device reaches this one by the change
   feed: the person's own storage signals Files, which names Movies too,
   and the Movies screen reads again in place.
-- Import (above) and Settings, Movies (posters and details, subtitle search
+- Import (above) and Movies settings (posters and details, subtitle search
   and account, downloads, auto-remove, phone-friendly copies). Built:
   posters and details on or off, subtitle language and size, auto-remove
   and the episodes kept ahead, what this device holds.
@@ -701,15 +790,33 @@ Built:
   burned in by a converter (`plan::args` `burn`, on a box or here). The
   language and size chosen are the person's (`movies/prefs` in their own
   storage, every device), and a video in that language opens with it.
-- Downloads (`core/movies/store`, `movies_download`): Download in the
-  ribbon (a film, or the season shown) keeps the video on this device in
-  4 MiB parts sealed under its own cache key, the phone-friendly copy on a
-  phone when there is one; the player reads those parts first, with no
-  storage at all. Within a quarter of the free space; the oldest watched
-  downloads make room, never one not watched. A Downloads dialog lists
-  them, removes one, and sets auto-remove (a download watched to the end
-  goes, and the show's next episodes, up to a number set, come down).
-  They go with the device's sealed cache when it is locked out.
+- Downloads: "Keep on this device" is the shared piece (storage.md, Kept on
+  this device); Movies only says which stored files a thing is
+  (`app/movies/src/movies_here.rs`, `Movies::files_of`): each video as it was
+  added, with its subtitles.
+  - By ids that outlive a rename: a film (`f/<title>`), a season
+    (`s/<show>/<n>`), a show's next episodes (`n/<show>`), one file
+    (`v/<video>`). An episode added to a kept season comes by itself, after a
+    sync too, with Movies not opened.
+  - "Remove once watched" (off by default): a film watched to the end is let go
+    of, and a season is its episodes not watched and the show's next ones, as
+    many as were chosen.
+  - What Movies downloaded by itself before is taken over (`take_over`): kept
+    first, and its old parts go only once all of the video is there, or the
+    person let go of it. Until then it plays from them. An earlier version
+    finds what was not taken over as it left it, and downloads the rest anew.
+  - A family's library is another account's records, which the shared piece
+    does not keep yet: there Movies still keeps 4 MiB parts sealed under its
+    own cache key, within a quarter of the free space, the oldest watched
+    making room.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | A film downloaded before is lost, or does not play while it moves | its old parts go last | `a_download_of_before_is_taken_over_and_plays_all_the_while` |
+  | One let go of comes back by itself | what is taken over is marked, once | `a_download_of_before_let_go_of_does_not_come_back` |
+  | A library not read yet looks empty, and what is kept is thrown out | an error, on which nothing goes | `a_library_not_read_yet_lets_go_of_nothing` |
+  | A film in Trash stays on the disk | it is no file of what is kept until it is back | `a_film_in_trash_is_not_kept_and_is_again_once_put_back` |
+  | Watched films go though nobody chose that | only with "Remove once watched" | `a_film_watched_to_the_end_is_let_go_of_only_where_that_was_chosen` |
 - Checked under systemd in a VM (`tests/movies/convert-vm`, 2026-12-10):
   two conversions at once on the box's converter service, each as its own
   user id with no other group and no capability left (it drops them all,
@@ -739,11 +846,9 @@ Not yet:
   library, its members' boxes: they need the box to know whose it is,
   which it does not, and the metered allowance); the phone-friendly copy;
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
-- MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
+- OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
-  language and size are also in Settings, Movies.
-- Casting a film that needs converting (relaying converted pieces to the
-  TV); AirPlay 2's encrypted control channel; Cast revocation lists.
+  language and size are also in Movies settings.
 - A family library's videos converted on boxes (the library owner's and
   members' boxes): they convert on the viewer's device.
 

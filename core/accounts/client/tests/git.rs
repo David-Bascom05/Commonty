@@ -138,5 +138,6 @@ fn numbers_come_one_after_another_and_the_guests_ledger_comes_signed() {
     assert_eq!(second, first + 1);
     assert_ne!(ticket, other);
     let ledger = u.guests_ledger(&d, &dev).unwrap();
+    let ledger = &ledger["records"][0];
     assert!(ledger["body"].is_string() && ledger["sig"].is_string(), "{ledger}");
 }
