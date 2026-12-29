@@ -7,6 +7,7 @@ mod music_archive;
 mod music_cast;
 mod music_cast_serve;
 mod music_lookup;
+mod music_named;
 mod music_podcast;
 mod music_queue;
 // they stand on the test device, which is unix-only

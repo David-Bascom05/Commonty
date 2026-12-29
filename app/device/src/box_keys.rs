@@ -215,6 +215,14 @@ impl BoxKeys {
         self.keys_of(box_key).iter().all(|(public, _)| self.off.contains(public))
     }
 
+    /// The key a claim of the box is made with again: the latest that no mark
+    /// takes off the list. With none the claim makes a new one, so a box that
+    /// is added again is on the list on every device; a mark is never taken
+    /// back, since another device's copy would only bring it again
+    pub(crate) fn to_claim_with(&self, box_key: &str) -> Option<String> {
+        self.keys_of(box_key).into_iter().map(|(public, _)| public).find(|public| !self.off.contains(public))
+    }
+
     /// The keys made for one box, by their public halves, the latest first
     pub(crate) fn keys_of(&self, box_key: &str) -> Vec<(String, Added)> {
         let mut all: Vec<_> = self.boxes.iter().filter(|(_, a)| a.box_key == box_key).map(|(k, a)| (k.clone(), a.clone())).collect();
@@ -538,6 +546,25 @@ mod tests {
         let j = joined(&with(&[a_box("b1", 1, 1)], &[]), &with(&[a_box("b1", 2, 2)], &[]));
         assert_eq!(boxes(&j), ["b1"]);
         assert_eq!(j.keys_of("b1").iter().map(|(_, a)| a.added).collect::<Vec<_>>(), [2, 1]);
+    }
+
+    #[test]
+    fn a_box_taken_off_is_claimed_with_a_new_key_and_no_old_copy_hides_it() {
+        let mut here = with(&[a_box("b1", 1, 1)], &[]);
+        let first = public_of(&a_box("b1", 1, 1).seed).unwrap();
+        // a claim whose answer was lost is made again with the same key
+        assert_eq!(here.to_claim_with("b1"), Some(first));
+        here.take_off("b1");
+        let marked = here.clone();
+        assert_eq!(here.to_claim_with("b1"), None);
+        // added again by a clock that is behind: still that key, not the marked one
+        here.add_box(a_box("b1", 3, 0)).unwrap();
+        let again = public_of(&a_box("b1", 3, 0).seed).unwrap();
+        assert_eq!(here.to_claim_with("b1"), Some(again));
+        for j in [joined(&here, &marked), joined(&marked, &here)] {
+            assert!(!j.is_off("b1"));
+            assert_eq!(j.keys_of("b1").len(), 2);
+        }
     }
 
     #[test]
