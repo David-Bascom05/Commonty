@@ -10,6 +10,7 @@ import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
+import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
 
@@ -129,7 +130,7 @@ export const photo = {
     // kept on this device, by its own id: what it is said to be there has
     // nothing of the photo but its day
     const keeps = () => [{ app: "photos", id: `p/${list[at].id}`, title: `${list[at].media === 1 ? "Video" : "Photo"}, ${when(list[at].taken, false)}` }];
-    const keeper = act("Keep on this device", phone ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
+    const keeper = act("Keep on this device", onPhone() ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
     const drawKept = () => {
       if (!list[at]?.taken) return;
       const { state, pct } = here.stateOf(keeps());
@@ -213,7 +214,7 @@ export const photo = {
           invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
             if (list[at] !== e) return;
             const more = [row("Lens", lens(s)), row("Exposure", exposure(s))].filter(Boolean);
-            (camera ?? taken).after(...more);
+            (camera ?? taken)?.after(...more);
           }, () => { /* the original is out of reach: the rest of the details stand */ });
         });
         looked.observe(facts);
