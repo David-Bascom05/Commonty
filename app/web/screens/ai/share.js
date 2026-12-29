@@ -24,8 +24,8 @@ function said(s) {
   const mine = [...from.map((a) => (a === "memory" ? "what is remembered about you" : `your ${APPS[a]?.name ?? a}`)), ...projects.map((p) => givenOf(p))];
   return [
     s.state === "update" ? (s.same ? "The shared copy has everything in this chat." : `Shared on ${new Date(s.at * 1000).toLocaleDateString()}. What came since is not in it yet.`)
-      : s.state === "changed" ? "Somebody changed the shared copy, so it stays as it is and a new one is made."
-        : s.state === "gone" ? "The shared copy is not there any more, so a new one is made." : null,
+      : s.state === "changed" ? "Somebody changed the shared copy. Theirs stays, and this one goes beside it."
+        : s.state === "gone" ? "The shared copy is not there any more, so it is put there again." : null,
     s.change.length ? `Can open and change it: ${s.change.join(", ")}` : null,
     only.length ? `Can only open it: ${only.join(", ")}` : null,
     `Its file: ${s.name}`,
@@ -34,6 +34,15 @@ function said(s) {
     mine.length ? `Answers in it were made from ${mine.length > 1 ? `${mine.slice(0, -1).join(", ")} and ${mine.at(-1)}` : mine[0]}. Read them first.` : null,
     "Later messages are not added by themselves. Who opened it may keep a copy.",
   ].filter(Boolean);
+}
+
+// a space said no, after the press: told once, over the chat it is about
+export function refusedShares(chat, all, done) {
+  return all.map(({ space, why }) => {
+    const name = spaceList().find((s) => s.id === space)?.title ?? "a shared space";
+    const n = el("c-notice", { tone: "warn", text: `This chat is not shared with ${name}: ${why[0].toLowerCase()}${why.slice(1)}. The chat is here as it was.` });
+    return el("div", { className: "ai-refused" }, n, el("c-button", { label: "OK", size: "small", variant: "secondary", onclick: () => ask({ do: "shareDrop", chat, space }).then(done, fail) }));
+  });
 }
 
 export async function shareChat(chat, leaf) {
@@ -47,7 +56,8 @@ export async function shareChat(chat, leaf) {
   const yes = el("c-button", { label: "Share", size: "small", disabled: true, onclick: async () => {
     yes.disabled = true;
     try {
-      const { meta } = await ask({ do: "share", chat, leaf, space: to.id, seen: see.seen });
+      const { meta, again } = await ask({ do: "share", chat, leaf, space: to.id, seen: see.seen });
+      if (again) { await look("This is new since you looked."); return; }
       const c = ai.opened.get(chat);
       if (c) c.meta = meta;
       pop.close();
@@ -59,7 +69,7 @@ export async function shareChat(chat, leaf) {
     await pickSpace(to.id);
     go("files", { view: "search", query: see.name });
   } });
-  const look = async () => {
+  const look = async (first) => {
     const mine = ++asked;
     yes.disabled = true;
     lines.replaceChildren(el("p", { text: "…" }));
@@ -67,7 +77,7 @@ export async function shareChat(chat, leaf) {
       const s = await ask({ do: "shareSee", chat, leaf, space: to.id });
       if (mine !== asked) return;
       see = s;
-      lines.replaceChildren(...said(s).map((text) => el("p", { text })));
+      lines.replaceChildren(...[first, ...said(s)].filter(Boolean).map((text) => el("p", { text })));
       yes.label = s.state === "update" ? "Update the shared copy" : "Share";
       yes.disabled = s.same;
       open.hidden = s.state !== "update";

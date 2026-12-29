@@ -81,7 +81,7 @@ impl Device {
         let after = waiting.last().map(|w| (w.kept.clone(), w.name.clone()));
         if let Some((_, name)) = &after { edit.name = name.clone(); }
         let (_, at) = self.space_item_queue(app, edit, over, bytes, after.map(|a| a.0))?;
-        for w in refused { self.shared_drop(&w.kept)?; }
+        for w in refused { self.upload_let_go(&w.kept)?; }
         Ok(at)
     }
 
@@ -91,6 +91,13 @@ impl Device {
         self.queue_shared_own(Some(Own { app: app.into(), over }), None, &record, &name, &mut std::io::Cursor::new(bytes), Some(edit), after)?;
         self.shared_send();
         Ok(out)
+    }
+
+    /// What the space refused of an item is let go, with its row in Files
+    pub fn space_item_drop(&self, record: &str, thing: &str) -> Result<(), String> {
+        let refused = self.space_all()?.into_iter().filter(|w| w.record == record && w.namespace.as_deref() == Some(thing) && self.refused_why(&w.kept).is_some());
+        for w in refused { self.upload_let_go(&w.kept)?; }
+        Ok(())
     }
 
     /// What is known here of an item, asking nobody

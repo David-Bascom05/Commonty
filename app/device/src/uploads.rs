@@ -1092,6 +1092,16 @@ impl Device {
         self.tell_page("files");
     }
 
+    /// One the space refused, let go by the app whose it is: its row goes too
+    pub(crate) fn upload_let_go(&self, kept: &str) -> Result<(), String> {
+        self.shared_drop(kept)?;
+        self.uploads_change(|q| {
+            if let Some(id) = q.items.iter().find(|i| matches!(&i.source, Source::Kept(k) if k == kept)).map(|i| i.id) { q.drop_item(id); }
+        })?;
+        self.tell_page("files");
+        Ok(())
+    }
+
     /// Files dropped on the window: kept until the page says where to
     pub fn upload_dropped(&self, paths: Vec<PathBuf>) {
         let _ = queue(self, |q| q.dropped = paths);

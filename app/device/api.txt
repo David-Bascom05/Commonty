@@ -1167,6 +1167,7 @@ crate::shared::items: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct
 crate::shared::items: impl Device
 crate::shared::items: impl Device :: pub fn space_item(&self, record: &str, thing: &str) -> Result<Item, String>
 crate::shared::items: impl Device :: pub fn space_item_again(&self, app: &'static str, record: &str, thing: &str, name: &str, over: Key, bytes: &[u8]) -> Result<u64, String>
+crate::shared::items: impl Device :: pub fn space_item_drop(&self, record: &str, thing: &str) -> Result<(), String>
 crate::shared::items: impl Device :: pub fn space_item_new(&self, app: &'static str, record: &str, name: &str, bytes: &[u8]) -> Result<(String, u64), String>
 crate::shared::items: impl Device :: pub fn space_people(&self, app: &'static str, record: &str, thing: Option<&str>) -> Result<Vec<(String, bool)>, String>
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename

@@ -1571,18 +1571,20 @@ into shared spaces (`space_writes`), and with a space the person may add to.
   keeps the words of a first question that was edited since. An update keeps
   the name the file has.
 - **Later messages** are not added. "Update the shared copy" writes a new
-  version of the same file. The chat keeps what it put there last: a copy
-  somebody changed, moved or deleted is left as it is, and a new one is made
-  beside it.
-- Nothing there is written over: a new copy is an item of its own, under a name
-  that is free, so a file somebody makes with that name at the same moment stands
-  beside it and the copy is renamed; a new version only on the file that was read and is
-  what was put there: one that can't be read, or is still being sent, is looked
-  at again, not taken for unchanged. The new version is read and written in one
-  step: what somebody saves between the look and the press stays, and the
-  person looks again.
-- Sharing asks the space each time who can read it, so it needs a connection.
-  One that cannot be written there is said, and nothing waits to be sent.
+  version of the same file.
+- **The press is enough.** The copy is kept sealed on this device and goes by
+  itself through the queue Files' own go by (shared-content.md, With no
+  connection): with no connection, after a lock and after a restart too. The
+  chat knows it as shared from then on, and nobody is told that it waits.
+- **Nothing there is written over.** A new copy is an item of its own; a name
+  that is there keeps its file, and the copy gets a number. A new version goes
+  only over what the chat put there last. What somebody made of it stays, and
+  the new one goes beside it and is the chat's copy from then on. One that was
+  deleted is put there again.
+- **Who can read it** is shown as this device last knew, and asked again
+  behind. Only a space it never read says that it has to connect once.
+- **A real no** (the person was taken off) is said once over the chat, which is
+  as it was; read, it is let go here and in Files.
 - Taking it back is deleting the file in Files. Deleting the chat leaves it.
 
 ### What search needs of a box release

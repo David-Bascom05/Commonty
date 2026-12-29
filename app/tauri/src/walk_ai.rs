@@ -11,6 +11,7 @@ use tauri::Manager;
 struct World {
     dropped: u8,
     stopped: u8,
+    refused: bool,
     // what the system's speech service was asked to say, and to stop
     aloud: Vec<Value>,
     settings: Value,
@@ -63,6 +64,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         *w = Some(World {
             dropped: 0,
             stopped: 0,
+            refused: false,
             aloud: vec![],
             visited: Value::Null,
             monty: json!({ "pin": null, "known": true }),
@@ -410,11 +412,18 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             })
         }
         Some("keep") => Ok(json!({ "name": action["name"] })),
+        // the walk's own: the space says no to what was shared
+        Some("walkRefuse") => { w.refused = true; Ok(json!({})) }
+        Some("shares") => Ok(json!({ "refused": if w.refused { json!([{ "space": w.chats.iter().find(|c| c["id"] == action["chat"]).ok_or("no such chat")?["shared"][0]["space"], "why": "You cannot add files there" }]) } else { json!([]) } })),
+        Some("shareDrop") => {
+            w.refused = false;
+            Ok(json!({ "meta": w.chats.iter().find(|c| c["id"] == action["chat"]) }))
+        }
         Some(what @ ("shareSee" | "share")) => {
             let c = w.chats.iter_mut().find(|c| c["id"] == action["chat"]).ok_or("no such chat")?;
             let had = c["shared"].is_array();
             if what == "share" {
-                if action["seen"] != "seen" { return Err("Look at it again".into()); }
+                if action["seen"] != "seen" { return Ok(json!({ "again": true })); }
                 c["shared"] = json!([{ "space": action["space"], "name": "Packing list.md", "sum": "", "size": 1, "at": 1_797_300_000 }]);
                 return Ok(json!({ "name": "Packing list.md", "meta": c }));
             }

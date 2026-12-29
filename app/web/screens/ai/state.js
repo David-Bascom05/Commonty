@@ -87,7 +87,13 @@ export async function openChat(id) {
     records.delete(w.id);
     leaf = w.parent;
   }
-  ai.opened.set(id, { meta: r.meta, records, leaf });
+  ai.opened.set(id, { meta: r.meta, records, leaf, refused: [] });
+  await loadShares(id);
+}
+// the copies of the opened chat that a space said no to
+export async function loadShares(id) {
+  const c = ai.opened.get(id);
+  if (c?.meta.shared?.length) c.refused = await ask({ do: "shares", chat: id }).then((r) => r.refused, () => []);
 }
 
 export const words = (r) => r.parts?.filter((p) => p.type === "text").map((p) => p.text).join("\n") ?? "";
