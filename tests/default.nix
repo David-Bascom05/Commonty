@@ -807,6 +807,7 @@ in
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -897,6 +898,10 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -1180,6 +1185,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then
