@@ -247,6 +247,104 @@ identity. The device must join or restart MLS through current membership
 checks before writing; a restarted group uses a new generation at the log's
 end. The existing root-only recovery waiting/contestation rules still apply.
 
+## With no connection
+
+Files shows a space at once from what this device has
+(`app/device/src/shared/waiting.rs`): its list as last read here, and over it
+what was saved here and is not sent yet, marked "Not sent yet". Such a file
+opens from its sealed queue. The list is read again behind the window, and the
+screen is told only of a change. A folder whose boxes do not answer keeps the
+files it was last known to have; the users service decides which folders there
+are. The list of the person's spaces is kept the same way, and used only while
+the users service cannot be reached, so a space opens after a restart too.
+
+What waits is known by its item's id. A file queued with a name alone stands
+beside one of the same name, never in its place. When it is sent it becomes a
+file of its own if it is another's (`apply_file_edit`).
+
+A save knows the version it was made from: the file's mark (its bytes and
+time) as the boxes have it, else as the kept list had it. So one made with no
+connection is the file's next version when nobody touched it, and a second
+one goes after the first. When its file is there no more, deleted or under
+another name, the save is held before anything is written and Files asks where
+it goes (`shared/placed.rs`; files.md, Shared spaces). That it is held stands
+sealed in `shared/beside`: the queue's own form is unchanged, since app 0.14
+refuses one it does not know. That version sends a held save as it always did,
+as a file beside.
+
+A file that was renamed and then changed too has neither name nor mark of the
+one the save was made from: it is told as deleted.
+
+Not yet: opening a sent file with no connection, and moving from one shared
+folder to another.
+
+### Renaming
+
+A file or folder of a space gets another name, and moves within the shared
+folder it is in, by its item's id (`shared/names.rs`). What stands at the top
+of a space is an item of its own: it is renamed there, and not moved.
+
+- It shows at once, marked "Not sent yet", with or without a connection, and
+  stands sealed on the device (`shared/names`) until the space has it. The
+  queue of saves is unchanged, so app 0.14 still sends what is in it.
+- What was saved here before a rename is sent before it. A file saved after it
+  is saved under the name the space still has, and goes first too.
+- A new file saved under the name one was renamed from is a file of its own: it
+  goes after the rename (`names_before`).
+- A taken name gets a number, when it is asked and when it is sent. Nothing is
+  written over. A file that somebody else deleted or renamed meanwhile stays
+  as they left it.
+- Who may no longer write there is told that the file keeps its name.
+- A file stays its author's: what they signed, with the name it had, goes with
+  it in the item's list (`renamed`). App 0.14 passes over it; if that version
+  then changes the same item, the proof is gone and the file counts as put
+  there by who renamed it.
+- What this device sent is in the list it keeps before it leaves the queue, and
+  a reading that began earlier is not kept over it: no name flickers back.
+
+### Trash
+
+What is deleted in a space goes to the Trash of its own item: the file gets the
+name `.commonty/trash/<when>/<name>` there (`trash_name`, `space_bin`).
+Nothing is deleted for good, by anybody, and nothing empties it.
+
+- It is a rename: at once, with or without a connection, kept sealed, sent
+  after what was saved before it. Two files of one name may be in it.
+- Whoever may write there may delete and put back, whoever put it there. Who
+  may read the item may read what is in its Trash, as before.
+- Put back gives it the name it had; a taken one gets a number. A folder goes
+  into the one that is there by now.
+- A save made offline over a file that is in Trash by now is asked about like
+  one whose file is gone. Its delete from this device asks nothing.
+- `entries` leaves Trash out, so no list, search or app shows it;
+  `every_entry` has it.
+- App 0.14 does not know of it: it shows such a file under that name, in a
+  folder `.commonty`, and changes it like any other.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Someone with the disk reads a space's file names | the list is sealed to the device key, as the queue is | `a_save_with_no_connection_shows_at_once_and_after_a_restart` |
+| It is shown while locked | read only in an unlocked sitting | the same |
+| A file that waits hides another member's of the same name | matched by the item's id | `what_waits_is_over_its_own_item_only` |
+| A member who was taken out still sees the list | the users service's own word takes it from the disk; no answer does not | `the_list_of_a_space_goes_with_the_membership` |
+| A save whose file is gone brings it back, or lands under a name nobody chose | held before anything is written, in the sealed queue, until the person says | `a_save_whose_file_was_deleted_meanwhile_waits_for_the_person`, `a_save_whose_file_was_renamed_meanwhile_waits_for_the_person` (`app/org`) |
+| One that is held keeps the others back, or is forgotten at a restart | it is passed over in its turn, and stands on the disk | the same |
+| The page's answer names a file outside the queue | only one that waits is taken, and its name is made from its id | `a_kept_files_id_is_never_a_path` |
+| Two saves of one file go in the wrong order, or beside each other | the second waits for the first and is made from it | `a_save_over_a_file_with_no_connection_is_its_next_version` |
+| A rename falls on another item's file of that name | by the item's id | `a_rename_is_shown_on_its_own_item_and_on_what_was_saved_before_it`, `a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved` |
+| It is lost at a restart, or its names can be read on the disk | kept sealed to the device key | the latter |
+| It writes over, or brings back, what somebody else did meanwhile | a taken name gets a number; what is gone stays gone | `a_rename_that_comes_second_takes_nobodys_file` |
+| A new file under the old name lands on the renamed one | it waits for the rename, and is made from nothing | `a_new_file_under_the_name_one_was_renamed_from_is_a_file_of_its_own` |
+| It goes out of the shared folder, to people who could not read it | refused on the device | `a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved` |
+| One the space refuses is tried for ever, or dropped in silence | the users service's own word lets it go, and Files says so | `a_rename_the_space_refuses_is_said_and_let_go` |
+| Who renames another's file may then take it back, for good | the author's own signature goes with the file | `a_renamed_file_stays_its_authors` |
+| A delete in a space is for good, or lost at a restart | it is a rename into the item's Trash | `what_is_deleted_in_a_space_is_in_its_trash_and_comes_back` |
+| Putting back writes over what is there by now | a taken name gets a number, that of another item too | the same |
+| "Put back" names a file that is not in Trash, or "Delete" one that is | refused on the device | the same |
+| A save over a file somebody deleted meanwhile lands in Trash unseen | a file in Trash is not found by its mark: the save is held | `a_save_whose_file_is_in_trash_by_now_waits_for_the_person` |
+| App 0.14 cannot open an item in which a file was renamed | a field it passes over | `an_older_app_reads_an_item_with_a_renamed_file` |
+| A device taken out of the account keeps the lists | they go where it learns it left | `no_list_stays_once_the_device_left_the_account` |
+
 ## Completion checks
 
 Organisations are on (2026-12-07). Each check and where it is exercised

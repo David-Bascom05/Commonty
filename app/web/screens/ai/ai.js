@@ -11,6 +11,7 @@ import { confirmPopup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
 import { APPS, CHATGPT, ai, answerers, asked, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -294,7 +295,7 @@ function composer(chatId, meta) {
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
   const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
-  bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), act);
+  bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), talkButton(box), act);
   const button = () => {
     where.refresh();
     ahead();
