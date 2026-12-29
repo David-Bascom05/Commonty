@@ -21,6 +21,7 @@ crate::audio: impl Place :: pub fn hear(&mut self, pcm: &[i16])
 crate::audio: impl Place :: pub fn words(&mut self, new: usize)
 crate::audio: pub const RATE: usize
 crate::audio: pub fn speech_end(pcm: &[i16], threshold: f32) -> Option<usize>
+crate::clock: pub fn told(text: &str, last: bool) -> Cow<'_, str>
 crate::commit: #[derive(Debug, Default)] pub struct Committer
 crate::commit: impl Committer
 crate::commit: impl Committer :: pub fn begin(&mut self, made: &str, last: bool)
