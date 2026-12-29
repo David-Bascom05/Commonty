@@ -624,7 +624,7 @@ impl Mover<'_> {
                 put(&name, self.floats(&p.text(&name)?, drawn.get(&name).copied())?);
             } else if name.starts_with("xl/charts/") && !own.starts_with("style") && !own.starts_with("colors") {
                 let xml = p.text(&name)?;
-                put(&name, changed(&xml, "", &mut |n| if n.tag.name == "f" && n.kids.is_empty() { self.words(n, &xml, usize::MAX) } else { Ok(Do::default()) })?);
+                put(&name, changed(&xml, "", &mut |n| if matches!(n.tag.name, "f" | "sqref") && n.kids.is_empty() { self.words(n, &xml, usize::MAX) } else { Ok(Do::default()) })?);
             } else if name.starts_with("xl/ctrlprops/") {
                 put(&name, changed(&p.text(&name)?, "", &mut |n| self.attrs(n, &["fmlaLink", "fmlaRange", "fmlaTxbx", "fmlaGroup"], usize::MAX))?);
             } else if name.starts_with("xl/pivotcache/pivotcachedefinition") {

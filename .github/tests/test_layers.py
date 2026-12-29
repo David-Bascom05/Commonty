@@ -300,7 +300,7 @@ WRITES = {
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
     "app/tauri/src/commands.rs": (3, 1, "no: an original, a PDF's copy, or a page's file, saved where the person picked; a translation: `save_file` keeps it in the inbox while a sync has storage"),
-    "app/files/src/sheets.rs": (0, 1, "yes: what was typed in an open Excel file since it was last saved, if the app ends; saving gives it to storage, and the window asks before the file is left"),
+    "app/files/src/sheets.rs": (0, 2, "no: what is not saved in an open Excel file is kept on this device (kept.rs), and there again when it is opened next; saving gives it to storage. A new spreadsheet is empty when it is written"),
     "app/dictation/src/known.rs": (1, 0, "no: a test's, a desktop file that is not the app's"),
     "app/dictation/src/lib.rs": (0, 1, "no: a transcript, made from its recording again"),
     "app/translate/src/lib.rs": (2, 0, "yes: the languages chosen, on this device alone; the mark of a download: no"),

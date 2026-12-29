@@ -147,11 +147,34 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | DXF, as text | layers with their colours, those off in the file off here too; lines, bends, curves, hatching, blocks, dimensions, texts in our own strokes. What stands on a sheet of paper isn't shown, solids are counted beside the size | the same |
 | DWG since AutoCAD 2000, on Linux | the model space, worked out by the same program that draws STEP files: layers with their colours, those off or frozen off here too, blocks, line types, hatching, dimensions, texts in strokes. Sheets of paper aren't shown, nor what hides other things (a wipeout); solids and pictures are counted beside the size. An older file says that it is one | the same, by entity |
 | CSV, TSV | rows and columns; the first row names them. Lines of notes before it, begun with #, stand whole above the table | by cell, and rows and columns added or removed; the changed rows alone, or all |
-| Excel (.xlsx, .xlsm) and OpenDocument (.ods) | the sheets as tabs; each cell as Excel shows it (days, money, percent, colours of its format), or in the words an .ods keeps; widths and heights, cells made one, rows and columns that stand still, plain looks, links. A formula shows its result as last saved; none is worked out until the person changes the file. The person's own Excel files are changed too (sheets-edit.md). A number without room is shorter or ####, never cut. Charts, pictures, comments, colours by value, macros and hidden sheets are left out and named beside the size | after or before, sheet by sheet; not marked what changed |
+| Excel (.xlsx, .xlsm) and OpenDocument (.ods) | the sheets as tabs; each cell as Excel shows it (days, money, percent, colours of its format), or in the words an .ods keeps; widths and heights, cells made one, rows and columns that stand still, plain looks, links, notes on cells (sheets-edit.md). A formula shows its result as last saved; none is worked out until the person changes the file. The person's own Excel files are changed too (sheets-edit.md). A number without room is shorter or ####, never cut. Charts are drawn over the cells (below). Pictures, an .ods file's comments, colours by value, macros and hidden sheets are left out and named beside the size | after or before, sheet by sheet; not marked what changed |
 | Word (.docx, .docm) and OpenDocument (.odt) | pages one under the other: headings, looks of letters, lists with their numbers, tables, pictures, links, notes, what stands at the head and foot. A page ends where the document says so or where its program last ended one; where the file doesn't say, there are no page numbers. On a phone the words take the width there is. Text put in by tracked changes is shown, deleted text is left out; formulas, shapes, charts, comments and macros too, and named beside the size | after or before |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
 triangles is no change.
+
+## Charts in a spreadsheet
+
+`read/chart.js` reads what a chart draws and from which cells, `read/plot.js` works
+out its marks from that, with nothing of the page, and `sheets.js` paints them.
+
+- Columns, bars, lines, areas, pies, rings and dots, side by side, one on the other or
+  as shares of a whole, two kinds in one, a second axis; those in 3D are drawn flat.
+  Radar, bubble, stock and surface charts, pies of a pie and the kinds Excel has had
+  since 2016 are not drawn, and named beside the size, as is a sheet that is a chart.
+- Its numbers are those its cells hold now, on whichever sheet, hidden ones too, so a
+  changed cell changes it at once. What Excel last drew stands in where a cell can't be
+  found: another file's, or a name's. Rows and columns that are hidden are left out, as
+  in Excel, unless the chart says otherwise.
+- A result out of date (`?`) and an error leave a gap; words count as 0.
+- Colors are the file's; without any, its theme's in Excel's order. Its letters, the
+  places a person gave its parts, trend lines, error bars and slices pulled out are
+  not taken over, and days along an axis stand evenly.
+- A bar or a point says its number under the pointer, or a tap. The chart lies over the
+  cells under it, which can be reached by the keys.
+- In the person's own Excel files one can be made, moved, sized and taken out
+  ([sheets-edit.md](sheets-edit.md)).
+- 200 charts to a sheet, 255 series and 100,000 numbers to a chart are the most.
 
 ## One way to read a file
 
@@ -268,6 +291,7 @@ and `tests/window/previews.mjs` (a real browser).
 | a Word, Excel or OpenDocument file that runs or fetches: macros, a remote picture or template, a link to a script | nothing but the package's own files is read, macros never; the page is made of our own elements, with words set as text. Only http, https and mail addresses are links, and one that is pressed says where it leads, to be copied: it opens nothing | nothing is read from outside the package (tests/web/office.test.mjs); a link goes nowhere (window) |
 | such a file that stands for far more than it holds: a row repeated a million times, a note called for again and again, tags in tags | one budget for the file: 5 million cells, a million blocks and runs, 40 million characters, repeats counted each time; tables 24 deep, tags 250; a style after itself ends | a small file that asks for too much ends soon (tests/web/office.test.mjs) |
 | a sheet shown otherwise than Excel shows it | a cell out of its order or its row, two in one place, a number that is none refuse the file; a number's format we don't know is said beside the size | a sheet that says two things of one place is refused; numbers, days and hours as Excel writes them (tests/web/office.test.mjs) |
+| a chart that is damaged, points at millions of cells, or shows other numbers than its cells | its file is read as a tree of 400,000 parts, 100 deep, at most; what it takes from cells has an end; a chart that can't be read is named and the cells are shown | damaged and odd ones end plainly, and a changed cell changes its bar (tests/web/office.test.mjs, tests/window/previews.mjs) |
 | a file with a password, or from before 2007, taken for a damaged one | each has a sentence of its own | refused in words (tests/web/office.test.mjs) |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |

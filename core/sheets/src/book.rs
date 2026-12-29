@@ -4,7 +4,8 @@ use crate::formula::{self, Area, Expr, Uses, COLUMNS, ROWS};
 use crate::graph::{Around, Graph};
 use crate::load::{self, Loaded};
 use crate::package::Package;
-use crate::styles::{Look, Made, Numbers, Shape, Styles};
+use crate::series::How;
+use crate::styles::{Borders, Look, Made, Numbers, Shape, Styles};
 use crate::work::{year, Run};
 use crate::{functions, typed, Order, Refused, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -14,12 +15,13 @@ use std::sync::Arc;
 pub(crate) type Key = (usize, u32, u32);
 
 /// cells changed at once, and all that undo keeps
-const AT_ONCE: usize = 100_000;
+pub(crate) const AT_ONCE: usize = 100_000;
 const KEPT: usize = 2_000_000;
 /// characters of a cell, as in Excel
 const LONGEST: usize = 32_767;
-const NONE: Refused = Refused("There is no such cell.");
-const MANY: Refused = Refused("That is more cells than can be changed at once.");
+pub(crate) const NONE: Refused = Refused("There is no such cell.");
+pub(crate) const MANY: Refused = Refused("That is more cells than can be changed at once.");
+const OVER: &str = "A formula over several cells can't be copied here.";
 /// functions that fetch or run something: never typed here, whatever the file has
 const REACHES_OUT: [&str; 4] = ["WEBSERVICE", "RTD", "CALL", "REGISTER.ID"];
 /// the year where the clock says none
@@ -239,10 +241,12 @@ pub struct Book {
     again: Vec<Key>,
     /// what was copied: how many rows and columns, and its cells
     held: Option<Held>,
-    /// the book before rows or columns last came or went, each with what was
+    /// the book before rows, columns or sheets last came or went, each with what was
     /// done to it; and those taken back
     earlier: Vec<Book>,
     began: Option<Key>,
+    /// where to look once it is taken back, if not there
+    back: Option<Key>,
     later: Vec<Book>,
 }
 
@@ -281,7 +285,7 @@ impl Book {
                 }
             }
         }
-        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None, began: None, earlier: Vec::new(), later: Vec::new() })
+        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None, began: None, back: None, earlier: Vec::new(), later: Vec::new() })
     }
 
     /// The sheet of this name
@@ -316,7 +320,7 @@ impl Book {
         Said { text, fixed: self.fixed(sheet, row, column), style }
     }
 
-    fn fixed(&self, sheet: usize, r: u32, c: u32) -> Option<Refused> {
+    pub(crate) fn fixed(&self, sheet: usize, r: u32, c: u32) -> Option<Refused> {
         let Some(s) = self.sheets.get(sheet).filter(|s| s.file.is_some() && r < ROWS && c < COLUMNS) else { return Some(NONE) };
         let within = |all: &[Area]| all.iter().any(|a| a.holds(r, c));
         if s.locked && self.styles.get(s.style(r, c)).locked {
@@ -328,7 +332,7 @@ impl Book {
         } else if self.tables.iter().any(|t| t.sheet == sheet && t.head > 0 && t.area.top == r && t.area.holds(r, c)) {
             Some(Refused("The headings of a table can't be changed here."))
         } else if s.merged.iter().any(|a| a.holds(r, c) && (a.top, a.left) != (r, c)) {
-            Some(Refused("This cell is joined to the one before it."))
+            Some(Refused("This cell is merged with the one before it."))
         } else {
             None
         }
@@ -458,12 +462,8 @@ impl Book {
         if !a.is_real() {
             return Err(NONE);
         }
-        let (first, rest) = if across { (Area { right: a.left, ..a }, Area { left: a.left + 1, ..a }) } else { (Area { bottom: a.top, ..a }, Area { top: a.top + 1, ..a }) };
-        if rest.top > rest.bottom || rest.left > rest.right {
-            return Ok(self.told(&[]));
-        }
-        let held = self.hold(sheet, first, false)?;
-        self.lay(&held, sheet, rest, now, false)
+        let first = if across { Area { right: a.left, ..a } } else { Area { bottom: a.top, ..a } };
+        self.spread(sheet, first, a, How::Copied, now)
     }
 
     fn lay(&mut self, held: &Held, sheet: usize, to: Area, now: f64, follow: bool) -> Result<Changed, Refused> {
@@ -502,27 +502,27 @@ impl Book {
                     after.insert(at, None);
                     continue;
                 };
+                let was = (held.from.0, held.from.1 + from.0, held.from.2 + from.1);
+                if !held.cut {
+                    after.insert(at, Some(self.copied(cell, was, at, &run)?));
+                    continue;
+                }
                 let mut new = (*cell).clone();
                 if new.formula != 0 {
-                    let was = (held.from.0, held.from.1 + from.0, held.from.2 + from.1);
                     if self.formulas[new.formula as usize].over.is_some() {
-                        return Err(Refused("A formula over several cells can't be copied here."));
+                        return Err(Refused(OVER));
                     }
                     // not trusted there, not trusted here
                     if self.sheets[was.0].get(was.1, was.2).is_some_and(|x| x.formula == new.formula) {
                         self.sure(was, &run);
                     }
                     let text = self.text_of(new.formula, was.1, was.2);
-                    if held.cut {
-                        let text = self.followed(&text, (was.0, sheet), by.as_ref()).unwrap_or(text);
-                        new.formula = self.like(new.formula, text, at);
-                        // what was last saved goes along with it
-                        if self.formulas[new.formula as usize].strange {
-                            after.insert(at, Some(new));
-                            continue;
-                        }
-                    } else if !text.contains("#REF!") && self.text_of(new.formula, at.1, at.2).contains("#REF!") {
-                        return Err(Refused("A formula copied there would need cells past the edge of the sheet."));
+                    let text = self.followed(&text, (was.0, sheet), by.as_ref()).unwrap_or(text);
+                    new.formula = self.like(new.formula, text, at);
+                    // what was last saved goes along with it
+                    if self.formulas[new.formula as usize].strange {
+                        after.insert(at, Some(new));
+                        continue;
                     }
                     (new.value, new.stale) = (Value::Empty, false);
                 }
@@ -538,6 +538,25 @@ impl Book {
             }
         }
         self.apply(after, now, &quiet)
+    }
+
+    /// A cell of `was` as it is copied to `at`: its formula means the cells as far from it
+    pub(crate) fn copied(&mut self, cell: &Cell, was: Key, at: Key, run: &Run) -> Result<Cell, Refused> {
+        let mut new = cell.clone();
+        if new.formula != 0 {
+            if self.formulas[new.formula as usize].over.is_some() {
+                return Err(Refused(OVER));
+            }
+            // not trusted there, not trusted here
+            if self.sheets[was.0].get(was.1, was.2).is_some_and(|x| x.formula == new.formula) {
+                self.sure(was, run);
+            }
+            if !self.text_of(new.formula, was.1, was.2).contains("#REF!") && self.text_of(new.formula, at.1, at.2).contains("#REF!") {
+                return Err(Refused("A formula copied there would need cells past the edge of the sheet."));
+            }
+            (new.value, new.stale) = (Value::Empty, false);
+        }
+        Ok(new)
     }
 
     fn followed(&self, text: &str, sheets: (usize, usize), by: Option<&Move>) -> Option<String> {
@@ -689,8 +708,15 @@ impl Book {
         }
     }
 
-    /// Cells given a look: what they hold stays, and nothing is worked out
-    pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>) -> Result<Changed, Refused> {
+    /// Cells given a look: what they hold stays, and nothing is worked out.
+    /// With letters of another size their rows are as high as they need
+    pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>, borders: Option<Borders>, now: f64) -> Result<Changed, Refused> {
+        if look.size.is_some_and(|n| !(2..=818).contains(&n)) {
+            return Err(Refused("Text can be from 1 to 409 points large."));
+        }
+        if look.size.is_some() { self.grown(sheet, a, look, numbers, borders, now) } else { self.dressed(sheet, a, look, numbers, borders) }
+    }
+    pub(crate) fn dressed(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>, borders: Option<Borders>) -> Result<Changed, Refused> {
         let s = self.sheets.get(sheet).filter(|s| s.file.is_some() && a.is_real()).ok_or(NONE)?;
         if s.locked {
             return Err(Refused("The sheet is protected in Excel, so how it looks can't be changed here."));
@@ -707,12 +733,13 @@ impl Book {
         for r in a.top..=a.bottom {
             for c in a.left..=a.right {
                 let old = self.sheets[sheet].style(r, c);
-                let to = match same.get(&old) {
+                let look = Look { edges: borders.map_or(look.edges, |b| b.of(a, r, c)), ..look };
+                let to = match same.get(&(old, look.edges)) {
                     Some(n) => *n,
                     None => {
                         let format = numbers.and_then(|to| self.styles.numbers(old, to, shown)).or(look.format);
                         let n = self.styles.dressed(old, Look { format, ..look }).ok_or(Refused("This file has no list of looks, or it is full. Open it in Excel to change how it looks."))?;
-                        same.insert(old, n);
+                        same.insert((old, look.edges), n);
                         n
                     }
                 };
@@ -720,6 +747,15 @@ impl Book {
                     let there = self.sheets[sheet].get(r, c).cloned().unwrap_or_default();
                     new.push(((sheet, r, c), Some(Cell { style: to, ..there })));
                 }
+            }
+        }
+        // the edge of a cell is that of the next one too
+        for (r, c, side) in borders.map_or_else(Vec::new, |b| b.beside(a)).into_iter().filter(|(r, c, _)| *r < ROWS && *c < COLUMNS) {
+            let Some(there) = self.sheets[sheet].get(r, c).filter(|x| self.styles.get(x.style).edges[side]).cloned() else { continue };
+            let mut edges = [None; 4];
+            edges[side] = Some(None);
+            if let Some(style) = self.styles.dressed(there.style, Look { edges, ..Look::default() }) {
+                new.push(((sheet, r, c), Some(Cell { style, ..there })));
             }
         }
         if new.is_empty() {
@@ -778,7 +814,7 @@ impl Book {
 
     // another book in place of this one, which is held on the other side
     fn other(&mut self, mut b: Book, on: bool) -> Changed {
-        let at = if on { b.began } else { self.began };
+        let at = if on { b.began } else { self.back.or(self.began) };
         (b.saved, b.steps_made) = (self.saved, self.steps_made);
         (b.earlier, b.later) = (std::mem::take(&mut self.earlier), std::mem::take(&mut self.later));
         let was = std::mem::replace(self, b);
@@ -794,6 +830,13 @@ impl Book {
         new.earlier = std::mem::take(&mut self.earlier);
         let was = std::mem::replace(self, new);
         self.earlier.push(was);
+    }
+    pub(crate) fn back_at(&mut self, at: Key) {
+        self.back = Some(at);
+    }
+    /// All of it as it stands, for a page that shows none of it yet
+    pub fn shown(&self) -> Changed {
+        self.whole(None)
     }
     /// The first book held goes, but the last one
     pub(crate) fn forget(&mut self) -> bool {

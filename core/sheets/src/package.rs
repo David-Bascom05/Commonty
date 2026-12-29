@@ -123,9 +123,22 @@ impl Package {
         String::from_utf8(out).map_err(|_| DAMAGED)
     }
 
+    /// One of these files alone
+    pub(crate) fn of(files: &BTreeMap<String, String>) -> Result<Vec<u8>, Refused> {
+        Package { b: Vec::new(), files: Vec::new(), names: HashMap::new() }.grown(&BTreeMap::new(), files)
+    }
+
     /// The package with some files changed, and some gone (`None`). The order
     /// stays, and so do the packed bytes of every other
     pub(crate) fn with(&self, changed: &BTreeMap<String, Option<String>>) -> Result<Vec<u8>, Refused> {
+        self.grown(changed, &BTreeMap::new())
+    }
+
+    /// And with files it has not had
+    pub(crate) fn grown(&self, changed: &BTreeMap<String, Option<String>>, fresh: &BTreeMap<String, String>) -> Result<Vec<u8>, Refused> {
+        if fresh.keys().any(|n| self.has(n)) {
+            return Err(DAMAGED);
+        }
         let by: HashMap<usize, &Option<String>> = changed.iter().filter_map(|(n, to)| Some((*self.names.get(&key(n))?, to))).collect();
         if by.len() != changed.len() {
             return Err(DAMAGED);
@@ -164,6 +177,32 @@ impl Package {
             out.extend_from_slice(data);
             directory.extend_from_slice(&record);
             n += 1;
+        }
+        for (name, text) in fresh {
+            let at = u32::try_from(out.len()).map_err(|_| DAMAGED)?;
+            let mut to = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            let packed = to.write_all(text.as_bytes()).and_then(|()| to.finish()).map_err(|_| DAMAGED)?;
+            let mut crc = flate2::Crc::new();
+            crc.update(text.as_bytes());
+            // made for version 2.0, its name in UTF-8, packed, on the first day there is
+            let mut said = Vec::new();
+            said.extend_from_slice(&[20, 0, 0, 8, 8, 0, 0, 0, 0x21, 0]);
+            said.extend_from_slice(&crc.sum().to_le_bytes());
+            for n in [packed.len(), text.len()] {
+                said.extend_from_slice(&u32::try_from(n).map_err(|_| DAMAGED)?.to_le_bytes());
+            }
+            said.extend_from_slice(&u16::try_from(name.len()).map_err(|_| DAMAGED)?.to_le_bytes());
+            said.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&said);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&packed);
+            directory.extend_from_slice(b"PK\x01\x02\x14\0");
+            directory.extend_from_slice(&said);
+            directory.extend_from_slice(&[0; 10]);
+            directory.extend_from_slice(&at.to_le_bytes());
+            directory.extend_from_slice(name.as_bytes());
+            n = n.checked_add(1).ok_or(DAMAGED)?;
         }
         let at = u32::try_from(out.len()).map_err(|_| DAMAGED)?;
         out.extend_from_slice(&directory);
