@@ -464,6 +464,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-note-row > .dot { grid-area: dot; width: 8px; height: 8px; border-radius: 50%; } .pj-note-row.unread > .dot { background: var(--navy-2); }
 .pj-note-row > :nth-child(2) { grid-area: face; justify-self: center; }
 .pj-note-row > .title { grid-area: title; display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.pj-note-row .standing { flex: none; align-self: center; display: flex; }
+.pj-note-row > .more { grid-row: line; grid-column: time; justify-self: end; font: 600 12px var(--mono); color: var(--ink-4); }
 .pj-note-row .key { flex: none; font: 12px var(--mono); color: var(--ink-4); }
 .pj-note-row .ttl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .pj-note-row.unread .ttl { font-weight: 700; color: var(--ink); }

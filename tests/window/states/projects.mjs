@@ -55,7 +55,7 @@ const APP = `(() => {
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, started: 1, carried: 0, people: [["ann", 1, 3], ["bo", 1, 2], [null, 0, 1]] }]), today: day(0) }),
       inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
-      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
+      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false, status: { name: "Todo", kind: "unstarted" } }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
       guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
@@ -605,9 +605,11 @@ async function beside(p, width) {
     const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
     const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
-    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false });
+    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false, status: { name: "In progress", kind: "started" } });
     window.__more = [note("a", "i9", "assigned"), note("b", "i9", "mentioned")];
     m.go("projects", { place: { kind: "inbox" } }); await wait(300);
+    no("an issue has a row for each thing said of it", document.querySelectorAll('.pj-note-row[title*="HM-9"]').length === 1 && $('.pj-note-row[data-note="a"] .more')?.textContent === "2");
+    no("a row does not show how the issue stands", $('.pj-note-row[data-note="a"] .pj-dot.k-started') && $(".pj-due-row .pj-dot"));
     no("the inbox is not one page with the open issue's place", seen(".pj-inbox") && seen(".pj-split-open") === wide && !$(".pj-issue"));
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));

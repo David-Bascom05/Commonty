@@ -343,3 +343,17 @@ fn a_team_just_shared_says_what_they_were_given() {
     assert_eq!(found(true), ["assigned", "mentioned"]);
     assert_eq!(found(false), [""; 0]);
 }
+
+// an issue is one unread, whatever is said of it, and shows how it stands
+#[test]
+fn an_issue_is_one_row_of_the_inbox() {
+    let mut p = Pair::new();
+    let a = p.issue("Fix the gate");
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    ask(&mut p.ann, json!({ "do": "comment", "id": a, "text": "The left one" }));
+    p.sync();
+    let inbox = ask(&mut p.bob, json!({ "do": "inbox" }));
+    assert_eq!((inbox["notes"].as_array().unwrap().len(), &inbox["unread"]), (2, &json!(1)));
+    assert_eq!(inbox["notes"][0]["status"], json!({ "name": "Todo", "kind": "unstarted", "later": false }));
+}

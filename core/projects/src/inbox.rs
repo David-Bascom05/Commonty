@@ -313,6 +313,14 @@ impl Workspace {
         Some((t, self.teams[t].team.issue(issue)?))
     }
 
+    // an issue's status as its list shows it: `later` for a started one past
+    // the first of them
+    fn standing(&self, t: usize, i: &Issue) -> Value {
+        let all = self.teams[t].team.statuses();
+        let first = all.iter().find(|x| x.kind == StatusKind::Started).map(|x| &x.id);
+        all.iter().find(|x| x.id == i.status).map_or(Value::Null, |x| json!({ "name": x.name, "kind": x.kind, "later": x.kind == StatusKind::Started && first != Some(&x.id) }))
+    }
+
     fn inbox(&self, now: i64, archived: bool) -> Value {
         let notes: Vec<Value> = self
             .personal
@@ -330,6 +338,7 @@ impl Workspace {
                 json!({
                     "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
                     "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
+                    "status": issue.as_ref().map(|(t, i)| self.standing(*t, i)),
                     "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
                     "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
                 })
@@ -437,7 +446,7 @@ impl Workspace {
                 if self.personal.settings.decide(NoteKind::Due, &e.team.id, i.project.as_deref(), Some(&i.id)) == Reach::Off {
                     continue;
                 }
-                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today,
+                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today, "status": self.standing(t, &i),
                                        "popup": self.personal.settings.reach_of(NoteKind::Due) == Reach::Popup })));
             }
         }

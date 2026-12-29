@@ -342,8 +342,11 @@ impl Personal {
         out
     }
 
+    /// How many of the inbox's rows are unread: an issue is one, whatever is
+    /// said of it
     pub fn unread(&self, now: i64) -> usize {
-        self.shown(now, false).iter().filter(|(_, s)| !s.read).count()
+        let unread = self.shown(now, false).into_iter().filter(|(_, s)| !s.read);
+        unread.map(|(n, _)| n.issue.as_ref().unwrap_or(&n.id)).collect::<HashSet<_>>().len()
     }
 
     /// At most `MAX_FILE`: past it the oldest automatic subscriptions are left

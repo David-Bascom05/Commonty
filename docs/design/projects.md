@@ -1364,6 +1364,9 @@ sections above:
   app that does not know of it keeps it: the later choice wins, 500 places at
   most. A saved view stays as it was saved.
   Fields of that file an app does not know are kept as they are.
+- An issue has one row in the inbox, by the newest said of it, with how many
+  there are and the symbol of its status; reading, snoozing and archiving the row
+  is for all of them, and the counts are of rows.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive
