@@ -82,7 +82,7 @@ crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found
 crate::photos: #[derive(Clone)] pub enum From
-crate::photos: #[derive(Clone)] pub enum From :: Bytes(String, Arc<Vec<u8>>)
+crate::photos: #[derive(Clone)] pub enum From :: #[cfg(any(test, target_os = "android"))] Bytes(String, Arc<Vec<u8>>)
 crate::photos: #[derive(Clone)] pub enum From :: Picked(Picked)
 crate::photos: impl From
 crate::photos: impl OfSitting for Photos

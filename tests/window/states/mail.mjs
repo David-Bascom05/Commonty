@@ -308,6 +308,19 @@ await look({
         await pull(200, "pulled");
         await p.until(`window.__mail.filter((a) => a.do === "takeIn").length === ${was + 1}`).catch(() => { found.push("the list pulled down does not look for new mail"); });
         await p.until(`document.querySelector(".pulled").hidden`).catch(() => { found.push("the ring over the list stays"); });
+        // a finger that pulls slowly holds no row: none is picked, held still it is
+        const picked = `document.querySelectorAll(".msg.picked").length`, slow = async (by) => {
+          await touch("touchStart", 400);
+          if (by) await touch("touchMove", 400 + by);
+          await p.run("new Promise((r) => { setTimeout(r, 700); })");
+          await touch("touchEnd", null);
+          await p.settled();
+          return await p.run(picked);
+        };
+        if (await slow(40)) { found.push("a slow pull picks a message"); await p.run(`document.querySelector(".pick-bar c-iconbutton button").click()`); }
+        if (await slow(0) !== 1) found.push("a message held is not picked");
+        await p.run(`document.querySelector(".pick-bar c-iconbutton button").click()`);
+        await p.until(`${picked} === 0`).catch(() => { found.push("a picked message is not let go"); });
         // so does one the browser does not let the page hold, as after a busy moment
         was = await looks();
         await p.run(`(() => { const box = document.querySelector(".items"), send = (type, y) => box.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: false, touches: y === null ? [] : [new Touch({ identifier: 1, target: box, clientX: 180, clientY: y })] })); send("touchstart", 400); for (const y of [425, 500, 600]) send("touchmove", y); send("touchend", null); })()`);
