@@ -26,7 +26,7 @@ class Header extends Kit {
     const left = el("span", { className: "left" }, home);
     const pill = this.switcher(fire);
     const words = this.opt("placeholder") || "Search";
-    this.searchField = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off",
+    this.searchField = el("input", { type: "search", enterKeyHint: "search", autocapitalize: "none", ariaLabel: words, placeholder: words, autocomplete: "off",
       value: this._query ?? "",
       onkeydown: (e) => {
         if (e.key === "Enter" && this.searchField.value.trim()) fire("search", this.searchField.value.trim());

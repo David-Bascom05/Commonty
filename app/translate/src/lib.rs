@@ -8,7 +8,10 @@ mod mic;
 #[cfg(target_os = "android")]
 mod selftest;
 pub mod models;
+pub mod careful;
+mod holding;
 pub mod talk;
+mod numbers;
 mod typed;
 mod unsaid;
 pub mod voice;
@@ -135,6 +138,9 @@ impl Download {
     }
 }
 
+/// How long nothing is typed before a translation is put back
+const STILL: Duration = Duration::from_millis(800);
+
 /// How long a download waits before it looks for the network again
 const AGAIN: Duration = Duration::from_secs(3);
 
@@ -169,6 +175,8 @@ pub struct Translate {
     stopping: Mutex<()>,
     talk: Mutex<talk::Talk>,
     speech: Mutex<voice::Queue>,
+    /// translations with a doubt in them, until its sign was seen
+    holding: Mutex<holding::Holding>,
     typed: Mutex<typed::Typed>,
     /// the screen was left while typed text was being translated: the engine
     /// is given back when that ends
@@ -214,6 +222,7 @@ impl Translate {
             stopping: Mutex::default(),
             talk: Mutex::default(),
             speech: Mutex::default(),
+            holding: Default::default(),
             typed: Mutex::default(),
             left: AtomicBool::new(false),
             running: AtomicBool::new(false),
@@ -326,7 +335,7 @@ impl Translate {
     }
 
     /// The typed text as it now stands, translated behind the window
-    fn write(self: &Arc<Self>, text: &str) -> Result<(), String> {
+    fn write(self: &Arc<Self>, text: &str, theirs: Option<&'static Tongue>) -> Result<(), String> {
         if text.chars().count() > typed::MOST {
             return Err(format!("At most {} characters at a time.", typed::MOST));
         }
@@ -341,7 +350,7 @@ impl Translate {
                 return Err("locked".into());
             }
             let c = self.choices();
-            typed.set(text, Tongue::of(&c.into), c.yours)
+            typed.set(text, Tongue::of(&c.into), theirs, c.yours)
         };
         self.left.store(false, Ordering::SeqCst);
         if begin {
@@ -357,8 +366,9 @@ impl Translate {
     }
 
     /// Typed during a talk, or under one that was stopped: it stands among the
-    /// lines at once as typed, for the other person to read, then translated
-    fn tell(self: &Arc<Self>, text: &str) -> Result<(), String> {
+    /// lines at once as typed, for the other person to read, then translated.
+    /// `fixed`: a phrase of the app's own, with what it means in their language
+    fn tell(self: &Arc<Self>, side: talk::Side, text: &str, fixed: Option<&str>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -374,17 +384,22 @@ impl Translate {
             if self.over.load(Ordering::SeqCst) {
                 return Err("locked".into());
             }
-            let Some(mine) = talk.mine().filter(|_| self.running() || !talk.lines.is_empty()) else {
+            let Some(mine) = talk.mine().filter(|_| self.running() || talk.with.is_some() || !talk.lines.is_empty()) else {
                 return Err("Start first.".into());
             };
-            let theirs: &Tongue = other(mine).into();
-            let number = talk.tell(text);
+            // the other one types only where nobody listens to them
+            let (to, own) = match (side, talk.with) {
+                (talk::Side::Theirs, None) => return Err("not a talk they type in".into()),
+                (talk::Side::Theirs, Some(_)) => (mine.into(), None),
+                (talk::Side::Yours, with) => (with.unwrap_or_else(|| other(mine).into()), Some(mine)),
+            };
+            let number = talk.tell(side, text);
             // they can read it as it is: an address copied in their language
-            if theirs.has(text) {
-                talk.telling(number, text.into(), String::new());
+            if fixed.is_some() || to.has(text) {
+                talk.telling(number, fixed.unwrap_or(text).into(), String::new(), None);
                 return Ok(());
             }
-            typed.set(text, Some(theirs), mine);
+            typed.set(text, Some(to), None, own.unwrap_or(mine));
             number
         };
         self.telling.fetch_add(1, Ordering::SeqCst);
@@ -400,24 +415,72 @@ impl Translate {
         }
     }
 
+    // a fixed phrase stands in the talk for line `of`, whose translation may be
+    // wrong; where the voice is on, it says this one, and not that
+    fn instead(self: &Arc<Self>, of: u64, text: &str, fixed: &str) -> Result<(), String> {
+        self.tell(talk::Side::Yours, text, Some(fixed))?;
+        let c = self.choices();
+        let (at, theirs) = {
+            let talk = lock(&self.talk);
+            (talk.heard_as(of), talk.theirs())
+        };
+        let held = at.and_then(|line| lock(&self.holding).drop_line(line));
+        if let Some(p) = held {
+            lock(&self.speech).piece(p.line, &p.solid);
+        }
+        match theirs {
+            // the words are on the screen where it cannot be said
+            Some(theirs) if c.speak && self.running() => drop(self.aloud(&c, fixed.to_string().into(), theirs)),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// A talk begins that both type: the other one's language is `with`, which
+    /// nobody listens for
+    fn open(&self, with: &'static Tongue) -> Result<(), String> {
+        self.able()?;
+        let c = self.choices();
+        let _none_starts = lock(&self.starting);
+        let mut talk = lock(&self.talk);
+        if self.over.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
+        if self.running() || !talk.lines.is_empty() {
+            return Err("Close the talk first.".into());
+        }
+        if *with == *<&Tongue>::from(c.yours) {
+            return Err("Two different languages, please.".into());
+        }
+        talk.open(c.yours, with);
+        Ok(())
+    }
+
     // line `number`'s pieces, while it stands
     fn tell_all(self: &Arc<Self>, number: u64, mut typed: typed::Typed) {
         while let Some(next) = typed.next() {
             let made = self.write_engine().and_then(|engine| {
                 engine
                     .write(next.to, &next.text, &mut |made| {
-                        typed.drafted(next.of, made);
+                        typed.drafted(&next, made);
                         let (said, draft) = typed.said();
-                        lock(&self.talk).telling(number, said, draft)
+                        lock(&self.talk).telling(number, said, draft, typed.back())
                     })
                     .map_err(|e| e.to_string())
             });
             match made {
                 Ok(made) => typed.made(&next, made),
+                // the translation stands without it
+                Err(_) if next.back => {
+                    if !self.running() {
+                        self.unload();
+                    }
+                    break;
+                }
                 Err(e) => {
                     let mut talk = lock(&self.talk);
                     // what was typed stands as it is; a talk that broke says so itself
-                    if talk.telling(number, String::new(), String::new()) && !self.running() {
+                    if talk.telling(number, String::new(), String::new(), None) && !self.running() {
                         talk.error = Some(e);
                     }
                     drop(talk);
@@ -428,8 +491,12 @@ impl Translate {
                 }
             }
             let (said, draft) = typed.said();
-            if !lock(&self.talk).telling(number, said, draft) {
+            let mut talk = lock(&self.talk);
+            if !talk.telling(number, said, draft, typed.back()) {
                 break;
+            }
+            if !typed.translating() {
+                talk.doubt(number);
             }
         }
         typed.clear();
@@ -439,8 +506,12 @@ impl Translate {
     fn write_all(self: &Arc<Self>) {
         loop {
             let Some(next) = lock(&self.typed).next() else { break };
+            // while somebody types, the next word is not to wait for a way back
+            if next.back && !self.stands_still(&next) {
+                continue;
+            }
             let made = self.write_engine().and_then(|engine| {
-                engine.write(next.to, &next.text, &mut |made| lock(&self.typed).drafted(next.of, made)).map_err(|e| {
+                engine.write(next.to, &next.text, &mut |made| lock(&self.typed).drafted(&next, made)).map_err(|e| {
                     // the next one reads the models again; a talk that began has them
                     if e != Error::Busy {
                         self.unload();
@@ -450,10 +521,22 @@ impl Translate {
             });
             match made {
                 Ok(made) => lock(&self.typed).made(&next, made),
-                Err(e) => lock(&self.typed).failed(next.of, e),
+                Err(e) => lock(&self.typed).failed(&next, e),
             }
         }
         self.let_go();
+    }
+
+    // whether the typed text stays as it is for a moment
+    fn stands_still(&self, next: &typed::Next) -> bool {
+        let end = Instant::now() + STILL;
+        while Instant::now() < end {
+            if !lock(&self.typed).stands(next) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     // one load at a time, and none kept past a lock
@@ -532,6 +615,9 @@ impl Translate {
         }
         if self.running() {
             return Ok(());
+        }
+        if lock(&self.talk).with.is_some() {
+            return Err("Close the talk first.".into());
         }
         // a stop still at work would close this talk's microphone
         drop(lock(&self.stopping));
@@ -614,10 +700,14 @@ impl Translate {
                     }
                 }
             }
-            let event = match events.recv_timeout(patience / 10) {
+            self.pass_on();
+            let due = lock(&self.holding).due().map(|at| at.saturating_duration_since(Instant::now()));
+            let event = match events.recv_timeout(due.map_or(patience / 10, |d| d.min(patience / 10))) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
+                    self.pass_on();
+                    self.speak();
                     if self.held.load(Ordering::SeqCst) {
                         heard = Instant::now();
                     } else if heard.elapsed() >= patience {
@@ -638,11 +728,22 @@ impl Translate {
                 if talk.id != id {
                     continue;
                 }
-                if let Event::Translated { line, lang, ref solid, after_ms, .. } = event {
-                    self.queue(line, lang, solid, after_ms);
-                }
+                let translated = match &event {
+                    Event::Translated { line, lang, solid, after_ms, .. } => Some((*line, *lang, zeroize::Zeroizing::new(solid.clone()), *after_ms)),
+                    _ => None,
+                };
+                let over = if let Event::Done { line } = &event { Some(*line) } else { None };
                 talk.take(event);
+                if let Some(line) = over {
+                    lock(&self.holding).over(line, talk.doubted(line), Instant::now());
+                }
+                if let Some((line, lang, solid, after_ms)) = translated {
+                    // the sign is up before the voice says it
+                    let sure = talk.sure(line);
+                    lock(&self.holding).take((line, lang, &solid, after_ms), sure, talk.doubted(line), Instant::now());
+                }
             }
+            self.pass_on();
             if failed {
                 let _stopping = lock(&self.stopping);
                 // stopped meanwhile, the next talk may be on: it goes on
@@ -660,6 +761,14 @@ impl Translate {
                 }
             }
             self.speak();
+        }
+    }
+
+    // what waited for its sign goes to the voice
+    fn pass_on(&self) {
+        let ready = lock(&self.holding).ready(Instant::now());
+        for p in ready {
+            self.queue(p.line, p.lang, &p.solid, p.after_ms);
         }
     }
 
@@ -711,18 +820,20 @@ impl Translate {
     // the translation of line `number` said again, to the one who reads it;
     // a call or a lecture is not talked into
     fn again(&self, number: u64) -> Result<(), String> {
-        let c = self.choices();
-        let (text, side) = {
+        let mut c = self.choices();
+        let (text, lang) = {
             let talk = lock(&self.talk);
             let line = talk.lines.iter().find(|l| l.line == number).ok_or("no such line")?;
-            (line.said.clone(), line.side)
+            // both type: there is no lecture to be quiet in
+            c.listen_only &= talk.with.is_none();
+            let lang = if line.side == Some(talk::Side::Yours) { talk.theirs() } else { None };
+            (line.said.clone(), lang.unwrap_or_else(|| c.yours.into()))
         };
         let text = zeroize::Zeroizing::new(text);
         if text.trim().is_empty() {
             return Ok(());
         }
-        let lang = if side == Some(talk::Side::Yours) { other(c.yours) } else { c.yours };
-        self.aloud(&c, text, lang.into())
+        self.aloud(&c, text, lang)
     }
 
     // a built-in phrase, as the person picked it: no model is needed for it
@@ -752,6 +863,7 @@ impl Translate {
     }
 
     fn hush(&self) {
+        lock(&self.holding).clear();
         lock(&self.speech).clear();
         self.host.voice().hush();
         self.playing(Out::Speaker, false);
@@ -1035,7 +1147,7 @@ impl Translate {
         let typed = {
             let t = lock(&self.typed);
             let (said, draft) = t.said();
-            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.working, "error": t.error })
+            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.translating(), "back": t.back(), "doubts": t.doubts(), "checking": t.working && !t.translating(), "error": t.error })
         };
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };
@@ -1045,6 +1157,7 @@ impl Translate {
             "running": self.running(),
             "typed": typed,
             "talk": talk.id,
+            "with": talk.with.map(|t| t.code),
             "rev": talk.rev,
             "lines": talk.since(from),
             "behind": talk.behind,
@@ -1115,7 +1228,7 @@ impl Translate {
                 if action.get("into").is_some() {
                     let text = zeroize::Zeroizing::new(lock(&self.typed).text().to_string());
                     if !text.is_empty() {
-                        self.write(&text)?;
+                        self.write(&text, None)?;
                     }
                 }
                 if action.get("speak").is_some() || action.get("ownSpeaker").is_some() {
@@ -1137,8 +1250,11 @@ impl Translate {
                 lock(&self.talk).clear(None);
                 lock(&self.typed).clear();
             }
-            "write" => self.write(action["text"].as_str().ok_or("no text")?)?,
-            "tell" => self.tell(action["text"].as_str().ok_or("no text")?)?,
+            "write" => self.write(action["text"].as_str().ok_or("no text")?, action["from"].as_str().and_then(Tongue::of))?,
+            // a fixed phrase in place of line `of`
+            "tell" if action["fixed"].is_string() && action["of"].is_u64() => self.instead(action["of"].as_u64().unwrap_or_default(), action["text"].as_str().ok_or("no text")?, action["fixed"].as_str().unwrap_or_default())?,
+            "open" => self.open(action["with"].as_str().and_then(Tongue::of).ok_or("no such language")?)?,
+            "tell" => self.tell(if action["side"] == "theirs" { talk::Side::Theirs } else { talk::Side::Yours }, action["text"].as_str().ok_or("no text")?, action["fixed"].as_str())?,
             // the screen was left: a talk goes on, an idle engine does not
             "leave" => {
                 if !self.running() {

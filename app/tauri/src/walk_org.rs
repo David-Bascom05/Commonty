@@ -358,6 +358,8 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceMusicStart", "import('./space.js').then((m) => m.pickSpace('b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2')).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))",
      "=document.querySelector('.mu-start h2')?.textContent === 'A library for everyone here' && Boolean(document.querySelector('.mu-start c-button'))"),
     ("SpaceMusicStarted", "__w.click('.mu-start c-button button')", "=!document.querySelector('.mu-start') && [...document.querySelectorAll('.mu-home .mu-card b')].some((b) => b.textContent === 'Kitchen Waltz')"),
+    ("SpaceMusicLate", "", "=/no longer change the shared music/.test(document.querySelector('.mu-late')?.textContent) && /moving to Trash “Porch Light”/.test(document.querySelector('.mu-late').textContent)"),
+    ("SpaceMusicLateSeen", "[...document.querySelectorAll('.mu-late c-button')].at(-1).click()", "=!document.querySelector('.mu-late').textContent"),
     ("SpaceMusicOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-home') && ![...document.querySelectorAll('.mu-home b')].some((b) => b.textContent === 'Kitchen Waltz') && document.querySelector('.mu-start h2')?.textContent !== 'A library for everyone here'"),
     // Home keeps the order HomeKeys left it in: Git moved to after Photos
     ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeGitAt(3)"),

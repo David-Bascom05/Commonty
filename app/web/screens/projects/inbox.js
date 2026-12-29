@@ -37,10 +37,11 @@ export async function load(place) {
 
 const WHAT = {
   assigned: "assigned you", unassigned: "took you off", mentioned: "mentioned you", comment: "commented",
-  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", answered: "answered an update", triage: "filed it for triage",
+  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", answered: "answered an update", triage: "filed it for triage", reminder: "Reminder",
 };
 
 function noteLine(n) {
+  if (n.what === "passed") return n.detail ? `passed it on to ${n.detail}` : "handed it back";
   if (n.what === "status" && n.detail) return `set the status to ${n.detail}`;
   if (n.what === "subIssue" && n.detail) return `added ${n.detail}`;
   if (n.what === "blocker" && n.detail) return `closed ${n.detail}`;
@@ -87,6 +88,9 @@ async function noteDo(notes, action, extra) {
   } catch (e) { ctx.fail(e); }
   ctx.refresh();
 }
+
+// when the first unread word on an issue was said: it is opened there
+export const since = (issue) => notesOf(issue).filter((n) => !n.read && ["comment", "mentioned"].includes(n.what)).reduce((at, n) => Math.min(at, n.at), Infinity);
 
 // an issue was opened from here: what was said of it is read
 export function seen(issue) {
@@ -180,11 +184,11 @@ function noteRow(all, later = false) {
   };
   const name = n.title ?? n.projectName ?? "", said = SAID.includes(n.what) ? n.detail : "";
   return el("div", { className: `pj-note-row${unread ? " unread" : ""}${n.issue && n.issue === ctx.open() ? " on" : ""}`, role: "row", tabIndex: -1, dataset: { note: n.id },
-    title: [`${n.key ? `${n.key} ` : ""}${name}`, ...all.map((x) => `${x.byName} ${noteLine(x)}${SAID.includes(x.what) && x.detail ? `: ${x.detail}` : ""}`)].join("\n"),
+    title: [`${n.key ? `${n.key} ` : ""}${name}`, ...all.map((x) => `${x.what === "reminder" ? "" : `${x.byName} `}${noteLine(x)}${SAID.includes(x.what) && x.detail ? `: ${x.detail}` : ""}`)].join("\n"),
     onclick: (e) => { if (!e.target.closest("button")) open(); } },
-  el("span", { className: "dot", role: "img", ariaLabel: unread ? "Unread" : "Read" }), ctx.face(n.byName),
+  el("span", { className: "dot", role: "img", ariaLabel: unread ? "Unread" : "Read" }), n.what === "reminder" ? icon("clock", 16) : ctx.face(n.byName),
   el("span", { className: "title" }, stand(n.status), n.key ? el("span", { className: "key", text: n.key }) : null, el("span", { className: "ttl", text: name })),
-  el("span", { className: "line" }, el("span", { className: "what" }, el("strong", { text: n.byName }), ` ${noteLine(n)}`), said ? el("span", { className: "said", text: said }) : null),
+  el("span", { className: "line" }, el("span", { className: "what" }, ...(n.what === "reminder" ? [noteLine(n)] : [el("strong", { text: n.byName }), ` ${noteLine(n)}`])), said ? el("span", { className: "said", text: said }) : null),
   all.length > 1 ? el("span", { className: "more", title: `${all.length} notifications`, text: String(all.length) }) : null,
   later ? el("time", { title: "Snoozed until then", text: nearDay(dayFrom(0, new Date(n.snoozed * 1000))) }) : el("time", { text: when(n.at) }),
   el("span", { className: "acts" }, ...(showArchived || later ? [small("back", "inbox", "Back to inbox", () => noteDo(all, later ? "unsnooze" : "unarchive"))]

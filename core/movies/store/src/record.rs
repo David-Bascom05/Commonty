@@ -62,6 +62,10 @@ pub fn join_progress(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>
 /// The record at `name` read fresh, `change`d and written over what was read;
 /// a new one (the default) only for a map of marks, which starts empty
 pub fn change<T: Serialize + DeserializeOwned + Fresh>(b: &dyn Blobs, name: &str, mut change: impl FnMut(&mut T)) -> Result<T, String> {
+    // storage reads a deleted one as it last was: written, it would be back
+    if T::fresh().is_none() && !there(b, name)? {
+        return Err("it is no longer in the library".into());
+    }
     let bytes = b.update(name, join, &mut |now| {
         let mut v: T = match now {
             Some(x) => serde_json::from_slice(x).map_err(|e| format!("{name} cannot be read, so it is kept: {e}"))?,
@@ -71,6 +75,11 @@ pub fn change<T: Serialize + DeserializeOwned + Fresh>(b: &dyn Blobs, name: &str
         serde_json::to_vec(&v).map(Some).map_err(|e| e.to_string())
     })?;
     serde_json::from_slice(&bytes.ok_or("it is no longer in the library")?).map_err(|e| e.to_string())
+}
+
+/// Whether storage has the record, and not only what it was
+pub fn there(b: &dyn Blobs, name: &str) -> Result<bool, String> {
+    Ok(b.list(name)?.iter().any(|(n, _)| n == name))
 }
 
 /// What stands in for a record not there

@@ -40,6 +40,7 @@ mod wifi_window;
 mod signintest;
 #[cfg(target_os = "linux")]
 mod pinch;
+mod policy;
 #[cfg(desktop)]
 mod print;
 mod smoke;
@@ -587,6 +588,9 @@ pub fn run() {
     let builder = builder.plugin(updater::plugin());
     builder
         .setup(move |app| {
+            if !tv::may_be_one() {
+                tv::window(app, None)?;
+            }
             titlebar::buttons();
             let dir = match own {
                 Some(d) => d,
@@ -882,9 +886,8 @@ pub fn run() {
         .on_window_event(window_event)
         .invoke_handler(handler())
         .build({
-            if tv::may_be_one() {
-                context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
-            }
+            // the app makes it itself (tv.rs, `window`)
+            context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
             context
         })
         .expect("the app could not start")

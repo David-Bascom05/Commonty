@@ -90,7 +90,7 @@ fn text(s: &str) -> Value {
 }
 /// 26 December 2026, noon
 pub(crate) const NOW: f64 = 46_382.5;
-fn file(b: &[u8], name: &str) -> String {
+pub(crate) fn file(b: &[u8], name: &str) -> String {
     Package::open(b.to_vec()).unwrap().text(name).unwrap()
 }
 const SHEET: &str = "xl/worksheets/sheet1.xml";
@@ -257,7 +257,7 @@ fn a_cell_that_can_t_be_changed_says_why_and_nothing_else_is() {
     let rels = r#"<Relationships xmlns="x"><Relationship Id="rId1" Type="http://x/table" Target="../tables/table1.xml"/></Relationships>"#;
     let one = BUDGET.replace("<f>SUM(B1:B3)</f>", r#"<f t="array" ref="B4:B4">SUM(B1:B3)</f>"#);
     let mut b = Book::open(book(&[("S", &one)], &[("xl/tables/table1.xml", table), ("xl/worksheets/_rels/sheet1.xml.rels", rels)], "")).unwrap();
-    for (at, why) in [("B4", "formula over several cells"), ("E1", "headings of a table"), ("B5", "joined")] {
+    for (at, why) in [("B4", "formula over several cells"), ("E1", "headings of a table"), ("B5", "merged")] {
         let no = set(&mut b, 0, &[("A9", "x"), (at, "1")]).unwrap_err();
         assert!(no.0.contains(why), "{at}: {no}");
     }
@@ -361,7 +361,7 @@ fn a_damaged_or_hostile_file_is_refused() {
 
 use crate::{Across, Area, Look, Numbers};
 fn dress(b: &mut Book, at: &str, look: Look, numbers: Option<Numbers>) -> Result<Changed, Refused> {
-    b.dress(0, Area::read(at).unwrap(), look, numbers)
+    b.dress(0, Area::read(at).unwrap(), look, numbers, None, NOW)
 }
 const STYLES: &str = "xl/styles.xml";
 
@@ -454,7 +454,7 @@ fn a_look_that_can_t_be_given_changes_nothing() {
     let mut b = Book::open(book(&[("S", r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetProtection sheet="1"/>"#)], &[], "")).unwrap();
     assert!(dress(&mut b, "A1", bold, None).unwrap_err().0.contains("protected") && !b.unsaved());
     let mut b = Book::open(budget()).unwrap();
-    assert!(dress(&mut b, "A1:XFD1048576", bold, None).is_err() && b.dress(9, Area::read("A1").unwrap(), bold, None).is_err() && !b.unsaved());
+    assert!(dress(&mut b, "A1:XFD1048576", bold, None).is_err() && b.dress(9, Area::read("A1").unwrap(), bold, None, None, NOW).is_err() && !b.unsaved());
     // styles that miss what they name, are empty, or have a prefix
     let main = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
     for styles in [
@@ -477,7 +477,7 @@ fn a_look_that_can_t_be_given_changes_nothing() {
 fn libreoffice_shows_the_looks_that_were_saved() {
     let mut b = Book::open(budget()).unwrap();
     set(&mut b, 0, &[("E1", "7.5"), ("E2", "8")]).unwrap();
-    dress(&mut b, "E1", Look { bold: Some(true), italic: Some(true), under: Some(true), colour: Some(Some([192, 0, 0])), ground: Some(Some([255, 242, 179])), across: Some(Some(Across::Center)), format: None }, Some(Numbers::Euros)).unwrap();
+    dress(&mut b, "E1", Look { bold: Some(true), italic: Some(true), under: Some(true), colour: Some(Some([192, 0, 0])), ground: Some(Some([255, 242, 179])), across: Some(Some(Across::Center)), ..Look::default() }, Some(Numbers::Euros)).unwrap();
     dress(&mut b, "E2", Look::default(), Some(Numbers::Percent)).unwrap();
     let Some(html) = converted(&b.save().unwrap(), "html", "html") else { eprintln!("LibreOffice is not installed: not looked at"); return };
     let html = html[0].to_lowercase();
@@ -496,7 +496,7 @@ pub(crate) fn libreoffice(file: &[u8], sheets: usize) -> Option<Vec<String>> {
     Some(all)
 }
 // the file opened in LibreOffice and written as another kind
-fn converted(file: &[u8], to: &str, end: &str) -> Option<Vec<String>> {
+pub(crate) fn converted(file: &[u8], to: &str, end: &str) -> Option<Vec<String>> {
     let program = std::env::var("PATH").ok()?.split(':').map(|d| std::path::Path::new(d).join("soffice")).find(|p| p.exists())?;
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path().join("book.xlsx");
@@ -945,9 +945,10 @@ fn real_workbooks_take_looks_and_keep_the_rest() {
     let (mut done, mut refused, mut odd) = (0, 0, 0);
     for f in std::fs::read_dir(dir).unwrap().flatten() {
         let Ok(mut b) = Book::open(std::fs::read(f.path()).unwrap_or_default()) else { continue };
-        let look = Look { bold: Some(true), ground: Some(Some([255, 242, 179])), across: Some(Some(Across::Center)), ..Look::default() };
-        match dress(&mut b, "A1:J20", look, Some(Numbers::Euros)) {
-            Ok(c) => assert!(c.stale == 0 && !c.cells.is_empty()),
+        // SHEETS_SIZE: with letters of another size too, for which the file is made anew
+        let look = Look { bold: Some(true), ground: Some(Some([255, 242, 179])), across: Some(Some(Across::Center)), size: std::env::var("SHEETS_SIZE").ok().map(|_| 36), ..Look::default() };
+        match b.dress(0, Area::read("A1:J20").unwrap(), look, Some(Numbers::Euros), Some(crate::Borders::All), NOW) {
+            Ok(c) => assert!(look.size.is_some() || (c.stale == 0 && !c.cells.is_empty())),
             Err(e) => { println!("{}: {}", f.file_name().to_string_lossy(), e.0); refused += 1; continue }
         }
         match b.save() {

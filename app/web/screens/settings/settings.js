@@ -783,9 +783,13 @@ function flow(title, wide, ...children) {
 }
 
 export function flowFrom(tab, title, wide, ...children) {
+  return flowBack({ label: "Settings", go: () => go("settings", { tab }) }, el("h1", { text: title }), wide, ...children);
+}
+
+export function flowBack(back, title, wide, ...children) {
   return el("div", { className: `flow${wide ? " wide" : ""}` },
-    el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("settings", { tab }) }, icon("back"), "Settings")),
-    el("div", { className: "card-in" }, el("h1", { text: title }), ...children));
+    el("div", {}, el("button", { type: "button", className: "back-link", onclick: back.go }, icon("back"), back.label)),
+    el("div", { className: "card-in" }, title, ...children));
 }
 
 // a form whose submit runs `fn` with its button busy and errors shown in it

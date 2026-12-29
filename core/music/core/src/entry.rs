@@ -9,6 +9,14 @@ pub const SMALL_ENOUGH: u32 = 160;
 /// The small copy's rate, kbit/s (Opus, VBR, 48 kHz).
 pub const SMALL_RATE: u32 = 128;
 
+/// How loud a song was measured to be, written as ReplayGain's tags are:
+/// hundredths of a decibel, and millionths of full scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loud {
+    pub gain: i32,
+    pub peak: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Track {
     /// its own random id (`music/t/<id>`)
@@ -44,6 +52,9 @@ pub struct Track {
     /// lyrics kept with it (`music/l/<id>`)
     #[serde(default)]
     pub lyrics: bool,
+    /// measured as it was added, when its tags do not say it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loud: Option<Loud>,
     /// when added, seconds since 1970
     pub added: i64,
 }
@@ -68,6 +79,7 @@ impl Track {
             small: None,
             art: None,
             lyrics: !r.lyrics.synced.is_empty() || r.lyrics.plain.is_some(),
+            loud: None,
             added,
         }
     }
@@ -76,6 +88,16 @@ impl Track {
     pub fn tags(&self) -> Tags {
         let mut t = self.edited.clone();
         t.fill(&self.read);
+        t
+    }
+
+    /// The tags the player evens songs out by: what was measured where they
+    /// say nothing.
+    pub fn level(&self) -> Tags {
+        let mut t = self.tags();
+        if let Some(l) = self.loud.filter(|_| t.rg_track_gain.is_none() && t.rg_album_gain.is_none()) {
+            (t.rg_track_gain, t.rg_track_peak) = (Some(l.gain), Some(l.peak));
+        }
         t
     }
 

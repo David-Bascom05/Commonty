@@ -8,6 +8,6 @@ core/ai/engine/patches/** -text
 # the list of public suffixes is looked up line by line, as it is built in
 # (core/passwords/src/endings.rs)
 core/passwords/pages/suffixes.txt -text
-# the one file that makes a website's frame, reviewed by its bytes
-# (app/core/src/audit.rs)
-app/web/shared/embed-frame.js -text
+# the frame's one file is checked byte for byte against what was reviewed
+# (app/core/src/audit.rs, LIVE): the same bytes on every system
+app/web/shared/embed-frame.js text eol=lf

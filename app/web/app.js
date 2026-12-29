@@ -232,7 +232,7 @@ export function go(name, params = {}, sure = false) {
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
     confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
-      onyes: async () => go(name, params, true) });
+      onyes: async () => { current?.screen.discard?.(); go(name, params, true); } });
     return;
   }
   current?.screen.leave?.();
@@ -385,11 +385,13 @@ function settle() {
   } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
   }
-  if (isOpen() && current?.screen.frame === "app") {
-    // the network came up, or ended, on the page that is there
-    if (lockSays !== lockWords()) header.update({ lockLabel: lockSays = lockWords() });
-    tellNetworkStays();
-  }
+}
+
+// the network came up, or ended, on the page that is there
+function networkSays() {
+  if (!isOpen() || current?.screen.frame !== "app") return;
+  if (lockSays !== lockWords()) header.update({ lockLabel: lockSays = lockWords() });
+  tellNetworkStays();
 }
 
 // Settings writes (Apps, Home's order, the space, an organisation's apps):
@@ -430,6 +432,7 @@ export async function refresh() {
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();
+  networkSays();
   countFriends();
   renderBanner();
   // whether it goes is asked again while it is on
@@ -610,7 +613,7 @@ function renderBanner() {
   }
 }
 
-const unsaved = () => Boolean(current?.screen.unsaved?.());
+const unsaved = () => Boolean(current?.screen.unsaved?.(true));
 hold("screen", unsaved);
 
 // locking, closing or quitting while something is not saved. An entry or a Send in

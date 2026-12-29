@@ -187,6 +187,7 @@ mod tests {
             small: None,
             art: None,
             lyrics: false,
+            loud: None,
             added: 0,
         }
     }

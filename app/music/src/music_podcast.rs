@@ -10,7 +10,7 @@ use crate::music_remote::{local_host, Remote};
 use commonty_music_core::entry::{Track, TrackRef};
 use commonty_music_core::podcast::{self, Episode, Show};
 use commonty_music_core::tags::{Codec, Container, Read, Tags};
-use commonty_music_play::{FileHandle, Item, RangeSource};
+use commonty_music_play::{FileHandle, Item, Of, Player, RangeSource};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -271,9 +271,20 @@ pub(crate) fn register_stream(p: Playing, remote: Arc<Remote>, ready: &dyn Ready
 }
 
 
-struct Web1(Arc<Remote>, crate::music_remote::Net);
+struct Web1(Pair, crate::music_remote::Net);
 impl FileHandle for Web1 {
-    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(Arc::new(crate::music_remote::Reading::new(self.0.for_playing(), self.1.clone()))) }
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(Arc::new(crate::music_remote::Reading::new(self.0.1.for_playing(), self.1.clone()))) }
+    // a public file, and nothing of the person's in its address
+    fn plays_on(&self) -> bool { !self.0.1.is_own() }
+    fn of(&self) -> Of { Of(Some(Arc::new(self.0.clone()))) }
+}
+
+/// Commonty is unlocked, and this queue played on: whose its episodes and songs are is known again, so that
+/// the player shows it and an episode's place is kept.
+pub(crate) fn back(ready: &dyn Ready, player: &Player) {
+    for (track, of) in player.known() {
+        if let Some(pair) = of.get::<Pair>() { ready.put(&track.id, pair.0.clone(), pair.1.clone()); }
+    }
 }
 
 /// The player's item for an episode prepared: its look made up from the feed,
@@ -290,7 +301,7 @@ pub(crate) fn item(r: &TrackRef, ready: &dyn Ready, net: &crate::music_remote::N
     let read = Read { container, codec, rate: 44_100, channels: 2, depth: None, length_ms: p.seconds.map(|s| s * 1000), bitrate: None, delay: 0, padding: 0,
         tags: Tags { title: Some(p.title.clone()), artists: vec![p.show.clone()], album: Some(p.record.as_ref().map_or(&p.show, |r| &r.title).clone()), album_artists: p.record.iter().map(|r| r.by.clone()).collect(), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
     let track = Track::from_read(&r.id, "00000000000000000000000000000000", src.size(), &read, 0);
-    Some(Item { track_ref: r.clone(), original: Arc::new(Web1(src, net.clone())), small: None, track })
+    Some(Item { track_ref: r.clone(), original: Arc::new(Web1((p, src), net.clone())), small: None, track })
 }
 
 /// Who is playing, for the place to be kept.

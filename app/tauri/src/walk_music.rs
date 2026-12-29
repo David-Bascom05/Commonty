@@ -222,13 +222,15 @@ fn status() -> Value {
 }
 
 // a family's library, before and after it is started
+static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn family() -> Value {
     let on = STARTED.load(Ordering::SeqCst);
     let songs = if on { vec![json!({ "id": "f1", "title": "Kitchen Waltz", "artist": "Aunt Ida", "album": "Home tapes", "ms": 180_000, "art": null, "lyrics": false, "added": 90 })] } else { vec![] };
     json!({ "token": "walk", "songs": songs, "free": [], "albums": [], "artists": [], "playlists": [], "folders": [], "saved": [], "loose": [], "trash": 0,
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": status(),
-        "space": { "shared": true, "ready": on, "read": true, "write": on, "empties": on, "canSetUp": !on } })
+        "space": { "shared": true, "ready": on, "read": true, "write": on, "empties": on, "canSetUp": !on },
+        "notSent": { "refused": if on && !SEEN.load(Ordering::SeqCst) { vec![json!({ "song": "Porch Light", "what": "trash" })] } else { vec![] }, "full": false } })
 }
 
 pub fn music(action: &Value) -> Result<Value, String> {
@@ -236,6 +238,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("setUp") => { STARTED.store(true, Ordering::SeqCst); return Ok(family()); }
             Some("open") => return Ok(family()),
+            Some("notSentSeen") => { SEEN.store(true, Ordering::SeqCst); return Ok(json!({ "ok": true })); }
             _ => {}
         }
     }

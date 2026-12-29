@@ -771,6 +771,9 @@ test("a new login typed in the popup", async () => {
   assert.equal(await pop.locator("#site").textContent(), "shop.test");
   await pop.click("#save");
   assert.match(await pop.locator("#why").textContent(), /^Type a password/);
+  await until(() => pop.locator("#folder").isVisible(), "the person's folders");
+  assert.deepEqual(await pop.locator("#folder option").allTextContents(), ["None", "Family", "House"]);
+  await pop.locator("#folder").selectOption({ label: "House" });
   await pop.fill("#user", "nia"); await pop.click("#strong");
   await until(async () => (await pop.locator("#secret").inputValue()).length === 20, "one made");
   const strong = await pop.locator("#secret").inputValue();
@@ -780,6 +783,7 @@ test("a new login typed in the popup", async () => {
   await pop.click("#save");
   await until(() => kept().length, "saved");
   assert.equal(kept()[0], `keep https://shop.test nia ${strong} "shop.test" None`);
+  assert.ok(seen.includes('in folder "f2"'), "in the one picked");
   await until(async () => await pop.locator("#add").isHidden() && (await pop.locator("#told").textContent()) === "Login saved", "said");
   assert.equal(await pop.locator("#secret").inputValue(), "", "nothing left in the form");
   // one that is there is not written over, nor twice
@@ -962,6 +966,48 @@ test("copied from the popup", async () => {
   await say("in front"); await say("close"); await pop.locator(".login", { hasText: "Library, Ana" }).locator(".parts button", { hasText: "Password" }).click();
   await until(async () => (await pop.locator(".note").count()) === 1, "closed, said");
   await say("open");
+});
+
+test("copied by a key in the popup", async () => {
+  await freshCounts();
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const p = await visit("/"), pop = await popupOver(p);
+  await pop.bringToFront(); await pop.locator(".row").first().waitFor();
+  const told = (words) => until(async () => (await pop.locator("#told").textContent()) === words, words);
+  const copies = () => seen.filter((l) => l.startsWith("copied "));
+  const chosen = async (name) => { await pop.locator(".row", { hasText: name }).focus(); seen = []; };
+  await chosen("Library, Ana");
+  await pop.keyboard.press("u"); await told("User name copied");
+  assert.equal(await pop.evaluate(() => navigator.clipboard.readText()), "ana.moreno");
+  await pop.keyboard.press("c"); await told("Password copied");
+  await pop.keyboard.press("Shift+T"); await told("One-time code copied");
+  assert.deepEqual(copies(), ["copied made-up-ana", "copied 287082"], "by the app, each once");
+  assert.ok(!(await pop.content()).includes("made-up"), "no password in the popup's page");
+  // the letter's place where the keyboard has another alphabet
+  seen = [];
+  const cdp = await ctx.newCDPSession(pop);
+  for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "с", code: "KeyC", windowsVirtualKeyCode: 67 });
+  await until(() => copies().length === 1, "by its place");
+  // not with another key held, not from a script, not where words are typed
+  await chosen("Library, Ana");
+  for (const k of ["Control+c", "Alt+c", "x"]) await pop.keyboard.press(k);
+  await pop.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", bubbles: true })));
+  await pop.focus("#find"); await pop.keyboard.type("cut");
+  await wait(400);
+  assert.deepEqual([copies(), await pop.inputValue("#find")], [[], "cut"]);
+  await pop.fill("#find", ""); await pop.locator(".row", { hasText: "family" }).waitFor();
+  await chosen("family");
+  await pop.keyboard.press("t"); await told("No one-time code to copy here");
+  await pop.fill("#find", "safe"); await pop.locator(".row", { hasText: "Safe" }).waitFor();
+  await chosen("Safe");
+  await pop.keyboard.press("c"); await told("This login asks for your PIN. Copy it in Commonty");
+  assert.deepEqual(copies(), []);
+  // the settings say what stays on the clipboard, and take no such key
+  await pop.click("#settings"); await pop.locator("#copying").scrollIntoViewIfNeeded();
+  if (shots) await pop.screenshot({ path: join(shots, "popup-settings.png"), fullPage: true });
+  assert.match(await pop.locator("#copying").textContent(), /after 90 seconds.*A user name stays/);
+  await pop.keyboard.press("c"); await wait(200);
+  assert.deepEqual(copies(), []);
 });
 
 test("the code after a login comes up by itself", async () => {
@@ -2154,6 +2200,8 @@ test("what is stored", async () => {
   }
   // and off, nothing is left of it
   await pop.locator("#here").check(); await pop.locator("#kinds input[value=card]").check();
+  // saved before the popup goes, and what it was doing with it
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => !s.notOn && !s.notKinds)), "taken back");
   await pop.close(); await p.close();
   await setSignIn(false);
   assert.deepEqual((await kept(w)).local, {});

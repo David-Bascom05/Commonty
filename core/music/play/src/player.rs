@@ -6,7 +6,7 @@ use crate::equalizer::{Curve, Equalizer};
 use crate::gain::{self, Gain};
 use crate::output::{OutFormat, Output};
 use crate::quality::{self, Network, Version};
-use crate::queue::{self, Item, Library, LockedQueue, Repeat, State};
+use crate::queue::{self, Item, Library, LockedQueue, Of, Repeat, State};
 use crate::resample::{self, Resampler};
 use crate::stretch::{Stretch, SPEED_LEAST, SPEED_MOST};
 use crate::Error;
@@ -157,7 +157,7 @@ pub struct Heard {
 
 /// A song that played and is over, was left or gave way: for the person's
 /// own history. A jump inside it and a pause leave it one; a repeat is another.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Listened {
     pub track: TrackRef,
     /// when its first sound came, in milliseconds since 1970
@@ -166,6 +166,10 @@ pub struct Listened {
     pub secs: u32,
     /// how long it is, when its entry says
     pub length_ms: Option<u64>,
+    /// the place in it when it was over or left
+    pub to_ms: u64,
+    /// what the app knows of it (`FileHandle::of`)
+    pub of: Of,
 }
 
 /// How many of those are kept until `Player::listened` takes them
@@ -472,7 +476,7 @@ struct Inner {
     waits: Option<(bool, Instant)>,
     heard: Vec<Heard>,
     /// the song that sounds, since when, its length and the frames of it so far; and those before it
-    sounds: Option<(TrackRef, u64, Option<u64>)>,
+    sounds: Option<(TrackRef, u64, Option<u64>, Of)>,
     sounded: u64,
     listened: Vec<Listened>,
     /// streams let go of, to be joined outside the lock
@@ -499,7 +503,7 @@ impl Inner {
     fn spawn(&self, at: usize, start_ms: u64) -> Option<Stream> {
         let item = self.item(at)?;
         let version = quality::choose(item.small.is_some(), self.network, self.original_on_data);
-        let factor = gain::factor(self.gain, &item.track.tags());
+        let factor = gain::factor(self.gain, &item.track.level());
         let speed = self.speed_of(&item.track_ref);
         Some(Stream::spawn(at, item, version, start_ms, self.out, factor, speed))
     }
@@ -537,10 +541,11 @@ impl Inner {
     /// The song that sounded is over or left: it is one that was listened to.
     fn ends(&mut self) {
         let frames = std::mem::take(&mut self.sounded);
-        let Some((track, at_ms, length_ms)) = self.sounds.take() else { return };
+        let Some((track, at_ms, length_ms, of)) = self.sounds.take() else { return };
+        let to_ms = self.position_ms();
         let secs = u32::try_from(frames / u64::from(self.out.rate.max(1))).unwrap_or(u32::MAX);
         if secs > 0 && self.listened.len() < LISTENED_MOST {
-            self.listened.push(Listened { track, at_ms, secs, length_ms });
+            self.listened.push(Listened { track, at_ms, secs, length_ms, to_ms, of });
         }
     }
 
@@ -550,7 +555,7 @@ impl Inner {
             return;
         }
         if self.sounds.is_none() {
-            self.sounds = self.item(self.at).map(|i| (i.track_ref.clone(), (self.clock)(), i.track.length_ms));
+            self.sounds = self.item(self.at).map(|i| (i.track_ref.clone(), (self.clock)(), i.track.length_ms, i.original.of()));
         }
         self.sounded += n;
     }
@@ -1286,6 +1291,38 @@ impl Player {
             g.alive.locked_at(now);
         }
         g.locked = true;
+    }
+
+    /// Commonty locks: the queue goes on if every song of it can (`library`
+    /// has those kept on this device), and what sounds is not interrupted
+    /// where nothing of it had to be opened anew. Else it is refused, and
+    /// the caller locks the player out.
+    pub fn lock_on(&self, library: &dyn Library) -> Result<(), Refused> {
+        let state = self.snapshot();
+        if state.queue.is_empty() {
+            return Err(Refused::Empty);
+        }
+        // the library is asked with the player free
+        let was = self.unlocked()?.queue.as_ref().map(LockedQueue::copy).ok_or(Refused::Empty)?;
+        if !was.plays_on() {
+            let queue = was.locked(library).ok_or(Refused::NotInQueue)?;
+            self.restore(queue, &state)?;
+        }
+        drop(was);
+        let mut g = self.unlocked()?;
+        // another queue came in between
+        if !g.queue.as_ref().is_some_and(LockedQueue::plays_on) {
+            return Err(Refused::Mismatch);
+        }
+        let now = (g.clock)();
+        g.alive.locked_at(now);
+        g.locked = true;
+        Ok(())
+    }
+
+    /// What the app knows of the queue's songs, each where it has said it.
+    pub fn known(&self) -> Vec<(TrackRef, Of)> {
+        self.inner().queue.as_ref().map(LockedQueue::known).unwrap_or_default()
     }
 
     /// Commonty unlocked; the open library is the proof.

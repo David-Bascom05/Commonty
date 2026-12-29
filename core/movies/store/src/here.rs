@@ -53,11 +53,19 @@ fn season(v: &Video) -> u32 { v.season.unwrap_or(1) }
 impl Movies {
     fn watched_here(&self) -> BTreeSet<&str> { progress::watched(self.records()) }
 
+    // a show's episodes, and those that came in as it and are in another now
+    fn episodes_of(&self, show: &str) -> Vec<&Video> {
+        let lib = self.library();
+        let mut of = lib.episodes(show);
+        of.extend(lib.videos.values().filter(|v| v.from.as_deref() == Some(show) && v.title != show && v.trashed.is_none() && lib.titles.get(&v.title).is_some_and(|t| t.trashed.is_none())));
+        of
+    }
+
     // the next episodes not watched, over the show's seasons
     fn next_of(&self, show: &str) -> Vec<&Video> {
         let watched = self.watched_here();
         let ahead = usize::from(self.prefs().ahead.clamp(1, 20));
-        self.library().episodes(show).into_iter().filter(|e| !watched.contains(e.id.as_str())).take(ahead).collect()
+        self.episodes_of(show).into_iter().filter(|e| !watched.contains(e.id.as_str())).take(ahead).collect()
     }
 
     /// The videos `what` is now; None: no such thing, or it is in Trash
@@ -74,7 +82,7 @@ impl Movies {
             Kept::Next(show) => { title(show, Kind::Show)?; Some(self.next_of(show)) }
             Kept::Season(show, n) => {
                 title(show, Kind::Show)?;
-                let mut of: Vec<&Video> = lib.episodes(show).into_iter().filter(|e| season(e) == *n).collect();
+                let mut of: Vec<&Video> = self.episodes_of(show).into_iter().filter(|e| season(e) == *n).collect();
                 if of.is_empty() { return None; }
                 if self.prefs().auto_remove {
                     // what is watched goes, and the next ones come

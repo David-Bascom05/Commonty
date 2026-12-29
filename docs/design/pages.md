@@ -618,6 +618,13 @@ keeps Owner.
   row's is not given again. Two devices apart can give the same number: the next
   change of rows or columns gives all but one of them a new one, on every device
   the same.
+- When a row was made or changed last, and by whom, are columns of `text` with
+  `as` "madeat", "madeby", "changedat" or "changedby" (`pages_stamps.rs`). Only
+  the kind is stored: the table's history says the rest, and for a row with a
+  page of its own that page's last change too, once this device has the page.
+  An ID the app gives is no change. An older version shows an empty column of
+  text; a word typed there is passed over. A name is known only to the window,
+  so rows are not filtered or put in order by who.
 - A button is a column of `text` with `as` "button" and `sets`, up to 10
   `{ prop, value }`; its own cells stay empty. A press writes those cells of its row
   as if they were typed, `{ "today": true }` as the day it is pressed.
@@ -1195,8 +1202,13 @@ For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_sr
 - Who wrote a comment, and who made a change in the history, is said by name: the
   device it came from is looked up in the names log, only where it is another's, and
   nothing is stored. With no answer from the users service it says "Someone else". A
-  comment's device is what the comment itself says, so the name is worth what the
-  people who can edit the page are; the history's comes from the change's own number.
+  comment names its device itself, and the change that brought it says which device it
+  really was. A comment, an emoji under it, a mention, a change and a deletion count only
+  where both are one account's in the names log, or, for a deletion, where it was the
+  page's owner; what somebody else put over a person's own leaves that as it was
+  (`pages_whose.rs`). A device taken off its account since is still that person's there.
+  Where one of the two is in no account known here the comment stays in sight, and nobody
+  is told of it.
 - Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
   the owner of a page can delete any comment on it. In a space nobody but the
   writer can. A thread whose last comment is deleted is shown no more.
@@ -1208,6 +1220,23 @@ For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_sr
   by the app, not by storage. The words of a deleted comment leave the document,
   but the updates that wrote them stay in storage, sealed, until pages can be
   deleted for good.
+- An emoji under an answer is an entry of its own in the comments' document, under
+  `reactions`: `<thread>/<answer>/<device>/<emoji>`, with `at`, or only `gone` once
+  it is taken away. So two people who react at once lose nothing. A person's devices
+  count once, and take each other's away. At most 20 different ones stand under an
+  answer. One's own emoji cannot be used there yet: they are files of the page, and
+  its comments are not looked through when unused files go. An older app keeps the
+  entries and shows none. Whose it is is judged as for a comment.
+- "@" in a comment offers the people who can open the page: those it is shared with,
+  or the members of its space; for a page nobody else has, no one. An answer has
+  `people` beside its words, each name with that person's account, and only names
+  that stand in the words count. An older app shows "@name" as words and keeps
+  `people`. A device that takes such an answer in tells its person once, through the
+  shared notifications (`app/pages/src/tell.rs`), under a switch in Pages'
+  settings; a press opens the thread. What was written before the device first took
+  a shared page in is not told, nor what one wrote on another device of one's own.
+  What it has told of is kept on that device alone. A device with Commonty shut is
+  not woken by it yet: that is the inbox below.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -1541,7 +1570,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 192 are the same, 48 differ, 57 are missing. A pull request that closes
+297 lines: 193 are the same, 52 differ, 52 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1773,7 +1802,7 @@ then the rest from the top.
 | Width drawn by its edge, hidden and shown | same |  |
 | Trash with a search and a filter | differs | ours is a list for each section |
 | Delete for good; gone by itself after 30 days | missing |  |
-| Drag into the trash | missing |  |
+| Drag into the trash | same |  |
 | Inbox | missing |  |
 | Templates | differs | each stands in the list of pages, and empty pages offer them; there is no gallery |
 
@@ -1797,8 +1826,8 @@ then the rest from the top.
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | same |  |
 | Filter: open, resolved, a person | same |  |
-| Reactions | missing |  |
-| Mention in a comment | missing |  |
+| Reactions | differs | without one's own emoji |
+| Mention in a comment | differs | people, not yet pages or dates |
 | Name and picture of who wrote it | differs | the name and its first letter, no picture |
 | On a property of a row | missing |  |
 
@@ -1826,7 +1855,7 @@ then the rest from the top.
 | Publish as a site | missing |  |
 | Who is on the page, and where | missing |  |
 | Letters of others as they type | differs | between a person's own devices, some seconds later |
-| Told of a mention, an answer, an assignment, an invitation | missing |  |
+| Told of a mention, an answer, an assignment, an invitation | differs | of a mention in a comment, while Commonty runs |
 
 ### Databases
 
@@ -1920,7 +1949,7 @@ then the rest from the top.
 | Formula | differs | smaller: no let, ifs, style, links or people |
 | Link to another table | differs | no limit to a single row |
 | Sum of linked rows | same |  |
-| Made at, made by, changed at, changed by | missing |  |
+| Made at, made by, changed at, changed by | differs | No filter and no order by who; both by time |
 | Button | differs | sets cells of its row; adds no pages and opens none |
 | ID | same |  |
 | Place | missing |  |

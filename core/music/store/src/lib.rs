@@ -24,14 +24,14 @@ mod kept;
 pub mod mine;
 
 use commonty_music_core::access::{self, Rung};
-use commonty_music_core::entry::{Track, TrackRef};
+use commonty_music_core::entry::{Loud, Track, TrackRef};
 use commonty_music_core::history::{self, Play};
 use commonty_music_core::names::{self, Kind, Library, Personal};
 use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Covers, Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -100,6 +100,7 @@ own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
 own!(Settings, |_: &Settings| true);
+own!(Covers, |_: &Covers| true);
 
 // two versions of a record, joined, as storage folds conflict copies (none if a side is not the record)
 fn join_of<T: Joinable>(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
@@ -121,6 +122,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::free().as_str() { Some(join_of::<Free>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
+    else if name == Personal::covers().as_str() { Some(join_of::<Covers>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
     else if name.starts_with("music/p/marks/") { Some(join_of::<Marks>) }
     else if name.starts_with("music/p/h/") { Some(join_history) }
@@ -311,10 +313,19 @@ struct Own {
     free: Free,
     #[serde(default)]
     settings: Settings,
+    #[serde(default)]
+    covers: Option<Covers>,
 }
 
 /// A view of the library kept aside (`Music::before`).
 pub struct Before(Local);
+impl Before {
+    /// The song an object names, as it stood; None for any other object
+    pub fn of(&self, name: &str) -> Option<String> {
+        let (Kind::Track, id, false) = names::parse_copy(name)? else { return None };
+        serde_json::to_string(&self.0.tracks.get(id)?.entry).ok()
+    }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Local {
@@ -438,6 +449,8 @@ pub struct Adder {
     small_copies: bool,
     // what this device knows of storage is of today
     fresh: bool,
+    /// how loud the song was measured to be, for its entry
+    pub loud: Option<Loud>,
 }
 
 /// An add that is in storage, for `Music::added`.
@@ -445,6 +458,11 @@ pub struct Added {
     fp: String,
     entry: Entry,
     lyrics: Option<Signed<StoredLyrics>>,
+}
+impl Added {
+    pub fn id(&self) -> &str { &self.entry.track.id }
+    /// The object its entry is
+    pub fn name(&self) -> Result<String, String> { name(Library::track(&self.entry.track.id)) }
 }
 
 impl Adder {
@@ -492,7 +510,7 @@ impl Adder {
         };
         let id = random_id()?;
         let mut t = Track::from_read(&id, &content, len, read, now);
-        t.edited = edited;
+        (t.edited, t.loud) = (edited, self.loud);
         if let Some(small) = small.filter(|_| self.small_copies) {
             Music::put_small_object(b, &content, small)?;
             t.small = Some(content.clone());
@@ -1007,6 +1025,8 @@ impl Music {
             }
         } else if n == Personal::settings().as_str() {
             if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = own.settings.merge(&s); }
+        } else if n == Personal::covers().as_str() {
+            if let Ok(c) = serde_json::from_slice::<Covers>(bytes) { own.covers = Some(match &own.covers { Some(here) => here.merge(&c), None => c }); }
         }
     }
 
@@ -1111,7 +1131,7 @@ impl Music {
     pub fn adder(&self, b: &dyn Blobs) -> Result<Adder, String> {
         self.writable(b)?;
         self.may(Action::Add)?;
-        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies, fresh: Self::fresh(b).is_ok() })
+        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies, fresh: Self::fresh(b).is_ok(), loud: None })
     }
 
     /// The stored original with this fingerprint, if a track that is not in Trash names it: one
@@ -1266,6 +1286,83 @@ impl Music {
         }
         self.save()?;
         Ok(these.len())
+    }
+
+    /// A change of a shared library this device kept until its space could be reached (`name` and
+    /// `text` as they were put), taken into this view: joined with what others changed meanwhile.
+    /// Where it stands already nothing changes. False: the song is freed, so there is nothing to change.
+    pub fn take_late(&mut self, name: &str, text: &str) -> Result<bool, String> {
+        match names::parse_copy(name) {
+            Some((Kind::Track, id, false)) => {
+                let e: Entry = serde_json::from_str(text).map_err(|e| e.to_string())?;
+                if e.track.id != id { return Err("another song's change".into()); }
+                let joined = match self.local.tracks.get(id).map(|t| &t.entry) {
+                    Some(now) if now.freed => return Ok(false),
+                    Some(now) => merge_entries(now, &e),
+                    None => e,
+                };
+                if self.local.tracks.get(id).is_some_and(|t| t.entry == joined) { return Ok(true); }
+                self.local.tracks.insert(id.into(), Taken { entry: joined, ingested: self.position });
+            }
+            // those that came with a song that waits
+            Some((Kind::Lyrics, id, false)) => {
+                if self.local.lyrics.contains_key(id) || self.track(id).is_none() { return Ok(true); }
+                let l = self.held(serde_json::from_str(text).map_err(|e| e.to_string())?);
+                self.local.lyrics.insert(id.into(), l);
+            }
+            Some((Kind::Gone, id, false)) => {
+                let (at, trashed, _) = mark_of(text.as_bytes()).ok_or("not a mark")?;
+                // put back by somebody since: it stays
+                if self.local.tracks.get(id).is_none_or(|t| t.entry.freed || t.entry.trashed != Some(trashed)) { return Ok(false); }
+                self.local.emptied.insert(id.into(), trashed);
+                self.local.seen_marks.entry(id.into()).or_insert(at);
+            }
+            _ => return Err("not a change that is kept".into()),
+        }
+        self.save().map(|()| true)
+    }
+
+    /// The same change written to its space now, as it stands here after `take_late`.
+    pub fn send_late(&mut self, b: &dyn Blobs, name: &str, text: &str) -> Result<(), String> {
+        Self::fresh(b)?;
+        match names::parse_copy(name) {
+            Some((Kind::Track, id, false)) => {
+                self.may(Action::Edit)?;
+                let held = self.local.tracks.get_mut(id).ok_or("no such track")?;
+                (held.entry.writer, held.entry.position, held.ingested) = (self.me.clone(), self.position, self.position);
+                Self::put_json(b, name, &held.entry)?;
+                self.save()
+            }
+            Some((Kind::Lyrics, id, false)) => {
+                self.may(Action::Edit)?;
+                let mut held = self.local.lyrics.get(id).cloned().ok_or("no such lyrics")?;
+                (held.signed.writer, held.signed.position, held.ingested) = (self.me.clone(), self.position, self.position);
+                Self::put_json(b, name, &held.signed)?;
+                self.local.lyrics.insert(id.into(), held);
+                self.save()
+            }
+            Some((Kind::Gone, ..)) if !self.may_free() => Err("only an owner empties Trash".into()),
+            Some((Kind::Gone, ..)) => Self::put_json_text(b, name, text),
+            _ => Err("not a change that is kept".into()),
+        }
+    }
+
+    /// A change that was refused, taken out of this view: `was`, the song as it stood before
+    /// (`Before::of`), is there again, and the next refresh reads it anew.
+    pub fn undo_late(&mut self, name: &str, was: Option<&str>) -> Result<(), String> {
+        match names::parse_copy(name) {
+            Some((Kind::Track, id, false)) => {
+                match was.and_then(|w| serde_json::from_str::<Entry>(w).ok()) {
+                    Some(entry) => { self.local.tracks.insert(id.into(), Taken { entry, ingested: self.position }); }
+                    None => { self.local.tracks.remove(id); }
+                }
+            }
+            Some((Kind::Lyrics, id, false)) => { self.local.lyrics.remove(id); }
+            Some((Kind::Gone, id, false)) => { self.local.emptied.remove(id); self.local.seen_marks.remove(id); }
+            _ => return Err("not a change that is kept".into()),
+        }
+        self.local.stamps.remove(name);
+        self.save()
     }
 
     /// Frees what a person emptied `EMPTIED_HOLD` ago or more, by the same rules as
@@ -1835,6 +1932,19 @@ impl Music {
             change(&mut s);
             s
         })?;
+        self.save()
+    }
+
+    /// Whether covers are looked up; none: the person has not said, and none is
+    pub fn covers_chosen(&self) -> Option<bool> { self.local.own.covers.as_ref().map(|c| c.on) }
+
+    /// The person's answer to it: the newest word, whatever the clocks say
+    pub fn choose_covers(&mut self, mine: &Mine, on: bool, now: i64) -> Result<(), String> {
+        let here = self.local.own.covers.clone();
+        self.local.own.covers = Some(Self::write_own(mine, Personal::covers().as_str(), &|there: Option<Covers>| {
+            let was = there.iter().chain(&here).map(|c| c.changed).max();
+            Covers { on, changed: after(now, was) }
+        })?);
         self.save()
     }
 
