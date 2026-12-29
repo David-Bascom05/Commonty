@@ -42,8 +42,9 @@ android {
         buildConfig = true
     }
     packaging {
-        // the Rust library is stored uncompressed and page aligned, loaded in place
-        jniLibs.useLegacyPackaging = false
+        // the libraries are compressed, for a download half the size: the
+        // installer unpacks them beside the APK, which takes more room there
+        jniLibs.useLegacyPackaging = true
     }
     // no Google dependency-info block in the APK
     dependenciesInfo {
