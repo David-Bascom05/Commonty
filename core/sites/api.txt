@@ -72,6 +72,7 @@ crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub g
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub start: Start
 crate::detect: pub const LOCKS: [&str; 5]
 crate::detect: pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not>
+crate::detect: pub fn either(files: &[&str], packages: bool, read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not>
 crate::detect: pub fn served(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Option<Plan>
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told :: Missing(String)

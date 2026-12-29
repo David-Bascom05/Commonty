@@ -9,8 +9,9 @@ use crate::repo::{self, Fresh, Update};
 use crate::sites::{self, Now};
 use crate::storage::Storage;
 use commonty_git_view::Repo;
-use commonty_sites::build::{with_schedule, workflow, Every};
-use commonty_sites::detect::{detect, Not, Plan, LOCKS};
+use commonty_sites::build::{with_schedule, workflow, Every, SERVER_ARTIFACT};
+use commonty_sites::detect::{detect, either, Not, Plan, Server, LOCKS};
+use commonty_sites::record::Start;
 use commonty_sites::rules::Rules;
 use commonty_storage::kept;
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,12 @@ pub enum Change {
         #[serde(default)]
         folder: String,
         output: String,
+        /// What starts its server, for the shell; empty for files alone.
+        #[serde(default)]
+        start: String,
     },
+    /// Starts its server with this from the next build on.
+    Start { start: String },
     /// Builds the newest push once more, also one that was built: a download
     /// that failed, or a page made from something that changed since.
     Build,
@@ -57,12 +63,13 @@ impl Change {
     pub fn check(&self) -> Result<(), String> {
         let id = |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         match self {
-            Change::SetUp { name, install, build, folder, output } => {
-                if name.len() > 63 || output.len() > 1_024 || folder.len() > 1_024 || install.len() > 4_096 || build.len() > 4_096 {
+            Change::SetUp { name, install, build, folder, output, start } => {
+                if start.len() > 1_024 || name.len() > 63 || output.len() > 1_024 || folder.len() > 1_024 || install.len() > 4_096 || build.len() > 4_096 {
                     return Err("the site's name, commands or folder are too long".into());
                 }
                 Ok(())
             }
+            Change::Start { start } if start.len() > 1_024 => Err("the start command is too long".into()),
             Change::Live { id: d, .. } | Change::Forget { id: d } if !id(d) => Err("not a deployment".into()),
             _ => Ok(()),
         }
@@ -73,22 +80,38 @@ fn view(e: commonty_git_view::Error) -> String {
     e.to_string()
 }
 
-// what a folder of the default branch says it is built with, "" for the top one
-fn plan(r: &Repo, branch: &str, folder: &str) -> Result<Result<Plan, Not>, String> {
+// how a server is started, as a member typed it
+fn started(folder: &str, command: &str) -> Result<Start, String> {
+    let start = Start { folder: folder.into(), command: command.trim().into() };
+    start.ok().then_some(start).ok_or_else(|| "the start command is one line, and not empty".into())
+}
+
+// what a folder of the default branch says it is built with, "" for the top
+// one, with a server only where a site may have one
+fn plan(r: &Repo, branch: &str, folder: &str, servers: bool) -> Result<Result<Plan, Not>, String> {
     let read = |name: &str| r.blob(None, branch, name).ok().and_then(|b| b.text);
     let names = |folder: &str| -> Result<Vec<String>, String> { Ok(r.tree(None, branch, folder).map_err(view)?.entries.into_iter().map(|e| e.name).collect()) };
     let mut files = names(folder)?;
+    let mut packages = false;
     // a package of a workspace is installed from the workspace's own lock
     if !folder.is_empty() && !files.iter().any(|f| LOCKS.contains(&f.as_str())) {
         let top = names("")?;
         let package = || read("package.json").and_then(|t| serde_json::from_str::<Value>(&t).ok());
         if top.iter().any(|f| f == "pnpm-workspace.yaml") || package().is_some_and(|p| !p["workspaces"].is_null()) {
+            packages = true;
             files.extend(top.into_iter().filter(|f| LOCKS.contains(&f.as_str())));
         }
     }
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
-    let found = detect(&files, |n| read(&if folder.is_empty() { n.into() } else { format!("{folder}/{n}") }));
-    Ok(found.map(|p| Plan { folder: folder.into(), ..p }))
+    let read = |n: &str| read(&if folder.is_empty() { n.into() } else { format!("{folder}/{n}") });
+    let found = if servers { either(&files, packages, read) } else { detect(&files, read) };
+    Ok(found.map(|mut p| {
+        // of the whole repository it is started where it was built
+        if let Some(s) = p.server.as_mut().filter(|s| s.alone.is_none()) {
+            s.start.folder = folder.into();
+        }
+        Plan { folder: folder.into(), ..p }
+    }))
 }
 
 // how many folders are looked in for a site
@@ -96,12 +119,12 @@ const FOLDERS: usize = 40;
 
 // the plans the repository has, the likeliest first: its top folder's, and
 // those of the folders in it and of a workspace's packages
-fn plans(r: &Repo, branch: &str) -> Result<Result<Vec<Plan>, Not>, String> {
+fn plans(r: &Repo, branch: &str, servers: bool) -> Result<Result<Vec<Plan>, Not>, String> {
     let folders = |of: &str| -> Vec<String> {
         let all = r.tree(None, branch, of).map(|t| t.entries).unwrap_or_default();
         all.into_iter().filter(|e| e.kind == "dir" && !e.name.starts_with('.') && e.name != "node_modules").map(|e| e.name).collect()
     };
-    let top = plan(r, branch, "")?;
+    let top = plan(r, branch, "", servers)?;
     let (mut found, mut not) = (vec![], None);
     let mut within = vec![];
     for f in folders("") {
@@ -111,7 +134,7 @@ fn plans(r: &Repo, branch: &str) -> Result<Result<Vec<Plan>, Not>, String> {
         within.push(f);
     }
     for f in within.into_iter().take(FOLDERS) {
-        match plan(r, branch, &f)? {
+        match plan(r, branch, &f, servers)? {
             Ok(p) => found.push(p),
             Err(Not::NeedsServer(a, b)) => not = not.or(Some(Not::NeedsServer(a, b))),
             Err(Not::Unknown) => {}
@@ -250,14 +273,14 @@ fn again(local: &Local, repo: &str, site: &sites::Site) -> &'static str {
 
 fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunRecord]) -> Result<Value, String> {
     let Some(at) = at else {
-        let all = Repo::open(&local.bare(repo)).map_err(view).and_then(|r| plans(&r, branch));
-        let said = |p: &Plan| json!({ "framework": p.framework, "folder": p.folder, "install": p.install, "build": p.build, "output": p.output });
+        let all = Repo::open(&local.bare(repo)).map_err(view).and_then(|r| plans(&r, branch, local.site_servers));
+        let said = |p: &Plan| json!({ "framework": p.framework, "folder": p.folder, "install": p.install, "build": p.build, "output": p.output, "start": p.server.as_ref().map(|s| &s.start.command) });
         let (found, all) = match all {
             Ok(Ok(all)) => (said(&all[0]), all.iter().map(said).collect()),
             Ok(Err(Not::NeedsServer(name, instead))) => (json!({ "framework": name, "needsServer": instead }), vec![]),
             Ok(Err(Not::Unknown)) | Err(_) => (json!({ "folder": "", "output": "." }), vec![]),
         };
-        return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found, "plans": all }));
+        return Ok(json!({ "site": null, "servers": local.site_servers, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found, "plans": all }));
     };
     let (failed, refused) = (failed(builds, &at.deployments), refused(builds, &at.deployments));
     // of the newest push only: another device may have pushed since
@@ -286,6 +309,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
         "unbuilt": unbuilt.as_ref().map(|u| json!({ "summary": titles.get(&u.commit), "why": u.why })),
         "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits, "workflow": FILE })),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
+        "start": s.server.as_ref().map(|s| &s.command),
         "suspended": suspended_file(local, repo).exists(),
     } }))
 }
@@ -419,7 +443,11 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
     change.check()?;
     let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
     match change {
-        Change::SetUp { name, install, build, folder, output } => {
+        Change::SetUp { name, install, build, folder, output, start } => {
+            let served = !start.trim().is_empty();
+            if served && !local.site_servers {
+                return Err("sites have no servers yet: leave the start command out".into());
+            }
             if local.sites.is_none() {
                 return Err("sites are not open yet".into());
             }
@@ -432,12 +460,22 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
                 return Err(format!("another repository of yours has the site {name}"));
             }
             let folder = folder.trim().trim_matches('/').to_string();
-            let found = plan(&Repo::open(&local.bare(repo)).map_err(view)?, &branch, &folder).map_err(|_| format!("the repository has no folder {folder}"))?;
+            let found = plan(&Repo::open(&local.bare(repo)).map_err(view)?, &branch, &folder, served).map_err(|_| format!("the repository has no folder {folder}"))?;
             if let Err(Not::NeedsServer(what, instead)) = &found {
-                return Err(format!("{what} makes pages when they are asked for, and sites are only files for now: {instead}"));
+                return Err(if served { format!("{what} makes a server of its own only once you {instead}") } else { format!("{what} makes pages when they are asked for. For a site of files alone, {instead}") });
             }
             let found = found.ok();
             let said = |s: String| Some(s).filter(|s| !s.trim().is_empty());
+            // the command is the member's; what it is started from, as found
+            let server = match served {
+                true => Some(match found.as_ref().and_then(|p| p.server.clone()) {
+                    Some(s) => Server { start: started(&s.start.folder, &start)?, ..s },
+                    None => Server { gather: None, alone: None, start: started(&folder, &start)? },
+                }),
+                false => None,
+            };
+            // a page of its own for every path would leave the server none
+            let rules = found.as_ref().map_or_else(Rules::default, |p| Rules { fallback: p.rules.fallback.clone().filter(|_| !served), ..p.rules.clone() });
             let plan = Plan {
                 framework: None,
                 folder,
@@ -445,12 +483,16 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
                 build: said(build),
                 output,
                 cache: found.as_ref().and_then(|p| p.cache),
-                rules: found.map_or_else(Rules::default, |p| p.rules),
-                server: None,
+                rules,
+                server,
             };
             let text = workflow(&plan, &branch)?;
+            // one that is there is the member's, and stays: it has to fit
+            if Tip::of(c, local, repo, &branch)?.file()?.is_some_and(|old| old.contains(SERVER_ARTIFACT) != served) {
+                return Err(format!("{FILE} is there already, for a site {} a server: delete it, push, and set the site up again", if served { "without" } else { "with" }));
+            }
             // the record first: the build the push below starts finds it
-            sites::set_up(c, repo, &label, &branch, plan.rules, &fresh)?;
+            sites::set_up(c, repo, &label, &branch, plan.rules, plan.server.map(|s| s.start), &fresh)?;
             if let Err(e) = add(c, local, repo, &branch, text.as_bytes(), &fresh) {
                 sites::remove(c, repo, &fresh)?;
                 return Err(e);
@@ -465,6 +507,10 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
         }
         Change::Live { id, hold } => {
             sites::put_live(c, repo, &id, hold, &fresh)?;
+        }
+        Change::Start { start } => {
+            let old = sites::now(c, repo)?.and_then(|n| n.site.server).ok_or("this site has no server")?;
+            sites::serve_with(c, repo, Some(started(&old.folder, &start)?), &fresh)?;
         }
         Change::Previews { open } => sites::open_previews(c, repo, open, &fresh)?,
         Change::MineOnly { on } => sites::mine_only(c, repo, on, &fresh)?,

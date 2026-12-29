@@ -20,7 +20,7 @@ pub fn site() -> String {
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    let mut l = Local::new(dir, username).with_site(&site()).with_sites(device.sites_domain()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device)).with_shapes(shapes(device));
+    let mut l = Local::new(dir, username).with_site(&site()).with_sites(device.sites_domain()).with_site_servers(device.site_servers()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device)).with_shapes(shapes(device));
     // the names counter's key: pull requests are read with it, by the CI
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;

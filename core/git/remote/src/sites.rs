@@ -201,7 +201,7 @@ fn write<R: Record>(c: &mut dyn Storage, repo: &str, public: bool, r: &R) -> Res
 
 /// Sets the site up, or changes what it is. A new one's previews are only for
 /// members until [`open_previews`].
-pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, fresh: &Fresh) -> Result<Site, String> {
+pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, server: Option<Start>, fresh: &Fresh) -> Result<Site, String> {
     let public = writable(c, repo, fresh)?;
     let who = (c.owner(), c.signers());
     let before = read(area(c, repo, public).as_mut(), &who, repo).0;
@@ -216,7 +216,7 @@ pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules:
         mine_only: old.is_some_and(|s| s.mine_only),
         out: old.map(|s| s.out.clone()).unwrap_or_default(),
         choice: old.map(|s| s.choice.clone()).unwrap_or_default(),
-        server: old.and_then(|s| s.server.clone()),
+        server,
         seq: before.map_or(0, |s| s.seq + 1).max(crate::repo::now()),
         deleted: false,
     };

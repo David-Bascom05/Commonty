@@ -192,6 +192,7 @@ crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn 
 crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
 crate::app: impl Local :: pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
+crate::app: impl Local :: pub fn with_site_servers(mut self, on: bool) -> Local
 crate::app: impl Local :: pub fn with_sites(mut self, domain: Option<String>) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Ops
@@ -209,6 +210,7 @@ crate::app: pub struct Local :: pub github_api: String
 crate::app: pub struct Local :: pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>
 crate::app: pub struct Local :: pub names_key: Option<crate::record::Key>
 crate::app: pub struct Local :: pub site: Option<String>
+crate::app: pub struct Local :: pub site_servers: bool
 crate::app: pub struct Local :: pub sites: Option<String>
 crate::app: pub struct Local :: pub username: String
 crate::app: pub trait Pieces: Send + Sync
@@ -1094,7 +1096,8 @@ crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: MineOnly { on: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Previews { open: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Remove
-crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetUp { name: String, install: String, build: String, folder: String, output: String}
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetUp { name: String, install: String, build: String, folder: String, output: String, start: String}
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Start { start: String }
 crate::siteapp: impl Change
 crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
 crate::siteapp: impl Tip
@@ -1165,7 +1168,7 @@ crate::sites: pub fn open_previews(c: &mut dyn Storage, repo: &str, open: bool, 
 crate::sites: pub fn put_live(c: &mut dyn Storage, repo: &str, id: &str, hold: bool, fresh: &Fresh) -> Result<Now, String>
 crate::sites: pub fn remove(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn serve_with(c: &mut dyn Storage, repo: &str, start: Option<Start>, fresh: &Fresh) -> Result<(), String>
-crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, fresh: &Fresh) -> Result<Site, String>
+crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, server: Option<Start>, fresh: &Fresh) -> Result<Site, String>
 crate::sites: pub fn take_out(c: &mut dyn Storage, repo: &str, boxes: &[Key], fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
 crate::sites: pub struct Built<'a>

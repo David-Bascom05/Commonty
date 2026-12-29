@@ -75,7 +75,6 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
 
     let v = site("My_Blog", None).unwrap();
     assert_eq!((&v["site"], &v["name"], &v["plan"]["framework"], &v["plan"]["output"]), (&Value::Null, &json!("my-blog"), &json!("Vite"), &json!("dist")));
-    assert!(site("quiz", None).unwrap()["plan"]["needsServer"].as_str().unwrap().contains("next.config"));
     assert!(site("quiz", set_up("quiz")).unwrap_err().contains("next.config"));
     for name in ["", "Blog", "-x", "a--b"] {
         assert!(site("My_Blog", set_up(name)).is_err(), "{name:?}");
@@ -94,6 +93,7 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     assert_eq!(std::fs::read(w.p("a/package.json")).unwrap(), PACKAGE);
 
     in_a_folder(&w);
+    with_a_server(&w);
     push("b", "notes", "index.html", b"hello");
     assert!(site("notes", set_up("blog")).unwrap_err().contains("another repository"));
     assert_eq!(site("My_Blog", Some(json!({ "to": "mineOnly", "on": true }))).unwrap()["site"]["mineOnly"], true);
@@ -108,6 +108,48 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     assert_eq!(sites::gone(&mut c, "My_Blog").as_deref(), Some("blog--ann"));
     // the address is free again
     assert_eq!(site("notes", set_up("blog")).unwrap()["site"]["label"], "blog--ann");
+}
+
+// a site with a server is set up with what starts it, which can be changed;
+// where sites have no servers it is refused as before
+fn with_a_server(w: &World) {
+    let v = w.site("quiz", None).unwrap();
+    assert_eq!((&v["servers"], &v["plan"]["framework"], &v["plan"]["start"]), (&json!(true), &json!("Next.js"), &json!("HOSTNAME=0.0.0.0 node server.js")));
+    let set_up = |start: &str| json!({ "to": "setUp", "name": "quiz", "install": "npm install", "build": "npm run build", "output": ".commonty/site", "start": start });
+    for wrong in ["a\nb", &"x".repeat(1_025)] {
+        assert!(w.site("quiz", Some(set_up(wrong))).is_err(), "{wrong:?}");
+    }
+    let mut c = open(&w.p("laptop")).unwrap();
+    let local = commonty_git::app::Local::new(&w.p("no-servers"), "ann").with_sites(Some("sites.example".into()));
+    let run = |c: &mut Client, change: Option<Value>| commonty_git::siteapp::run(c, &local, "quiz", change.map(|v| serde_json::from_value(v).unwrap()));
+    let v = run(&mut c, None).unwrap();
+    assert_eq!(v["servers"], false);
+    assert!(v["plan"]["needsServer"].as_str().unwrap().contains("next.config"));
+    assert!(run(&mut c, Some(set_up("node server.js"))).unwrap_err().contains("no servers yet"));
+    drop(c);
+
+    let v = w.site("quiz", Some(set_up(" node server.js "))).unwrap();
+    assert_eq!(v["site"]["start"], "node server.js");
+    let file = |dir: &str| {
+        w.git(dir, &["pull", "-q", "origin", "main"]);
+        std::fs::read_to_string(w.p(dir).join(commonty_git::siteapp::FILE)).unwrap()
+    };
+    let text = file("s");
+    assert!(text.contains("name: commonty-site-server") && text.contains(".next/standalone"), "{text}");
+    let v = w.site("quiz", Some(json!({ "to": "start", "start": "node other.js" }))).unwrap();
+    assert_eq!(v["site"]["start"], "node other.js");
+    assert!(w.site("quiz", Some(json!({ "to": "start", "start": " " }))).is_err());
+    assert!(w.site("My_Blog", Some(json!({ "to": "start", "start": "node x.js" }))).unwrap_err().contains("no server"));
+    // the build kept in the repository is for a server: files alone would fail
+    w.site("quiz", Some(json!({ "to": "remove" }))).unwrap();
+    w.git("s", &["rm", "-q", "package.json"]);
+    std::fs::write(w.p("s/index.html"), "hi").unwrap();
+    w.git("s", &["add", "-A"]);
+    w.git("s", &["commit", "-q", "-m", "files alone"]);
+    w.git("s", &["push", "-q", "origin", "main"]);
+    let files = json!({ "to": "setUp", "name": "quiz", "output": "." });
+    assert!(w.site("quiz", Some(files)).unwrap_err().contains("delete it"));
+    assert_eq!(w.site("quiz", None).unwrap()["site"], Value::Null);
 }
 
 // a site in a folder is found where the top one has none, and built there; a

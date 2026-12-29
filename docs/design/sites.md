@@ -82,7 +82,9 @@ Rules that follow:
 
 Off, and not whole: a server is found, built, packed and signed, and a box
 starts it for a visitor where `commonty.sites.servers.enable` is set, which no
-box has. Setting up such a site is still refused with what would make it static.
+box has. The app sets one up where the fleet's `sites` say `servers: true`, which
+it does not; without it such a repository is refused with what would make it
+static.
 
 - **Found** (`served`, `detect.rs`), never by running anything: Next.js, Nuxt,
   Astro and SvelteKit with their Node adapters, and any other repository whose
@@ -90,6 +92,14 @@ box has. Setting up such a site is still refused with what would make it static.
   files. Next.js is built in its standalone form by a variable, so the
   repository needs no change. A Dockerfile, which wins (compute.md), is not
   read yet.
+- **Set up** (`either`, `detect.rs`; `siteapp.rs`) with the start command shown,
+  for the member to change, then or later from the next build on. A server is
+  proposed only where files are not enough: a build script without a start
+  command that is known stays files until the member writes one. Empty is files
+  alone. A Next.js package of a workspace takes the whole workspace with it,
+  since its standalone folder is laid out otherwise there. A `site.yml` that is
+  there already and builds the other kind is not overwritten: the page says to
+  delete it.
 - **Built** by the same workflow, which leaves two artifacts: the files, as for
   any site, and `commonty-site-server`, one `server.tar.gz` of all the server
   needs. For Next.js and Nuxt that is the folder they make for it; for the rest
@@ -741,6 +751,8 @@ box release is enough: it carries the code and the setting. In this order:
    and `"sites": {}` in the facts of the owner's boxes that are to hold sites.
    `boxes` lists their storage keys (`commonty-mail-box key` prints a box's);
    `doors` the control keys of those that are not pinned in the fleet.
+   `"servers": true` beside them only once those boxes have
+   `commonty.sites.servers.enable`: the app then sets up sites with a server.
 6. The box release and the app's release from that commit, on the owner's boxes
    and devices. The boxes' CI images are built anew (guest protocol 5).
 7. The controller from that commit. The release train deploys it minutes after the

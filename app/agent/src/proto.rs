@@ -756,6 +756,7 @@ impl Risk {
             Risk::ChangeSecret { repo, name } => format!("change the CI secret {name} of {repo}"),
             Risk::ChangeSite { repo, to } => match to.as_str() {
                 "setUp" => format!("make a site from {repo}, readable by anyone"),
+                "start" => format!("change what starts the server of {repo}'s site"),
                 "remove" => format!("take down the site of {repo}"),
                 "build" => format!("build the site of {repo} again"),
                 "again" => format!("change how often the site of {repo} is built without a push"),

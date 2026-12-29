@@ -94,6 +94,7 @@ export function sitePage(p, host, main, show) {
   function setUp(v) {
     const { plan } = v;
     if (plan.needsServer) {
+      if (v.servers) return card("This repository needs one more part", note(`${plan.framework} makes a server that can run here only with its Node adapter: ${plan.needsServer} and push.`));
       return card("This repository needs a server", note(`${plan.framework} makes pages when they are asked for. A site here is only files for now. To make it files, ${plan.needsServer} and push.`));
     }
     const input = (label, value, placeholder) => {
@@ -109,19 +110,35 @@ export function sitePage(p, host, main, show) {
     const install = input("Install", plan.install, "nothing to install");
     const build = input("Build", plan.build, "nothing to build");
     const output = input("Folder with the built files", plan.output);
+    const start = input("Start command", plan.start, "files alone, no server");
     const folder = input("Folder in the repository", plan.folder, "the whole repository");
     const about = note("");
+    let framework;
     const drawAbout = (found) => {
+      framework = found.framework;
       about.textContent = found.framework ? `${found.framework} found${found.folder ? ` in ${found.folder}` : ""}. These settings fit most ${found.framework} sites.` : "No known framework was found. Say what to run, if anything.";
     };
     drawAbout(plan);
+    const aboutServer = el("div", { className: "site-server-notes" });
+    const drawServer = () => {
+      const on = Boolean(v.servers && start.value.trim());
+      const at = `https://${name.value.trim() || "name"}--${p.owner}.${v.domain}`;
+      aboutServer.replaceChildren(...(on ? [
+        note("The server listens on the port in PORT. It starts for the first visitor and stops 10 minutes after the last one."),
+        note("It has no internet, and what it writes is gone when it stops."),
+        ...(framework === "Astro" ? [note(`For Astro's own forms, add ${at} to security.allowedDomains in its config.`)] : [])] : []));
+    };
+    start.addEventListener("input", drawServer);
+    name.addEventListener("input", drawServer);
+    drawServer();
     // another folder that was found comes with its own settings
     const inFolder = () => folder.value.trim().replace(/^\/+|\/+$/g, "");
     folder.addEventListener("input", () => {
       const found = v.plans?.find((f) => f.folder === inFolder());
       if (!found) return;
-      for (const [f, value] of [[install, found.install], [build, found.build], [output, found.output]]) f.value = value ?? "";
+      for (const [f, value] of [[install, found.install], [build, found.build], [output, found.output], [start, found.start]]) f.value = value ?? "";
       drawAbout(found);
+      drawServer();
     });
     const said = el("div", { hidden: true });
     const go = el("c-button", { type: "submit", size: "tiny", label: "Make the site" });
@@ -130,10 +147,10 @@ export function sitePage(p, host, main, show) {
       said.hidden = true;
       go.disabled = true;
       try {
-        draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim(), ...(inFolder() && { folder: inFolder() }) }));
+        draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim(), ...(inFolder() && { folder: inFolder() }), ...(v.servers && start.value.trim() && { start: start.value.trim() }) }));
         host.toast("Site made");
       } catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = false; go.disabled = false; }
-    } }, name, address, folder, install, build, output, el("div", { className: "buttons" }, go), said);
+    } }, name, address, folder, install, build, output, ...(v.servers ? [start, aboutServer] : []), el("div", { className: "buttons" }, go), said);
     return card("Make a site from this repository",
       about, form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
       note("Builds run only on your own boxes, so that nobody else can change the files before they are published."),
@@ -152,6 +169,22 @@ export function sitePage(p, host, main, show) {
     });
     return el("section", { className: "card set inline site-again" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: "Build again without a push" }),
       note("For a site that fetches what it shows. A device of yours has to be on; one missed is made up for when it is. A build that changes nothing is not kept.")), pick);
+  }
+
+  function starts(site) {
+    const command = el("c-field", { label: "Start command" });
+    command.value = site.start;
+    const save = el("c-button", { type: "submit", size: "small", label: "Save", disabled: true });
+    const said = el("div", { hidden: true });
+    command.addEventListener("input", () => { save.disabled = !command.value.trim() || command.value.trim() === site.start; });
+    return el("section", { className: "card set site-start" }, el("h2", { text: "Server" }),
+      note("It listens on the port in PORT, starts for the first visitor and stops 10 minutes after the last one. It has no internet, and what it writes is gone when it stops."),
+      el("form", { className: "site-form", onsubmit: async (e) => {
+        e.preventDefault();
+        save.disabled = said.hidden = true;
+        try { draw(await host.data.changeSite(p.repo, { to: "start", start: command.value.trim() })); host.toast("Used from the next build on"); }
+        catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = save.disabled = false; }
+      } }, command, el("div", { className: "buttons" }, save), said));
   }
 
   function theSite({ site, domain }) {
@@ -213,6 +246,7 @@ export function sitePage(p, host, main, show) {
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
       domains(site),
+      site.start ? starts(site) : null,
       schedule(site),
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
       toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),

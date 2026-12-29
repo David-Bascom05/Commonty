@@ -254,6 +254,11 @@ impl Device {
         }
     }
 
+    /// Whether a site may have a server: the boxes start none till then.
+    pub fn site_servers(&self) -> bool {
+        crate::signin::fleet()["sites"]["servers"] == true
+    }
+
     /// The boxes a site that keeps to the member's own hardware may be on, by
     /// storage key. While only the fleet's owner has sites: the ones the
     /// fleet's file lists, and no box's or service's word. Else the boxes the

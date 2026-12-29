@@ -373,8 +373,8 @@ fn sites_in_storage() {
     let mut c = Client::open(&w.p("laptop")).unwrap();
     assert_eq!(deploy(&mut c, 1, "main", None, &page("one")), Ok(None), "no site is set up");
     let f = fresh(&mut c);
-    assert!(sites::set_up(&mut c, "blog", "pr-1--blog--ann", "main", Rules::default(), &f).is_err());
-    sites::set_up(&mut c, "blog", "blog--ann", "main", Rules::default(), &f).unwrap();
+    assert!(sites::set_up(&mut c, "blog", "pr-1--blog--ann", "main", Rules::default(), None, &f).is_err());
+    sites::set_up(&mut c, "blog", "blog--ann", "main", Rules::default(), None, &f).unwrap();
     let first = deploy(&mut c, 1, "main", None, &page("the first page of all")).unwrap().unwrap();
     assert_eq!(first.files, 1);
     assert_eq!(deploy(&mut c, 1, "main", None, &page("read twice")).unwrap().unwrap(), first);

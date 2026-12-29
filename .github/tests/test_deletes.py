@@ -332,7 +332,7 @@ COMING = {
     "app/ai/src/lib.rs": {ASKED: "clear_chats", CARRIES: "purge"},
     "app/device/src/downloads.rs": {OWN: "drop save"},
     "app/dictation/src/lib.rs": {ASKED: "remove"},
-    "app/git/src/gitworld.rs": {OWN: "push_site"},
+    "app/git/src/gitworld.rs": {OWN: "push_next push_site"},
     "app/mail/src/drafts.rs": {SPENT: "waits_no_more"},
     "app/mail/src/send.rs": {"the message went, or was deleted by its writer: its draft's files": "go send"},
     "app/mail/src/texts.rs": {OWN: "remove with"},

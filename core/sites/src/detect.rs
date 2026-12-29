@@ -193,6 +193,37 @@ pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<P
     }
 }
 
+/// What a repository is built with where a site may have a server: files alone
+/// if they are enough, and a server for one that has something to start and
+/// nothing that makes files. `packages`: it is one of a workspace's, installed
+/// with the others.
+pub fn either(files: &[&str], packages: bool, read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not> {
+    let alone = detect(files, &read);
+    // Nuxt makes a server unless its build is said to make files; a page at the
+    // top is a site as it is, whatever shows it while it is written
+    let nuxt = || package(&|n| files.contains(&n), &read).is_some_and(|p| !p["scripts"]["build"].as_str().is_some_and(|b| b.contains("generate")));
+    let enough = |p: &Plan| if p.framework == Some("Nuxt") { !nuxt() } else { p.framework.is_some() || p.build.is_some() || p.output == "." };
+    if alone.as_ref().is_ok_and(enough) {
+        return alone;
+    }
+    match served(files, &read) {
+        // its standalone folder is laid out otherwise in a workspace: all of it
+        // is kept instead, and Next.js answers for its files itself
+        Some(p) if packages && p.framework == Some("Next.js") => Ok(Plan {
+            build: p.build.map(|b| b.trim_start_matches("NEXT_PRIVATE_STANDALONE=true ").into()),
+            output: String::new(),
+            server: Some(Server { gather: None, alone: None, start: Start { folder: String::new(), command: "npx next start -H 0.0.0.0".into() } }),
+            ..p
+        }),
+        Some(p) => Ok(p),
+        None => alone.map_err(|not| match not {
+            Not::NeedsServer(name @ "Astro", _) => Not::NeedsServer(name, "add @astrojs/node with mode: \"standalone\""),
+            Not::NeedsServer(name @ "SvelteKit", _) => Not::NeedsServer(name, "use @sveltejs/adapter-node"),
+            other => other,
+        }),
+    }
+}
+
 /// Where a build's files are put when they are in more than one place.
 const GATHERED: &str = ".commonty/site";
 

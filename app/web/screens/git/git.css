@@ -549,6 +549,8 @@ c-repohead .forked a { color: var(--link); }
 .git .ci-secrets p.note, .git .ci-fails p.note { margin: 0; }
 
 .git .site-form { display: flex; flex-direction: column; gap: 14px; }
+.git .site-server-notes:empty { display: none; }
+.git .site-server-notes { display: flex; flex-direction: column; gap: 6px; }
 .git .site-numbers { display: flex; flex-wrap: wrap; gap: 8px 32px; }
 .git .site-number { display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
 .git .set p.note { margin: 0; }
