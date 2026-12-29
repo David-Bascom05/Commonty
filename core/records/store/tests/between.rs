@@ -256,7 +256,9 @@ impl Device {
         let back: Vec<&String> = self.deleted.intersection(&there).filter(|n| !self.ids.get(*n).is_some_and(|id| undeleted.contains(id))).collect();
         assert!(back.is_empty(), "deleted and back after {did}: {back:?}");
         let page = page(self.db.as_ref().unwrap(), self.who);
-        assert!(page == self.page || self.later && page > self.page || self.apart.contains(&page) || asked.contains(self.page.to_string().as_bytes()), "own page says {page} after {did}, not {}; asked {asked:?}", self.page);
+        // or about the later one that self wrote over it
+        let theirs = self.apart.iter().any(|p| *p > self.page && asked.contains(p.to_string().as_bytes()));
+        assert!(page == self.page || self.later && page > self.page || self.apart.contains(&page) || asked.contains(self.page.to_string().as_bytes()) || theirs, "own page says {page} after {did}, not {}; asked {asked:?}", self.page);
     }
 }
 

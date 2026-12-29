@@ -467,6 +467,8 @@ impl Store {
     fn counted_again(&self, old: &Replica<Journal, crate::seal::Keys>, counts: &[Op]) -> Vec<Option<(u64, Vec<u8>)>> {
         let me = self.keys.device.public();
         let mine: Vec<&LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != old.log && **log != self.replica.log).map(|x| x.0).collect();
+        let applied = |log: &LogId| self.replica.applied().get(log).map_or(0, |h| h.count);
+        let lacking = mine.iter().any(|log| self.replica.batches().any(|(l, n, _)| l == **log && n >= applied(log) && n < self.chain.access.upto(log)));
         // from which batch on it was made again there is not told: any
         let mut names: BTreeMap<&[u8], std::collections::BTreeSet<Vec<u8>>> = BTreeMap::new();
         counts
@@ -477,7 +479,9 @@ impl Store {
                 }
                 let named = names.entry(&op.member).or_insert_with(|| mine.iter().flat_map(|log| (0..=old.own_whole_to()).map(|n| part(&op.member, log, n))).collect());
                 let there = self.replica.cells().record(&op.table, &op.record);
-                there.iter().filter(|(key, _)| key.kind == Kind::Counter && *key.field == *op.field && named.contains(&key.member)).find_map(|(_, v)| v.last().map(|v| (v.time, v.bytes.clone())))
+                let told = there.iter().filter(|(key, _)| key.kind == Kind::Counter && *key.field == *op.field && named.contains(&key.member)).find_map(|(_, v)| v.last().map(|v| (v.time, v.bytes.clone())));
+                // or it may be in what of such a log is not here, or not readable
+                told.or_else(|| lacking.then(|| (0, Vec::new())))
             })
             .collect()
     }

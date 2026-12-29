@@ -6349,3 +6349,81 @@ fn a_note_read_back_and_shut_out_after_that_is_made_again() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A checkpoint under the new keys counts what a folder sent, and its log is
+/// closed. Put back from before that, without the keys, the folder sends a note
+/// under the same number, and syncs without an error. It is put back once more.
+/// With the keys the note is made again, or asked about: only the box has it
+#[test]
+fn a_note_only_the_box_has_under_a_number_already_counted_is_not_lost() {
+    let mut wrong = Vec::new();
+    for way in 0..16 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let back = || {
+            std::fs::remove_dir_all(home("a")).unwrap();
+            copy_dir(&home("copy"), &home("a"));
+        };
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        add(&mut a, "of a");
+        if on(0) {
+            add(&mut a, "of a too");
+        }
+        sync(&mut a, &boxes, days(0));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(0));
+        drop((a, b));
+        back();
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 1));
+        for n in [1, 60, 120, 200] {
+            sync(&mut b, &boxes, days(n));
+            sync(&mut c, &boxes, days(n));
+        }
+        for _ in 0..3 {
+            b.checkpoint(&boxes).unwrap();
+            c.checkpoint(&boxes).unwrap();
+        }
+        let sent = batches_in(&d.path().join("box"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        add(&mut a, "note");
+        let said = a.syncer().unwrap().sync_at(&boxes, days(200));
+        let alone = batches_in(&d.path().join("box")) - sent;
+        assert_eq!(alone, 1, "way {way:04b}: the note went to the box, and nothing else");
+        drop(a);
+        back();
+        if on(1) {
+            b.checkpoint(&boxes).unwrap();
+        }
+        if on(2) {
+            sync(&mut b, &boxes, days(200));
+        }
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..4 {
+            let mut all = [&mut a, &mut b];
+            if on(3) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(201));
+            }
+        }
+        let shown = [&a, &b].map(|db| db_has(db, "note"));
+        if said.is_ok() && shown != [true; 2] && !a.unsent().iter().any(|u| u.value.as_deref() == Some(b"note")) {
+            wrong.push(format!("way {way:04b}: the note shows to a and b {shown:?}, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// How many batches lie in a box folder
+fn batches_in(dir: &Path) -> usize {
+    std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).map(|p| if p.is_dir() { batches_in(&p) } else { usize::from(p.parent().and_then(|p| p.parent()).is_some_and(|p| p.ends_with("l"))) }).sum()
+}

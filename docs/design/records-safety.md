@@ -632,6 +632,7 @@ Each was red before its mend.
 | 132 | C1 | A folder was put back twice from one copy, and each of the two selves before had reached another box, under the same number. One counts; the other, which had synced without an error too, was made again by nobody. It is made again now, or asked about |
 | 133 | C1 | A folder was put back, read its note from the box, and was opened again. A checkpoint of one without the new keys then shut its log out, and as the note was not read in this run nor sent from here, the device did not move to a new log: the note showed on it alone, and nobody was asked |
 | 134 | C1 | The log of a device that had left was closed by another, while this device still went by its note to read nothing more of it. It lacked the last batch that counts, so all that stood on it was hidden for one sync more, its own notes too. Once a log is closed, all of it that counts is read |
+| 135 | C3 | A folder was put back from a copy that held a play made again already in a later log of its own. The part of that log which holds it was under a checkpoint of keys not here, and the play was added once more. Where part of such a log is not here, the person is asked now |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
