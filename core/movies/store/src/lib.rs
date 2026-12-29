@@ -43,7 +43,8 @@ pub use here::Kept;
 pub const OPENING: u64 = 24 << 20;
 /// The most of a video one read returns; the player asks again for more.
 pub const MOST_READ: u64 = 4 << 20;
-/// How old this device's view of storage may be when it writes.
+/// How old this device's view of storage may be when the app writes by itself
+/// (`writable`).
 pub const LAG: i64 = 86_400;
 pub const TRASH_DAYS: u32 = 30;
 
@@ -443,6 +444,9 @@ impl Movies {
     pub fn records(&self) -> &Records { &self.local.records }
     pub fn trash_days(&self) -> u32 { self.local.trash_days.unwrap_or(TRASH_DAYS) }
 
+    // for what the app does by itself, what refers to a file already stored, and
+    // what frees one. Never for what a person changes of a film: that is made on
+    // the version here, and joined with what the others did (`outlived`)
     fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),
@@ -704,7 +708,6 @@ impl Movies {
     /// A title changed by a person (renamed, matched, unmatched, the file that
     /// plays): written alone.
     pub fn change_title(&mut self, b: &dyn Blobs, id: &str, mut f: impl FnMut(&mut Title)) -> Result<(), String> {
-        Self::writable(b)?;
         let was = self.local.lib.titles.get(id).ok_or("no such title")?.clone();
         let t = self.change_here(b, &title_name(id), &was, |t: &mut Title| {
             f(t);
@@ -861,7 +864,6 @@ impl Movies {
     /// What TMDB said of a title, kept in the library (by whoever looked it
     /// up with Write).
     pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String> {
-        Self::writable(b)?;
         if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
         Self::put_json(b, &details_name(title), &d)?;
         self.local.details.insert(title.to_string(), d);
@@ -1210,7 +1212,6 @@ impl Movies {
     }
 
     pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String> {
-        Self::writable(b)?;
         let was = self.local.lib.titles.get(title).ok_or("no such title")?.clone();
         let t = self.change_here(b, &title_name(title), &was, |t: &mut Title| t.trashed = Some(now))?;
         self.local.lib.titles.insert(title.to_string(), t);
@@ -1219,7 +1220,6 @@ impl Movies {
         })
     }
     pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String> {
-        Self::writable(b)?;
         let was = self.local.lib.titles.get(title).ok_or("no such title")?.clone();
         // the videos that went with the title, and not one trashed alone
         let when = was.trashed;

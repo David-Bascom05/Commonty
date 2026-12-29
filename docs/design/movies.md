@@ -114,6 +114,11 @@ test (`core/movies/store/tests/devices.rs`):
   the change was made on says once "<title> was deleted on another device."
   That device alone writes; the others only do not show an entry that will go.
   A family's shared library refuses a write behind another, so it has none.
+- A device that was away for days refuses what a person does until it has heard
+  from the boxes: Trash, restore and a new name are taken whenever they are made
+  (`what_a_person_does_is_taken_however_long_the_device_was_away`). Only what the
+  app writes by itself, what refers to a file already stored and what frees one
+  ask for a view less than a day old.
 
 An entry that does not come, or does not read, stops nothing else: it stays
 as last read, the page says one could not be read, and asks again by itself.

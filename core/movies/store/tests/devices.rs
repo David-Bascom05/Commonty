@@ -13,7 +13,8 @@ use tempfile::TempDir;
 const DAY: i64 = 86_400;
 
 // a device's own storage, as the app's Own is
-struct Device(Mutex<Client>);
+// and how long ago it heard from the boxes
+struct Device(Mutex<Client>, Mutex<Option<i64>>);
 
 impl Device {
     fn client(&self) -> std::sync::MutexGuard<'_, Client> {
@@ -37,7 +38,7 @@ impl Blobs for Device {
         Ok(self.client().list().into_iter().filter(|l| l.name.starts_with(p)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> {
-        Some(0)
+        *self.1.lock().unwrap()
     }
     fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String> {
         Ok(merged::outlived(&self.client(), prefix))
@@ -86,7 +87,7 @@ fn world() -> World {
         c.attach(1, "r", "h", "b", store.clone());
         c.sync().unwrap();
         let m = Movies::open(&dir.path().join(format!("m{i}")), [1; 32], [2; 32], "me").unwrap();
-        devices.push((Device(Mutex::new(c)), m));
+        devices.push((Device(Mutex::new(c), Mutex::new(Some(0))), m));
     }
     let (b, m) = &mut devices[0];
     let parsed = parse("Charade (1963).mp4");
@@ -443,6 +444,31 @@ fn a_field_of_a_later_version_is_kept_by_a_change() {
     for name in &names {
         let r = read(&w.devices[1].0, name);
         assert_eq!((r["later"]["set"][1].as_i64(), r["trashed"].as_i64()), (Some(2), Some(200)), "{name}");
+    }
+}
+
+// Days away, or never heard from a box: what a person does to a film is done at
+// once and reaches the other device; nothing is freed from there
+#[test]
+fn what_a_person_does_is_taken_however_long_the_device_was_away() {
+    for age in [None, Some(30 * DAY)] {
+        let mut w = world();
+        let t = w.title.clone();
+        w.look(1);
+        let (b, m) = &mut w.devices[1];
+        *b.1.lock().unwrap() = age;
+        m.trash(b, &t, 200).unwrap();
+        assert!(m.library().titles[&t].trashed.is_some());
+        m.restore(b, &t).unwrap();
+        m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
+        m.set_details(b, &t, commonty_movies_core::meta::Details { looked: 0, found: None }).unwrap();
+        m.trash(b, &t, 300).unwrap();
+        assert!(m.purge(b, 300 + 60 * DAY).is_err(), "what frees files waits for a newer view");
+        *b.1.lock().unwrap() = Some(0);
+        w.sync();
+        let there = &w.look(0).titles[&t];
+        assert_eq!((there.name.as_str(), there.trashed), ("Another", Some(300)), "{age:?}");
+        assert_eq!(w.originals(), 1);
     }
 }
 
