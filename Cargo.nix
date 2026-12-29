@@ -11977,6 +11977,11 @@ rec {
             path = "src/bin/commonty-site-box.rs";
             requiredFeatures = [ ];
           }
+          {
+            name = "commonty-site-server";
+            path = "src/bin/commonty-site-server.rs";
+            requiredFeatures = [ ];
+          }
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sites/box; };
         libName = "commonty_sites_box";
@@ -12016,6 +12021,10 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
+          }
+          {
+            name = "commonty-vmm";
+            packageId = "commonty-vmm";
           }
           {
             name = "getrandom";
@@ -12060,7 +12069,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "io-util" "macros" "net" "rt-multi-thread" "sync" "time" ];
+            features = [ "fs" "io-util" "macros" "net" "process" "rt-multi-thread" "sync" "time" ];
           }
         ];
         devDependencies = [

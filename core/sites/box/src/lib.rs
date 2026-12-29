@@ -10,6 +10,8 @@ pub mod checks;
 pub mod forward;
 pub mod given;
 pub mod shown;
+#[cfg(target_os = "linux")]
+pub mod vm;
 
 use commonty_site_names::Word;
 use sha2::{Digest, Sha256};

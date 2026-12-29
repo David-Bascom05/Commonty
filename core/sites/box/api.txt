@@ -1,5 +1,6 @@
 # commonty-sites-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(target_os = "linux")] pub mod channel
+crate: #[cfg(target_os = "linux")] pub mod vm
 crate: pub fn service(label: &str) -> [u8; 32]
 crate: pub mod awake
 crate: pub mod checks
@@ -102,3 +103,36 @@ crate::shown: pub fn members(users: &Users, owner_only: bool) -> Result<Known, S
 crate::shown: pub struct Shown
 crate::shown: pub struct Shown :: pub sites: Arc<Sites>
 crate::shown: pub type Known = (Vec<(String, Key)>, Vec<Key>)
+crate::vm: #[derive(Clone, Copy, Debug)] pub struct Waits
+crate::vm: #[derive(Clone, Copy, Debug)] pub struct Waits :: pub starts: Duration
+crate::vm: #[derive(Clone, Copy, Debug)] pub struct Waits :: pub stops: Duration
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub arrives_ms: u64
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boots_ms: u64
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cpus: u64
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub disks: PathBuf
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub firmware: PathBuf
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub group: u32
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub hypervisor: PathBuf
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub image: PathBuf
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub memory_mib: u64
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub within: PathBuf
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask :: pub deployment: String
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask :: pub size: u64
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask :: pub start: Start
+crate::vm: impl Ask
+crate::vm: impl Default for Waits
+crate::vm: impl Drop for Left
+crate::vm: impl Machine for Vms
+crate::vm: impl Vms
+crate::vm: impl Vms :: pub fn new(starter: PathBuf, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms
+crate::vm: pub async fn run(config: &Config, mut asked: UnixStream) -> io::Result<()>
+crate::vm: pub const HEAD: usize
+crate::vm: pub const SERIAL: &str
+crate::vm: pub struct Archive
+crate::vm: pub struct Archive :: pub bytes: Box<dyn AsyncRead + Send + Unpin>
+crate::vm: pub struct Archive :: pub size: u64
+crate::vm: pub struct Archive :: pub start: Start
+crate::vm: pub struct Vms
+crate::vm: pub type Find = dyn Fn(&str) -> Doing<io::Result<Archive>> + Send + Sync
