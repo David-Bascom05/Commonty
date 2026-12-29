@@ -314,6 +314,22 @@ Under More: Save a smaller copy, beside the original, for screen and paper (150 
 - What was not packed is packed, small objects go together, and what nothing uses is left out.
 - A copy that would save less than a twentieth, or less than 10 KB, is not made, and the person is told.
 
+## A damaged PDF mended (`mended.rs`)
+
+Under More, only in a damaged PDF: Save a mended copy, beside the original ("lease (mended).pdf"). The original is never written to.
+
+- The reader (`core/pdf`) finds more than the file leads to. Without cross-reference data it scans for objects, and takes the later of
+  two with one number. Where a node of the page tree cannot be read, the pages that say they hung in it stand where it stood, in the
+  order of the file. A page whose node was read and no longer lists it was taken out, and does not come back. A lost catalog is made anew.
+- The copy has the objects these lead to, numbered from 1, as `rewrite` writes them. A stream that breaks off is written with what
+  could be unpacked of it. It is read back, object by object, before anyone gets it, and keeps its lock and password.
+- Told, never guessed: pages missing by the file's own count, pages on which something they draw with is not there or not whole, pages
+  whose place was not sure, and what of the contents list, the form and the attached files is lost. Where what leads to them is gone
+  too, the words are "If it had". A picture's own data is not looked through: one that is damaged inside is not told.
+- Not mended: a file with no page left, or with a lock that new parts could not have.
+- `tests/mended.rs` makes its damaged files from ours: cut off, bytes changed or taken out, each part of the tree lost. qpdf finds
+  no fault with the copies.
+
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 
 A new file beside the original ("lease (redacted).pdf", never over an existing one). The original stays as it is,
@@ -425,7 +441,6 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
-| A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
