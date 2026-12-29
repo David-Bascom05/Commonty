@@ -66,11 +66,13 @@ pub struct Talk {
     turn: AtomicU64,
     /// Settings changed what he remembers
     changed: AtomicBool,
+    /// which cards were done, for the next answer: `inner` may be held till then
+    did: Mutex<Vec<(u64, bool)>>,
 }
 
 impl Default for Talk {
     fn default() -> Self {
-        Talk { inner: Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true }), turn: AtomicU64::new(0), changed: AtomicBool::new(false) }
+        Talk { inner: Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true }), turn: AtomicU64::new(0), changed: AtomicBool::new(false), did: Mutex::default() }
     }
 }
 
@@ -298,10 +300,10 @@ struct FaceReq {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Req {
-    /// `can`: the places the window can open
+    /// `can`: the places the window can open; `does`: what of does.rs it can do
     /// `page`: the name of the app that is open, which is all a company is
     /// told of it; `guides`: those of Docs
-    Send { text: String, #[serde(default)] state: Box<AppState>, #[serde(default)] page: String, #[serde(default)] guides: Vec<Guide>, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    Send { text: String, #[serde(default)] state: Box<AppState>, #[serde(default)] page: String, #[serde(default)] guides: Vec<Guide>, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String>, #[serde(default)] does: Vec<String> },
     /// who answers now
     Who,
     /// the panel was opened
@@ -310,6 +312,8 @@ enum Req {
     Stop,
     Press { id: u64 },
     Answer { ask_id: u64, choice: String },
+    /// the window did what a card said after its press, or could not
+    Did { ask_id: u64, ok: bool },
     Close,
     /// Settings, Monty: what he remembers, visible and editable
     MemoryList,
@@ -388,6 +392,11 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             }
             return Ok(serde_json::json!({ "tours": tours(off), "who": backend.who().view() }));
         }
+        // (no answer being written ends for it)
+        Req::Did { ask_id, ok } => {
+            talk.did.lock().unwrap_or_else(|e| e.into_inner()).push((*ask_id, *ok));
+            return Ok(serde_json::json!({}));
+        }
         Req::Who => return Ok(serde_json::json!({ "who": backend.who().view() })),
         _ => {}
     }
@@ -399,7 +408,13 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
     // (a message alone is asked of a model)
     let settings = if let Req::Send { .. } = req { settings_of(backend) } else { Settings::on_a_box() };
     let registry = match &req {
-        Req::Send { off, can, .. } => openable(live_registry(off), can),
+        Req::Send { off, can, does, .. } => {
+            let mut r = openable(live_registry(off), can);
+            if settings.away {
+                r.actions = commonty_monty::does::offered(does);
+            }
+            r
+        }
         _ => live_registry(&[]),
     };
     let mut guard = talk.inner.lock().map_err(|_| "monty is busy".to_string())?;
@@ -423,6 +438,9 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             }
             ensure(inner, store, &state, t);
             let s = inner.session.as_mut().ok_or("no session")?;
+            for (id, ok) in std::mem::take(&mut *talk.did.lock().unwrap_or_else(|e| e.into_inner())) {
+                s.did(id, ok);
+            }
             s.asks(&by.id(), by.away());
             s.send(&text, &env(backend, &settings, &registry, &guides, &state, t), &mut |words| {
                 let go = talk.turn.load(Ordering::SeqCst) == mine;

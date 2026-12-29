@@ -52,6 +52,7 @@ export function install(go, has) {
     const t = target(e.detail?.place, has);
     if (t) go(t.screen, t.params);
   });
+  document.addEventListener("monty-open", (e) => { if (has(e.detail.screen)) go(e.detail.screen, e.detail.params); });
   document.addEventListener("monty-expand", () => { if (has("ai")) go("ai"); });
   document.addEventListener("monty-models", () => { if (has("aiSettings")) go("aiSettings"); });
 }
