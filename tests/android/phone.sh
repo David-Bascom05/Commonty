@@ -130,7 +130,9 @@ touch_at() {
   end=$(( $(date +%s) + 60 * ${SLOW:-1} ))
   until at=$(middle "$1" "$2" "${3:-1}") && [ -n "$at" ]; do
     if [ "$(date +%s)" -ge "$end" ]; then say "sign-in: nothing to tap: $1 $2"; dump >&2; return 1; fi
-    if [ -n "$(middle Button '')" ]; then $adb shell input swipe 540 1800 540 900 200; fi
+    # within what an open keyboard leaves of the page (to 1639): a swipe over
+    # the keyboard types a word and scrolls nothing
+    if [ -n "$(middle Button '')" ]; then $adb shell input swipe 540 1400 540 700 200; fi
     sleep 0.5
   done
   # shellcheck disable=SC2086
