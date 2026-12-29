@@ -56,6 +56,6 @@ export function stand(row, b, { el, icon, menu, keep, ask }) {
     ...(b.width ? [{ label: "Its own size", onpick: () => keep({ width: null }) }] : []),
   ], { label: "Picture" }) });
   row.append(more, edge(-1), edge(1));
-  if (b.caption) row.append(el("button", { type: "button", className: "pcaption", title: "Change the caption", text: b.caption, onclick: ask }));
+  if (b.caption) row.append(el("button", { type: "button", className: "pcaption", title: "Change the caption", text: b.caption, onclick: ask })); // the caption itself, words under the picture: a press on them changes them
   return row;
 }
