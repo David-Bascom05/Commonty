@@ -70,6 +70,7 @@ const PAGES = {
   "/toast": page(`${form}<div id="c" popover="manual" style="inset:auto 0 0 auto;margin:0">Saved</div>`),
   "/popover": page(`<div id="d" popover="manual" style="width:600px;height:400px">${form}</div><script>d.showPopover()</script>`),
   "/frame": page(`<iframe id="f" src="/" width="700" height="400"></iframe>`),
+  "/deep": page(`<iframe id="f" src="/frame" width="900" height="700"></iframe>`),
   "/foreign": page(`<iframe id="f" src="https://library.test/" width="700" height="400"></iframe>`),
 };
 const served = (q, a) => { const b = PAGES[new URL(q.url, "https://x").pathname]; a.writeHead(b ? 200 : 404, { "content-type": "text/html; charset=utf-8" }); a.end(b ?? ""); };
@@ -119,6 +120,9 @@ const up = async () => { const b = await until(async () => { const b = await box
 const none = async () => { await wait(700); assert.equal(await box(), null, "no menu"); };
 const row = async (n = 0) => { const b = await up(); await press(b.x + 60, b.y + 28 + n * 52); };
 const filled = async () => { await until(async () => (await values())[1], "filled"); return values(); };
+// what is in the frame's fields, of whatever address it is
+const framed = async () => { const f = await run("return document.querySelector('#f')"); await call("POST", "/frame", { id: f }); try { return await values(); } finally { await call("POST", "/frame", { id: null }); } };
+const inFrame = async (path, site) => { await visit(path, site); await wait(300); const f = await at("#f"); await press(f.x + 180, f.y + 80); };
 const shot = async (name) => { if (shots) writeFileSync(join(shots, `firefox-${name}.png`), Buffer.from(await call("GET", "/screenshot"), "base64")); };
 const kept = () => seen.filter((l) => l.startsWith("keep"));
 
@@ -148,8 +152,44 @@ const TESTS = {
   "another site gets nothing, its frame neither": async () => {
     await visit("/", "https://evil.test"); await on("#u"); await none();
     await visit("/foreign", "https://evil.test"); const f = await at("#f"); await press(f.x + 180, f.y + 80); await none();
-    // a frame cannot tell what lies over itself: the popup fills it
-    await visit("/frame"); await press(f.x + 180, f.y + 80); await none();
+    // two frames deep: what lies over the inner one, the window's page cannot tell
+    await visit("/deep"); await wait(300); await press(f.x + 60 + 180, f.y + 60 + 80); await none();
+    assert.deepEqual(seen.filter((l) => /^(fill|code) /.test(l)), []);
+  },
+  "in a frame of the site": async () => {
+    await inFrame("/frame"); await up(); await shot("frame"); await row(1);
+    await until(async () => (await framed())[1], "filled");
+    assert.deepEqual(await framed(), ["family@moreno.test", "made-up-family"]);
+    await none();
+    // by the keys
+    await inFrame("/frame"); await up(); await key(DOWN); await wait(100); await key(ENTER);
+    await until(async () => (await framed())[1], "filled");
+    assert.deepEqual(await framed(), ["ana.moreno", "made-up-ana"]);
+    await inFrame("/frame"); await up(); await key(ESCAPE); await none();
+  },
+  "in a frame of the site's at another address": async () => {
+    await inFrame("/foreign", "https://www.library.test"); const b = await up(); seen.length = 0;
+    await press(b.x + 60, b.y + 28); await wait(400);
+    assert.deepEqual([await framed(), seen.filter((l) => l.startsWith("fill "))], [["", ""], []], "one press only says whose it is");
+    await shot("frame-of-another-address");
+    await press(b.x + 60, b.y + 28);
+    await until(async () => (await framed())[1], "filled on the second");
+    await inFrame("/foreign", "https://www.library.test"); await up();
+    await key(DOWN); for (let i = 0; i < 3; i++) { await key(ENTER); await wait(350); }
+    assert.deepEqual(await framed(), ["", ""], "no key fills");
+  },
+  "a frame that is covered, faded or gone takes no press": async () => {
+    for (const [say, does] of [
+      ["the menu covered", "const c = document.createElement('div'); c.popover = 'manual'; c.style.cssText = 'pointer-events:none;inset:0;width:100%;height:100%;margin:0;border:0;background:#fff'; document.body.append(c); c.showPopover()"],
+      ["the frame faded", "f.style.opacity = '0.02'"],
+      ["the frame under something", "const c = document.createElement('div'); c.style.cssText = 'position:fixed;inset:0;background:#fff;z-index:9'; document.body.append(c)"],
+      ["the frame gone", "f.remove()"],
+    ]) {
+      await inFrame("/frame"); const b = await up(); seen.length = 0;
+      await run(does); await press(b.x + 60, b.y + 28); await wait(600);
+      assert.deepEqual(seen.filter((l) => l.startsWith("fill ")), [], say);
+      if (say !== "the frame gone") assert.deepEqual(await framed(), ["", ""], say);
+    }
   },
   "a new login is saved, after a press": async () => {
     await visit("/"); await on("#u"); await up(); await key(ESCAPE); await key(..."dee"); await key(TAB); await key(..."made-up-dee"); await key(ENTER);
