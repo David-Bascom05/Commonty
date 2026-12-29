@@ -232,7 +232,7 @@ WRITES = {
     "app/mail/src/old.rs": (0, 1, "no: old mail is still in the person's file or the other mailbox until storage has it"),
     "app/mail/src/opened.rs": (3, 0, "no: sealed copies of opened mail the boxes have; two are a test's"),
     "app/git/src/ci.rs": (4, 1, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
-    "app/git/src/keys.rs": (0, 4, "no: what a program asks with a key, which it holds until it is answered"),
+    "app/git/src/keys.rs": (0, 2, "no: what a program asks with a key, which it holds until it is answered"),
     "app/git/src/local.rs": (0, 1, "no: nothing written, the device's key read"),
     "core/git/keys/src/api.rs": (2, 0, "no: what a program sends, until it is answered"),
     "core/git/keys/src/server.rs": (6, 0, "no: one fetch or push, until git is answered"),
