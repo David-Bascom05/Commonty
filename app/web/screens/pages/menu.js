@@ -56,7 +56,7 @@ export function pageMenu(items) {
     if (!list.hidden) { shut(); return; }
     fresh();
     field.value = "";
-    field.oninput();
+    field.dispatchEvent(new Event("input"));
     list.hidden = false;
     button.ariaExpanded = "true";
     document.addEventListener("mousedown", away, true);
