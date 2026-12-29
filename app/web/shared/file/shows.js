@@ -89,17 +89,18 @@ export async function drawn(stage, file) {
     return at;
   } : undefined;
   const shapes = await file.shapes?.();
-  const p = preview({ id: file.id, name: file.name, size: file.size, text: Boolean(words || file.plain), plain: words || file.plain ? plain : undefined, link: file.link, fill: true, none, found: file.found,
+  const p = preview({ id: file.id, name: file.name, size: file.size, text: Boolean(words || file.plain), plain: words || file.plain ? plain : undefined, link: file.link, fill: true, none, found: file.found, edit: file.sheet,
     bytes: () => whole(url, DRAWN), shapes: shapes ? () => whole(shapes, DRAWN) : undefined,
     beside: file.beside ? async (path) => { const at = await file.beside(path); return at ? whole(at, DRAWN) : null; } : undefined });
   if (!p) throw new Error("not shown here");
   stage.replaceChildren(p);
   // a document is brought to its line once it is drawn; sheets and tables, of
   // which only what is in view is on the page, go there themselves
-  if (!file.found) return () => p.end();
+  const holds = () => Boolean(p.holds?.());
+  if (!file.found) return Object.assign(() => p.end(), { holds });
   const done = new MutationObserver(() => { if (p.dataset.state === "done") { done.disconnect(); bring(p, file.found); } });
   done.observe(p, { attributeFilter: ["data-state"] });
-  return () => { done.disconnect(); unmark(); p.end(); };
+  return Object.assign(() => { done.disconnect(); unmark(); p.end(); }, { holds });
 }
 
 export async function pdf(stage, file) {

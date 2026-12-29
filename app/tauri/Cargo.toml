@@ -33,6 +33,8 @@ commonty-app-authn = { path = "../authn" }
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-app-files = { path = "../files" }
+# the walk's own spreadsheet (walk_files.rs)
+commonty-sheets = { path = "../../core/sheets" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
