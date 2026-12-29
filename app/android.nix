@@ -202,6 +202,10 @@ let
         # libopus asks for a CMake older than 3.5, which CMake 4 refuses without this
         export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
+        # thin, where the other systems' releases have the whole program in one
+        # piece (Cargo.toml, profile.app): that one step outgrew 13 GB of
+        # memory here. Thin takes about half, for a library a sixth larger
+        export CARGO_PROFILE_APP_LTO=thin
         export WRY_ANDROID_PACKAGE=${package} TAURI_ANDROID_PACKAGE_UNESCAPED=${package} WRY_ANDROID_LIBRARY=commonty_app
         mkdir -p $TMPDIR/project/app $TMPDIR/kotlin
         export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$TMPDIR/kotlin TAURI_ANDROID_PROJECT_PATH=$TMPDIR/project
