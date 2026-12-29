@@ -14,6 +14,9 @@ mod opened;
 mod copying;
 mod page_export;
 mod doortest;
+// the test device and its boxes are Unix's alone
+#[cfg(all(test, unix))]
+mod e2e_every_device_lost;
 mod explain;
 mod frametest;
 mod headless;
@@ -51,6 +54,7 @@ mod walk_crash;
 mod projects;
 mod walk_ai;
 mod save;
+mod walk_monty;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]

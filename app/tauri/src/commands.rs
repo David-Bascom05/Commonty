@@ -211,7 +211,11 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
             return Err("downloading everything is done from a computer".into());
         }
     }
-    device.manage(&action)
+    let mut step = device.manage(&action)?;
+    if matches!(action, Manage::CloseAccount { .. }) {
+        step.pending = commonty_app_ai::chatgpt::end_all(&device);
+    }
+    Ok(step)
 })}
 
 #[tauri::command(async)]
@@ -258,9 +262,18 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 /// Monty, the assistant in the corner: words and button ids in, typed
 /// records out (docs/design/monty.md). Nothing while locked.
 #[tauri::command(async)]
-pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.account_key()?;
-    crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let talk = crate::monty::talk(&sitting)?;
+    // the page's own number for this message goes back with its words
+    let turn = action["turn"].as_u64().unwrap_or(0);
+    crate::monty::command(&monty, &talk, Some(&sitting), &crate::monty::DeviceStore(&device), &crate::monty::Mine::new(&sitting), &action, &mut |words| {
+        if let Some(w) = app.get_webview_window("main") {
+            let detail = serde_json::json!({ "turn": turn, "text": words });
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));
+        }
+    })
 })}
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -470,7 +483,19 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     if !commonty_app_org::org::ORGANISATIONS {
         return Err("organisations are not open yet".into());
     }
-    device.org(&action)
+    use commonty_app_core::org::Org;
+    let mut out = device.org(&action)?;
+    // one somebody added this person to waits for their own yes (accounts.md,
+    // Organisations), which Friends' file keeps
+    match &action {
+        Org::List | Org::Spaces => match device.orgs_agreed() {
+            Ok(yes) => commonty_app_org::org::ask_first(&mut out, &|id| commonty_accounts::users::hex32(id).is_ok_and(|k| yes.contains(&k))),
+            Err(e) => eprintln!("organisations: which this person said yes to: {e}"),
+        },
+        Org::Leave { id } => device.org_agreed(id, false).unwrap_or_else(|e| eprintln!("organisations: left, and the yes to it stays: {e}")),
+        _ => {}
+    }
+    Ok(out)
 })}
 
 /// Game servers (docs/design/games.md): the library is part of the page
@@ -509,7 +534,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     #[cfg(not(target_os = "android"))]
     if action["do"] == "upload" {
         use tauri_plugin_dialog::DialogExt;
-        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip"]).blocking_pick_file() else {
+        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip", "mcworld"]).blocking_pick_file() else {
             return Ok(serde_json::json!({ "rolling": false }));
         };
         let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
@@ -519,9 +544,12 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    // the list goes without what blocked people invite this person to
-    let blocked = if action["do"] == "servers" { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
-    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked));
+    // the list goes without what blocked people invite this person to; and
+    // reading whom they blocked tells the networks whose servers are joined
+    let blocked = if matches!(action["do"].as_str(), Some("servers" | "agree")) || !device.privnet.lets_known() { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
+    let at = app.clone();
+    let agrees = Box::new(move |thing: &str| at.state::<Device>().server_agreed(thing));
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked).agreeing(agrees));
     // shown to friends (games.md, Friends' servers): whom the owner takes off
     // is not let in as a friend again, which is noted first; a deleted server
     // is shown to nobody, nor is a new one of its name
@@ -609,9 +637,21 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 /// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
 /// its settings. No key ever comes back to the window
 #[tauri::command(async)]
-pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     // words typed are saved even as it locks (`draft`): what was done stays done
-    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+    device.in_one_sitting(|| {
+        let out = commonty_app_ai::handle(&device, &action)?;
+        // ChatGPT's sign-in, pressed for: in the system's browser, and the window never has the address
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "chatgptSignIn") {
+            use tauri_plugin_opener::OpenerExt;
+            if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                let _ = commonty_app_ai::handle(&device, &serde_json::json!({ "do": "chatgptCancel" }));
+                return Err(e.to_string());
+            }
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        Ok(out)
+    })
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
@@ -861,7 +901,7 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_import_picked(&app, picked)
+            device.music_import_picked(picked)
         }
         // a playlist file the person picks: its text goes to the window to be read (at most what a playlist may be)
         #[cfg(not(target_os = "android"))]

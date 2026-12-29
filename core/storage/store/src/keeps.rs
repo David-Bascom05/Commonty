@@ -234,6 +234,8 @@ pub struct Keeps {
     arbiter: Arc<dyn Arbiter>,
     head: String,
     at: u64,
+    // with none due: when the oldest record is to be signed again
+    until: u64,
     due: Vec<Stripe>,
     receipts: Option<HashMap<u64, HashSet<String>>>,
     next: AtomicUsize,
@@ -253,9 +255,17 @@ impl Client {
     }
 
     pub(crate) fn keeps(&self, all: bool) -> Keeps {
+        self.keeps_of(all, answering(&self.stores))
+    }
+
+    // as `keeps_due`, with the boxes that answer already known
+    pub(crate) fn keeps_among(&self, stores: Stores) -> Keeps {
+        self.keeps_of(false, stores)
+    }
+
+    fn keeps_of(&self, all: bool, mut stores: Stores) -> Keeps {
         let stripes: Vec<Stripe> = self.cat.bundles.values().filter_map(|b| b.stripe.clone()).collect();
         let (at, head) = (self.now(), hex(&self.account().head()));
-        let mut stores = answering(&self.stores);
         // a pass asked for by hand asks them all
         if !all {
             leave_quiet(&self.dir, &mut stores, &stripes, at);
@@ -276,6 +286,9 @@ impl Client {
                 })
             })
             .collect();
+        // and no later than a box left out for its silence is to be tried again
+        let paused = read_quiet(&self.dir).into_iter().flat_map(BTreeMap::into_values).map(|(_, until)| until).filter(|until| *until > at).min();
+        let until = marks.values().map(|m| m.at.saturating_add(AGAIN)).chain(paused).min().unwrap_or(at.saturating_add(AGAIN));
         // first those not done, or that failed, at the last pass
         due.sort_by_key(|st| marks.get(&keep_name(&st.bundle, st.k, st.m)).is_some_and(|m| m.at > 0 && m.refused == 0));
         let receipts = (due.len() >= LISTED).then(|| {
@@ -291,6 +304,7 @@ impl Client {
             arbiter: self.arbiter.clone(),
             head,
             at,
+            until,
             due,
             receipts,
             next: AtomicUsize::new(0),
@@ -326,6 +340,11 @@ impl Keeps {
     /// How many stripes got a new record so far
     pub fn signed(&self) -> usize {
         self.signed.load(SeqCst)
+    }
+
+    /// With no stripe due: until when that holds, as far as time goes
+    pub(crate) fn none_until(&self) -> Option<u64> {
+        self.due.is_empty().then_some(self.until)
     }
 
     /// How many stripes a box refused a second time in a row in this pass:
