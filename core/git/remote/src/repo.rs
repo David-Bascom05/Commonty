@@ -644,6 +644,42 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
     Ok(written)
 }
 
+// The newest record of a public repository and of each of its branches and
+// tags, where a device that has left the account signed it, once more, signed
+// by this device (storage.md, An older app or box): boxes and apps that do not
+// know its line read what they read before. The same commit at the same time,
+// following the record it repeats, so no branch moves. Only on a view of
+// every box, so nothing pushed meanwhile is passed over. How many
+pub fn say_again(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<usize, String> {
+    let (owner, signers, key) = (c.owner(), c.signers(), c.device_key());
+    // nobody has left with anything that stays
+    if signers.left.devices().next().is_none() || !reached_all(c) {
+        return Ok(0);
+    }
+    let l = Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers);
+    let Some((_, m)) = l.meta.as_ref().filter(|(_, m)| m.public) else { return Ok(0) };
+    let mut said = 0;
+    let m = if signers.accepts(&m.signer) {
+        m.clone()
+    } else {
+        said += 1;
+        describe(c, repo, None, None, None, fresh)?
+    };
+    let mut records = Vec::new();
+    for (id, t) in l.refs.keys().filter_map(|r| l.head(r)).filter(|(_, t)| t.target.is_some() && !signers.accepts(&t.signer)) {
+        let again = TipRecord { seq: l.next_seq(&t.refname), prev: Some(*id), settles: Vec::new(), force: false, ..t.clone() };
+        let b = again.sign(key.as_ref()).encode();
+        records.push((format!("tips/{}", hex(&id_of(&b))), b));
+    }
+    if !records.is_empty() {
+        fresh.may_publish(c, Some(&m))?;
+        let mut a = Public::of(c, repo);
+        a.put_all(None, &records)?;
+        a.done()?;
+    }
+    Ok(said + records.len())
+}
+
 // every object the signed tips reach, in the device's own copy
 fn reachable(bare: &Path, l: &Loaded) -> Result<BTreeSet<String>, String> {
     let git = Git::at(bare);
@@ -1151,6 +1187,9 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    if public && awaited(c, repo) {
+        return Err(AWAITED.into());
+    }
     let doing = if public { "Making this repository public" } else { "Making this repository private" };
     let held = crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
     // what its owner wrote in issues and pull requests while public, read
@@ -1187,10 +1226,18 @@ pub fn move_to_with(
     } else {
         (Vec::new(), BTreeMap::new())
     };
+    // what the runs and drafts that stay private name stays with them, though
+    // something that moves names it too
+    let mut stays = BTreeSet::new();
+    if public {
+        stays.extend(crate::ci::for_move(&mut from, &owner, repo, &signers).1.into_keys());
+        let drafts = crate::signed::for_move_of::<crate::releases::Release>(&mut from, &owner, repo, &signers, repo, key.as_ref(), |r| r.draft)?;
+        stays.extend(drafts.1.into_keys());
+    }
     // releases and caches go with it both ways: a release is the repository's
-    // to publish, a cache its builds'
+    // to publish, a cache its builds'. A draft is not published: it stays
     {
-        let (r, ro) = crate::signed::for_move::<crate::releases::Release>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
+        let (r, ro) = crate::signed::for_move_of::<crate::releases::Release>(&mut from, &owner, repo, &signers, repo, key.as_ref(), |r| !(public && r.draft))?;
         let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
         let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
         // packages too: they are read by the repository's readers
@@ -1220,7 +1267,7 @@ pub fn move_to_with(
     for (oid, size) in run_objects {
         named.entry(oid).or_insert(size);
     }
-    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, next, lose_missing, proof, fresh.seen_meta);
+    let r = finish_move(c, repo, was_public, public, &named, &stays, &packs, &tips, next, lose_missing, proof, fresh.seen_meta);
     // going public failed part way: nothing of it stays in the clear
     if r.is_err() && public && !was_public {
         let mut p = Public::of(c, repo);
@@ -1238,6 +1285,7 @@ fn finish_move(
     was_public: bool,
     public: bool,
     named: &BTreeMap<String, u64>,
+    stays: &BTreeSet<String>,
     packs: &[(String, Vec<u8>)],
     tips: &[(String, Vec<u8>)],
     m: Meta,
@@ -1263,6 +1311,14 @@ fn finish_move(
     let mut old = area(c, repo, was_public);
     if was_public {
         old.put_all(None, &[(meta_name, mb)])?;
+        // nothing goes before all of it is on the boxes: the next look at
+        // the repository, on any device, clears what stays until then
+        drop(old);
+        if !public && !arrived(c, &m) {
+            purge_public(c, repo, &m, proof, seen);
+            return Ok(m);
+        }
+        old = area(c, repo, was_public);
     }
     for p in old.names("packs") {
         old.delete(&format!("packs/{p}"))?;
@@ -1275,7 +1331,7 @@ fn finish_move(
             old.delete(&format!("lfs/{p}"))?;
         }
     } else {
-        for oid in named.keys() {
+        for oid in named.keys().filter(|o| !stays.contains(*o)) {
             old.lfs_delete(oid)?;
         }
     }
@@ -1292,12 +1348,62 @@ fn finish_move(
     Ok(m)
 }
 
+// Whether this device's own storage has the private record `m`, and the one
+// its public copy was left with: a record written on top of that one before
+// it came stands for no files
+fn followed(c: &mut dyn Storage, m: &Meta) -> bool {
+    let (owner, signers, gone) = (c.owner(), c.signers(), deleted_at(c, &m.repo));
+    let left = Loaded::load_some(&mut Public::of(c, &m.repo), &owner, &m.repo, &signers, None, false).meta;
+    let left = left.map(|(_, l)| l).filter(|l| !l.public && l.seq > gone);
+    let base = format!("git/{}/meta/", commonty_git_core::name::repo_key(&m.repo));
+    let here: BTreeSet<String> = c.list().into_iter().filter_map(|l| l.path.strip_prefix(&base).map(str::to_string)).collect();
+    std::iter::once(m).chain(&left).all(|m| here.contains(&hex(&id_of(&m.encode()))))
+}
+
+/// Whether a repository is private by a record another device is still
+/// sending: nothing is written on top of it here before it came (later.rs)
+pub fn awaited(c: &mut dyn Storage, repo: &str) -> bool {
+    matches!(locate(c, repo).0, Some((_, m)) if !m.public && !followed(c, &m))
+}
+
+/// The commits the public copy of an awaited repository was left at: what
+/// this device showed of it
+pub(crate) fn left_public(c: &mut dyn Storage, repo: &str) -> Vec<String> {
+    let (owner, signers) = (c.owner(), c.signers());
+    targets(&Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers))
+}
+
+/// Said by a function here that would write on top of such a record; a
+/// person's change is kept instead (later.rs)
+pub(crate) const AWAITED: &str = "another device is still sending this repository";
+
+// Whether the private repository `m` is the record of is on the boxes: that
+// very record in this device's storage, and every file beside it on the
+// boxes. A device that has not heard of the record yet has not heard of the
+// files either: another device is still sending them
+fn arrived(c: &mut dyn Storage, m: &Meta) -> bool {
+    let private = format!("git/{}/", commonty_git_core::name::repo_key(&m.repo));
+    let there = |c: &mut dyn Storage| followed(c, m) && c.on_boxes(&private);
+    if there(c) {
+        return true;
+    }
+    if let Err(e) = c.sync() {
+        eprintln!("git {}: not synced: {e}", m.repo);
+    }
+    there(c)
+}
+
 // A private repository's public copy a box kept while it was away goes
 // now, and every box purges it, retained versions too: a purge a box missed,
 // or one cut short, is done now. Going private again runs it; so does the
 // app's look at the repository.
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
+    if !arrived(c, m) {
+        // written down, for when it is
+        purge_public(c, repo, m, false, fresh.seen_meta);
+        return Ok(());
+    }
     let mut p = Public::of(c, repo);
     let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
         .iter()
@@ -1347,11 +1453,17 @@ fn purges_dir(c: &dyn Storage) -> std::path::PathBuf {
     c.dir().join("git-purges")
 }
 
+// a repository's own purge; no name of a repository has a ~, and `history` is
+// a folder
+fn purge_at(c: &dyn Storage, key: &str) -> std::path::PathBuf {
+    purges_dir(c).join(if key == "history" { "history~" } else { key })
+}
+
 // where a purge is written down: history purges in a folder of their own
 fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
     let key = commonty_git_core::name::repo_key(&p.repo);
     if !p.history {
-        return purges_dir(c).join(key);
+        return purge_at(c, &key);
     }
     // one file a history purge, named by what it drops
     let mut h = blake3::Hasher::new();
@@ -1366,7 +1478,8 @@ fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
 fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
     let at = pending_at(c, p);
     std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
-    let tmp = at.with_extension("new");
+    // no repository's name starts with a dot
+    let tmp = at.with_file_name(format!(".{}", at.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::write(&tmp, serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     commonty_storage::boxes::sync_file(&tmp).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &at).map_err(|e| e.to_string())
@@ -1380,7 +1493,7 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen:
     if m.public {
         return;
     }
-    let at = purges_dir(c).join(commonty_git_core::name::repo_key(repo));
+    let at = purge_at(c, &commonty_git_core::name::repo_key(repo));
     let held: Option<Pending> = std::fs::read(&at).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if held.as_ref().is_some_and(|h| h.seq > m.seq) {
         return;
@@ -1420,15 +1533,9 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
             return;
         }
     }
-    let private = format!("git/{}/", commonty_git_core::name::repo_key(&repo));
-    if !c.on_boxes(&private) {
-        if let Err(e) = c.sync() {
-            eprintln!("git {repo}: not synced: {e}");
-        }
-        if !c.on_boxes(&private) {
-            eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
-            return;
-        }
+    if !arrived(c, &m) {
+        eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
+        return;
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&repo));
     let purge = commonty_storage::purge::Purge::sign(c.owner(), &prefix, p.seq, c.device_key().as_ref()).encode();
@@ -1524,12 +1631,12 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, Stri
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
-        .filter(|e| e.path().is_file() && e.path().extension().is_none())
+        .filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| Some((e.path(), serde_json::from_slice::<Pending>(&std::fs::read(e.path()).ok()?).ok()?)))
         .filter_map(|(at, p)| {
             // kept where this device would write it, so it is found again
             let want = pending_at(c, &p);
-            (at == want || std::fs::rename(&at, &want).is_ok()).then_some(p)
+            (at == want || !want.exists() && std::fs::rename(&at, &want).is_ok()).then_some(p)
         })
         .collect();
     for p in held {
@@ -1552,14 +1659,59 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    in_packs(dir, packs, tips, |git| {
-        let blobs = git.blobs(tips, &[])?;
-        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
-    })
+    let mut take = |git: &Git| Ok(packs.iter().filter_map(|(id, b)| git.index_pack(b).err().map(|e| refusal(id, &e))).collect());
+    in_packs(dir, &mut take, tips, |git| pointed_at(git, tips))
 }
 
-// `look` at a repository made of the packs, which hold every one of `tips`
-fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: impl FnOnce(&Git) -> Result<T, String>) -> Result<T, String> {
+fn pointed_at(git: &Git, tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    let blobs = git.blobs(tips, &[])?;
+    Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+}
+
+fn refusal(id: &str, e: &str) -> String {
+    format!("{} ({e})", &id[..id.len().min(12)])
+}
+
+// Every pack of a place into a scratch repository, one after the other by way
+// of a file, never whole in memory; which of them git refused. One that no box
+// gives stops it
+fn take_packs(a: &mut dyn Area, git: &Git, file: &Path) -> Result<Vec<String>, String> {
+    let mut refused = Vec::new();
+    for id in a.packs() {
+        pack_to_file(a, &id, file)?;
+        if let Err(e) = git.index_pack_file(file) {
+            refused.push(refusal(&id, &e));
+        }
+    }
+    Ok(refused)
+}
+
+fn pack_to_file(a: &mut dyn Area, id: &str, file: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let say = |e: std::io::Error| format!("{}: {e}", file.display());
+    let mut f = std::fs::File::create(file).map_err(say)?;
+    let mut wrote = Ok(());
+    let got = a.pack_in_order(id, &mut |part| {
+        if wrote.is_ok() {
+            wrote = f.write_all(&part);
+        }
+    });
+    wrote.map_err(say)?;
+    match got {
+        Ok(()) => Ok(()),
+        // boxes that list it in more than one way: each is looked at whole
+        Err(_) => std::fs::write(file, a.get_pack(id)?).map_err(say),
+    }
+}
+
+// `look` at a repository made of the packs `take` gives it, which hold every
+// one of `tips`; `take` answers with those git refused
+fn in_packs<T>(
+    dir: &Path,
+    take: &mut dyn FnMut(&Git) -> Result<Vec<String>, String>,
+    tips: &[String],
+    look: impl FnOnce(&Git) -> Result<T, String>,
+) -> Result<T, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let r = (|| {
@@ -1571,12 +1723,7 @@ fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: i
         // a pack git refuses (a box's made-up bytes) is passed over only while
         // every signed tip is still whole without it: what is read here
         // decides which objects move, so a real pack missing stops it all
-        let mut refused = Vec::new();
-        for (id, b) in packs {
-            if let Err(e) = git.index_pack(b) {
-                refused.push(format!("{} ({e})", &id[..id.len().min(12)]));
-            }
-        }
+        let refused = take(&git)?;
         if let Some(t) = tips.iter().find(|t| !git.has(t)) {
             return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
         }
@@ -1588,26 +1735,28 @@ fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: i
 
 // Every Git LFS object a pointer in the repository's commits names, for the
 // deletes of what is kept beside them
-pub(crate) fn objects_in(c: &dyn Storage, l: &Loaded, packs: &[(String, Vec<u8>)]) -> Result<BTreeSet<String>, String> {
-    Ok(named_lfs(c, packs, &targets(l))?.into_keys().collect())
+pub(crate) fn objects_in(a: &mut dyn Area, l: &Loaded, tmp: &Path) -> Result<BTreeSet<String>, String> {
+    let tips = targets(l);
+    if tips.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let dir = tmp.join(format!("scan-{}", std::process::id()));
+    let mut take = |git: &Git| take_packs(a, git, &dir.join("coming"));
+    Ok(in_packs(&dir, &mut take, &tips, |git| pointed_at(git, &tips))?.into_keys().collect())
 }
 
 // Which of `commits` the records that count here do not lead to
 pub(crate) fn not_reached(c: &mut dyn Storage, repo: &str, public: bool, commits: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     let (owner, signers) = (c.owner(), c.signers());
+    let dir = c.dir().join("git-lfs-tmp").join(format!("reach-{}", std::process::id()));
     let mut a = area(c, repo, public);
     let tips = targets(&Loaded::load(a.as_mut(), &owner, repo, &signers));
     let mut apart: BTreeSet<String> = commits.into_iter().filter(|o| !tips.contains(o)).collect();
     if apart.is_empty() {
         return Ok(apart);
     }
-    let mut packs = Vec::new();
-    for p in a.packs() {
-        packs.push((p.clone(), a.get_pack(&p)?));
-    }
-    drop(a);
-    let dir = c.dir().join("git-lfs-tmp").join(format!("reach-{}", std::process::id()));
-    in_packs(&dir, &packs, &tips, |git| {
+    let mut take = |git: &Git| take_packs(a.as_mut(), git, &dir.join("coming"));
+    in_packs(&dir, &mut take, &tips, |git| {
         apart.retain(|o| !tips.iter().any(|t| git.is_ancestor(o, t).unwrap_or(false)));
         Ok(apart)
     })
@@ -1688,6 +1837,21 @@ fn transfer_lfs(
     Ok(())
 }
 
+pub(crate) const DESCRIBED: &str = "a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name";
+pub(crate) const NAMES: &str = "a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit";
+
+pub(crate) fn described(m: &mut Meta, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>) {
+    if let Some(d) = description {
+        m.description = d;
+    }
+    if let Some(t) = topics {
+        m.topics = t;
+    }
+    if let Some(b) = default_branch {
+        m.default_branch = b;
+    }
+}
+
 // a newer repository record with what changed
 pub fn describe(
     c: &mut dyn Storage,
@@ -1704,20 +1868,14 @@ pub fn describe(
     let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
     if public {
         fresh.may_publish(c, Some(&m))?;
+    } else if awaited(c, repo) {
+        return Err(AWAITED.into());
     }
-    if let Some(d) = description {
-        m.description = d;
-    }
-    if let Some(t) = topics {
-        m.topics = t;
-    }
-    if let Some(b) = default_branch {
-        m.default_branch = b;
-    }
+    described(&mut m, description, topics, default_branch);
     m.seq += 1;
     m.time = now();
     if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &signers) {
-        return Err("a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name".into());
+        return Err(DESCRIBED.into());
     }
     let m = fresh.record(c, m)?;
     let b = m.encode();
@@ -1802,6 +1960,9 @@ fn create_from(
     // one name in any case: `myapp` cannot be made beside `MyApp`
     if let (Some((_, m)), _) = locate(c, repo) {
         return Err(format!("{} is there already", m.repo));
+    }
+    if crate::left_out::made_by_one_that_left(c, repo) {
+        return Err(crate::left_out::waits(&format!("a repository {repo}")));
     }
     fresh.none_unseen(c, repo)?;
     let owner = c.owner();
@@ -2012,7 +2173,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
     let seq = (m.seq / AFTER + 1) * AFTER;
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
-    let _ = std::fs::remove_file(purges_dir(c).join(&key));
+    let _ = std::fs::remove_file(purge_at(c, &key));
     Ok(match finish_delete(c, &key) {
         Ok(waiting) => Deleted { waiting, finished: true },
         Err(e) => {
@@ -2033,7 +2194,10 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
 // hold alone
 pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
-        return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
+        return Err(NAMES.into());
+    }
+    if awaited(c, repo) {
+        return Err(AWAITED.into());
     }
     let owner = c.owner();
     let signers = c.signers();
@@ -2059,6 +2223,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
+    if crate::rulesets::needs_others(c, repo) {
+        return Err(crate::rulesets::NAME_STAYS.into());
+    }
     // what stayed private when it went public is cleared under the old name too
     let doing = "Renaming this repository";
     let was_public = locate(c, repo).1;
@@ -2094,20 +2261,22 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     if !lose_missing {
         from.whole()?;
     }
+    drop(from);
     // and what was left private when it went public, which stays private
-    let (old_private, private_objects, private_talk) = if public {
-        drop(from);
+    let (mut old_private, mut private_objects) = (Vec::new(), BTreeMap::new());
+    // with a public repository's draft releases
+    let mut private_records = Vec::new();
+    if public {
         let mut p = held_private.over(area(c, repo, false));
-        let (files, objects) = crate::ci::for_move(&mut p, &owner, repo, &signers);
-        let talk = crate::talk::for_move(&mut p, m.rid, lose_missing, Vec::new())?;
+        (old_private, private_objects) = crate::ci::for_move(&mut p, &owner, repo, &signers);
+        let (files, objects) = crate::signed::for_move_of::<crate::releases::Release>(&mut p, &owner, repo, &signers, to, signer.as_ref(), |r| r.draft)?;
+        private_records = files;
+        private_objects.extend(objects);
+        private_records.extend(crate::talk::for_move(&mut p, m.rid, lose_missing, Vec::new())?);
         if !lose_missing {
             p.whole()?;
         }
-        (files, objects, talk)
-    } else {
-        drop(from);
-        (Vec::new(), BTreeMap::new(), Vec::new())
-    };
+    }
     let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
     all.sort_by_key(|(_, t)| t.seq);
     let mut moved: BTreeMap<Id, Id> = BTreeMap::new();
@@ -2142,8 +2311,7 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     };
     out.extend(resign(runs));
     out.extend(renamed_records);
-    let mut kept_private = resign(old_private);
-    kept_private.extend(private_talk);
+    private_records.extend(resign(old_private));
     let mut named = named_lfs(c, &packs, &targets(&l))?;
     for (oid, size) in std::mem::take(&mut run_objects) {
         named.entry(oid).or_insert(size);
@@ -2158,9 +2326,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         a.put_all(None, &out)?;
         a.done()?;
     }
-    if !kept_private.is_empty() {
+    if !private_records.is_empty() {
         let mut a = area(c, to, false);
-        a.put_all(None, &kept_private)?;
+        a.put_all(None, &private_records)?;
         a.done()?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;

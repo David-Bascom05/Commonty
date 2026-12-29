@@ -53,7 +53,7 @@ pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String> 
 }
 
 pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R> {
-    by_its_signer(bytes, owner, repo).ok().filter(|(_, k)| signers.accepts(k)).map(|(r, _)| r)
+    by_its_signer(bytes, owner, repo).ok().filter(|(_, k)| signers.counts(k, || crate::record::id_of(bytes))).map(|(r, _)| r)
 }
 
 /// Why bytes are no record here
@@ -62,6 +62,12 @@ pub enum Not {
     Read,
     /// another repository's, or not signed by the key it names
     Signed,
+}
+
+/// The key that says it signed these bytes, if they are a record of this form
+pub fn signer_named(bytes: &[u8]) -> Option<Key> {
+    let e: Envelope = serde_json::from_slice(bytes).ok()?;
+    hex_bytes(&e.signer)?.try_into().ok()
 }
 
 /// Whether these bytes have a signed record's shape, whatever is in it
@@ -141,9 +147,22 @@ pub fn for_move<R: Record>(
     to: &str,
     key: &dyn KeySigner,
 ) -> Result<Moved, String> {
+    for_move_of::<R>(a, owner, repo, signers, to, key, |_| true)
+}
+
+/// The same, of the records `which` picks.
+pub fn for_move_of<R: Record>(
+    a: &mut dyn Area,
+    owner: &Key,
+    repo: &str,
+    signers: &Signers,
+    to: &str,
+    key: &dyn KeySigner,
+    which: impl Fn(&R) -> bool,
+) -> Result<Moved, String> {
     let mut files = Vec::new();
     let mut objects = BTreeMap::new();
-    for r in newest::<R>(a, owner, repo, signers).into_values() {
+    for r in newest::<R>(a, owner, repo, signers).into_values().filter(|r| which(r)) {
         let moved = r.renamed(to);
         for (oid, size) in moved.objects() {
             objects.insert(oid, size);

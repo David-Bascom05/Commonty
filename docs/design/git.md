@@ -73,6 +73,24 @@ leave the boxes once the encrypted copy is safe.
   the current one (for a repository it does not order: every box answering
   and no newer record seen, by the device's own newest number). Unconfirmed,
   it waits; it is dropped only once a newer record is confirmed current.
+- No device clears anything of the public copy, the purge included, before
+  the very record that says private is in its own storage and every file
+  beside it is on the boxes. Until then another device is still sending
+  them; the next look clears.
+- Nor does any device write a record on top of one that is not in its own
+  storage yet. What a person changes there meanwhile (description, topics,
+  default branch, name, going public) is kept on the device (`later.json`,
+  later.rs) and shown as made, a new name and going public as still to come;
+  it is written once the record is there. What cannot be written then stays,
+  with the reason.
+- What the person takes back or says otherwise meanwhile is dropped before
+  anything else is done, also before the request waits for the storage: what
+  is taken back never happens, not even for a moment. Each part that waits
+  is read again right before it is written.
+- Going public is not done by itself more than 24 hours after the person
+  asked for it (or when the clock is set to before then). The repository
+  stays private and its pages ask again, with the number of commits its
+  branches and tags got since; only a new yes makes it public.
 - The purge names the owner, `git/pub/<repo>/` and the sequence number of
   the private record, signed by a device of the owner's account. A box
   checks the signature against the account it holds for the owner and
@@ -285,6 +303,9 @@ Decided 2026-12-05 (David approved the direction).
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
   deletes them.
+- A repository keeps its name while an active rule needs checks, approvals or
+  a pull request, or a branch holds a record judged by such a rule: those are
+  filed under the name. The app says so.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`
   on Mac, Git for Windows includes it. Android has no git-lfs beside the
   app; large files of a private repository show as their pointer there for

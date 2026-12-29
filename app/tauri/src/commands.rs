@@ -618,6 +618,25 @@ pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f))
 })}
 
+/// Files for a release, which the person picks in the system's dialog: the
+/// window never names one. The action is Git's own `releaseAdd`, checked as
+/// Git's are. Nothing is added when the dialog is closed
+#[tauri::command(async)]
+pub fn git_add(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    use commonty_app_git::git::GitExt;
+    device.unlocked_here()?;
+    let commonty_git::app::Action::ReleaseAdd { repo, tag, .. } = commonty_app_git::git::action(action)? else {
+        return Err("nothing to add".into());
+    };
+    let files = crate::save::pick(&app, "Add files to the release")?;
+    if files.is_empty() { return Ok(serde_json::Value::Null); }
+    let add = commonty_git::app::Action::ReleaseAdd { repo, tag, files, stored: vec![] };
+    match space {
+        None => device.git(add),
+        Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), add),
+    }
+})}
+
 /// Keys for git over HTTP on this computer (docs/design/git.md, Programs)
 #[tauri::command(async)]
 pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String> {

@@ -44,7 +44,8 @@ impl SharedGitExt for Device {
             Action::Delete { .. } => Rung::Owner,
             Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
-            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
+            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. }
+            | Action::ReleaseAdd { .. } | Action::ReleaseRemove { .. } | Action::CacheDelete { .. }
             | Action::PackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
