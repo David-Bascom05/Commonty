@@ -227,7 +227,8 @@ struct Kept {
     base: Option<VersionId>,
     // the last save given to storage, and the version it became
     given: Option<(u64, VersionId)>,
-    // versions to delete
+    // versions to delete. In one that is `Sent`, those its text took the
+    // place of, for `wait_again` alone (`standing`)
     gone: Vec<VersionId>,
     gen: u64,
     sealed: Vec<u8>,
@@ -252,6 +253,15 @@ impl Kept {
     // nothing saved here yet
     fn none(app: &str) -> Kept {
         Kept { kind: Kind::Done, how: How::Typed, app: app.into(), at: 0, since: 0, size: 0, base: None, given: None, gone: vec![], gen: 0, sealed: vec![] }
+    }
+
+    // as it counts while its folder is in use: storage was told of all that
+    // one it took in let go
+    fn standing(mut self) -> Kept {
+        if self.kind == Kind::Sent {
+            self.gone.clear();
+        }
+        self
     }
 
     // without the text
@@ -485,7 +495,7 @@ impl Held {
         }
         self.odd.remove(file);
         let of = self.apps.entry(k.app.clone()).or_default();
-        if let Some(was) = of.files.insert(file.into(), Arc::new(k.head())) {
+        if let Some(was) = of.files.insert(file.into(), Arc::new(k.head().standing())) {
             of.uncount(&was);
         }
         of.count(k);
@@ -539,6 +549,8 @@ pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
 /// trying all
 pub(crate) fn give_left(old: &Path, live: &Folder, c: &mut Client) -> Result<(), String> {
     let text = |e: Error| e.to_string();
+    // where a save is written before it has its name (`wait_again`)
+    let _ = std::fs::remove_dir(old.join(FOLDER).join("tmp"));
     let rd = match std::fs::read_dir(old.join(FOLDER)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         other => other.map_err(|e| e.to_string())?,
@@ -657,7 +669,7 @@ impl Folder {
     }
 
     fn kept(&self, file: &str) -> Result<Option<Kept>, Error> {
-        kept::read(&self.dir.join(file))?.map(|b| Kept::decode(&b)).transpose()
+        kept::read(&self.dir.join(file))?.map(|b| Kept::decode(&b).map(Kept::standing)).transpose()
     }
 
     // What the boxes do not have: the folder looked through once, and what
@@ -1464,13 +1476,21 @@ impl Folder {
         // by version, never by a listed name: a copy's name passes to another
         // once one is gone. One replaced since is no longer what was let go
         let on = made_from(c, &name, &k);
+        let let_go = k.gone.clone();
         k.gone.retain(|v| live.contains(v));
         if k.kind == Kind::Text {
             // one commit: a record's history says what it was joined from, and
             // what it was typed over goes with it
             k.gone.append(&mut unsaid);
-            let id = c.put_saved_for(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }, &std::mem::take(&mut k.gone)).map_err(text)?;
+            let id = c.put_saved_for(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }, &k.gone).map_err(text)?;
             k.given = Some((k.at, id));
+            // what it let go stays in its file, for this device set up again
+            // before the boxes have it (`wait_again`)
+            k.gone.extend(let_go);
+            k.gone.retain(|v| *v != id);
+            k.gone.sort();
+            k.gone.dedup();
+            return Ok((name, k));
         }
         for v in std::mem::take(&mut k.gone) {
             c.delete_version(&name, v).map_err(text)?;
@@ -2839,6 +2859,70 @@ mod tests {
         sent(&mut a);
         b.sync().unwrap();
         assert_eq!(change(&b, "", ""), "laptop more x y");
+    }
+
+    const M: &str = "photos/marks";
+
+    // Given to a storage that never sent it, and this device is set up again:
+    // the text waits once more, and still says what it took the place of.
+    // Either of the two texts can have the name in storage, by the devices'
+    // numbers, which are drawn: gone through until both were seen
+    #[test]
+    fn a_text_that_waits_again_keeps_out_what_was_taken_out() {
+        let mut seen = BTreeSet::new();
+        for _ in 0..64 {
+            seen.insert(waits_again());
+            if seen.len() == 2 {
+                return;
+            }
+        }
+        panic!("one of the two texts always had the name");
+    }
+
+    // whether the phone's text had the name
+    fn waits_again() -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        change(&a, "house", "");
+        sent(&mut a);
+        b.sync().unwrap();
+        let v = b.heads_of(M)[0].id;
+        change(&a, "dog", "");
+        at(&a).give(&mut a, true);
+        let theirs = b.put_on(M, b"house tree", Some(v)).unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        let named = a.heads_of(M)[0].id == theirs;
+        assert_eq!(change(&a, "", "tree"), "dog house");
+        at(&a).give(&mut a, true);
+        wait_again(a.dir()).unwrap();
+        // the phone stands for the storage that takes the other's place
+        give_left(a.dir(), &at(&b), &mut b).unwrap();
+        assert_eq!(record(&b).as_deref(), Some("dog house"), "the phone's had the name: {named}");
+        assert_eq!(b.heads_of(M).len(), 1);
+        named
+    }
+
+    // What a sent text took the place of is no list that grows with each save
+    #[test]
+    fn what_a_sent_text_replaced_is_not_carried_into_the_next() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        change(&a, "house", "");
+        sent(&mut a);
+        b.sync().unwrap();
+        let v = b.heads_of(M)[0].id;
+        change(&a, "dog", "");
+        at(&a).give(&mut a, true);
+        b.put_on(M, b"house tree", Some(v)).unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        change(&a, "", "tree");
+        for w in ["x", "y", "z"] {
+            change(&a, w, "");
+            sent(&mut a);
+            assert_eq!(at(&a).kept(&file_of(M)).unwrap().map(|k| k.gone), Some(vec![]));
+        }
     }
 
     #[test]
