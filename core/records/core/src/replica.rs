@@ -117,6 +117,9 @@ pub struct Replica<D: Disk, S: Seal> {
     /// records that a new base changed, though no batch came: it forgot their
     /// deletion, or fields under it, and something written since still holds them
     again: BTreeSet<(String, crate::RecordId)>,
+    /// what a checkpoint settled here counted and was let go of since the start,
+    /// each by the hash of its sealed bytes
+    let_go: BTreeSet<(LogId, u64, Hash)>,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -124,7 +127,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new(), again: BTreeSet::new() };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new(), again: BTreeSet::new(), let_go: BTreeSet::new() };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -618,6 +621,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         out.reverse();
         out
+    }
+
+    /// What was let go of `log` under a checkpoint that counts it, since the
+    /// start: by number and the hash of its sealed bytes
+    pub fn let_go(&self, log: &LogId) -> impl Iterator<Item = (u64, &Hash)> {
+        self.let_go.range((*log, 0, [0; 32])..=(*log, u64::MAX, [255; 32])).map(|(_, n, h)| (*n, h))
     }
 
     /// Lets go of this log's batches from `n` on, for one that reads a log
@@ -1629,8 +1638,6 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let Some((_, checkpoint)) = self.candidate.take() else { return };
         let marked = self.fold.cells.marked();
         self.base = Base { id: Some(id), checkpoint, acks };
-        let under = self.base.checkpoint.frontier.clone();
-        self.held.retain(|(log, n), _| *n >= count(&under, log));
         self.rewrite_journal();
         self.refold();
         self.note_again(marked);
@@ -1648,6 +1655,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             None => Vec::new(),
         };
         let under = self.base.checkpoint.frontier.clone();
+        for (log, end) in &under {
+            // those that count, by the last: each names the one before
+            let mut last = end.last;
+            for ((_, n), v) in self.held.range((*log, 0)..(*log, end.count)).rev() {
+                let Some(h) = v.iter().find(|h| h.hash == last) else { break };
+                self.let_go.insert((*log, *n, hash(&h.sealed)));
+                last = h.batch.prev;
+            }
+        }
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         self.find_forks();
         for ((log, n), variants) in &self.held {

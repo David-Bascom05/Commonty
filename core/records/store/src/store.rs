@@ -155,6 +155,9 @@ pub struct Store {
     /// changes of who may write that another box than the first told of, and
     /// the list here lacks
     lacking: Vec<Change>,
+    /// batches on a box under a number a settled checkpoint covers, which it does
+    /// not count: read once since the start
+    strays: BTreeSet<String>,
     /// a sync is under way: what it fetched is not yet all stood on
     pub(crate) syncing: bool,
     /// held while the store is open: one program writes a journal
@@ -282,7 +285,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, ahead: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), strays: BTreeSet::new(), withheld: None, short: false, ahead: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         if anew.is_err() {
@@ -1091,6 +1094,9 @@ impl Syncing<'_> {
         }
         if listed && !self.ahead {
             self.shut_since()?;
+            for b in &able {
+                self.left_on(*b)?;
+            }
         }
         self.answered()?;
         // written before joining a store that has since cleaned up: written
@@ -1789,7 +1795,7 @@ impl Syncing<'_> {
         let (Some(cp), Some(head)) = (self.replica.settled().cloned(), self.replica.settled_head()) else { return Ok(()) };
         let held_elsewhere = self.held_elsewhere();
         let total: u64 = cp.frontier.values().map(|h| h.count).sum();
-        let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
+        let under: Vec<LogId> = cp.frontier.keys().copied().collect();
         let mut settled = self.settled(b)?;
         // a later one is its holders' to look after; a name alone is not one
         for (_, log, name) in settled.iter().rev().take_while(|x| x.0 > total) {
@@ -1847,9 +1853,8 @@ impl Syncing<'_> {
         }
         let older: Vec<String> = settled.into_iter().filter(|x| x.0 < total).map(|x| x.2).collect();
         let mut gone = Vec::new();
-        for (log, count) in under {
-            let dir = self.keys.log_dir(&log);
-            gone.extend(self.away(|| names(b, &dir))?.into_iter().filter(|name| number(name).is_some_and(|n| n < count)));
+        for log in under {
+            gone.extend(self.under_settled(b, &log)?.0);
         }
         if older.is_empty() && gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
             return Ok(());
@@ -1880,6 +1885,54 @@ impl Syncing<'_> {
             self.away(|| b.delete(&name))?;
         }
         Ok(())
+    }
+
+    /// What `b` has of `log` under the settled checkpoint, in order: that which
+    /// it counts, and the rest. A folder put back from a copy may have sent
+    /// something else under a number long covered, and nobody has read that:
+    /// it is its device's to make again, and does not go with the others. Told
+    /// apart by the last that counts, as each names the one before
+    pub(crate) fn under_settled(&mut self, b: &dyn PieceStore, log: &LogId) -> Result<(Vec<String>, Vec<String>), Error> {
+        let Some(end) = self.replica.settled().and_then(|c| c.frontier.get(log)).copied() else { return Ok(Default::default()) };
+        let dir = self.keys.log_dir(log);
+        let there: Vec<String> = self.away(|| names(b, &dir))?.into_iter().filter(|name| number(name).is_some_and(|n| n < end.count)).collect();
+        let known: BTreeSet<String> = self.replica.let_go(log).map(|(n, hash)| format!("{}-{}", self.keys.batch_name(log, n), commonty_storage::stripe::hex(&hash[..8]))).collect();
+        let (mut counted, unknown): (Vec<String>, Vec<String>) = there.into_iter().partition(|name| known.contains(name));
+        let mut rest = Vec::new();
+        if unknown.iter().any(|name| !self.strays.contains(name)) {
+            let mut read: BTreeMap<Hash, (String, Hash)> = BTreeMap::new();
+            for name in std::mem::take(&mut counted).into_iter().chain(unknown) {
+                let n = number(&name).unwrap_or(0);
+                let Some(bytes) = self.away(|| get(b, &name))? else { continue };
+                if !self.keys.signed(log, n, &name, &bytes) {
+                    // no batch: it goes with the others
+                    counted.push(name);
+                    continue;
+                }
+                match commonty_records::Seal::open(&self.keys, log, n, &bytes) {
+                    Some(plain) => {
+                        let prev = commonty_records::batch::Batch::decode(&plain).map_or([0; 32], |batch| batch.prev);
+                        read.insert(commonty_records::hash(&plain), (name, prev));
+                    }
+                    // under keys that are yet to come
+                    None => rest.push(name),
+                }
+            }
+            let mut last = end.last;
+            while let Some((name, prev)) = read.remove(&last) {
+                counted.push(name);
+                last = prev;
+            }
+            let (more, left): (Vec<String>, Vec<String>) = read.into_values().map(|x| x.0).partition(|name| known.contains(name));
+            counted.extend(more);
+            rest.extend(left);
+            self.strays.extend(rest.iter().cloned());
+        } else {
+            rest = unknown;
+        }
+        counted.sort_unstable();
+        rest.sort_unstable();
+        Ok((counted, rest))
     }
 
     /// Reads these pages back from the box and puts right what is not what its

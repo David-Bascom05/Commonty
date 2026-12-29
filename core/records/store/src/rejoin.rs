@@ -815,6 +815,45 @@ impl Syncing<'_> {
         Ok(())
     }
 
+    /// Makes again what only a box has of this device's own earlier logs, under
+    /// numbers the settled checkpoint covers and by another batch: this folder
+    /// was put back from a copy, sent it without knowing, and was put back once
+    /// more. Counts are asked about, as in [`Syncing::passed_over`]
+    pub(crate) fn left_on(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let me = self.keys.device.public();
+        let closing = self.read_local("close");
+        let mine: Vec<LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != self.replica.log && self.chain.access.cut(log).is_some()).map(|x| *x.0).collect();
+        for log in mine.into_iter().filter(|log| !closing.chunks_exact(24).any(|c| c.starts_with(log))) {
+            let done = self.made_again().remove(&log).unwrap_or_default();
+            let mut left = Vec::new();
+            for name in self.under_settled(b, &log)?.1 {
+                let Some(n) = number(&name) else { continue };
+                // told by its name, without reading it again
+                let said = |sealed: &[u8; 16]| name.ends_with(&commonty_storage::stripe::hex(&sealed[..8]));
+                if done.iter().any(|(at, tag)| *at == n && said(tag)) {
+                    continue;
+                }
+                if let Some(bytes) = self.away(|| get(b, &name))? {
+                    left.push((n, bytes));
+                }
+            }
+            // each by itself: which of them followed which is of no matter for
+            // what they changed, and the last change to a cell comes last
+            for (n, sealed) in left {
+                let mut other = self.laid_out(log)?;
+                other.take_back(n, &sealed);
+                let (safe, mut unsure) = other.unsent(n, &self.replica).ok_or(Error::Keys)?;
+                let (counts, safe): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| o.kind == Kind::Counter);
+                unsure.extend(latest(counts));
+                self.make_again(&other, safe, unsure, n, true)?;
+                drop(other);
+                self.note_made(log, [tag(n, &sealed)].into_iter())?;
+                std::fs::remove_file(self.dir.join("again"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Notes what each writer has sent, and removes those silent too long
     pub(crate) fn set_aside(&mut self, first: &dyn PieceStore, now: u64) -> Result<(), Error> {
         if !self.admitted() {

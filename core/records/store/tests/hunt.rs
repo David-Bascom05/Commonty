@@ -6427,3 +6427,45 @@ fn a_note_only_the_box_has_under_a_number_already_counted_is_not_lost() {
 fn batches_in(dir: &Path) -> usize {
     std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).map(|p| if p.is_dir() { batches_in(&p) } else { usize::from(p.parent().and_then(|p| p.parent()).is_some_and(|p| p.ends_with("l"))) }).sum()
 }
+
+/// What a checkpoint counts goes off the box, also where the device was opened
+/// again in between and knows no longer what that was
+#[test]
+fn a_box_is_cleaned_up_after_a_new_start_too() {
+    for again in [false, true] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let gone = Going(&place, 1000.into());
+        let boxes: [&dyn PieceStore; 1] = [&gone];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open(&home("a"), 11), open(&home("b"), 12));
+        for db in [&mut a, &mut b] {
+            sync(db, &boxes, days(0));
+        }
+        for i in 0..6 {
+            add(&mut a, &format!("note {i}"));
+            sync(&mut a, &boxes, days(0));
+        }
+        sync(&mut b, &boxes, days(0));
+        let before = batches_in(&d.path().join("box"));
+        // settled, and the box gone before it was cleaned
+        for calls in 0..60 {
+            gone.1.store(calls, std::sync::atomic::Ordering::Relaxed);
+            let _ = a.checkpoint(&boxes);
+            gone.1.store(calls, std::sync::atomic::Ordering::Relaxed);
+            let _ = b.checkpoint(&boxes);
+            if again {
+                drop((a, b));
+                (a, b) = (open(&home("a"), 11), open(&home("b"), 12));
+            }
+        }
+        gone.1.store(100_000, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..2 {
+            for db in [&mut a, &mut b] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let after = batches_in(&d.path().join("box"));
+        assert!(before >= 6 && after <= 3, "opened again: {again}; {before} batches before, {after} after");
+    }
+}
