@@ -1,7 +1,7 @@
 // Saves what a link shows: one thing, or all of it as a ZIP written here
 "use strict";
 
-import { far } from "./opens.js";
+import { base, far } from "./opens.js";
 
 const HOLD = 32 << 20; // a browser may move a Blob to its disk, and not loose pieces
 const STRAIGHT = 200 << 20; // from here on straight to the disk, where the browser can
@@ -41,8 +41,6 @@ export async function saveOne(opened, item, signal, told) {
     await to.done();
   } catch (e) { await to.drop(); throw e; }
 }
-
-export const base = (name) => name.slice(name.lastIndexOf("/") + 1);
 
 // A name for a ZIP: never out of the folder it is unpacked in
 export function inside(name) {

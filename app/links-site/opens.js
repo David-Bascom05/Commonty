@@ -3,14 +3,15 @@
 // bytes, opened here with what the browser itself has. No library.
 "use strict";
 
-const VERSION = 1, ROUNDS = 600_000; // the version says the rounds, never a box
+import { derived, hex, pathOf, taken, words, FIRST, HOW } from "./ask.js";
+export { hex, read, Newer } from "./ask.js";
+
+const ROUNDS = 600_000;
 export const SEGMENT = 256 * 1024;
 const TAG = 16;
 const MOST = 4 << 20; // what one answer has at most
-const STEP = 4096, MOST_LIST = 16 << 20; // the list is a multiple of the first, and no longer than the other
+const MOST_LIST = 16 << 20;
 const AT_ONCE = 8; // segments in one question
-const words = new TextEncoder();
-export const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 export const unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
 export const joined = (...all) => {
   const out = new Uint8Array(all.reduce((n, b) => n + b.byteLength, 0));
@@ -22,22 +23,9 @@ export const joined = (...all) => {
 export class Gone extends Error {} // never made, ended, past its end: all alike
 export class Locked extends Error {} // a password is asked for, and this is not it
 export class Damaged extends Error {} // not what was sealed
-export class Newer extends Error {} // a link of a version made after this page
+export class Full extends Error {} // no room there now for what is added
+export class TooLarge extends Error {}
 export class Later extends Error { constructor(seconds) { super("later"); this.seconds = seconds; } }
-
-// the link in what stands after the #, or null
-export function read(hash) {
-  const text = hash.replace(/^#/, "");
-  if (!/^[A-Za-z0-9_-]{44}$/.test(text)) return null;
-  const all = Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-  if (all[0] !== VERSION) throw new Newer("newer");
-  return { secret: all.slice(1) };
-}
-
-async function derived(from, what) {
-  const key = await crypto.subtle.importKey("raw", from, "HKDF", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: words.encode(`commonty link v1 ${what}`) }, key, 256));
-}
 
 export async function keys({ secret }, password = null) {
   const id = await derived(secret, "id");
@@ -57,6 +45,11 @@ export async function openList(sealed, { id, list }) {
   const plain = await open(await opener(list), sealed.subarray(0, 12), joined(words.encode("commonty link list v1"), id), sealed.subarray(12));
   return JSON.parse(new TextDecoder().decode(plain));
 }
+
+// a part as the list should say it
+export const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteger(n) && n >= 0) && /^[0-9a-f]{64}$/.test(p.key);
+// a file's own name, without its folders
+export const base = (name) => name.slice(name.lastIndexOf("/") + 1);
 
 // how much of a part is here, told as it comes
 export const far = (part, told) => { let n = 0; return (more) => { n += more; told(Math.min(part.size, n)); }; };
@@ -84,18 +77,22 @@ async function* parts(body) {
 
 // One link open: asks its box, again and again where that helps
 export class Opened {
-  constructor(link, ask = fetch.bind(globalThis)) { this.opening = null; this.link = link; this.ask = ask; this.opened = new Map(); }
+  constructor(link, ask = fetch.bind(globalThis)) { this.opening = null; this.link = link; this.ask = ask; this.opened = new Map(); this.begun = new Map(); }
 
   // `came`: how many more bytes are here, as they come; fewer again when an
   // answer was cut short
   async pull(pack, from, to, signal, told, came) {
     const { id, proof } = this.keys;
-    const path = `/v1/packs/${hex(id)}/${pack}?from=${from}&to=${to}`;
+    const path = pathOf(id, pack, from, to);
+    // the first question is under way already
+    let early = proof ? null : taken(path);
     for (let tries = 0; ; tries++) {
       signal?.throwIfAborted();
       let pause = Math.min(15, 2 ** tries), r = null, n = 0;
       try {
-        r = await this.ask(path, { signal, cache: "no-store", credentials: "omit", redirect: "error", headers: { ...(proof && { "link-proof": hex(proof) }), ...(this.opening && { "link-opening": this.opening }) } });
+        const begun = await early;
+        early = null;
+        r = begun ?? await this.ask(path, { ...HOW, signal, headers: { ...(proof && { "link-proof": hex(proof) }), ...(this.opening && { "link-opening": this.opening }) } });
         if (r.ok) {
           told?.(Number(r.headers.get("link-length")));
           if (!came || !r.body) return new Uint8Array(await r.arrayBuffer());
@@ -132,10 +129,10 @@ export class Opened {
   async again() {
     // changed while it was read in parts, it is read again
     for (let tries = 0; ; tries++) {
-      let length = STEP;
-      const got = [await this.pull("list", 0, STEP, null, (n) => { length = Math.min(n, MOST_LIST); })];
+      let length = 0;
+      const got = [await this.pull("list", 0, FIRST, null, (n) => { length = Math.min(n, MOST_LIST); })];
       try {
-        for (let at = STEP; at < length; at += MOST) got.push(await this.pull("list", at, Math.min(length, at + MOST)));
+        for (let at = FIRST; at < length; at += MOST) got.push(await this.pull("list", at, Math.min(length, at + MOST)));
         return await openList(joined(...got), this.keys);
       } catch (e) { if (tries >= 2 || !(e instanceof Damaged || e instanceof Gone)) throw e; }
     }
@@ -174,7 +171,20 @@ export class Opened {
     }
   }
 
+  // a small part, asked for before anything needs it: `whole` takes it from here
+  ahead(part) {
+    if (part.size > SEGMENT || this.begun.has(part.key)) return;
+    const got = this.whole(part);
+    got.catch(() => { /* `whole` asks again */ });
+    this.begun.set(part.key, got);
+  }
+
   async whole(part, signal, told) {
+    const begun = this.begun.get(part.key);
+    this.begun.delete(part.key);
+    const early = await begun?.catch(() => null); // asked for again below
+    signal?.throwIfAborted();
+    if (early) return early;
     const got = [];
     for await (const piece of this.pieces(part, signal, told && far(part, told))) got.push(piece);
     return got;

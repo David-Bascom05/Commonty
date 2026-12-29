@@ -153,7 +153,9 @@ fn a_link_serves_its_bytes_and_only_those() {
     assert_eq!(spans, [((1 << 20) - 5, 1 << 20), (0, 1 << 20), (0, 3)]);
     for bad in [
         Request { pack: Some(2), ..ask([9; 32]) },
-        Request { from: 4999, to: 5001, ..ask([9; 32]) },
+        Request { pack: Some(0), from: 4999, to: 5001, ..ask([9; 32]) },
+        Request { from: 5000, to: 5001, ..ask([9; 32]) },
+        Request { from: 0, to: MOST_BYTES + 1, ..ask([9; 32]) },
         Request { from: 9, to: 9, ..ask([9; 32]) },
         Request { from: 9, to: 3, ..ask([9; 32]) },
         Request { from: u64::MAX, to: u64::MAX, ..ask([9; 32]) },
@@ -162,6 +164,9 @@ fn a_link_serves_its_bytes_and_only_those() {
     ] {
         assert!(matches!(door.serve(&bad, now), Answer::Nothing), "{bad:?}");
     }
+    // how long the list is nobody was told: asked for past its end, it comes to there
+    let Answer::Bytes(list) = door.serve(&Request { from: 10, to: 64 << 10, ..ask([9; 32]) }, now) else { panic!() };
+    assert_eq!((list.length, list.chunks.iter().map(|(_, a, b)| (*a, *b)).collect::<Vec<_>>()), (5000, vec![(10, 5000)]));
 }
 
 #[test]

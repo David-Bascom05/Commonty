@@ -3,14 +3,11 @@
 // piece by piece. No box can read it, nor anyone else who has the link
 "use strict";
 
-import { Gone, Later, Locked, joined, hex, unhex, wait } from "./opens.js";
+import { Full, Gone, Later, Locked, TooLarge, joined, hex, unhex, wait } from "./opens.js";
 
 const SEGMENT = 256 * 1024, TAG = 16, NAME = 1024;
 const LEAST = 1 << 20, MOST = 4 << 20; // how much goes at once: more while that is quick
 const words = new TextEncoder();
-
-export class Full extends Error {} // no room there now
-export class TooLarge extends Error {}
 
 // a name of at most this many bytes with its ending: the seal has room for no more
 function shortened(name) {

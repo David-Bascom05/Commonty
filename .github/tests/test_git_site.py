@@ -16,9 +16,9 @@ PACK = re.compile(r"cp (?:-r )?\$\{\./([^}]+)\} \$out/(\S+)")
 ASKS = {
     ".html": re.compile(r"""(?:src|href)=["'](/_/[^"'#?]+)"""),
     ".css": re.compile(r"""url\(\s*["']?([^"')#?]+)|@import\s+["']([^"']+)"""),
-    # import "x", import a from "x", export a from "x", import("x"), new URL("x", import.meta.url)
+    # import "x", import a from "x", export a from "x", import("x"), script("x") (app/links-site/page.js), new URL("x", import.meta.url)
     ".js": re.compile(r"""^\s*import\s*["']([^"'\n]+)["']|^\s*(?:import|export)\b[^;"'()=]*?\bfrom\s*["']([^"'\n]+)["']"""
-                      r"""|\bimport\(\s*["'`]([^"'`\n]+)["'`]|\bnew URL\(\s*["']([^"'\n]+)["']\s*,\s*import\.meta\.url""", re.M),
+                      r"""|\b(?:import|script)\(\s*["'`]([^"'`\n]+)["'`]|\bnew URL\(\s*["']([^"'\n]+)["']\s*,\s*import\.meta\.url""", re.M),
 }
 
 
@@ -68,7 +68,7 @@ class GitSite(unittest.TestCase):
     def test_the_page_a_link_opens_has_its_files_too(self):
         # its index.html is at the top too (app/links-site.nix)
         reached, missing = site(pack="links-site.nix", start="site/index.html")
-        for path in ("site/page.js", "site/save.js", "shared/kinds.js", "kit/kit.css", "fonts/PublicSans.woff2"):
+        for path in ("site/page.js", "site/save.js", "site/ask.js", "site/letters.css", "kit/field.js", "shared/kinds.js", "kit/kit.css", "fonts/PublicSans.woff2"):
             self.assertIn(path, reached)
         self.assertEqual(missing, [], "\nnot in what app/links-site.nix packs: add a cp there\n" + "\n".join(missing))
 

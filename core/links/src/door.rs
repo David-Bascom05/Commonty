@@ -664,7 +664,11 @@ impl Door {
         // the parts are sent right after the index
         let Some(parts) = self.parts(&entry.parts) else { return Answer::Later(ASK) };
         let pack = req.pack.unwrap_or(parts.list);
-        let (Some(chunks), Some(length)) = (parts.range(pack, req.from, req.to), parts.len_of(pack)) else { return Answer::Nothing };
+        let Some(length) = parts.len_of(pack) else { return Answer::Nothing };
+        // how long the list is nobody knows before: asked for past its end, it is given to there
+        let to = if req.pack.is_none() { req.to.min(length) } else { req.to };
+        let Some(chunks) = parts.range(pack, req.from, to) else { return Answer::Nothing };
+        let bytes = to - req.from;
         let Some(mut seat) = self.seat(req.id, account, address) else { return Answer::Later(1) };
         // the list says what there is, and may be read before it is opened
         if entry.opens > 0 && pack != parts.list {
