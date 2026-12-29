@@ -501,9 +501,9 @@ crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub name: String
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub version: String
 crate::files: #[derive(Deserialize)] pub enum Action
-crate::files: #[derive(Deserialize)] pub enum Action :: Across { space: String, items: Vec<crate::given::Binned>, to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Across { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: AcrossBack { ids: Vec<String> }
-crate::files: #[derive(Deserialize)] pub enum Action :: AcrossReaders { space: String, items: Vec<crate::given::Binned>, to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: AcrossReaders { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Answer { id: Option<u64>, how: crate::uploads::How }
 crate::files: #[derive(Deserialize)] pub enum Action :: Bin { space: String, items: Vec<crate::given::Binned> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Copy { names: Vec<String>, to: String }
@@ -1007,8 +1007,8 @@ crate::shared: pub use names::Rename
 crate::shared: pub use placed::To
 crate::shared::across: #[cfg(any(test, feature = "testing"))] impl Device
 crate::shared::across: impl Device
-crate::shared::across: impl Device :: pub fn across_readers(&self, space: &str, items: &[Binned], to: &str) -> Result<Value, String>
-crate::shared::across: impl Device :: pub fn space_across(&self, space: &str, items: &[Binned], to: &str) -> Result<Value, String>
+crate::shared::across: impl Device :: pub fn across_readers(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String>
+crate::shared::across: impl Device :: pub fn space_across(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String>
 crate::shared::across: impl Device :: pub fn space_across_back(&self, ids: &[String]) -> Result<Value, String>
 crate::shared::across: impl Device :: pub fn space_across_between(&self, to: &str, thing: &str, name: &str, then: &dyn Fn())
 crate::shared::across: impl OfSitting for Known

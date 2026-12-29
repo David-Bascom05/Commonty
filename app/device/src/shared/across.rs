@@ -1,7 +1,7 @@
-//! Moving files from one shared space to another (shared-content.md, From one
-//! space to another). The two have different readers and keys, so it is a copy
-//! into the other space, and then, once that is there, the original to its
-//! Trash. Asked for, it shows at once in both and stands sealed on this device
+//! Moving files from one shared space to another, or from one shared folder to
+//! another of the same space (shared-content.md, From one space to another).
+//! The two have different readers and keys, so it is a copy into the other, and
+//! then, once that is there, the original to its Trash. Asked for, it shows at once in both and stands sealed on this device
 //! until it is done: cut off anywhere, the file is in one of the two, or both.
 use super::names::{covers, taken, top, Named};
 use super::*;
@@ -154,27 +154,41 @@ impl Device {
 
     // each file of `items`, and the name it gets there. What is picked stands
     // at the other space's top under a name nothing has: who reads it there is
-    // who was asked about, not who reads a folder of that name
-    fn across_plan(&self, space: &str, items: &[Binned], to: &str) -> Result<Vec<(Thing, String)>, String> {
+    // who was asked about, not who reads a folder of that name. Within one
+    // space the person says into which folder, and is told who reads that one
+    fn across_plan(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Vec<(Thing, String)>, String> {
         self.space_shown(space)?;
-        if space == to { return Err("It is in that space".into()); }
+        if (space == to) != into.is_some() { return Err("It is in that space".into()); }
         let list = self.space_things(space)?;
-        let mut there = taken(self.space_every(to)?.iter().map(|t| t.name.as_str()));
+        let every = self.space_every(to)?;
+        let mut there = taken(every.iter().map(|t| t.name.as_str()));
+        let at = match into.unwrap_or_default() {
+            "" => String::new(),
+            f => {
+                let at = format!("{f}/");
+                if !there.contains(&at) || top(f) == ".commonty" { return Err("That folder is no longer there".into()); }
+                let of: BTreeSet<_> = every.iter().filter(|t| t.name.starts_with(&format!("{}/", top(f)))).filter_map(|t| t.namespace.as_deref()).collect();
+                if of.len() > 1 { return Err("Two folders there have this name".into()); }
+                at
+            }
+        };
         let mut tops: BTreeMap<&str, String> = BTreeMap::new();
         let mut going: Vec<(Thing, String)> = Vec::new();
         for i in items {
             if top(&i.name) == ".commonty" { return Err("The apps keep their own things in a folder called .commonty".into()); }
+            // within a shared folder it is a rename (names.rs)
+            if into.is_some() && (top(&i.name) == top(&at) || at.is_empty() && !i.name.trim_end_matches('/').contains('/')) { return Err("It is in that shared folder".into()); }
             let of: Vec<_> = list.iter().filter(|t| t.namespace == i.thing && t.namespace.is_some() && covers(&i.name, &t.name)).collect();
             if of.is_empty() { return Err("It is no longer there".into()); }
             for t in of {
                 let named = if i.name.ends_with('/') {
                     let cut = i.name.trim_end_matches('/').rfind('/').map_or(0, |at| at + 1);
-                    let folder = tops.entry(&i.name).or_insert_with(|| free(&i.name[cut..], &there)).clone();
+                    let folder = tops.entry(&i.name).or_insert_with(|| free(&format!("{at}{}", &i.name[cut..]), &there)).clone();
                     free(&format!("{folder}{}", &t.name[i.name.len()..]), &going.iter().map(|g| g.1.clone()).collect())
                 } else {
                     // a second version goes by what it is shown as
                     let shown = t.label.as_deref().unwrap_or(&t.name);
-                    free(shown.rsplit('/').next().unwrap_or(shown), &there)
+                    free(&format!("{at}{}", shown.rsplit('/').next().unwrap_or(shown)), &there)
                 };
                 FileEdit::new(Namespace { record: to.into(), service: "files".into(), thing: hex::encode([1; 32]) }, &named, &[], now())?;
                 if !i.name.ends_with('/') { there.insert(named.clone()); }
@@ -187,8 +201,8 @@ impl Device {
 
     /// Who could read each of them in the other space: asked before they go.
     /// With no connection that is not known, and said
-    pub fn across_readers(&self, space: &str, items: &[Binned], to: &str) -> Result<Value, String> {
-        let tops: BTreeSet<String> = self.across_plan(space, items, to)?.iter().map(|(_, n)| top(n).to_string()).collect();
+    pub fn across_readers(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String> {
+        let tops: BTreeSet<String> = self.across_plan(space, items, to, into)?.iter().map(|(_, n)| top(n).to_string()).collect();
         match self.shared_readers(to, &tops.into_iter().collect::<Vec<_>>()) {
             Ok(all) => Ok(crate::uploads::readers_said(all)),
             Err(e) if Users::unreachable(&e) => Ok(json!({ "to": [], "unknown": true })),
@@ -196,10 +210,10 @@ impl Device {
         }
     }
 
-    /// Files and folders of the space the page shows go to another one. Shown
-    /// and kept at once, sent behind it
-    pub fn space_across(&self, space: &str, items: &[Binned], to: &str) -> Result<Value, String> {
-        let going = self.across_plan(space, items, to)?;
+    /// Files and folders of the space the page shows go to another one, or into
+    /// another shared folder of it. Shown and kept at once, sent behind it
+    pub fn space_across(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String> {
+        let going = self.across_plan(space, items, to, into)?;
         let marks: BTreeMap<_, _> = self.space_marked(space)?.into_iter().map(|(t, n, _, m)| ((t, n), m)).collect();
         self.across_all()?;
         let mut ids = Vec::new();
@@ -377,7 +391,7 @@ impl Device {
             let mark = m.mark.ok_or("a move with no original")?;
             let (there, same) = self.with_shared(of, false, |c| Ok((c.mark(&m.name)?, since(c, &m.name, &mark)?)))?;
             if there.is_some() && there != Some(mark) && same.is_none() {
-                return self.across_stays(id, m, "was changed meanwhile: it is in both spaces");
+                return self.across_stays(id, m, "was changed meanwhile: it is in both places");
             }
             now = if there == Some(mark) { Some(m.name.clone()) } else { same };
         }
@@ -398,7 +412,7 @@ impl Device {
     pub fn space_across_between(&self, to: &str, thing: &str, name: &str, then: &dyn Fn()) {
         let space = self.settings().space.unwrap();
         let _one = one(&SENDS);
-        let undo = self.space_across(&space, &[Binned { thing: Some(thing.into()), name: name.into() }], to).unwrap();
+        let undo = self.space_across(&space, &[Binned { thing: Some(thing.into()), name: name.into() }], to, None).unwrap();
         let id = undo["undo"]["ids"][0].as_str().unwrap().to_string();
         let m = self.across_all().unwrap()[&id].clone();
         self.across_copy(&id, m).unwrap();

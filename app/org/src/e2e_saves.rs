@@ -491,6 +491,44 @@ fn what_is_deleted_in_a_space_is_in_its_trash_and_comes_back() {
 }
 
 // Somebody else took the name, or the file, before the rename came
+// From one shared folder of a space to another, out of one, and into one
+#[test]
+fn a_file_goes_from_one_shared_folder_to_another_and_back() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["trip/a.txt", "trip/day/b.txt", "home/a.txt", "home/x/y.txt"] { ann.shared_save_file(id, n, n.as_bytes()).unwrap(); }
+        let shown = |d: &Device| { let mut l: Vec<_> = d.space_things(id).unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        within("the list is here", || shown(&ann).len() == 5 && ann.space_things(id).unwrap().iter().all(|t| !t.unsent));
+        let ask = |d: &Device, a: serde_json::Value| d.files(&serde_json::from_value(a).unwrap());
+        let thing = |d: &Device, n: &str| d.space_things(id).unwrap().into_iter().find(|t| t.name.starts_with(n)).unwrap().namespace;
+        let go = |d: &Device, what: &str, n: &str, into: &str| ask(d, json!({ "do": what, "space": id, "items": [{ "thing": thing(d, n), "name": n }], "to": id, "into": into }));
+        assert_eq!(go(&ann, "acrossReaders", "trip/a.txt", "home/x").unwrap()["to"], json!([{ "name": "home", "readers": ["ann"], "change": ["ann"] }]));
+        cut.store(true, SeqCst);
+        go(&ann, "across", "trip/a.txt", "home").unwrap();
+        go(&ann, "across", "home/x/", "").unwrap();
+        go(&ann, "across", "plan.txt", "home").unwrap();
+        let moved = ["home/a (2).txt", "home/a.txt", "home/plan.txt", "trip/day/b.txt", "x/y.txt"];
+        assert_eq!(shown(&ann), moved);
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(shown(&ann), moved);
+        cut.store(false, SeqCst);
+        reached(&ann);
+        let done = |d: &Device| files_under(&d.dir.join("shared/across")).is_empty();
+        within("sent", || { let _ = ann.shared_maintenance(); there(&ann, id) == moved && done(&ann) });
+        assert_eq!((reads(&ann, id, "home/a (2).txt").as_deref(), reads(&ann, id, "home/a.txt").as_deref()), (Some("trip/a.txt"), Some("home/a.txt")));
+        // each of its own shared item: who reads it is who reads that folder
+        assert!(thing(&ann, "home/a (2).txt") == thing(&ann, "home/a.txt") && thing(&ann, "x/y.txt") != thing(&ann, "home/a.txt"));
+
+        let undo = go(&ann, "across", "trip/day/", "home").unwrap()["undo"].clone();
+        within("went", || { let _ = ann.shared_maintenance(); there(&ann, id).contains(&"home/day/b.txt".to_string()) && done(&ann) });
+        ask(&ann, undo).unwrap();
+        within("came back", || { let _ = ann.shared_maintenance(); there(&ann, id) == moved });
+        for (n, into) in [("trip/day/", "trip"), ("trip/day/", "gone"), ("home/", ""), ("home/", "home/x"), ("trip/", ".commonty")] { assert!(go(&ann, "across", n, into).is_err(), "{n} {into}"); }
+    });
+}
+
 // Asked for with no connection it shows at once in both, stands over a
 // restart, and is sent: the copy first, then the original to its Trash
 #[test]
@@ -545,7 +583,7 @@ fn a_file_goes_from_one_space_to_another_and_back() {
             let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
             ann.with_shared(of, true, |c| { c.put("plan.txt", b"changed by somebody", 1)?; c.commit()?; Ok(()) }).unwrap();
         });
-        within("in both", || { let _ = ann.shared_maintenance(); there(&ann, &to).contains(&"plan.txt".to_string()) && ann.uploads().unwrap()["stays"] == json!(["plan.txt was changed meanwhile: it is in both spaces"]) });
+        within("in both", || { let _ = ann.shared_maintenance(); there(&ann, &to).contains(&"plan.txt".to_string()) && ann.uploads().unwrap()["stays"] == json!(["plan.txt was changed meanwhile: it is in both places"]) });
         assert_eq!(reads(&ann, id, "plan.txt").as_deref(), Some("changed by somebody"));
 
         let top = items(&ann, "top.txt");

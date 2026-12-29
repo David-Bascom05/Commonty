@@ -297,13 +297,12 @@ marks when somebody renames it. A file larger than Files opens from a space
 
 App 0.14 passes over what is kept here, and removes none of it.
 
-Not yet: moving from one shared folder to another of the same space.
-
 ### Renaming
 
 A file or folder of a space gets another name, and moves within the shared
 folder it is in, by its item's id (`shared/names.rs`). What stands at the top
-of a space is an item of its own: it is renamed there, and not moved.
+of a space is an item of its own: it is renamed there. Into another shared
+folder it goes as into another space (below).
 
 - It shows at once, marked "Not sent yet", with or without a connection, and
   stands sealed on the device (`shared/names`) until the space has it. The
@@ -325,13 +324,15 @@ of a space is an item of its own: it is renamed there, and not moved.
 
 ### From one space to another
 
-Two spaces have different readers and keys, so nothing is renamed between them:
-a move is a copy into the other space, and once that is there, the original
+Two spaces have different readers and keys, and so have two shared folders of
+one space. Nothing is renamed between them: a move is a copy into the other, and once that is there, the original
 goes to its item's Trash (`shared/across.rs`).
 
 - Files asks first, and says who can read it there. What is picked gets a place
   of its own at the top of the other space, under a free name. With no
-  connection the readers are not known, and Files says that.
+  connection the readers are not known, and Files says that. Within one space
+  it goes into the folder the person picks, or to the top, and who reads that
+  is said the same way.
 - It shows at once: gone from the one, "Not sent yet" in the other, where it
   opens. It stands sealed on the device (`shared/across`), with or without a
   connection. What was saved or renamed here before it goes first.
@@ -389,8 +390,8 @@ Nothing is deleted for good, by anybody, and nothing empties it.
 | It goes out of the shared folder, to people who could not read it | refused on the device | `a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved` |
 | One the space refuses is tried for ever, or dropped in silence | the users service's own word lets it go, and Files says so | `a_rename_the_space_refuses_is_said_and_let_go` |
 | Who renames another's file may then take it back, for good | the author's own signature goes with the file | `a_renamed_file_stays_its_authors` |
-| A file moved to another space is lost on the way | the original goes to Trash only after the queue has sent the copy | `a_file_goes_from_one_space_to_another_and_back` |
-| It is read there by people nobody named | asked first, with who reads it; under a free name, not in a folder of its name | the same, `a file moves to another space once it is asked` |
+| A file moved to another space or shared folder is lost on the way | the original goes to Trash only after the queue has sent the copy | `a_file_goes_from_one_space_to_another_and_back`, `a_file_goes_from_one_shared_folder_to_another_and_back` |
+| It is read there by people nobody named | asked first, with who reads it; under a free name, not in a folder of its name | the same, `a file moves to another space once it is asked`, `a file moves to another shared folder once it is asked` |
 | What somebody changed meanwhile goes to Trash with the original | its mark is compared first: it stays, and that is said | the first |
 | Someone with the disk reads what is on its way | sealed to the device key, as the queue is | the first |
 | A delete in a space is for good, or lost at a restart | it is a rename into the item's Trash | `what_is_deleted_in_a_space_is_in_its_trash_and_comes_back` |
