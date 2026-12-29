@@ -77,6 +77,16 @@ HIDE = {
     "RCON_PASS",
     "ADMIN_PASSWORD",
 }
+ADMIN_PASSWORD = {
+    "var": "RCON_PASSWORD",
+    "label": "Admin password",
+    "help": "The game takes its admin's commands where its players join, so guests can join only while this is strong: at least 12 letters and digits. One is made for a new server. Set it here and not in server.cfg, whose own would count instead.",
+    "kind": "password",
+    "default": "",
+    "editable": True,
+    "required": False,
+    "max_len": 64,
+}
 PORTS = re.compile(r"PORT$|^PORT_|_PORT_")
 APP_VARS = ("SRCDS_APPID", "APP_ID", "APPID", "STEAM_APPID")
 
@@ -279,6 +289,15 @@ for repo, folder in folders:
         if not PORTS.search(v["env_variable"]) and v["env_variable"] not in named:
             named.add(v["env_variable"])
             settings.append(setting(v))
+    files = jsonish(cfg.get("files"), {})
+    # an engine that takes its admin's commands on the game's own port
+    # (catalogue.rs, `guests_closed`): the password is Commonty's to know
+    if extra.get("admin_password"):
+        settings.append(ADMIN_PASSWORD)
+        startup += " +rcon_password {{RCON_PASSWORD}}"
+        for path, spec in files.items():
+            if path.endswith("server.cfg"):
+                spec["find"]["rcon_password"] = 'rcon_password "{{env.RCON_PASSWORD}}"'
     ports = {k: None for k in vars_ if PORTS.search(k)}
     ports["SERVER_PORT"] = None
     for k in ports:
@@ -317,7 +336,7 @@ for repo, folder in folders:
             "startup": extra.get("startup", startup),
             "ready": ready,
             "stop": cfg.get("stop") or "^C",
-            "files": jsonish(cfg.get("files"), {}),
+            "files": files,
             "install": (d.get("scripts") or {}).get("installation", {}).get("script") or "",
         },
         "settings": settings,

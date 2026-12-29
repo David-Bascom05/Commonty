@@ -136,7 +136,7 @@ pub fn defaults(game: &Game) -> (AutoStop, u64) {
     (game.auto_stop, game.backup_secs)
 }
 
-fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
+pub fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
     match choice {
         Choice::Catalogue(id) => catalogue.game(id).ok_or_else(|| format!("no game {id:?} in the catalogue")),
         Choice::Custom(g) => {
@@ -217,9 +217,21 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
     Ok(Kept { settings: Settings { settings: chosen, ..new }, env })
 }
 
+// a setting the catalogue got after this server was made has no value here:
+// a config file's line for it stays as its owner has it
+fn leave_unset(game: &mut Game, env: &Env) {
+    let unset: Vec<String> = game.settings.iter().filter(|s| !env.contains_key(&s.var)).map(|s| format!(".{}}}}}", s.var)).collect();
+    for file in game.recipe.files.as_object_mut().into_iter().flat_map(|f| f.values_mut()) {
+        if let Some(find) = file.get_mut("find").and_then(Value::as_object_mut) {
+            find.retain(|_, v| !v.as_str().is_some_and(|v| unset.iter().any(|u| v.contains(u))));
+        }
+    }
+}
+
 /// The spec for the server's next start.
 pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String> {
-    let game = game_of(catalogue, &kept.settings.game)?.clone();
+    let mut game = game_of(catalogue, &kept.settings.game)?.clone();
+    leave_unset(&mut game, &kept.env);
     let (auto, every) = defaults(&game);
     let s = &kept.settings;
     Ok(Spec {
@@ -258,14 +270,18 @@ pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String> {
     let secrets: Vec<Value> = settings::secrets(game, &kept.env).into_iter().map(|(label, value)| json!({"label": label, "value": value})).collect();
     let (auto, every) = defaults(game);
     let s = &kept.settings;
-    Ok(json!({
+    let mut shown = json!({
         "game": match &s.game { Choice::Catalogue(id) => json!({"catalogue": id}), Choice::Custom(g) => json!({"custom": g.id}) },
         "settings": values,
         "secrets": secrets,
         "update_on_start": s.update_on_start,
         "auto_stop": {"enabled": s.auto_stop.unwrap_or(auto.enabled), "after_secs": s.auto_stop_after_secs.unwrap_or(auto.after_secs)},
         "backup_every_secs": s.backup_every_secs.unwrap_or(every),
-    }))
+    });
+    if let Some(why) = game.guests_closed(&kept.env) {
+        shown["guests_closed"] = json!(why);
+    }
+    Ok(shown)
 }
 
 #[cfg(test)]
@@ -370,6 +386,19 @@ mod tests {
         assert_eq!(spec(&c, &k, 1024).unwrap().game.id, "my-terraria");
         // nothing unknown is taken
         assert!(serde_json::from_value::<Settings>(json!({"game": {"catalogue": "minecraft"}, "command": "rm -rf /"})).is_err());
+    }
+
+    #[test]
+    fn a_setting_newer_than_the_server_leaves_its_config_line_alone() {
+        let c = bundled();
+        let new = serde_json::from_value(json!({"game": {"catalogue": "sven-co-op"}, "settings": {}, "update_on_start": false})).unwrap();
+        let mut k = configure(&c, None, new, &mut rng()).unwrap();
+        let line = |k: &Kept| spec(&c, k, 1024).unwrap().game.recipe.files["svencoop/server.cfg"]["find"].clone();
+        assert!(line(&k)["rcon_password"].is_string() && line(&k)["hostname"].is_string());
+        assert!(shown(&c, &k).unwrap()["guests_closed"].is_null());
+        k.env.remove("RCON_PASSWORD");
+        assert!(line(&k)["rcon_password"].is_null() && line(&k)["hostname"].is_string());
+        assert!(shown(&c, &k).unwrap()["guests_closed"].is_string());
     }
 
     #[test]

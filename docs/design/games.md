@@ -247,7 +247,14 @@ What a guest's key may reach:
   shutdown), which the catalogue names as closed. A port name that is
   neither is a failing test, so a new game's port is never open unread. A
   game that speaks RCON on its own port, as Source games do, is open there
-  for UDP, which is what they play over, and closed for TCP. The VM itself has no firewall (`core/games/guest.nix`): the box's router
+  for UDP, which is what they play over, and closed for TCP. The engine before
+  it (`hlds_run`, `svends_run`: the two custom HLDS games and Sven Co-op)
+  takes admin commands over UDP there, so its password is a setting of ours,
+  made strong for a new server and given to the game at its start. While the
+  one the running game was given is weak or missing, all ports are closed to
+  guests; while the one in its settings is, the Players tab says why in place
+  of "Invite a guest" (`Game::guests_closed`). A password the owner puts in a config file of the
+  game's own, or types into its console, is not seen. The VM itself has no firewall (`core/games/guest.nix`): the box's router
   holds the rule, `rules::guest_may`, for a guest's node only. Members keep
   what they reach.
 - A packet from a guest is taken when it is TCP or UDP to an open port, and

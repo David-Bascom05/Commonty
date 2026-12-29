@@ -28,8 +28,8 @@ use commonty_compute_box::games::{ASLEEP_COPY, ASLEEP_META, SETTINGS};
 use commonty_compute_box::host::{self, Config, Host, Record, State};
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp;
-use commonty_games_core::catalogue::Catalogue;
-use commonty_games_core::spec::{self, Choice, Kept, Settings};
+use commonty_games_core::catalogue::{Catalogue, Game};
+use commonty_games_core::spec::{self, Kept, Settings};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -575,9 +575,37 @@ fn asleep_piece(c: &Config, id: &str, save: u64, offset: u64) -> Result<Value, S
 }
 
 /// A running server's runner told its spec, when it says it has none
+// the ports the running game's guests reach, as its spec had them: settings
+// saved since count from the next start, like the rest of them
+fn ports_path(c: &Config, id: &str) -> PathBuf {
+    host::dirs(c, id).disks.join("game-ports")
+}
+
+type Ports = (Vec<u16>, Vec<u16>);
+
+fn ports_given(c: &Config, id: &str, game: &Game, env: &commonty_games_core::settings::Env) -> Result<(), String> {
+    let ports: Ports = if game.guests_closed(env).is_some() { Default::default() } else { game.open_ports() };
+    host::replace_file(&ports_path(c, id), json!(ports).to_string().as_bytes(), host::own_uid(), 0o600)
+}
+
+/// TCP and UDP; None for a server with no settings yet
+fn ports_now(c: &Config, id: &str, catalogue: &Catalogue) -> Result<Option<Ports>, String> {
+    match fs::read(ports_path(c, id)) {
+        Ok(b) => return serde_json::from_slice(&b).map(Some).map_err(|e| format!("game-ports: {e}")),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    // started before its ports were noted
+    let Some(k) = kept(c, id)? else { return Ok(None) };
+    let game = spec::game_of(catalogue, &k.settings.game)?;
+    Ok(Some(if game.admin_where_players_join() { Default::default() } else { game.open_ports() }))
+}
+
 fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String> {
     let Some(k) = kept(c, &r.settings.id)? else { return Ok(()) };
     let spec = spec::spec(catalogue, &k, memory_mib(r))?;
+    // no game runs in it while it waits for this
+    ports_given(c, &r.settings.id, &spec.game, &spec.env)?;
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
@@ -662,12 +690,7 @@ pub fn say_ports(host: &Mutex<Host>, catalogue: &Catalogue) -> Vec<String> {
         (h.config.clone(), list)
     };
     let one = |r: &Record| -> Result<(), String> {
-        let Some(k) = kept(&c, &r.settings.id)? else { return Ok(()) };
-        let game = match &k.settings.game {
-            Choice::Catalogue(id) => catalogue.game(id).ok_or_else(|| format!("no game {id}"))?,
-            Choice::Custom(g) => g,
-        };
-        let (tcp, udp) = game.open_ports();
+        let Some((tcp, udp)) = ports_now(&c, &r.settings.id, catalogue)? else { return Ok(()) };
         for n in &r.settings.networks {
             attach::open(&c.attach, n, &tcp, &udp)?;
         }
@@ -1390,6 +1413,44 @@ mod tests {
         assert!(e.contains("changed"), "{e}");
         assert!(!dir.join("asleep.zip.part").exists() && !dir.join(ASLEEP_COPY).exists());
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    // guests' ports are those of the game that runs, not of settings saved
+    // while it does
+    #[test]
+    fn guests_ports_are_the_running_games() {
+        let c = scratch_config("ports");
+        let g = commonty_games_core::catalogue::bundled();
+        let id = "g1";
+        fs::create_dir_all(host::dirs(&c, id).disks).unwrap();
+        fs::create_dir_all(c.state.join("keys")).unwrap();
+        fs::write(c.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        assert_eq!(ports_now(&c, id, &g).unwrap(), None);
+        let save = |game: &str, env: &[(&str, &str)]| {
+            let mut k = spec::configure(&g, None, serde_json::from_value(json!({ "game": { "catalogue": game }, "settings": {}, "update_on_start": false })).unwrap(), &mut random).unwrap();
+            k.env.extend(env.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+            keep(&c, id, &k).unwrap();
+            k
+        };
+        let start = |k: &Kept| {
+            let s = spec::spec(&g, k, 1024).unwrap();
+            ports_given(&c, id, &s.game, &s.env).unwrap();
+        };
+        let now = || ports_now(&c, id, &g).unwrap().unwrap();
+        // one that runs since before: its game's ports, or closed where only a password guards it
+        save("valheim", &[]);
+        assert!(now().1.contains(&2456));
+        save("sven-co-op", &[]);
+        assert_eq!(now(), (vec![], vec![]));
+        let weak = save("sven-co-op", &[("RCON_PASSWORD", "hunter2")]);
+        start(&weak);
+        assert_eq!(now(), (vec![], vec![]));
+        // a strong one saved, the game not started again: still the weak one's
+        let strong = save("sven-co-op", &[]);
+        assert_eq!(now(), (vec![], vec![]));
+        start(&strong);
+        assert!(now().1.contains(&27015));
+        fs::remove_dir_all(c.state.parent().unwrap()).unwrap();
     }
 
     #[test]

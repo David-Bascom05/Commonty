@@ -1024,6 +1024,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "port": g.map(|g| port(g, form)).unwrap_or(0),
         "settings": form,
         "secrets": if may(p, Action::Secrets) { h.settings["secrets"].clone() } else { Value::Null },
+        // why no guest can join it now, in words (null: they can)
+        "guestsClosed": h.settings["guests_closed"],
         "autoStop": h.settings["auto_stop"]["enabled"].as_bool().unwrap_or(true),
         "autoStopMins": h.settings["auto_stop"]["after_secs"].as_u64().map(|s| s / 60).unwrap_or(15),
         "backupMins": h.settings["backup_every_secs"].as_u64().map(|s| s / 60).unwrap_or(15),

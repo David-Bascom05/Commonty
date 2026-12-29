@@ -616,7 +616,8 @@ function playersSection(s, again) {
       e.preventDefault();
       try { await invite((await who.pick()).name); } catch (err) { fail(err); }
     } }, who, main("Invite", undefined, { type: "submit" })) : null,
-    can.invite ? btn("Invite a guest", async () => {
+    can.invite && s.guestsClosed ? el("p", { className: "spec guests-closed", text: s.guestsClosed }) : null,
+    can.invite && !s.guestsClosed ? btn("Invite a guest", async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); if (link.isConnected || document.querySelector(`.spanel[data-id="${s.id}"]`)) { links.set(s.id, r.link); document.querySelector(".server-page .invite-link")?.show(); } } catch (e) { fail(e); }
     }) : null, link);
 }

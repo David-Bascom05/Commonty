@@ -404,6 +404,18 @@ pub const CLOSED: &[&str] = &[
     "VAC_PORT", "SRCDS_CPORT", "APP_PORT", "TV_PORT",
 ];
 
+/// What starts a server of the engine before Source: it takes its admin's
+/// commands over UDP on the game's own port
+const HLDS: &[&str] = &["hlds_run", "svends_run"];
+const ADMIN_START: &str = "+rcon_password {{RCON_PASSWORD}}";
+
+/// Long enough, letters and digits alone (its start line takes nothing else
+/// whole), and no common one or a few characters over and over
+fn is_strong(v: &str) -> bool {
+    let kinds: BTreeSet<char> = v.chars().collect();
+    v.len() >= 12 && v.chars().all(|c| c.is_ascii_alphanumeric()) && kinds.len() >= 6 && !crate::settings::is_common(v)
+}
+
 /// What starts a Source game's server, in its startup line
 const SOURCE: &[&str] = &["srcds", "cs2"];
 
@@ -420,6 +432,21 @@ impl Game {
         let source = SOURCE.iter().any(|s| self.recipe.startup.contains(s));
         let tcp = if source { vec![] } else { udp.difference(&shut).copied().collect() };
         (tcp, udp.into_iter().collect())
+    }
+
+    /// Whether it takes its admin's commands where its players join
+    pub fn admin_where_players_join(&self) -> bool {
+        HLDS.iter().any(|h| self.recipe.startup.contains(h))
+    }
+
+    /// Why no guest may reach a server of this game with this environment,
+    /// for its owner to read: only its admin password keeps a guest from its
+    /// admin's commands, and it is not strong, or not known here
+    pub fn guests_closed(&self, env: &BTreeMap<String, String>) -> Option<&'static str> {
+        if !self.admin_where_players_join() || self.recipe.startup.contains(ADMIN_START) && env.get("RCON_PASSWORD").is_some_and(|p| is_strong(p)) {
+            return None;
+        }
+        Some("Guests can't join yet. This game takes admin commands where players join, so it needs a strong admin password first: at least 12 letters and digits, under Settings.")
     }
 }
 
@@ -569,6 +596,31 @@ mod tests {
         for id in ["counter-strike-2", "counter-strike-source", "left-4-dead-2", "team-fortress-2-classic"] {
             assert_eq!(c.game(id).unwrap().open_ports(), (vec![], vec![27015]), "{id}");
         }
+        // the engine before it takes them over UDP there: for guests only
+        // with a password that is known, and strong
+        let with = |p: &str| BTreeMap::from([("RCON_PASSWORD".to_string(), p.to_string())]);
+        let mut found = vec![];
+        for g in &c.games {
+            if g.guests_closed(&BTreeMap::new()).is_some() {
+                found.push(g.id.as_str());
+                for weak in ["", "changeme", "short1", "aaaaaaaaaaaaaaaa", "abababababab", "with a space in it"] {
+                    assert!(g.guests_closed(&with(weak)).is_some(), "{}: {weak:?}", g.id);
+                }
+                assert!(g.guests_closed(&with("k7Rm2xPq9TzL4c")).is_none(), "{}", g.id);
+                // one is made for a new server
+                let env = crate::settings::environment(g, &BTreeMap::new(), &mut {
+                    let mut n = 7u8;
+                    move |b: &mut [u8]| b.iter_mut().for_each(|x| { n = n.wrapping_mul(31).wrapping_add(17); *x = n; })
+                }).unwrap();
+                assert!(g.guests_closed(&env).is_none(), "{}: {:?}", g.id, env.get("RCON_PASSWORD"));
+                // a member's own game of that engine that never says it to the game
+                let mut own = g.clone();
+                own.recipe.startup = own.recipe.startup.replace(ADMIN_START, "");
+                assert!(own.guests_closed(&with("k7Rm2xPq9TzL4c")).is_some(), "{}", g.id);
+            }
+        }
+        assert_eq!(found, ["custom-hlds-engine-game", "custom-rehlds-engine-game", "sven-co-op"]);
+        assert!(c.games.iter().filter(|g| g.recipe.startup.contains("hlds") || g.recipe.startup.contains("svends")).count() == found.len());
         // a member's own game with a port of another name: closed
         let mut own = c.game("minecraft").unwrap().clone();
         own.ports.insert("MAP_PORT".into(), 8123);

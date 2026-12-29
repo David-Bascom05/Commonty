@@ -141,6 +141,8 @@ static SLOW: AtomicBool = AtomicBool::new(false);
 static OLD: AtomicBool = AtomicBool::new(false);
 // no box has made its games image yet (`gamesNoImage`)
 static NO_IMAGE: AtomicBool = AtomicBool::new(false);
+// a game that only a strong password keeps guests from is without one (`gamesGuestsClosed`)
+static CLOSED: AtomicBool = AtomicBool::new(false);
 static MANAGER: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
@@ -200,6 +202,7 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesGuestsClosed"].as_bool() { CLOSED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
     // Sam's server is stopped (`gamesOff`), or asleep (`gamesAsleep`)
     let craft = |vm: bool, asleep: bool| if let Some(s) = world().boxes.get_mut("craft.sam") { (s.vm, s.asleep) = (vm, asleep); };
@@ -209,6 +212,7 @@ pub fn set(value: &Value) {
 
 fn shown(s: &Server) -> Value {
     json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Server password", "value": "walk-only-not-a-secret" }],
+        "guests_closed": CLOSED.load(Ordering::SeqCst).then_some("Guests can't join yet."),
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }
 

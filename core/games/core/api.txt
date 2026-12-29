@@ -168,6 +168,8 @@ crate::catalogue: #[derive(Debug, PartialEq, Eq)] pub struct Invalid(pub String)
 crate::catalogue: impl Catalogue
 crate::catalogue: impl Catalogue :: pub fn game(&self, id: &str) -> Option<&Game>
 crate::catalogue: impl Game
+crate::catalogue: impl Game :: pub fn admin_where_players_join(&self) -> bool
+crate::catalogue: impl Game :: pub fn guests_closed(&self, env: &BTreeMap<String, String>) -> Option<&'static str>
 crate::catalogue: impl Game :: pub fn open_ports(&self) -> (Vec<u16>, Vec<u16>)
 crate::catalogue: impl Site
 crate::catalogue: impl Site :: pub fn is_id(self, s: &str) -> bool
@@ -249,6 +251,7 @@ crate::spec: pub const BACKUP_MAX: u64
 crate::spec: pub const BACKUP_MIN: u64
 crate::spec: pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, random: &mut dyn FnMut(&mut[u8])) -> Result<Kept, String>
 crate::spec: pub fn defaults(game: &Game) -> (AutoStop, u64)
+crate::spec: pub fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String>
 crate::spec: pub fn named_worlds(game: &Game) -> Option<Named>
 crate::spec: pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String>
 crate::spec: pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String>
