@@ -202,8 +202,8 @@ await look({
         await p.settled();
         await p.resize(390, 380);
         await p.settled();
-        const seen = await p.run(`(() => { const r = document.querySelector(".reply textarea").getBoundingClientRect(); return Math.min(innerHeight, r.bottom) - Math.max(56, r.top); })()`);
-        if (seen < 110) found.push(`with the keyboard up ${seen} px of a reply are seen`);
+        const inSight = await p.run(`(() => { const r = document.querySelector(".reply textarea").getBoundingClientRect(); return Math.min(innerHeight, r.bottom) - Math.max(56, r.top); })()`);
+        if (inSight < 110) found.push(`with the keyboard up ${inSight} px of a reply are seen`);
         if (process.argv[4]) writeFileSync(`${process.argv[4]}/keyboard-reply.png`, await p.shot());
         await p.resize(390, 844);
         await p.run(`[...document.querySelectorAll(".reply c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
