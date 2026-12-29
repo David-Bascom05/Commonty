@@ -8165,12 +8165,32 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
           }
           {
             name = "commonty-pages-core";
@@ -8191,6 +8211,10 @@ rec {
           {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "image";
@@ -8216,12 +8240,21 @@ rec {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
         ];
         devDependencies = [
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
           }
           {
             name = "ed25519-dalek";
