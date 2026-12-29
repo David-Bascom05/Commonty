@@ -1,13 +1,13 @@
 //! Fields put on a page, for others to fill in, and taken off again (12.7.4).
 use crate::append::{may_append, Clean};
 use crate::arrange::{dict_of, whole_tree};
-use crate::forms::{acro, look, read, ticked, Chain, Kind, COMBO, LINES, LOCKED, NEEDED};
+use crate::forms::{acro, look, read, rounded, ticked, Chain, Kind, COMBO, LINES, LOCKED, NEEDED, RADIO};
 use crate::marks::{annotations, finish, from_view, helvetica, key, name, reals, said, Bounds, Out, MOST, MOST_TEXT};
 use crate::totals::{script, How, Total};
 use crate::rewrite::may_delete;
 use crate::Refused;
 use commonty_pdf::layers::Layers;
-use commonty_pdf::{Cancel, Dict, Document, Object};
+use commonty_pdf::{Cancel, Dict, Document, Name, Object, ObjId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// A field to put on a page
@@ -26,6 +26,8 @@ pub struct Made {
 pub enum Making {
     Text { lines: bool },
     Tick,
+    /// a round button with this answer; those with the same name are one field, of which one answer is on
+    One(String),
     Choice(Vec<String>),
     /// the sum of these
     Total(Vec<Of>),
@@ -40,6 +42,8 @@ pub enum Of {
 
 /// The sides of a field, in points, at least
 pub const LEAST_FIELD: f64 = 6.0;
+// the bytes of a name in a PDF, at most (annex C)
+const MOST_NAME: usize = 127;
 
 /// `doc` with fields put on and others (`off`, by their object) taken off, read back
 pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result<Document, Refused> {
@@ -94,8 +98,16 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
     }
 
     // each new one is called what it asks, and no two the same; a dot would make a name two
-    let mut full = vec![];
-    for m in on {
+    let mut full: Vec<String> = vec![];
+    // the buttons that are one field: its number among the objects, and their answers
+    let mut groups: BTreeMap<String, (u32, Vec<&str>)> = BTreeMap::new();
+    for (i, m) in on.iter().enumerate() {
+        if let Making::One(_) = m.kind {
+            if let Some(first) = on[..i].iter().position(|o| matches!(o.kind, Making::One(_)) && o.name == m.name) {
+                full.push(full[first].clone());
+                continue;
+            }
+        }
         let plain: String = m.name.chars().map(|c| if c == '.' || c.is_control() { ' ' } else { c }).collect();
         let plain = Some(plain.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|p| !p.is_empty()).ok_or(Refused::TooMuch)?;
         let own = (1..).map(|n| if n == 1 { plain.clone() } else { format!("{plain} {n}") }).find(|n| !names.contains(n)).ok_or(Refused::TooMuch)?;
@@ -103,6 +115,7 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
         full.push(own);
     }
     let (mut fields, mut sums) = (vec![], vec![]);
+    let mut kids: BTreeMap<u32, Vec<Object>> = BTreeMap::new();
     for (m, own) in on.iter().zip(&full) {
         let page = pages.get(m.page).ok_or(Refused::OtherFile)?;
         let [l, t, r, b] = m.bounds;
@@ -136,6 +149,36 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
                 let states = Dict::from([(key("Yes"), yes), (key("Off"), no)]);
                 d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), Object::Dict(states))])));
             }
+            Making::One(answer) => {
+                let state = answer.trim();
+                // "Off" is what none of them is called
+                if state.is_empty() || state == "Off" || state.len() > MOST_NAME {
+                    return Err(Refused::TooMuch);
+                }
+                let group = match groups.entry(own.clone()) {
+                    std::collections::btree_map::Entry::Occupied(g) => g.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(g) => {
+                        // its place is taken now, as each button names it, and what it is comes once all are known
+                        let of = out.add(Object::Null)?;
+                        let num = of.as_ref().ok_or(Refused::OtherFile)?.num;
+                        fields.push(of);
+                        g.insert((num, vec![]))
+                    }
+                };
+                if group.1.contains(&state) {
+                    return Err(Refused::OtherFile);
+                }
+                group.1.push(state);
+                d.remove(&key("T"));
+                d.extend([(key("Parent"), Object::Ref(ObjId::new(group.0, 0))), (key("AS"), name("Off"))]);
+                let (yes, no) = (out.add(Object::Stream(rounded(doc, &d, true)))?, out.add(Object::Stream(rounded(doc, &d, false)))?);
+                let states = Dict::from([(Name::new(state), yes), (key("Off"), no)]);
+                d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), Object::Dict(states))])));
+                // a dot, for a program that draws them anew
+                if let Some(Object::Dict(mk)) = d.get_mut(&key("MK")) {
+                    mk.insert(key("CA"), said("l"));
+                }
+            }
             Making::Choice(options) => {
                 if options.is_empty() || options.len() > MOST || options.iter().any(|o| o.trim().is_empty() || o.chars().count() > MOST_TEXT) {
                     return Err(Refused::TooMuch);
@@ -151,10 +194,11 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
                 d.extend([(key("FT"), name("Tx")), (key("DA"), letters(0)), (key("Q"), Object::Int(2)), (key("AA"), Object::Dict(Dict::from([(key("C"), Object::Dict(js))])))]);
             }
         }
-        if ff != 0 {
+        // a button's flags are its field's
+        if ff != 0 && !matches!(m.kind, Making::One(_)) {
             d.insert(key("Ff"), Object::Int(ff));
         }
-        if !matches!(m.kind, Making::Tick) {
+        if !matches!(m.kind, Making::Tick | Making::One(_)) {
             let kind = Kind::Text { lines: false, most: None, comb: false };
             d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look(doc, &form, &Chain(vec![(0, d.clone())]), &kind, 0.0, 0, "")))?)])));
         }
@@ -163,7 +207,18 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
             sums.push(made.clone());
         }
         lists.entry(m.page).or_insert_with(|| annotations(doc, page)).push(made.clone());
-        fields.push(made);
+        match groups.get(own) {
+            Some((num, _)) if matches!(m.kind, Making::One(_)) => kids.entry(*num).or_default().push(made),
+            _ => fields.push(made),
+        }
+    }
+    for (own, (num, _)) in &groups {
+        let of: Vec<&Made> = on.iter().zip(&full).filter(|(_, n)| *n == own).map(|(m, _)| m).collect();
+        let ff = RADIO | if of.iter().any(|m| m.required) { NEEDED } else { 0 };
+        out.changed.insert(*num, Object::Dict(Dict::from([
+            (key("FT"), name("Btn")), (key("Ff"), Object::Int(ff)), (key("T"), said(own)), (key("TU"), said(&of[0].name)),
+            (key("Kids"), Object::Array(kids.remove(num).unwrap_or_default())),
+        ])));
     }
 
     for (i, list) in lists {
@@ -186,7 +241,7 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
     let gone = |o: &Object| o.as_ref().is_some_and(|r| dead.contains(&r.num));
     let list = |d: &Dict, k: &str| doc.dict_get(d, k).and_then(|a| a.as_array().map(<[Object]>::to_vec)).unwrap_or_default();
     for of in &off {
-        let up = dict_of(doc, commonty_pdf::ObjId::new(*of, 0)).ok().and_then(|d| d.get(&key("Parent")).and_then(Object::as_ref));
+        let up = dict_of(doc, ObjId::new(*of, 0)).ok().and_then(|d| d.get(&key("Parent")).and_then(Object::as_ref));
         let Some(up) = up.filter(|u| !dead.contains(&u.num)) else { continue };
         if !clean.is(up.num) {
             return Err(Refused::Damaged("an object to change was not read whole"));

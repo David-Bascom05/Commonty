@@ -7,6 +7,7 @@ crate: pub fn status() -> Value
 crate: pub fn stop()
 crate: pub fn switched(device: &Device)
 crate: pub use search::search
+crate: pub use sheets::
 crate::fs: impl Chunk
 crate::fs: impl Drop for Fetching
 crate::fs: impl Filesystem for Fuse
@@ -27,6 +28,9 @@ crate::search: impl OfSitting for List
 crate::search: impl OfSitting for Reading
 crate::search: impl Shelved for Files
 crate::search: pub fn search(d: &Device, typed: &str) -> Result<Value, String>
+crate::sheets: impl OfSitting for Open
+crate::sheets: pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String>
+crate::sheets: pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String>
 crate::tree: impl Tree
 crate::tree: impl Tree :: pub fn get(&self, at: u64) -> Option<&Node>
 crate::tree: impl Tree :: pub fn made(files: Vec<(String, [u64; 2], u64, u64)>) -> Tree
