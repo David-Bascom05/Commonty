@@ -73,6 +73,32 @@ so that a number added on the phone and another on the laptop both stay.
    each app, syncs it behind the window and closes it at a lock. Not there yet. It
    belongs to core, and Calendar needs the same one.
 
+### What an app needs of the way in
+
+Asked for by Contacts and Calendar (2026-12-29); for whoever builds it to agree
+or change.
+
+1. One `Db` for each person, opened by the device in a folder of its own, never
+   by an app.
+2. Each app registers its tables and indexes before the store is opened.
+3. `device.records(app)` lends the store for one closure, as `with_client` lends
+   the client; an app writes only tables that begin with its own name.
+4. An edit is on the disk when it returns. It waits for no box, no sync and no
+   other app's work on the network.
+5. The device syncs the store behind the window: with all its boxes, in their
+   fixed order, on the signal of a change and after edits.
+6. After a sync each app hears which of its tables changed, as
+   `Service::synced` tells it of files today.
+7. A lock closes the store and drops all that was read from it. A device removed
+   from the account deletes the folder.
+8. While no box of the person's can hold records, the device says so, and
+   Contacts and Calendar stay hidden.
+9. `Db::unsent()` and `Db::recover` are shown in one place for all apps, each
+   change under its app's name. `.github/tests/test_records_apps.py` asks each
+   app for the calls today, and has to accept that one place.
+10. For tests: two devices and a box in `World`, with sync, lock, restart and a
+    box that is away.
+
 ## Order of work
 
 1. `core/contacts` (built): vCard 2.1, 3.0 and 4.0 read, 3.0 written, which every
