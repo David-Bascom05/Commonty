@@ -88,6 +88,9 @@ impl Voice for Phone {
             eprintln!("translate: the voice: {e}");
         }
     }
+    fn pace(&self, id: u64, speed: u32) {
+        android::voice_pace(id, speed);
+    }
     fn hush(&self) {
         android::voice_hush();
     }
