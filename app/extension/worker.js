@@ -336,6 +336,20 @@ async function popup(p) {
       }
       ask({ do: "passwords.used", password: now });
       say({ put: await page({ do: "fill", fresh: true, values: { fresh: now } }).catch(() => null) === true });
+    } else if (m.do === "strong") {
+      say({ ...(await made(true)), add: "strong" });
+    } else if (m.do === "add") {
+      // typed in the popup, for the site it was opened over
+      if (!site) return;
+      const it = { user: String(m.user).trim(), password: String(m.password) };
+      const is = await ask({ do: "passwords.known", origin: site, ...it });
+      const no = is.ok?.state === "same" ? "This login is saved already" : is.ok?.state === "changed" && it.user ? "There is a login for this user name already. Change it in Commonty" : null;
+      if (!is.ok || no) return say({ ...is, ok: undefined, ...(no && { error: no }), add: "saved" });
+      const v = await ask({ do: "passwords.keep", origin: site, ...it, name: String(m.name), id: null });
+      if (v.why || v.error) return say({ ...v, add: "saved" });
+      ask({ do: "passwords.used", password: it.password }); // one it made is kept a while, as elsewhere
+      say({ add: "saved", did: true });
+      say(await look(false));
     } else if (m.do === "find") {
       const text = String(m.text);
       const v = await ask({ do: "passwords.find", text, ...(site && { origin: site }) });

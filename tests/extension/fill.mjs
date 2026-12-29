@@ -748,6 +748,41 @@ test("opened_and_filled_only_where_it_is_saved", async () => {
   assert.deepEqual([await values(hand), seen], [["", ""], []]);
 });
 
+test("a new login typed in the popup", async () => {
+  await freshCounts();
+  const p = await visit("/", "shop.test"), pop = await popupOver(p);
+  seen = [];
+  await pop.click("#login");
+  assert.equal(await pop.locator("#site").textContent(), "shop.test");
+  await pop.click("#save");
+  assert.match(await pop.locator("#why").textContent(), /^Type a password/);
+  await pop.fill("#user", "nia"); await pop.click("#strong");
+  await until(async () => (await pop.locator("#secret").inputValue()).length === 20, "one made");
+  const strong = await pop.locator("#secret").inputValue();
+  assert.equal(await pop.locator("#why").textContent(), "", "what it said is done");
+  if (shots) await pop.screenshot({ path: join(shots, "popup-new.png"), clip: { x: 0, y: 0, width: 400, height: 400 } });
+  assert.deepEqual(kept(), [], "nothing is saved before the press");
+  await pop.click("#save");
+  await until(() => kept().length, "saved");
+  assert.equal(kept()[0], `keep https://shop.test nia ${strong} "shop.test" None`);
+  await until(async () => await pop.locator("#add").isHidden() && (await pop.locator("#told").textContent()) === "Login saved", "said");
+  assert.equal(await pop.locator("#secret").inputValue(), "", "nothing left in the form");
+  // one that is there is not written over, nor twice
+  await p.goto("https://library.test/");
+  const two = await popupOver(p);
+  for (const [password, says] of [["made-up-ana", /saved already/], ["made-up-other", /user name already/]]) {
+    if (await two.locator("#add").isHidden()) await two.click("#login");
+    await two.fill("#user", "ana.moreno"); await two.fill("#secret", password); await two.locator("#secret").press("Enter");
+    await until(async () => says.test(await two.locator("#why").textContent()), String(says));
+  }
+  assert.equal(kept().length, 1);
+  // over no site there is none to save for
+  const none = await ctx.newPage(); await none.goto("about:blank");
+  const three = await popupOver(none);
+  assert.ok(await three.locator("#login").isHidden());
+  for (const x of [pop, two, three, none, p]) await x.close();
+});
+
 test("a password pasted on another site", async () => {
   await freshCounts();
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
