@@ -38,6 +38,9 @@ impl Service for Files {
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         commonty_app_device::files::stored(device, id)
     }
+    fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(hooks::Said<'_>) -> bool) -> Result<(), String> {
+        search::texts(device, wanted, take)
+    }
 
     // what the search reads follows the files: behind the window, never here
     fn after_unlock(&self, device: &Device) {

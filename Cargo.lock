@@ -1652,17 +1652,20 @@ name = "commonty-app-ai"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "blake3",
  "commonty-ai",
  "commonty-ai-device",
  "commonty-ai-runtime",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
  "futures-util",
  "hex",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1670,6 +1673,7 @@ dependencies = [
  "tokio",
  "ureq",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -2157,11 +2161,17 @@ name = "commonty-app-projects"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-projects",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",

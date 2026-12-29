@@ -40,6 +40,7 @@
     "_execute_action": {
       "suggested_key": {
         "default": "Ctrl+Shift+Y",
+        "linux": "Ctrl+Shift+L",
         "mac": "Command+Shift+Y"
       }
     }

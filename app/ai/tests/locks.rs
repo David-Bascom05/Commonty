@@ -816,7 +816,7 @@ fn the_model_here_answers_another_part_of_the_app_only_where_ai_is_on() {
     let model = on_this_device(&d).unwrap();
     let job = Job::Generate {
         messages: vec![Message::text(Role::System, "Answer with a page."), Message::text(Role::User, "my files")],
-        tools: vec![], limits: Limits { max_output: 40, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None }, slot: None, start: true,
+        tools: vec![], limits: Limits { max_output: 40, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None, search: false }, slot: None, start: true,
         shape: Some(Shape { grammar: "root ::= \"[\" ( \"files.home\" | \"files.trash\" ) \"]\"".into(), choice: "[".into() }),
     };
     let (mut text, mut chose) = (String::new(), vec![]);

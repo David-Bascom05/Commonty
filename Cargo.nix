@@ -6863,6 +6863,10 @@ rec {
             features = [ "http1" "tokio" ];
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -6882,6 +6886,10 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
           }
           {
             name = "commonty-storage";
@@ -6906,6 +6914,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6928,6 +6940,12 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
         devDependencies = [
@@ -8906,6 +8924,22 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8914,8 +8948,16 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+          }
+          {
             name = "commonty-projects";
             packageId = "commonty-projects";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -8951,10 +8993,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-          }
-          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -8962,6 +9000,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
           }
           {
             name = "commonty-storage-net";
@@ -10455,6 +10497,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
@@ -10562,10 +10608,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";

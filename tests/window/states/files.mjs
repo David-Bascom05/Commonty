@@ -15,7 +15,8 @@ const APP = `(() => {
       uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: full() ? 2 : 0,
         items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]),
         down: { active: false, count: 2, done: 1, sent: 0, total: 9, missing: full() ? 1 : 0, failed: some([{ name: "Work/letter.eml", why: "The disk is full (os error 28), and more words than a phone is wide" }]) } },
-      trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
+      trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]),
+      folders: { folders: some([{ name: "A folder of scans with a rather long name of its own", at: 0 }]), running: false, done: 0, total: 0, last: full() ? now - 90 : 0, lastSent: 2, failed: some(["tax-2026-with-a-long-name-and-no-space-in-it-at-all.pdf: The file could not be read: Permission denied (os error 13)"]) } })[a.do],
     here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "files", id: "Work/", title: "Work", files: 2, bytes: 1300, have: 300, gone: false }]), lately: 0, waits: { why: "nothing" }, busy: true }),
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
@@ -42,7 +43,7 @@ await look({
     ["file", "file", { name: "Work/notes.txt" }, "", { full: [["Some words", true]], empty: [["Text", true]], refused: [["notes.txt", true], ["Try again", true]] }],
     ["blend", "file", { name: "Work/model.blend", size: 148e6 }, "", { empty: [["File, 148.0 MB", true]] }],
     ["mail", "file", { name: "Work/letter.eml", size: 12e3 }, "", { full: [["Mail, 12.0 KB", true], ["Not saved", true]] }],
-    ["settings", "filesSettings"],
+    ["settings", "filesSettings", {}, "", { full: [["A folder of scans", true], ["1 not added", true]], empty: [["No folders yet", true]] }],
   ],
   // what is kept says so beside its name; and a file that no box gives now is
   // said to be that, not broken

@@ -109,6 +109,8 @@ const OPENS = 16 * 1024 * 1024;
 export const files = {
   frame: "app",
   service: "Files",
+  // a computer's: the folder it shows, and those whose new files are added
+  get settings() { return status.canScan ? "" : "filesSettings"; },
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),

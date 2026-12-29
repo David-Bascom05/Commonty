@@ -488,7 +488,7 @@ fn from_a_folder(t: &T) {
     t.click(".fs-watched-stop", "Stop");
     t.shows("no longer looked through", "!document.querySelector('.fs-watched-line') && document.querySelector('.fs-watched').textContent.includes('No folders yet')");
     if !is("42, paid", 2) || !commonty_storage::kept::read(&at).is_ok_and(|b| b.as_deref() == Some(&b"42, paid"[..])) { fail("stopping the folder changed a file".into()); }
-    t.click(".files-page c-button button", "Files");
+    t.click("c-settings .to button", "Files");
     t.shows("the list", "document.querySelector('.fs-list .fs-row')");
     mark("Files: a folder of the computer added, its new and changed file came in, and it stopped");
 }

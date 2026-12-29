@@ -1,6 +1,7 @@
 //! Text the person typed or pasted, and its translation: kept in memory only,
 //! a piece at a time, so that a change translates again only what it changed
-use commonty_translate::{detect, pieces, Lang};
+use crate::other;
+use commonty_translate::{detect, pieces, Lang, Tongue};
 use zeroize::Zeroize;
 
 /// The most characters taken at once
@@ -19,7 +20,7 @@ pub struct Next {
     pub of: u64,
     pub at: usize,
     pub text: String,
-    pub from: Lang,
+    pub to: &'static Tongue,
 }
 
 impl Drop for Next {
@@ -33,7 +34,7 @@ pub struct Typed {
     /// moved on by every change of the text
     of: u64,
     text: String,
-    from: Option<Lang>,
+    to: Option<&'static Tongue>,
     parts: Vec<Part>,
     /// the piece in work, as far as it is made
     draft: String,
@@ -45,14 +46,21 @@ pub struct Typed {
 }
 
 impl Typed {
-    /// The text as it now stands. Whether somebody has to begin translating
-    pub fn set(&mut self, text: &str) -> bool {
-        if text == self.text && self.error.is_none() {
+    /// The text as it now stands, wanted in `into`: one that is in it already
+    /// is wanted in the person's own, `yours`; with none picked, English and
+    /// Chinese each go into the other. Whether somebody has to begin translating
+    pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, yours: Lang) -> bool {
+        let to = match into {
+            None => other(detect(text)).into(),
+            Some(t) if !t.has(text) => t,
+            Some(t) if *t == *<&Tongue>::from(yours) => other(yours).into(),
+            Some(_) => yours.into(),
+        };
+        if text == self.text && self.to == Some(to) && self.error.is_none() {
             return false;
         }
-        let from = detect(text);
         let mut old = std::mem::take(&mut self.parts);
-        if self.from != Some(from) {
+        if self.to != Some(to) {
             old.iter_mut().for_each(wipe);
             old.clear();
             self.draft.zeroize();
@@ -74,7 +82,7 @@ impl Typed {
         old.iter_mut().for_each(wipe);
         self.text.zeroize();
         self.text = text.into();
-        self.from = Some(from);
+        self.to = Some(to);
         self.error = None;
         self.of += 1;
         !std::mem::replace(&mut self.working, true)
@@ -83,9 +91,14 @@ impl Typed {
     /// The next piece, or none: then nobody is working any more
     pub fn next(&mut self) -> Option<Next> {
         self.stop = false;
-        let from = self.from.unwrap_or(Lang::En);
-        // what is in the other language already stays as it is, and what has no word
-        let stays = |p: &Part| detect(&p.text) != from || !p.text.contains(char::is_alphabetic);
+        let Some(to) = self.to else {
+            self.working = false;
+            return None;
+        };
+        // what has no word stays as it is, and what is in that language already:
+        // among Chinese going into English, so is a name in Latin letters
+        let chinese = to.code == "en" && detect(&self.text) == Lang::Zh;
+        let stays = |p: &Part| !p.text.contains(char::is_alphabetic) || to.has(&p.text) || (chinese && detect(&p.text) == Lang::En);
         for p in self.parts.iter_mut().filter(|p| p.made.is_none() && stays(p)) {
             p.made = Some(p.text.clone());
         }
@@ -95,7 +108,7 @@ impl Typed {
             self.working = false;
             return None;
         };
-        Some(Next { of: self.of, at, text: self.parts[at].text.clone(), from })
+        Some(Next { of: self.of, at, text: self.parts[at].text.clone(), to })
     }
 
     /// The piece in work so far; whether the rest of it is wanted
@@ -125,8 +138,8 @@ impl Typed {
     }
 
     /// The language it is translated into
-    pub fn to(&self) -> Option<Lang> {
-        self.from.map(crate::other)
+    pub fn to(&self) -> Option<&'static Tongue> {
+        self.to
     }
 
     /// The translation: what is made, and what may still change
@@ -136,7 +149,7 @@ impl Typed {
             // lines stay lines; between sentences, what the language written has
             if p.gap.contains('\n') {
                 out += &p.gap;
-            } else if !out.is_empty() && self.to() == Some(Lang::En) {
+            } else if !out.is_empty() && self.to.is_some_and(|t| t.spaced) {
                 out.push(' ');
             }
             match &p.made {
@@ -179,45 +192,61 @@ mod tests {
     #[test]
     fn a_change_translates_again_only_what_it_changed() {
         let mut t = Typed::default();
-        assert!(t.set("One line.\nTwo lines."));
+        assert!(t.set("One line.\nTwo lines.", None, Lang::En));
         assert_eq!(work(&mut t), ["One line.", "Two lines."]);
-        assert!(t.set("One line.\nTwo long lines.\n\nThree."));
+        assert!(t.set("One line.\nTwo long lines.\n\nThree.", None, Lang::En));
         assert_eq!(t.said(), ("[One line.]\n".into(), "[Two lines.]".into()));
         assert_eq!(work(&mut t), ["Two long lines.", "Three."]);
         assert_eq!(t.said().0, "[One line.]\n[Two long lines.]\n\n[Three.]");
-        assert!(!t.set("One line.\nTwo long lines.\n\nThree."), "nothing new");
+        assert!(!t.set("One line.\nTwo long lines.\n\nThree.", None, Lang::En), "nothing new");
     }
 
     #[test]
     fn what_is_in_the_other_language_already_stays() {
         let mut t = Typed::default();
-        t.set("Call us.\n555-0134 🙂");
+        t.set("Call us.\n555-0134 🙂", None, Lang::En);
         assert_eq!(work(&mut t), ["Call us."]);
         assert_eq!(t.said().0, "[Call us.]\n555-0134 🙂");
-        t.set("请在这里等我们一下。\nCommonty\n谢谢你们。");
+        t.set("请在这里等我们一下。\nCommonty\n谢谢你们。", None, Lang::En);
         assert_eq!(work(&mut t), ["请在这里等我们一下。", "谢谢你们。"]);
         assert_eq!(t.said().0, "[请在这里等我们一下。]\nCommonty\n[谢谢你们。]");
-        assert_eq!(t.to(), Some(Lang::En));
+        assert_eq!(t.to(), Some(Lang::En.into()));
     }
 
     #[test]
     fn an_answer_that_comes_too_late_is_dropped() {
         let mut t = Typed::default();
-        t.set("Good morning.");
+        t.set("Good morning.", None, Lang::En);
         let late = t.next().unwrap();
-        assert!(!t.set("Good evening."), "whoever works sees it");
+        assert!(!t.set("Good evening.", None, Lang::En), "whoever works sees it");
         assert!(t.drafted(late.of, "no"));
         t.made(&late, "no".into());
         t.failed(late.of, "no".into());
         assert_eq!((t.said(), t.error.clone()), ((String::new(), String::new()), None));
         assert_eq!(work(&mut t), ["Good evening."]);
-        let late = { t.set("Good night."); t.next().unwrap() };
+        let late = { t.set("Good night.", None, Lang::En); t.next().unwrap() };
         t.clear();
         assert!(!t.drafted(late.of, "no"), "the piece in work is not finished");
-        t.set("Good day.");
+        t.set("Good day.", None, Lang::En);
         assert!(!t.drafted(late.of, "no") && t.next().is_some() && t.drafted(late.of, "no"));
         t.clear();
         t.made(&late, "no".into());
         assert!(t.next().is_none() && !t.working && t.text().is_empty() && t.said().0.is_empty());
+    }
+
+    #[test]
+    fn another_language_translates_all_of_it_again() {
+        let mut t = Typed::default();
+        let (en, es) = (Tongue::of("en"), Tongue::of("es"));
+        let mut into = |text: &str, into, yours| {
+            t.set(text, into, yours);
+            (work(&mut t).len(), t.to())
+        };
+        assert_eq!(into("Where is the station?", es, Lang::En), (1, es));
+        assert_eq!(into("Where is the station?", es, Lang::En), (0, es));
+        // it is English already: into the other one's, or the person's own
+        assert_eq!(into("Where is the station?", en, Lang::En), (1, Tongue::of("zh")));
+        assert_eq!(into("车站在哪儿？", Tongue::of("zh"), Lang::En), (1, en));
+        assert_eq!(into("¿Dónde está la estación?", en, Lang::En), (1, en));
     }
 }

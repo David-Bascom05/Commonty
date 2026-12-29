@@ -29,6 +29,9 @@ export function dayFrom(days, now = new Date()) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
 
+// the Monday of this week: a first cycle that starts there is under way at once
+export const thisMonday = (now = new Date()) => dayFrom(-((now.getDay() + 6) % 7), now);
+
 // ---- the marks ----
 
 // `later`: a second or third status of work under way is further round
