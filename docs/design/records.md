@@ -50,6 +50,53 @@ quarter of the time):
 **Not for:** large files, page text and trees (Loro), Git objects, backup chunk
 lists, model files, the Files tree, account logs.
 
+## How safe it is today
+
+As of 29 December 2026. No app uses this yet, so nobody has lost anything.
+
+**What was done.** A program plays the lives of three or four devices, over and
+over: they write, delete, go offline for months, are switched off in the middle of
+something, or are put back from an old backup. Then it compares what every device
+shows with what was really written. These lives are far rougher than real ones, so
+that rare faults show up soon.
+
+**What was found.** 158 faults, 155 of them mended:
+
+| What a person would have noticed | Faults |
+| --- | --- |
+| Something they wrote, or a count, gone or replaced by something older | 61 |
+| The store would not open | 4 |
+| Something counted twice, such as one play as two | 20 |
+| Something else: a note hidden for a while, devices that no longer agreed, a needless question | 70 |
+| Not mended yet | 3 |
+
+The rows were sorted by hand from the [list of all mended faults](records-safety.md);
+a few could stand in the row beside. Some faults were made by an earlier mend.
+Most of the latest ones need a device put back from an old backup, often twice.
+
+**Still open.** One of several values kept side by side can go missing, which may
+be a real loss. Something deleted can come back. Plays can be counted too often.
+
+**How often it still goes wrong.** On the newest code, 7,752 new lives were played.
+At the end 7,750 were right and two were wrong, both by faults that look like the
+open ones. Beside that, 319 fixed tests pass, and three fail on purpose: they show
+the open faults.
+
+**What must be true before the first app may use it**
+
+1. The three open faults are mended, and no other is known that loses anything.
+2. A long run finds nothing. Proposed: 100,000 new lives in a row without one
+   wrong, on code that is not changed meanwhile. Each mend starts the count again.
+3. The long runs go by themselves every night. They are written, but have never
+   run there.
+4. Someone who did not write the mends has read them, and they are in the main
+   code. The rules for clean-up are proved; how a device comes back from an old
+   backup is only tested, and most of the late faults were there.
+5. It has run on a real phone and a real laptop, also with the power cut. Until
+   now everything ran on one computer.
+6. The first app is one where a loss would hurt little, and it keeps its old
+   storage beside this one for a while. Proposed: not passwords.
+
 ## Threats
 
 | Threat | Met by | Test |
