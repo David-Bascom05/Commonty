@@ -30,6 +30,9 @@ const APP = `(() => {
       openedSize: { size: full() ? 48.3e6 : 0 },
       rules: some(window.__rules ??= [{ id: "r1", from: "@a-shop-with-a-long-name.example.org", to: "shopping.ab2c", subject: null, words: "order", file: true, folder: "Work/Clients with a rather long name", label: "garden", archive: false, read: true, notSpam: true, trash: false }]),
       ruleSave: a.do === "ruleSave" && (window.__rules = [...window.__rules.filter((r) => r.id !== a.id), { id: a.id ?? "r2", ...a.rule }], { id: a.id ?? "r2" }),
+      groups: a.do === "groups" && (window.__groups ??= full() ? [{ id: "g1", name: "Book club", people: ["bob", "carol", "dan"] }, { id: "g2", name: "A group whose name is as long as one may be, sixty of them", people: Array.from({ length: 50 }, (_, i) => "person" + i + "@elsewhere.example") }] : []),
+      groupSave: a.do === "groupSave" && (window.__groups = [...window.__groups.filter((g) => g.id !== a.id), { id: a.id ?? "g9", name: a.name, people: a.people }], { ok: true }),
+      groupDelete: a.do === "groupDelete" && (window.__groups = window.__groups.filter((g) => g.id !== a.id), { ok: true }),
       ruleRemove: a.do === "ruleRemove" && (window.__rules = window.__rules.filter((r) => r.id !== a.id), { ok: true }),
       ruleLook: a.do === "ruleLook" && { count: a.rule.from === "bob" ? 1234 : 0, unsure: a.rule.words ? 3 : 0, entries: a.rule.from === "bob" ? all.slice(0, 5) : [] },
       ruleRun: { count: 1234, run: 7 },
@@ -458,7 +461,7 @@ await look({
         await see(`document.querySelector(".mail .msg")`, "a new email does not close");
         if (await p.run(saves) !== before) found.push("a new email with a signature alone is kept as a draft");
         await p.run(`import("./app.js").then((m) => { m.go("mailSettings"); })`);
-        const act = (name) => p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(4) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector("c-settings .sect:nth-child(4)")?.innerText`;
+        const act = (name) => p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(5) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector("c-settings .sect:nth-child(5)")?.innerText`;
         await see(`${says}?.includes("Ann Bell, Garden 4") && ${says}.includes("From another device")`, "the settings do not show the signature and the other");
         await act("Use");
         await see(`${says}?.includes("From another device") && window.__signed.text.startsWith("A. Bell") && window.__signed.copies[0].text.startsWith("Ann Bell")`, "the other signature is not taken");
@@ -546,12 +549,17 @@ await look({
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/found-${width}.png`, await p.shot());
       await p.run(`${only("Only in Work")}[0].click()`);
       await see(`${last("f.text === 'boiler' && f.folder === 'Work'")} && ${only("In all mail")}.length === 1 && ${here} === "1" && !document.querySelector(".stands-in")`, "a search is not of the folder alone");
+      // of what is found, what has a file
+      const showing = (what) => p.run(`(() => { const i = document.querySelector(".list-head c-select select"); i.value = "${what}"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      await showing("files");
+      await see(last("f.text === 'boiler has:attachment'"), "a search is not narrowed to mail with files");
+      await showing("all");
       await search("boiler loud");
       await see(last("f.text === 'boiler loud' && f.folder === 'Work'"), "a search typed on leaves its folder");
       await p.run(`${only("In all mail")}[0].click()`);
       await see(last("f.text === 'boiler loud' && !f.folder"), "a search does not go back to all mail");
       await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
-      await see(`${last("!f.text && f.folder === 'Work'")} && ${here} === "1" && document.querySelector(".list-head h1").textContent === "Work" && !${only("Only in Work")}.length`, "a search that ends does not go back to its folder");
+      await see(`${last("!f.text && f.folder === 'Work'")} && ${here} === "1" && document.querySelector(".list-head h1").textContent === "Work" && !${only("Only in Work")}.length && ![...document.querySelectorAll(".list-head option")].some((o) => o.value === "files")`, "a search that ends does not go back to its folder");
       await row("1");
       await see(shows("About the boiler", "1"), "a message in a folder does not open");
       if (await p.run(`document.querySelector(".reader .tags")?.innerText.includes("Work")`)) found.push("a folder's name stands at its mail as a label");
@@ -592,12 +600,26 @@ await look({
       await see(`window.__mail.at(-1).do !== "ruleRun" && window.__mail.filter((a) => a.do === "ruleUndo" && a.run === 7).length === 1 && ${tells("The mail is back as it was")} && !${tells("done with 1,234")}`, "what a filter did is not taken back, or not once");
       // in the settings: changed, deleted and back
       await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
-      const listed = (n) => `[...document.querySelectorAll("c-settings c-row")].filter((r) => r.textContent.includes("Change")).length === ${n}`;
+      const rowsOf = (title) => `[...[...document.querySelectorAll("c-settings .sect")].find((s) => s.querySelector("h2, h3")?.textContent.trim() === "${title}").querySelectorAll("c-row")]`;
+      const listed = (n, title = "Filters") => `${rowsOf(title)}.filter((r) => r.textContent.includes("Change")).length === ${n}`;
       await see(listed(2), "the filters are not listed");
       await p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(3) c-row button")].findLast((b) => b.textContent === "Delete").click()`);
       await see(listed(1), "a filter is not deleted");
       await undoes();
       await see(listed(2), "Undo does not bring a filter back");
+      // groups: a new one out of another program's list, changed, deleted and back
+      const inGroups = (name) => p.run(`${rowsOf("Groups")}.flatMap((r) => [...r.querySelectorAll("button")]).findLast((b) => b.textContent === "${name}").click()`);
+      await see(listed(2, "Groups"), "the groups are not listed");
+      await inGroups("New group");
+      await see(`document.querySelector(".group-form textarea")`, "a new group does not open");
+      await p.run(`(() => { const t = document.querySelector(".group-form textarea"), d = new DataTransfer(); d.setData("text/plain", "Eve Hill <eve@elsewhere.example>, fay@elsewhere.example"); document.querySelector(".group-form input").value = "Garden"; t.focus(); t.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/group-${width}.png`, await p.shot());
+      await p.run(`document.querySelector(".group-form").requestSubmit()`);
+      await see(`!document.querySelector(".c-popup") && ${listed(3, "Groups")} && window.__groups.at(-1).people.join() === "eve@elsewhere.example,fay@elsewhere.example"`, "a group is not saved as it was pasted");
+      await inGroups("Delete");
+      await see(listed(2, "Groups"), "a group is not deleted");
+      await undoes();
+      await see(listed(3, "Groups"), "Undo does not bring a group back");
       // old mail out of a file, and stopped
       const press1 = (name) => p.run(`[...document.querySelectorAll("c-settings c-row button")].find((b) => b.textContent === "${name}").click()`);
       await press1("Choose files");
@@ -1460,13 +1482,14 @@ await look({
       await see(`document.querySelector(".compose").textContent.includes("Who is it to?")`, "Ctrl+Enter does not send");
       // an outside address is refused here, and the mail service not asked
       // To offers those written with; a name taken goes in whole
-      const listsNames = (is) => `[...document.querySelectorAll(".mail-names .name")].map((n) => n.textContent).join() === "${is}"`;
+      // `then`: the first of the groups below them
+      const listsNames = (is, then = "") => `(() => { const all = [...document.querySelectorAll(".mail-names .name")], of = (g) => all.filter((n) => Boolean(n.querySelector(".many")) === g).map((n) => n.firstChild.textContent); return of(false).join() === "${is}" && (of(true)[0] ?? "").startsWith("${then}") && !(of(true).length && !"${then}"); })()`;
       const fillsTo = (t) => p.run(`(() => { const t = document.querySelector("#compose-to"); t.focus(); t.value = "${t}"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await fillsTo("ob");
       await see(listsNames("bob,jacob"), "To does not offer those written with");
       if (width < 600) { const r = await p.run(`(() => { const r = document.querySelector(".mail-names").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`); if (!r) found.push("the names are out of the window"); }
       await fillsTo("b");
-      await see(listsNames("bob,jacob"), "To does not offer the name that begins so first");
+      await see(listsNames("bob,jacob", "Book club"), "To does not offer the name that begins so first");
       const pressesIn = (k) => p.run(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
       await pressesIn("Tab");
       if (await p.run(`document.querySelector("#compose-to").value !== "b"`)) found.push("Tab puts another name in than was typed");
@@ -1478,6 +1501,17 @@ await look({
       await see(listsNames("carol"), "To does not offer a name again");
       await pressesIn("Escape");
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
+      // a group is offered by a word of its name, and who stands there already is not put in twice
+      await fillsTo("carol, club");
+      await see(`document.querySelector(".mail-names .name")?.textContent === "Book club3 people"`, "To does not offer a group");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/group-to-${width}.png`, await p.shot());
+      await pressesIn("ArrowDown");
+      await pressesIn("Enter");
+      await see(`document.querySelector("#compose-to").value === "carol, bob, dan"`, "a group's people are not put in");
+      await fillsTo("Book cl");
+      await see(`document.querySelector(".mail-names .name")?.textContent === "Book club3 people"`, "two words of a group's name do not find it");
+      await p.run(`document.querySelector(".mail-names .name").click()`);
+      await see(`document.querySelector("#compose-to").value === "bob, carol, dan"`, "the group's name stays beside its people");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
       // it speaks of a file and has none: asked once, and not once there is one or it speaks of none
@@ -1523,7 +1557,7 @@ await look({
       await see(`document.querySelector("#compose-to")?.value === "friend@elsewhere.example"`, "a mail to somebody outside is not taken back again");
       // several people: a name after a comma is offered too, one there already is not
       await fillsTo("bob, o");
-      await see(listsNames("carol,jacob"), "To does not offer a second name");
+      await see(listsNames("carol,jacob", "A group"), "To does not offer a second name");
       await pressesIn("ArrowDown");
       await pressesIn("Enter");
       await see(`document.querySelector("#compose-to").value === "bob, carol"`, "a second name does not stand beside the first");

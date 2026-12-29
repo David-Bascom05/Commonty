@@ -49,7 +49,7 @@ fn david_too(ann: &Device, id: &str) {
 // `then` gets the device, how to start it anew on its folder, and the cut
 fn a_shared_save_and_again(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn() -> Device, &AtomicBool)) {
     let rt = runtime();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = commonty_app_device::testing::in_memory();
     let owner_key = [5; 32];
     let (admin, admin_public) = ssh_key(tmp.path());
     let names = SigningKey::from_bytes(&[77; 32]);

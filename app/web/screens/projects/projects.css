@@ -430,18 +430,23 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-project-row > .pj-sym:nth-child(3) .w { display: none; } .pj-projects { padding: 0; }
 }
 
+/* its settings look as every app's: a title over a card of rows, on the settings' ground */
+.pj-settings-page, .pj-notify { background: var(--ground); }
+:is(.pj-settings-page, .pj-notify) > .pj-bar { background: var(--paper); }
+:is(.pj-settings-page, .pj-notify) section > div > :is(.pj-set-row, .pj-notify-row, .pj-addline, .pj-quiet) { min-height: 68px; padding: 12px 20px; font-size: 15px; }
+:is(.pj-settings-page, .pj-notify) section > div > :is(.pj-addline, .pj-quiet) { display: flex; align-items: center; margin: 0; }
+.pj-settings section > div > .pj-addline { padding-left: 8px; } .pj-notify-off .pj-addline { padding-left: 8px; }
+:is(.pj-settings-page, .pj-notify) section > div > :is(.pj-set-row, .pj-notify-row) .name { color: var(--ink); font-weight: 600; }
 /* a team's settings: two columns over the page's width, one where it is narrow */
 .pj-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--s8); padding: var(--s4) var(--s6) var(--s10); }
 .pj-set-part { display: flex; flex-direction: column; gap: var(--s8); min-width: 0; } .pj-settings > :not(.pj-set-part) { grid-column: 1 / -1; }
 @media (max-width: 1100px) { .pj-settings { grid-template-columns: minmax(0, 1fr); } }
-.pj-set { display: flex; flex-direction: column; gap: 2px; }
-.pj-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); min-height: 40px; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
+.pj-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); }
 .pj-set-row input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
 .pj-set-row .name { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .pj-chooser[data-choice] { color: var(--ink); } .pj-chooser[data-choice]:disabled { opacity: .5; cursor: default; }
 .pj-form > .pj-chooser { width: 100%; height: 40px; } .pj-form > .pj-chooser .w { flex: 1; text-align: left; }
-.pj-set-row:has(.pj-days) { grid-template-columns: max-content minmax(0, 1fr); } .pj-set-row .pj-days { justify-content: flex-end; column-gap: clamp(2px, .4vw, 8px); }
-@media (max-width: 480px) { .pj-set-row:has(.pj-days) { grid-template-columns: minmax(0, 1fr); padding: var(--s2) 0; } }
+.pj-set-row:has(.pj-days) { display: flex; flex-wrap: wrap; } .pj-set-row .pj-days { margin-left: auto; justify-content: flex-end; column-gap: clamp(2px, .4vw, 8px); }
 .pj-set-row code { font: 600 13px var(--mono); color: var(--ink-3); }
 .pj-wip { width: 110px; }
 .pj-item { grid-template-columns: minmax(0, 1fr) 32px; } .pj-item:has(> c-iconbutton + c-iconbutton) { grid-template-columns: minmax(0, 1fr) 32px 32px; gap: 0; } .pj-status-set { display: flex; align-items: center; gap: var(--s2); }
@@ -490,13 +495,10 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 }
 .pj-due-row.late .what { color: var(--danger); font-weight: 600; }
 
-/* notification settings: two quiet boxes side by side */
-.pj-notify-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s4); padding: var(--s4) var(--s6) var(--s10); align-items: start; }
-.pj-here .pj-notify-row { border-bottom: 0; }
-.pj-box { background: var(--paper); border: 1px solid var(--line-soft); border-radius: var(--r); padding: var(--s3) var(--s4); }
-.pj-box h3 { font: 700 var(--t) var(--sans); color: var(--ink); margin: var(--s2) 0; }
-.pj-notify-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s2); min-height: 38px; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
-.pj-notify-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+/* notification settings: two columns */
+.pj-notify-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s8); padding: var(--s4) var(--s6) var(--s10); align-items: start; }
+.pj-notify-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s2); }
+.pj-notify-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-quiet { color: var(--ink-5); font-size: 13px; margin: var(--s2) 0; }
 
 /* links on an issue and a project (Integrations): chips */

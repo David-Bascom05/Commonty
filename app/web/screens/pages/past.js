@@ -13,7 +13,7 @@ import { changes, clock, dayName, days, said, seen } from "./history.js";
 
 // live: the page's own element; draw(lines): (a promise of) one for the lines of another time;
 // put(words, undo): the page was put back; table: it is one, without lines of its own; gone(): the bar is closed. Gives { shut, past }
-export function history(page, { ask, fail, live, draw, put, gone, copied, table = false }) {
+export function history(page, { ask, fail, live, who: writers, draw, put, gone, copied, table = false }) {
   const scroll = document.getElementById("view");
   // where the person was: the cursor and the place
   const had = document.activeElement, range = live.contains(had) && getSelection().rangeCount ? getSelection().getRangeAt(0).cloneRange() : null;
@@ -106,10 +106,11 @@ export function history(page, { ask, fail, live, draw, put, gone, copied, table 
     const i = Number(target.dataset.at);
     line = line.then(async () => { if (open) target.querySelector(".hwhat").textContent = said(await at2(i), !versions[i + 1]); }).catch(() => {}); // chosen, it says why
   } });
-  const row = (i, name, who) => el("button", { type: "button", className: "hitem", ariaPressed: String(i === null), dataset: { at: String(i ?? "now") }, onclick: () => pick(i) }, // a time is picked by its whole row
-    el("b", { text: name }), who ? el("span", { className: "hwho", text: who }) : null, i === null ? null : el("span", { className: "hwhat" }));
+  const byWhom = (v) => { const w = v.mine ? null : writers.peer(page, v.peer); return v.mine ? "This device" : !w ? "Another device" : w.me ? "Your other device" : w.name; };
+  const row = (i, name, who, v) => el("button", { type: "button", className: "hitem", ariaPressed: String(i === null), dataset: { at: String(i ?? "now") }, onclick: () => pick(i) }, // a time is picked by its whole row
+    el("b", { text: name }), who ? el("span", { className: "hwho", dataset: { peer: v.mine ? "" : String(v.peer) }, text: who }) : null, i === null ? null : el("span", { className: "hwhat" }));
   // a title or a cell as it was written
-  const wrote = (w) => el("div", { className: "hitem hwrote" }, el("b", { text: clock(w.at) }), el("span", { className: "hwho", text: w.mine ? "This device" : "Another device" }),
+  const wrote = (w) => el("div", { className: "hitem hwrote" }, el("b", { text: clock(w.at) }), el("span", { className: "hwho", dataset: { peer: w.mine ? "" : String(w.peer) }, text: byWhom(w) }),
     el("span", { className: "hwhat", text: `${w.row === null ? "" : `${w.row || "Untitled"}, `}${w.column}: ${w.text || "empty"}` }),
     w.lost ? el("span", { className: "hwhat hlost", text: "Changed on two devices at once. The later one was kept" }) : null,
     w.now ? null : el("c-iconbutton", { icon: "undo", size: "small", label: `Put back ${w.text || "empty"}`, onclick: () => putBack(w) }));
@@ -123,9 +124,12 @@ export function history(page, { ask, fail, live, draw, put, gone, copied, table 
   ask({ do: "history", page }).then((r) => {
     if (!open) return;
     versions = table ? [] : r.versions;
-    const all = [...versions.map((v, i) => ({ at: v.at, draw: () => row(i, clock(v.at), v.mine ? "This device" : "Another device") })), ...r.written.map((w) => ({ at: w.at, draw: () => wrote(w) }))].sort((a, b) => b.at - a.at);
+    const all = [...versions.map((v, i) => ({ at: v.at, draw: () => row(i, clock(v.at), byWhom(v), v) })), ...r.written.map((w) => ({ at: w.at, draw: () => wrote(w) }))].sort((a, b) => b.at - a.at);
     list.replaceChildren(...(table ? [] : [row(null, "The page now")]), ...days(all, dayName).flatMap(({ day, list: of }) => [el("h3", { text: day }), ...of.map(({ v }) => v.draw())]));
     if (!list.children.length) list.append(el("p", { className: "hwhat", text: "Nothing has changed yet" }));
+    // (whose they are may come later)
+    const others = [...r.versions, ...r.written].filter((x) => !x.mine).map((x) => x.peer);
+    if (others.length) writers.load(page, { peers: others }).then(() => { if (open) for (const x of list.querySelectorAll(".hwho")) if (x.dataset.peer) x.textContent = byWhom({ peer: Number(x.dataset.peer) }); });
     for (const b of list.querySelectorAll("button .hwhat")) look.observe(b.parentElement);
     (list.querySelector("button.hitem") ?? panel.querySelector("c-iconbutton")).focus({ preventScroll: true });
   }, (e) => { fail(e); shut(); });

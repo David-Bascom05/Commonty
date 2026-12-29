@@ -29,6 +29,7 @@ pub mod session;
 pub mod settings;
 pub mod spoken;
 pub mod text;
+pub mod tone;
 pub mod transcript;
 pub mod typing;
 pub mod vocab;

@@ -12,6 +12,11 @@
 .ai-main.middle { justify-content: center; overflow-y: auto; }
 /* its scroll bar at the window's edge */
 .ai-scroll { flex: 1; box-sizing: border-box; width: calc(100% + 2 * var(--s6)); margin: 0 calc(-1 * var(--s6)); min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; }
+/* its settings: the shared settings page beside the list of chats */
+.ai-main.ai-set { padding-bottom: 0; background: var(--ground); }
+/* a short name and its choice stay on one line in two columns */
+.ai-set c-row .body { flex-basis: 120px; }
+.ai-set c-sections { margin-bottom: 0; padding: var(--s5) var(--s6) 0; }
 .ai-column { box-sizing: border-box; width: 100%; max-width: calc(760px + 2 * var(--s6)); padding: var(--s5) var(--s6) 0; margin: 0 auto; display: flex; flex-direction: column; gap: var(--s6); font-size: var(--t); line-height: 1.65; }
 .ai-head { display: flex; align-items: center; gap: var(--s3); }
 /* beside the project's name and the buttons a phone has no room for the title */

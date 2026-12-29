@@ -4,10 +4,14 @@
 /* (as high as what is in it, so that the bars beside a long page stay in sight as it scrolls) */
 .pages-screen { flex: none; display: flex; min-height: calc(100vh - var(--header)); }
 .pages-screen > .side, .pages-screen > .cpanel { position: sticky; top: 0; align-self: flex-start; box-sizing: border-box; height: calc(100vh - var(--header)); }
-.pages-screen > .side { width: 272px; flex-shrink: 0; padding: 20px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
+.pages-screen > .side { width: var(--side, 272px); flex-shrink: 0; padding: 20px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
 .pages-screen .pgroup + .pgroup { margin-top: 18px; }
 .pages-screen .pside-open { display: none; position: absolute; z-index: 2; margin: 14px; }
-@media (min-width: 721px) { .pages-screen.wide > .side { display: none; } .pages-screen.wide .pside-open { display: block; } }
+/* (over the line, a little wider than it, so that it can be taken hold of) */
+.pages-screen > .pside-edge { position: sticky; top: 0; z-index: 3; flex: none; align-self: flex-start; width: 8px; height: calc(100vh - var(--header)); margin: 0 -4px; cursor: col-resize; touch-action: none; }
+.pages-screen > .pside-edge:hover, .pages-screen > .pside-edge:active { background: linear-gradient(90deg, transparent 3px, var(--navy) 3px 5px, transparent 5px); }
+@media (max-width: 720px) { .pages-screen > .pside-edge { display: none; } }
+@media (min-width: 721px) { .pages-screen.wide > .side, .pages-screen.wide > .pside-edge { display: none; } .pages-screen.wide .pside-open { display: block; } }
 .pages-find { width: min(560px, calc(100vw - 32px)) !important; }
 .pages-find .pick-hint { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-screen .pghead { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
@@ -31,6 +35,8 @@
 .pages-screen .pmenu-open:hover,
 .pages-screen .pmenu-open[aria-expanded="true"] { background: var(--panel); color: var(--navy); }
 .pages-screen .pmenu { position: absolute; top: 100%; right: 0; margin-top: 4px; width: 320px; max-width: calc(100vw - 32px); padding: 6px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); font-size: 14px; }
+.pages-screen .pmenu input { width: 100%; height: 36px; margin: 0 0 6px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: inherit; }
+.pages-screen .pmenu [hidden] { display: none; }
 .pages-screen .pmenu hr { margin: 6px 4px; border: 0; border-top: 1px solid var(--line); }
 .pages-screen .pmenu-note,
 .pages-screen .pmenu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; margin: 0; padding: 0 10px; border-radius: var(--r-sm); }
@@ -63,6 +69,8 @@
 .pages-screen .psearch { max-width: 760px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 4px; }
 .pages-screen .psearch h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
 .pages-screen .phit { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
+.pages-screen .phow { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.pages-screen .phit .when { flex: none; margin-left: auto; font-size: var(--t-sm); color: var(--ink-4); }
 .pages-screen .phit:hover { background: var(--panel); }
 .pages-screen .phit .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pages-screen .phit .what span { font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -312,6 +320,11 @@
 .pages-screen .cthread { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border-radius: var(--r); }
 .pages-screen .cthread.resolved { opacity: .6; }
 .pages-screen .cmsg { margin: 0; display: flex; flex-direction: column; font-size: 14px; }
+.pages-screen .blk.led { border-radius: 4px; background: var(--mark); }
+.pages-screen .cmsg .cwho { display: flex; align-items: center; gap: 0 8px; min-height: 32px; }
+.pages-screen .cmsg .cmore { margin-left: auto; }
+.pages-screen .cedit { display: flex; flex-direction: column; gap: 6px; }
+.pages-screen .cmsg .cface { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel); color: var(--navy); font: 700 var(--t-xs) var(--sans); }
 .pages-screen .cmsg .cat { font-size: 12px; color: var(--ink-4); }
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* no room beside the page: a sheet over it, on a phone all of the screen */
@@ -409,6 +422,14 @@
 .pages-screen .pwabout { -webkit-line-clamp: 2; font-size: var(--t-sm); }
 .pages-screen .pwsite { font-size: var(--t-xs); color: var(--ink-4); }
 .pages-screen .pwcard img { flex: none; width: 30%; max-width: 180px; max-height: 140px; object-fit: cover; }
+.pages-screen .pweb.live { display: block; }
+.pages-screen .pwhead { display: flex; align-items: center; gap: var(--s1); }
+.pages-screen .pwhead .pwsite { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .pwlive { height: 480px; border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; background: var(--paper); }
+.pages-screen .pwlive[data-shape="film"] { height: auto; aspect-ratio: 16 / 9; }
+.pages-screen .pwlive[data-shape="sound"] { height: 152px; }
+.pages-screen .pwlive > * { display: block; width: 100%; height: 100%; border: 0; }
+.pages-screen .pweb.live .pwabout { display: block; margin-top: 4px; font-size: var(--t-xs); color: var(--ink-4); }
 .pages-screen .pwait { padding: 3px 0; font-size: var(--t-sm); color: var(--ink-4); }
 .pbuttonform { display: flex; flex-direction: column; gap: var(--s4); }
 .pbuttonform .adds { display: flex; flex-direction: column; gap: 6px; }

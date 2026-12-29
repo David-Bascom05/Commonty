@@ -11,10 +11,12 @@ mod lists;
 pub mod mail;
 mod mail_here;
 mod old;
+mod old_files;
 mod opened;
 mod outside;
 mod pictures;
 mod folders;
+mod groups;
 mod labels;
 mod later;
 mod rules;
@@ -45,10 +47,15 @@ impl commonty_app_device::hooks::Service for Mail {
     fn revoked(&self, device: &commonty_app_device::device::Device) {
         texts::remove(device);
         opened::remove(device);
+        old_files::remove(device);
     }
     // another device deleted some, or marked them as spam
     fn after_sync(&self, device: &commonty_app_device::device::Device) {
         opened::look(device);
+        old::go_on(device);
+    }
+    fn after_unlock(&self, device: &commonty_app_device::device::Device) {
+        old::go_on(device);
     }
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);

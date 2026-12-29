@@ -11,8 +11,10 @@ import { near } from "./words.js";
 const over = matchMedia("(max-width: 1100px)");
 const words = (b) => b.text?.trim() || b.title || b.name || "A line without words";
 
-export function comments({ ask, fail, flush }) {
-  let which = "all"; // those shown: all, open or resolved
+// `who`: writers.js
+export function comments({ ask, fail, flush, who: writers }) {
+  const nameOf = (r) => (r.mine ? "You" : writers.device(r.device)?.name ?? "Someone else");
+  let which = "all"; // those shown: all, open, resolved, or { by } a person
   let shown = null; // the panel: { v, el, draw }
 
   // the words of open threads, marked where they are now
@@ -70,6 +72,8 @@ export function comments({ ask, fail, flush }) {
     if (!v.presses) { v.presses = true; v.ed.body.addEventListener("click", () => pressed(v)); v.ed.body.addEventListener("input", () => again(v)); painted(v); }
     mark(v);
     if (shown?.v === v && shown.el.isConnected) shown.draw();
+    const others = v.threads.flatMap((t) => t.replies).filter((r) => !r.mine).map((r) => String(r.device));
+    if (others.length) writers.load(v.mirror.id, { devices: others }).then((some) => { if (some && shown?.v === v && shown.el.isConnected) shown.draw(); });
   }
 
   // `block`: the line a new one is for, `at`: the words of it. `thread`: the one to show
@@ -97,27 +101,57 @@ export function comments({ ask, fail, flush }) {
     const drawAbout = () => about.replaceChildren(...(block ? [quote(block, words_?.words, () => Object.values(chosen())), el("c-iconbutton", { icon: "x", size: "small", label: "Comment on the page instead", onclick: () => { block = null; drawAbout(); fresh.focus(); } })] : []));
     const list = el("div", { className: "clist" });
     const settle = (t) => el("c-button", { className: "cdone", icon: "check", label: t.resolved ? "Reopen" : "Resolve", variant: "quiet", size: "small", onclick: () => done({ do: "comment_resolve", thread: t.id, resolved: !t.resolved }) });
+    // one of them. Its own person changes its words in its place; they, or whose page it is, delete it
+    const changing = new Map();
+    const said = (t, r) => {
+      const key = `${t.id} ${r.name}`, who = el("div", { className: "cwho" }, el("span", { className: "cface", ariaHidden: "true", text: [...nameOf(r)][0].toUpperCase() }), el("b", { text: nameOf(r) }),
+        el("span", { className: "cat", text: `${new Date(r.at).toLocaleString()}${r.edited ? " (edited)" : ""}`, title: r.edited ? `Edited ${new Date(r.edited).toLocaleString()}` : "" }));
+      const box = el("div", { className: "cmsg", dataset: { reply: r.name ?? "" } }, who);
+      const words = el("span", { className: "ctext", text: r.text });
+      const change = (text) => {
+        const field = el("c-field", { label: "Edit comment", bare: true, lines: 2, maxlength: 10000, value: text, oninput: () => changing.set(key, field.value) });
+        const stop = () => { changing.delete(key); box.replaceChildren(who, words); };
+        const save = () => { if (field.value.trim()) done({ do: "comment_edit", thread: t.id, reply: r.name, text: field.value }, () => changing.delete(key)); };
+        changing.set(key, text);
+        box.replaceChildren(who, el("div", { className: "cedit", onkeydown: (e) => {
+          if (e.key === "Escape") { e.stopPropagation(); stop(); }
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+        } }, field, el("div", { className: "cdo" }, el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: stop }), el("c-button", { label: "Save", variant: "secondary", size: "small", onclick: save }))));
+        return field;
+      };
+      if (r.name) {
+        const more = el("c-iconbutton", { className: "cmore", icon: "more", size: "small", label: "Comment", popup: "menu", onclick: () => import("../../kit/menu.js").then((m) => m.menu(more, [
+          r.mine && { label: "Edit", icon: "pen", onpick: () => change(r.text).focus() },
+          { label: "Delete", icon: "trash", danger: true, onpick: () => import("../../kit/popup.js").then((m) => m.confirmPopup({ title: "Delete this comment?", text: "It cannot be had back.", yes: "Delete", safe: true,
+            onyes: async () => { if (!await done({ do: "comment_delete", thread: t.id, reply: r.name })) throw new Error("not deleted"); } })).catch(fail) }].filter(Boolean), { label: "Comment" })).catch(fail) });
+        who.append(more);
+      }
+      box.append(words);
+      if (changing.has(key)) change(changing.get(key));
+      return box;
+    };
     const row = (t) => {
       const answer = el("c-field", { label: "Reply", placeholder: "Reply…", bare: true, lines: 2, maxlength: 10000 });
       return el("section", { className: `cthread${t.resolved ? " resolved" : ""}`, dataset: { thread: t.id } }, t.block ? quote(t.block, t.words, () => now(v, t)) : null,
-        ...t.replies.map((r) => el("p", { className: "cmsg" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
-          el("span", { className: "cat", text: new Date(r.at).toLocaleString() }), el("span", { className: "ctext", text: r.text }))),
+        ...t.replies.map((r) => said(t, r)),
         t.resolved ? el("div", { className: "cdo" }, settle(t)) : el("div", { className: "creply" }, answer, el("div", { className: "cdo" }, settle(t), el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: () => {
           if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }, () => { answer.value = ""; });
         } }))));
     };
-    // all of them, the open ones, or those that are done
+    // all of them, the open ones, those that are done, or those a person wrote in
+    // (the thread that was pressed in the page is shown until one of them is chosen)
+    const wrote = () => [...new Set(v.threads.flatMap((t) => t.replies).map(nameOf))].sort();
     const show = el("c-button", { className: "cwhich", variant: "quiet", size: "small", icon: "filter", hidden: true, onclick: () => import("../../kit/menu.js").then((m) => m.menu(show, [["all", "All"], ["open", "Open"], ["resolved", "Resolved"]]
-      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; draw(); } })), { label: "Comments shown" })).catch(fail) });
+      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; thread = null; draw(); } })).concat(wrote().length < 2 ? [] : ["-", { heading: "By" }, ...wrote().map((by) => ({ label: by, checked: which.by === by, onpick: () => { which = { by }; thread = null; draw(); } }))]), { label: "Comments shown" })).catch(fail) });
     // what is being written stays when the threads are drawn anew
     const kept = new Map();
     const draw = () => {
       for (const s of list.querySelectorAll(".cthread")) kept.set(s.dataset.thread, s.querySelector(".creply c-field")?.value ?? "");
       const at = list.contains(document.activeElement) ? document.activeElement.closest(".cthread").dataset.thread : null;
-      const seen = v.threads.filter((t) => which === "all" || Boolean(t.resolved) === (which === "resolved") || t.id === thread);
-      list.replaceChildren(...(seen.length ? seen.map((t) => row(t)) : [el("p", { className: "empty", text: v.threads.length ? `No ${which} comments` : "No comments yet" })]));
-      show.label = { all: "All", open: "Open", resolved: "Resolved" }[which];
-      show.hidden = !v.threads.some((t) => t.resolved) && which === "all";
+      const seen = v.threads.filter((t) => which === "all" || t.id === thread || (which.by ? t.replies.some((r) => nameOf(r) === which.by) : Boolean(t.resolved) === (which === "resolved")));
+      list.replaceChildren(...(seen.length ? seen.map((t) => row(t)) : [el("p", { className: "empty", text: v.threads.length ? (which.by ? `No comments by ${which.by}` : `No ${which} comments`) : "No comments yet" })]));
+      show.label = { all: "All", open: "Open", resolved: "Resolved" }[which] ?? which.by;
+      show.hidden = !v.threads.some((t) => t.resolved) && wrote().length < 2 && which === "all";
       for (const s of list.querySelectorAll(".cthread")) {
         const f = s.querySelector(".creply c-field");
         if (f && kept.get(s.dataset.thread)) f.value = kept.get(s.dataset.thread);
