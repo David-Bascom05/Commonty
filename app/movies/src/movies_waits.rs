@@ -295,38 +295,36 @@ fn refusal(w: &Waiting, room: bool) -> Refused {
     Refused { title: w.title.clone(), typed: w.change.typed().map(str::to_string), room }
 }
 
+fn read(m: &commonty_movies_store::Movies) -> Result<Vec<Refused>, String> {
+    m.local(REFUSED)?.map_or(Ok(vec![]), |b| serde_json::from_slice(&b)).map_err(|e| e.to_string())
+}
+
+// the refusals no page has said yet, changed under the library's own turn
+fn refusals(device: &Device, change: impl FnOnce(&mut Vec<Refused>)) -> Result<(), String> {
+    let o = opened(device, ME)?;
+    let m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+    let mut all = read(&m)?;
+    change(&mut all);
+    m.put_local(REFUSED, &serde_json::to_vec(&all).map_err(|e| e.to_string())?)
+}
+
 /// Refusals the page has not said yet: also after a lock
 pub(crate) fn refused(device: &Device) -> Vec<Refused> {
-    let kept = opened(device, ME).and_then(|o| o.lib.read().unwrap_or_else(|e| e.into_inner()).local(REFUSED));
-    kept.and_then(|b| b.map_or(Ok(vec![]), |b| serde_json::from_slice(&b).map_err(|e| e.to_string()))).unwrap_or_else(|e| {
+    opened(device, ME).and_then(|o| read(&o.lib.read().unwrap_or_else(|e| e.into_inner()))).unwrap_or_else(|e| {
         eprintln!("movies: what was refused does not read: {e}");
         vec![]
     })
 }
 
-// one place at a time adds to it or empties it
-static REFUSALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn tell(device: &Device, more: Vec<Refused>) -> Result<(), String> {
-    if more.is_empty() {
-        return Ok(());
+    if !more.is_empty() {
+        refusals(device, |all| all.extend(more))?;
+        device.tell_page("movies");
     }
-    let _one = REFUSALS.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = refused(device);
-    all.extend(more);
-    keep(device, &all)?;
-    device.tell_page("movies");
     Ok(())
 }
 
 /// The page said the first `n` of them
 pub(crate) fn said(device: &Device, n: usize) -> Result<(), String> {
-    let _one = REFUSALS.lock().unwrap_or_else(|e| e.into_inner());
-    let all = refused(device);
-    keep(device, &all[n.min(all.len())..])
-}
-
-fn keep(device: &Device, all: &[Refused]) -> Result<(), String> {
-    let bytes = serde_json::to_vec(all).map_err(|e| e.to_string())?;
-    opened(device, ME)?.lib.read().unwrap_or_else(|e| e.into_inner()).put_local(REFUSED, &bytes)
+    refusals(device, |all| drop(all.drain(..n.min(all.len()))))
 }

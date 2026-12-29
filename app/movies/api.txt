@@ -18,6 +18,7 @@ crate::movies: impl Blobs for Lazy<'_>
 crate::movies: impl Blobs for Own<'_>
 crate::movies: impl Blobs for Store<'_>
 crate::movies: impl InShared<'_, '_>
+crate::movies: impl Job
 crate::movies: impl LocalFile
 crate::movies: impl LocalFile :: pub fn open(p: &std::path::Path) -> Option<LocalFile>
 crate::movies: impl LocalFile :: pub fn try_clone(&self) -> Option<LocalFile>

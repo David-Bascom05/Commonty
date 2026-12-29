@@ -74,7 +74,7 @@ fn family() -> World {
             transport: Arc::new(Line(Http::new(&url), line.clone())), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: vec![],
             mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
             transport_relays: Vec::new(), domain: "commonty.org".into(),
-        });
+        }, None, None);
         let secret = new_secret().unwrap();
         users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
         d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
@@ -101,7 +101,8 @@ fn family() -> World {
     }
     let home = org(&ann, json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
     org(&ann, json!({ "do": "add", "id": home, "username": "ravi", "role": "member", "pin": PIN }));
-    org(&ravi, json!({ "do": "answer", "id": home, "yes": true }));
+    let asked = org(&ravi, json!({ "do": "spaces" }))["invited"].clone();
+    org(&ravi, json!({ "do": "answer", "id": home, "shown": asked[0]["shown"], "yes": true }));
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     let _ = ann.movies_rights(&home);
     let _ = ravi.movies_rights(&home);
@@ -185,10 +186,13 @@ fn a_change_with_no_connection_is_shown_at_once_and_goes_by_itself_also_after_a_
 fn a_slow_service_holds_up_no_change() {
     let w = family();
     let id = w.film("Harbour Lights (2019).mp4");
-    w.line.store(1_500, SeqCst);
-    let began = Instant::now();
-    for to in ["One", "Two", "Three"] { w.rename(&id, to); }
-    assert!(began.elapsed() < Duration::from_millis(1_500), "waited for the service: {:?}", began.elapsed());
+    // a call of ravi's that waited for one answer would show
+    w.line.store(400, SeqCst);
+    for to in ["One", "Two", "Three"] {
+        let began = Instant::now();
+        w.rename(&id, to);
+        assert!(began.elapsed() < Duration::from_millis(400), "waited for the service: {:?}", began.elapsed());
+    }
     until("the last of them is there", || w.name(&w.ann, &id, true).as_deref() == Some("Three"));
     w.line.store(0, SeqCst);
     until("nothing waits", || w.waits() == 0);

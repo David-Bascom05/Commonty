@@ -856,6 +856,8 @@ impl MoviesExt for Device {
             left.retain(|l| fresh.iter().all(|f| (&f.path, &f.space) != (&l.path, &l.space)));
             left.extend(fresh);
             st.running = true;
+            // what was chosen is taken: nobody is choosing now (movies_resume)
+            if !by_itself { (st.plan, st.files) = Default::default(); }
             st.unsaid = false;
             st.total = left.len();
             st.done = 0;

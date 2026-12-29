@@ -331,6 +331,18 @@ Always per person (M5), never shared, even in a shared library:
   it, as a family library in Photos. Guests do not.
 - Adding to it and fixing matches needs Write. Removing a title needs
   Write; emptying its Trash needs Owner, as deleting any shared content.
+- A change to it (a name, Trash and back, episodes put together, a cover) is
+  kept in the account's saves before the page is answered, so it waits for no
+  service and no box, and is shown at once, over each later reading of the
+  library. Behind the window it is carried there, asked again by itself (2 s,
+  then up to a minute apart, and after each unlock and sync) until it is there
+  (`movies_waits.rs`). Made twice it is as made once. The device it was made on
+  carries it; another of the person's does after a sync that still has it ten
+  minutes on. A film added with no connection waits on its cover the same way.
+  Only a real refusal is told, once, with what was typed there to copy: the
+  library is no longer theirs to change (the change goes), or it has no room
+  (it stays and goes in later). Starting a library makes keys, so that does
+  wait for the service.
 - Who reads and writes is hidden from boxes as for all shared content
   (shared-content.md, Who reads and writes).
 - Removing someone from the family ends their reads (a new epoch they never
