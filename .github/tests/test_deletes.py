@@ -90,12 +90,17 @@ MAY = {
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
     "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
     "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
     "app/device/src/shared/waiting.rs": {
         # what is shown of a space's list, sealed; the files are on the boxes
         "the users service, asked now, says the account is in no such space": "space_read_behind",
         "the account removed this device: made again from the boxes": "space_lists_forget",
+    },
+    "app/device/src/shared/opened.rs": {
+        "this device's sealed copy of an opened file its own list no longer has; the space's file stays on the boxes": "opened_change_held",
+        "the account removed this device: copies of files that are on the boxes": "opened_forget",
     },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/device/src/tvs.rs": {"the record of a TV that the users service has as removed, which it said just now": "forget_tv"},
@@ -173,7 +178,8 @@ MAY = {
     "core/ai/box/src/main.rs": {OWN: "run"},
     "core/ai/runtime/src/store.rs": {ASKED: "remove", OWN: "receive verify"},
     "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
-    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
+    "core/backup/src/running.rs": {OWN: "begin drop"},
+    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},

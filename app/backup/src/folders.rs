@@ -660,7 +660,7 @@ pub fn chunks_of(e: &Entry) -> &[ChunkRef] {
 pub fn list_dir(store: &dyn BackupStore, root: &FolderRoot, names: &[Vec<u8>]) -> Result<Vec<Entry>> {
     let mut refs = root.tree.clone();
     for n in names {
-        let e = read_tree(store, &refs)?.into_iter().find(|e| &e.name == n).ok_or_else(|| Error::Refused("no such folder in this backup".into()))?;
+        let e = named(read_tree(store, &refs)?, n).ok_or_else(|| Error::Refused("no such folder in this backup".into()))?;
         let Content::Tree(t) = e.content else { return Err(Error::Refused("not a folder".into())) };
         refs = t;
     }
@@ -671,7 +671,43 @@ pub fn list_dir(store: &dyn BackupStore, root: &FolderRoot, names: &[Vec<u8>]) -
 pub fn find(store: &dyn BackupStore, root: &FolderRoot, names: &[Vec<u8>]) -> Result<Option<Entry>> {
     let Some((last, dirs)) = names.split_last() else { return Ok(None) };
     let list = list_dir(store, root, dirs)?;
-    Ok(list.into_iter().find(|e| &e.name == last))
+    Ok(named(list, last))
+}
+
+// The page has names as text: one that is not text comes back as the page
+// showed it, and is found when only one entry shows so
+fn named(list: Vec<Entry>, name: &[u8]) -> Option<Entry> {
+    if let Some(i) = list.iter().position(|e| e.name == name) {
+        return list.into_iter().nth(i);
+    }
+    let mut shown = list.into_iter().filter(|e| String::from_utf8_lossy(&e.name).as_bytes() == name);
+    let one = shown.next();
+    if shown.next().is_some() { None } else { one }
+}
+
+/// A file of a backup as a stream, a chunk in memory at a time, each checked
+/// against its keyed name
+pub struct FileReader<'a> {
+    store: &'a dyn BackupStore,
+    left: std::vec::IntoIter<ChunkRef>,
+    chunk: std::io::Cursor<Vec<u8>>,
+}
+
+pub fn reader<'a>(store: &'a dyn BackupStore, e: &Entry) -> FileReader<'a> {
+    FileReader { store, left: chunks_of(e).to_vec().into_iter(), chunk: std::io::Cursor::default() }
+}
+
+impl Read for FileReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = self.chunk.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            let Some(next) = self.left.next() else { return Ok(0) };
+            self.chunk = std::io::Cursor::new(commonty_backup::store::get_verified(self.store, &next).map_err(std::io::Error::other)?);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -739,6 +775,9 @@ mod tests {
         let big = find(&store, root, &[b"docs".to_vec(), b"big.bin".to_vec()]).unwrap().unwrap();
         let mut back = Vec::new();
         commonty_backup::tree::read_file(&store, &big, &mut back).unwrap();
+        assert_eq!(back, data(1, 3 << 20));
+        back.clear();
+        reader(&store, &big).read_to_end(&mut back).unwrap();
         assert_eq!(back, data(1, 3 << 20));
         assert_eq!(p.read.load(Relaxed), p.read_total.load(Relaxed));
     }

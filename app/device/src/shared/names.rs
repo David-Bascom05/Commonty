@@ -37,6 +37,15 @@ pub(super) struct Named {
     into: bool,
 }
 
+impl Named {
+    pub(super) fn of(account: Key, record: &str, thing: &str, name: &str) -> Self {
+        Self { account, record: record.into(), thing: Some(thing.into()), from: name.into(), to: name.into(), saves: Vec::new(), into: false }
+    }
+    pub(super) fn is_of(&self, record: &str, thing: &str) -> bool {
+        self.record == record && self.thing.as_deref() == Some(thing)
+    }
+}
+
 /// What this sitting knows: the renames not sent yet, in their order; those it
 /// sent; and those the space refused, until the page has said so
 #[derive(Default)]
@@ -59,11 +68,11 @@ fn writes() -> std::sync::MutexGuard<'static, ()> {
 // and one sender: two would each say what the space refused
 static SENDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn covers(from: &str, name: &str) -> bool {
+pub(super) fn covers(from: &str, name: &str) -> bool {
     name == from || (from.ends_with('/') && name.starts_with(from))
 }
 
-fn top(name: &str) -> &str {
+pub(super) fn top(name: &str) -> &str {
     name.split('/').next().unwrap_or_default()
 }
 
@@ -90,7 +99,7 @@ pub(super) fn shown_as(names: &[(String, Named)], thing: Option<&str>, kept: Opt
 }
 
 // every name, and the folders it stands in
-fn taken<'a>(names: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
+pub(super) fn taken<'a>(names: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for n in names {
         out.insert(n.to_string());
@@ -105,6 +114,7 @@ impl Device {
         Ok(self.all_names()?.into_iter().filter(|(_, m)| m.record == record).collect())
     }
 
+    pub(super) fn names_all(&self) -> Result<Vec<(String, Named)>, String> { self.all_names() }
     fn all_names(&self) -> Result<Vec<(String, Named)>, String> {
         // none ever, locked too
         if !self.dir.join(NAMES).exists() { return Ok(Vec::new()); }
@@ -246,13 +256,13 @@ impl Device {
         Ok(json!({ "names": names }))
     }
 
-    fn space_shown(&self, space: &str) -> Result<(), String> {
+    pub(super) fn space_shown(&self, space: &str) -> Result<(), String> {
         self.may_write_space()?;
         if self.settings().space.as_deref() == Some(space) { Ok(()) } else { Err("Another space was opened: nothing was changed".into()) }
     }
 
     // each kept, shown from here on, and sent behind it: the item, from, to
-    fn names_ask(&self, space: &str, going: &[(Option<String>, String, String)], into: bool) -> Result<(), String> {
+    pub(super) fn names_ask(&self, space: &str, going: &[(Option<String>, String, String)], into: bool) -> Result<(), String> {
         let _one = writes();
         let left = self.space_names(space)?;
         let waiting = self.space_all()?;
@@ -376,7 +386,7 @@ impl Device {
     }
 
     // the users service's own word that this person may not, now
-    fn may_not_change(&self, m: &Named) -> bool {
+    pub(super) fn may_not_change(&self, m: &Named) -> bool {
         use commonty_accounts_core::access::{allows, Rung, Where};
         let ask = || -> Result<bool, String> {
             let of = Namespace { record: m.record.clone(), service: "files".into(), thing: m.thing.clone().ok_or("no item")? };
