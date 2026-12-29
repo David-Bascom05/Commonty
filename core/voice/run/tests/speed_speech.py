@@ -1,4 +1,4 @@
-"""The recordings speed.sh says: LibriSpeech's, one by one for 5 s and joined for 15 and 30 s, each with its words beside it.
+"""The recordings speed.sh says: LibriSpeech's, one by one for 5 s and joined for 15, 30 and 60 s, each with its words beside it.
 speed_speech.py <parquet> <folder>"""
 import io
 import sys
@@ -13,6 +13,7 @@ SAID = {
     "05-3": ("1272-141231", 4, 4), "05-4": ("1272-141231", 7, 7), "05-5": ("1272-141231", 19, 19),
     "15-0": ("1272-141231", 3, 5), "15-1": ("1272-141231", 6, 8), "15-2": ("1272-141231", 10, 11), "15-3": ("1272-141231", 13, 15),
     "30-0": ("1272-128104", 5, 8), "30-1": ("1272-128104", 11, 14), "30-2": ("1272-135031", 5, 11),
+    "60-0": ("1272-128104", 8, 14), "60-1": ("1272-135031", 0, 9), "60-2": ("1272-141231", 21, 29),
 }
 
 rows = {r["id"]: r for r in pyarrow.parquet.read_table(sys.argv[1]).to_pylist()}

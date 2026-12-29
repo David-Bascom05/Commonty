@@ -4,6 +4,7 @@ crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn layou
 crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn press_main() -> i32
 crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub mod gnome
 crate: impl DictationExt for Device
+crate: impl Drop for Watched
 crate: impl Fetch for Source
 crate: impl Files for Own<'_>
 crate: impl OfSitting for Live
@@ -40,7 +41,6 @@ crate::gnome: impl Hold :: pub fn came(&mut self, at: Instant) -> Came
 crate::gnome: impl Hold :: pub fn held(&self) -> bool
 crate::gnome: impl Hold :: pub fn let_go(&mut self, now: Instant) -> bool
 crate::gnome: impl Hold :: pub fn new(delay: Duration) -> Hold
-crate::gnome: impl Hold :: pub fn passed(&mut self, at: Instant)
 crate::gnome: impl Settings for Gsettings
 crate::gnome: pub const KEYS: &[&str]
 crate::gnome: pub const PRESS_FLAG: &str
@@ -59,6 +59,13 @@ crate::gnome: pub struct Hold
 crate::gnome: pub trait Settings
 crate::gnome: pub trait Settings :: fn run(&self, args: &[&str]) -> Result<String, String>
 crate::gnome: pub type Layout = fn(&[char]) -> Option<Vec<Vec<Sym>>>
+crate::host: impl Queue
+crate::host: impl Queue :: pub fn type_all(self, sitting: &Sitting, platform: &mut impl Platform)
+crate::host: impl Typist
+crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn begun(&self)
+crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn busy(&self) -> bool
+crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn over(&self)
+crate::host: impl Typist :: pub fn new(sitting: &Sitting, id: &str, body: impl FnOnce(&Sitting, Queue) + Send + 'static) -> Typist
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
 crate::known: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Known

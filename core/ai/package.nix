@@ -83,7 +83,7 @@ pkgs.linkFarm "commonty-ai-tests" [
           # xev writes by lines when run under it (it writes in blocks to a pipe otherwise)
           pkgs.coreutils
         ];
-        testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxtst ]}";
+        testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxi pkgs.libxtst ]}";
       })).test;
   }
   # no tests of their own run here: the Windows and macOS layers are built for their systems; on Linux they are empty

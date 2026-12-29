@@ -461,6 +461,15 @@ fn a_form_is_made_and_adds_up() {
     for bad in [json!({ "face": "comic", "size": 14, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 1e9, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 14, "color": "blue" }), json!(7)] {
         assert!(dressed(bad.clone()).is_err(), "{bad}");
     }
+    // and of a field that is there
+    let again = |of: Value, l: Value| save(&new, json!({ "make": [], "off": [], "letters": [[of, l]] }));
+    let b = again(of(1), json!({ "face": "serif", "size": 9, "color": "#c81e1e" })).unwrap().fields().unwrap()["pages"][0].clone();
+    assert_eq!([&b[1]["face"], &b[1]["size"], &b[1]["color"]], [&json!("serif"), &json!(9.0), &json!("#c81e1e")]);
+    assert_eq!((&b[0], &b[2]), (&list[0], &list[2]));
+    for (at, l) in [(json!(999_999), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!(null)), (json!("x"), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!({ "face": "comic", "size": 9, "color": "#000000" }))] {
+        assert!(again(at.clone(), l.clone()).is_err(), "{at} {l}");
+    }
+    assert!(save(&new, json!({ "make": [], "off": [], "letters": 5 })).is_err());
     let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
     assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
     for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),
