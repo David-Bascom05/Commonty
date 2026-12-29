@@ -4,6 +4,7 @@
 //! conflicts. Everything shown from it is computed on the device; nothing
 //! is ever sent anywhere.
 use crate::entry::{Track, TrackRef};
+use crate::tags::Tags;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -116,7 +117,14 @@ fn top(m: HashMap<String, u32>, n: usize) -> Vec<(String, u32)> {
 /// The yearly recap, from the year's lines and the libraries' tracks (a
 /// track since removed still counts in the totals, without its names).
 pub fn recap(plays: &[Play], year: i32, tracks: &HashMap<TrackRef, &Track>) -> Recap {
-    let mine: Vec<&Play> = plays.iter().filter(|p| year_of(p.at) == year).collect();
+    let (from, until) = year_bounds(year);
+    Recap { year, ..listening(plays, from, until, &|t| tracks.get(t).map(|t| t.tags())) }
+}
+
+/// The same for any time, `from <= at < until`: `tags` says what a song is
+/// called. Its `year` is not said.
+pub fn listening(plays: &[Play], from: i64, until: i64, tags: &dyn Fn(&TrackRef) -> Option<Tags>) -> Recap {
+    let mine: Vec<&Play> = plays.iter().filter(|p| p.at >= from && p.at < until).collect();
     let mut artists = HashMap::new();
     let mut albums = HashMap::new();
     let mut genres = HashMap::new();
@@ -125,8 +133,7 @@ pub fn recap(plays: &[Play], year: i32, tracks: &HashMap<TrackRef, &Track>) -> R
     for p in &mine {
         days.insert(p.at.div_euclid(86_400));
         minutes += u64::from(p.secs);
-        if let Some(t) = tracks.get(&p.track) {
-            let tags = t.tags();
+        if let Some(tags) = tags(&p.track) {
             if let Some(a) = tags.artists.first() {
                 *artists.entry(a.clone()).or_insert(0) += 1;
             }
@@ -138,9 +145,8 @@ pub fn recap(plays: &[Play], year: i32, tracks: &HashMap<TrackRef, &Track>) -> R
             }
         }
     }
-    let (from, until) = year_bounds(year);
     Recap {
-        year,
+        year: 0,
         plays: mine.len() as u32,
         minutes: minutes / 60,
         days: days.len() as u32,

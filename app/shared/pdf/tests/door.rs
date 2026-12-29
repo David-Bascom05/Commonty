@@ -426,6 +426,18 @@ fn links_are_put_on_changed_and_taken_off_as_the_window_says() {
 }
 
 #[test]
+fn a_page_says_what_it_makes_of_its_points() {
+    let size = |unit: &str| {
+        let text = String::from_utf8_lossy(&file()).replacen("/Type /Page ", &format!("/Type /Page {unit} "), 1);
+        Viewer::open(text.into_bytes(), &Cancel::new()).unwrap().info().sizes()[0]["unit"].clone()
+    };
+    assert_eq!(size("/UserUnit 10"), json!(10.0));
+    for none in ["", "/UserUnit 1", "/UserUnit 0", "/UserUnit -2", "/UserUnit (a)", "/UserUnit 1000000"] {
+        assert_eq!(size(none), Value::Null, "{none}");
+    }
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());

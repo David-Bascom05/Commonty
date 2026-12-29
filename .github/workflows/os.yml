@@ -228,9 +228,8 @@ jobs:
           persist-credentials: false
       - name: No live service
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: x86_64-pc-windows-gnu
       - name: The MinGW compiler, for the crates' C
         run: bash .github/apt-install.sh gcc-mingw-w64-x86-64

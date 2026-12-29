@@ -129,6 +129,9 @@ crate::android: pub fn is_tv() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
 crate::android: pub fn lock_settings() -> Result<(), String>
+crate::android: pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String>
+crate::android: pub fn media_look() -> bool
+crate::android: pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String>
 crate::android: pub fn memory() -> Option<u64>
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
@@ -144,7 +147,8 @@ crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
-crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
+crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
@@ -163,6 +167,9 @@ crate::android: pub fn voice_settings() -> Result<(), String>
 crate::android: pub fn voice_state() -> Result<Value, String>
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
+crate::android: pub trait MediaKeys
+crate::android: pub trait MediaKeys :: fn now() -> String
+crate::android: pub trait MediaKeys :: fn press(op: &str, ms: u64)
 crate::android: pub trait Told: Send + Sync
 crate::android: pub trait Told: Send + Sync :: fn earbuds_gone(&self)
 crate::android: pub trait Told: Send + Sync :: fn ended(self: Arc<Self>)
@@ -1055,7 +1062,9 @@ crate::shared: impl Drop for PendingFile
 crate::shared: impl Going
 crate::shared: impl Speaker for Way
 crate::shared: impl crate::sitting::OfSitting for Going
+crate::shared: pub const MUSIC: commonty_accounts_core::access::Service
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service>
 crate::shared: pub type Readers = (String, Vec<(String, bool)>)
 crate::shared: pub use names::Rename
 crate::shared: pub use placed::To

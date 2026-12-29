@@ -1,7 +1,7 @@
 //! Music's look-ups in the app (docs/design/music.md, Metadata and lyrics):
 //! lyrics from LRCLIB for songs with none, a front cover from the Cover Art
 //! Archive (by the MusicBrainz release) for albums with none. Asked from this
-//! device only, when the person's Settings, Music has look-ups on; each miss
+//! device only, when the person's Music settings have look-ups on; each miss
 //! remembered, so a service is not asked again for it. What a service is
 //! sent is in `commonty_music_core::lookup`.
 use commonty_music_core::lookup::{self, Pace};

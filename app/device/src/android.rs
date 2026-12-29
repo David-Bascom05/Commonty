@@ -3,9 +3,10 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString, JValue};
+use jni::objects::{JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
+use commonty_shared_take::picked::Picked;
 use serde_json::Value;
 use std::sync::{Arc, Mutex, Weak};
 use zeroize::Zeroize;
@@ -118,6 +119,11 @@ pub fn opened_link() -> Option<String> {
 /// Bytes saved where the person picks in the system's dialog (no path: the
 /// dialog gives the app a place to write to, once)
 pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+    call_with("save", name, mime, bytes).map(|_| ())
+}
+
+/// `Phone.<method>(Context, String, String, ByteArray): String`
+fn call_with(method: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<Value, String> {
     let json = with_phone(|env, class, context| {
         let name = env.new_string(name)?;
         let mime = env.new_string(mime)?;
@@ -125,50 +131,95 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
         let out = env
             .call_static_method(
                 class,
-                "save",
+                method,
                 "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[B)Ljava/lang/String;",
                 &[JValue::Object(context), JValue::Object(&name), JValue::Object(&mime), JValue::Object(&bytes)],
             )?
             .l()?;
         string(env, out)
     })?;
-    answer(json).map(|_| ())
+    answer(json)
 }
 
 /// The file `save` wrote last, in the app the person opens such files with
 pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
 
-/// Files the person picks in the system's dialog, read only while all of
-/// them together stay within `most` bytes: (name, bytes)
-pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let picked = call("pickFiles", "")?;
+/// Files the person picks in the system's dialog; each is opened when it is
+/// read
+pub fn pick_files() -> Result<Vec<Picked>, String> { picked_by("pickFiles") }
+
+/// Every file in a folder the person picks, and in the folders in it
+pub fn pick_folder() -> Result<Vec<Picked>, String> { picked_by("pickFolder") }
+
+fn picked_by(ask: &str) -> Result<Vec<Picked>, String> {
+    let picked = call(ask, "")?;
     let list = picked["files"].as_array().cloned().unwrap_or_default();
-    // too large together, by the sizes the providers give: nothing is read
-    let said = list.iter().filter_map(|f| f["size"].as_u64()).fold(0u64, u64::saturating_add);
-    if said > most as u64 {
-        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+    Ok(list.iter().filter_map(|f| {
+        let (name, uri) = (f["name"].as_str()?, f["uri"].as_str()?.to_string());
+        Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || {
+            let fd = call("openFile", &uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
+            // the phone let go of it (Phone.kt): this file's alone, closed with it
+            Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+        }))
+    }).collect())
+}
+
+/// What the phone's media controls ask of the player (Media.kt), on a thread
+/// of the media service's own
+pub trait MediaKeys {
+    /// What plays: {id, playing, ms, length}, empty for nothing
+    fn now() -> String;
+    /// play, pause, next, previous, or seek to `ms`
+    fn press(op: &str, ms: u64);
+}
+
+extern "system" fn media_now<'a, K: MediaKeys>(env: JNIEnv<'a>, _: JClass<'a>) -> jni::sys::jstring {
+    env.new_string(K::now()).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+extern "system" fn media_press<'a, K: MediaKeys>(mut env: JNIEnv<'a>, _: JClass<'a>, op: JString<'a>, ms: jni::sys::jlong) {
+    let op: String = match env.get_string(&op) {
+        Ok(s) => s.into(),
+        Err(_) => return,
+    };
+    K::press(&op, u64::try_from(ms).unwrap_or(0));
+}
+
+/// The queue's songs for the phone's media controls, [{id, title, artist,
+/// album, art}], in place of the last ones; `K` answers them from now on.
+/// The covers the phone has of them already
+pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String> {
+    with_phone(|env, phone, _| {
+        let loader = env.call_method(phone, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("org.commonty.app.Media")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.register_native_methods(
+            JClass::from(class),
+            &[
+                jni::NativeMethod { name: "now".into(), sig: "()Ljava/lang/String;".into(), fn_ptr: media_now::<K> as *mut std::ffi::c_void },
+                jni::NativeMethod { name: "press".into(), sig: "(Ljava/lang/String;J)V".into(), fn_ptr: media_press::<K> as *mut std::ffi::c_void },
+            ],
+        )
+    })?;
+    let v = call("mediaQueue", songs)?;
+    Ok(v["have"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).collect())
+}
+
+/// A cover of the queue's, by the name its songs give it
+pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String> {
+    call_with("mediaCover", art, "", bytes).map(|_| ())
+}
+
+/// The media controls look at the player again; whether they have a queue's
+/// songs still, which go with the queue
+pub fn media_look() -> bool {
+    match call("mediaLook", "") {
+        Ok(v) => v["told"] == true,
+        Err(e) => {
+            eprintln!("the phone's media controls: {e}");
+            false
+        }
     }
-    let mut files = Vec::new();
-    let mut left = most;
-    for f in &list {
-        let (Some(name), Some(index)) = (f["name"].as_str(), f["index"].as_u64()) else {
-            continue;
-        };
-        let bytes = with_phone(|env, class, context| {
-            let out: JByteArray = env
-                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(left as i64)])?
-                .l()?
-                .into();
-            if out.is_null() {
-                return Ok(None);
-            }
-            env.convert_byte_array(out).map(Some)
-        })?
-        .ok_or("too large: a message is at most 25 MB, files included, once encoded")?;
-        left = left.saturating_sub(bytes.len());
-        files.push((name.to_string(), bytes));
-    }
-    Ok(files)
 }
 
 /// The app's activity is on the screen
