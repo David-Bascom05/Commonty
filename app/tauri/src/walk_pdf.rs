@@ -165,7 +165,7 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
         Some("scans.pdf") => scans(),
         Some("photo.pdf") => photo(),
         Some("text.pdf") => paragraph(),
-        Some("plan.pdf") => plan(),
+        Some("house.pdf") => plan(),
         Some("long.pdf") => file(300),
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
