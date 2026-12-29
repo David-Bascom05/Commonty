@@ -463,6 +463,7 @@ crate::typing: pub fn on_one_line(text: &str) -> String
 crate::typing: pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() -> bool) -> bool
 crate::typing: pub fn plan(text: &str, mode: Mode) -> Vec<Action>
 crate::typing: pub fn strategy(layer: &Layer, text: &str) -> Option<Strategy>
+crate::typing: pub fn while_still<K, E>(keys: impl IntoIterator<Item = K>, still: &dyn Fn() -> bool, stopped: E, mut press: impl FnMut(K) -> Result<(), E>) -> Result<(), E>
 crate::typing: pub struct Layer
 crate::typing: pub struct Layer :: pub ascii_keys: bool
 crate::typing: pub struct Layer :: pub clipboard: bool

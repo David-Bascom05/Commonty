@@ -390,6 +390,10 @@ memory for "Try again" until the next recording or a lock.
   portal does not say which keys are held, so until something does
   (`ConnectToEIS`, not tried), nothing is typed on Wayland and the desktop
   is not asked to allow it: what is said is in the history.
+- A lock, or Dictation turned off, ends the typing at that key: it is
+  looked at before each one (on macOS before each event, which carries up
+  to 20 UTF-16 units). The whole text is in the history. What the system
+  has taken by then still arrives.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; the portal maps it with a
