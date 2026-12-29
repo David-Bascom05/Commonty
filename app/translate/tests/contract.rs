@@ -43,7 +43,7 @@ struct Phone {
     /// the person is still being asked for the microphone
     asked: AtomicBool,
     /// closing the microphone takes the phone a moment
-    slow: AtomicBool,
+    slow_mic: AtomicBool,
     // the voice's answers go back to the translator
     to: OnceLock<std::sync::Weak<Translate>>,
 }
@@ -73,7 +73,7 @@ impl Host for Shared {
         Ok(())
     }
     fn mic_stop(&self) {
-        if self.0.slow.load(Ordering::SeqCst) {
+        if self.0.slow_mic.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(300));
         }
         self.0.mic.store(false, Ordering::SeqCst);
@@ -575,7 +575,7 @@ fn a_start_while_a_stop_is_still_closing_the_microphone_is_a_whole_talk() {
     let dir = tempfile::tempdir().unwrap();
     with_files(dir.path());
     let (t, p) = translator(dir.path(), Plan::default(), phone());
-    p.slow.store(true, Ordering::SeqCst);
+    p.slow_mic.store(true, Ordering::SeqCst);
     t.start().unwrap();
     hear_lines(&t, 1);
     let stopping = std::thread::spawn({
