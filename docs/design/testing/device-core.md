@@ -10,7 +10,7 @@ The three biggest holes:
    them on a locked app.
 2. The app is started on Android by no check of a change. Android is
    linted, its emulator walk (`android-vm`) runs in no workflow, and a new
-   phone after every device is lost is tried by hand (`android-lost.yml`).
+   phone after every device is lost is tried once a day (`android-lost.yml`).
 3. Little feeds the edges random input or order. Built: the agent's socket,
    and the text others wrote that the page draws (`kit/markdown.js`).
 
