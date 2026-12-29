@@ -68,6 +68,13 @@ pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
     Ok((w.text.trim_end().to_string(), w.cut))
 }
 
+/// The file the page gives an action (`name`, and `data` in base64), read
+pub fn read(action: &Value) -> Result<Value, String> {
+    use base64::Engine;
+    let data = action["data"].as_str().filter(|d| d.len() <= MOST_FILE / 3 * 4 + 8).ok_or("the file is too large")?;
+    view(action["name"].as_str().unwrap_or("File"), &base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the file")?)
+}
+
 pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String> {
     let (text, cut) = words(bytes).map_err(|e| format!("{name}: {e}"))?;
     Ok(json!({ "name": name, "text": text, "cut": cut }))

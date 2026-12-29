@@ -3,6 +3,7 @@
 // All of it is a sitting's: a lock empties it (forgetSession)
 "use strict";
 
+import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
 export const ask = (action) => invoke("ai", { action });
@@ -10,6 +11,9 @@ export const ask = (action) => invoke("ai", { action });
 export const ai = {
   state: null,           // settings, keys, programs, this device's models
   chats: null,           // the recents, newest first
+  projects: [],          // { id, name }, by name
+  project: new Map(),    // project id -> its name, instructions and files (without their words)
+  told: null,            // a project's instructions typed and not saved yet: { save, timer }
   opened: new Map(),     // chat id -> { meta, records: Map, leaf }
   live: new Map(),       // answer id -> { chat, id, text } being written
   names: new Map(),      // key id -> its provider's models
@@ -67,7 +71,9 @@ export function others(opts, failed) {
 }
 
 export async function loadState() { ai.state = await ask({ do: "state" }); }
-export async function loadChats() { ai.chats = (await ask({ do: "chats" })).chats; }
+export async function loadChats() { const r = await ask({ do: "chats" }); ai.chats = r.chats; ai.projects = r.projects; }
+// one there keeps its object, which its page draws from
+export async function loadProject(id) { const r = await ask({ do: "project", id }); ai.project.set(id, Object.assign(ai.project.get(id) ?? {}, r)); }
 export async function openChat(id) {
   const r = await ask({ do: "open", chat: id });
   const records = new Map(r.records.map((x) => [x.id, x]));
@@ -184,14 +190,21 @@ export function dropDraft(chat) {
 }
 
 // what was typed is with the app before a lock, a close or a quit
-export const sendNow = () => Promise.all([...drafts.values()].map((d) => d.save()));
+export const sendNow = () => Promise.all([...[...drafts.values()].map((d) => d.save()), ai.told?.save()]);
 
 // a lock: nothing of the person's stays in the page
 export function forgetSession() {
   for (const d of drafts.values()) clearTimeout(d.timer);
   drafts.clear();
-  Object.assign(ai, { state: null, chats: null, opened: new Map(), live: new Map(), names: new Map(), draw: null });
+  clearTimeout(ai.told?.timer);
+  Object.assign(ai, { state: null, chats: null, projects: [], project: new Map(), told: null, opened: new Map(), live: new Map(), names: new Map(), draw: null });
 }
+
+// a file given to a chat or a project: read on this device, and only its words are kept
+export const MOST_FILE = 32 * 1024 * 1024;
+export const dataOf = (f) => new Promise((yes, no) => { const rd = new FileReader(); rd.onload = () => yes(String(rd.result).split(",")[1] ?? ""); rd.onerror = () => no(new Error(`${f.name} can't be opened`)); rd.readAsDataURL(f); });
+export const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("file", 16), el("span", { className: "ai-name", text: f.name, title: f.name }),
+  off ? el("c-iconbutton", { icon: "x", label: `Remove ${f.name}`, size: "small", onclick: off }) : f.cut ? el("span", { className: "ai-cut", text: "only its start" }) : null);
 
 // The person's own apps a question can be asked of: how a thing of each is opened, and its name where it has none
 export const APPS = {
