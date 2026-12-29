@@ -188,7 +188,7 @@ export function open(root, of) {
       all[to] = [];
       for (const piece of bytes) { worker?.postMessage({ of: to, piece }); await new Promise((done) => setTimeout(done, 0)); }
     }
-    worker?.postMessage({ kind: of.kind, name: of.name, from: of.from, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
+    worker?.postMessage({ kind: of.kind, name: of.name, from: of.from, edit: Boolean(of.edit), ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
     try { await coming; } catch (e) { console.error("preview:", e); plainly(e.said ?? "This device can't show this file."); }
   })();
 

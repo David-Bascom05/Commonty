@@ -288,6 +288,8 @@ export const files = {
       for (const [at, some] of by) for (const n of store.copy(some, at)) picked.add(n);
       mark();
     };
+    const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
+      call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
     // others read it from then on: asked first, with who they are
     const share = async (l, s) => {
       const { confirmPopup } = await import("../../kit/popup.js");
@@ -341,6 +343,7 @@ export const files = {
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
+        l.every((t) => !t.folder && /\.(jpe?g|png)$/i.test(t.name)) ? { label: "Make a PDF", icon: "file", onpick: () => asPdf(l) } : null,
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
         ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },

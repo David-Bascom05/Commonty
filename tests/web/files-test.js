@@ -582,7 +582,8 @@ const tests = {
     performance.clearResourceTimings();
     await fresh(Array.from({ length: 10_000 }, (_, i) => `p${String(i).padStart(5, "0")}.jpg`));
     const box = document.querySelector(".fs-body");
-    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; await frame(); }
+    // (five frames at each place, as on a slow computer: time enough to ask for some)
+    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; for (let f = 0; f < 5; f++) await new Promise(requestAnimationFrame); }
     const view = box.getBoundingClientRect();
     const seen = () => all(".fs-body [data-id]").filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
     const t = performance.now();
