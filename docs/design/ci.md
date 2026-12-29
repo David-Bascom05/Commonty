@@ -1248,9 +1248,12 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
-record of what passed. A derivation's name is a hash of all it is made from, so
+record of what passed. Three machines do it side by side (`PARTS`): Friends whole;
+the Workers with buckets, Projects and the app's states; and all others, every new
+check among them. Cold, one machine took an hour, most of it our own crates, which
+each of these checks builds with features of its own. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
-built itself as an artifact. After a merge `passed.yml` adds them to the
+built itself as an artifact a part. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
 was dispatched and green, whose commits are all on main (its merges may add
 nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
@@ -1259,7 +1262,7 @@ builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
 their branch too.
 
-In the same job, beside the building, run the scripts' own tests; the one that
+In the last of the three, beside the building, run the scripts' own tests; the one that
 evaluates every check runs for a change to what an evaluation reads or to
 `.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
