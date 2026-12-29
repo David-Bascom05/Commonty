@@ -722,6 +722,8 @@ Threats, each with its test:
 - A change lost because storage was busy or out of reach: made, named,
   filled, ordered and deleted with the client away, then read again from a
   closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
+  While a change here waits, a photo another device adds is shown as soon as it
+  arrives (`a_photo_the_other_device_adds_is_shown_while_a_change_here_waits`).
 - A deleted album coming back from what storage still lists: the same test.
 - An album page deleting on what it last read: the device deletes a new
   album left alone only if it is empty and untouched, and one that was shared

@@ -388,6 +388,22 @@ fn a_rename_not_yet_sent_stays_when_the_other_device_adds_a_photo() {
     assert_eq!(two.shows(&two.phone), two.want("Mine", &[0, 1]));
 }
 
+// The library was read again after the change here (an unlock, any other news)
+// and before the other device's photo came
+#[test]
+fn a_photo_the_other_device_adds_is_shown_while_a_change_here_waits() {
+    let two = Two::new();
+    let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
+    Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }));
+    crate::photos::read_again(a);
+    assert_eq!(two.shows(a), two.want("Mine", &[0, 1]));
+    Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
+    send(&two.phone);
+    take(a);
+    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert_eq!(two.shows(a), two.want("Mine", &[0, 1, 2]));
+}
+
 #[test]
 fn a_photo_removed_and_not_yet_sent_stays_out_when_the_other_device_adds_one() {
     let two = Two::new();
