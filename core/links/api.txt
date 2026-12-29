@@ -65,7 +65,7 @@ crate::door: impl Door :: pub fn added(&self, leave: Leave, id: &Key, (at, of): 
 crate::door: impl Door :: pub fn adding(&self, req: &Adding, now: u64) -> Result<Leave, Answer>
 crate::door: impl Door :: pub fn chunks(&self) -> HashSet<String>
 crate::door: impl Door :: pub fn index_with(&self, account: &Key, digest: &Key) -> Option<Vec<u8>>
-crate::door: impl Door :: pub fn new(dir: PathBuf, most: u64, worker: Box<dyn Worker>) -> io::Result<Door>
+crate::door: impl Door :: pub fn new(dir: PathBuf, room: Room, worker: Box<dyn Worker>) -> io::Result<Door>
 crate::door: impl Door :: pub fn opened(&self, account: &Key) -> BTreeMap<String, (usize, u64)>
 crate::door: impl Door :: pub fn parts_len(&self, account: &Key, digest: &Key) -> Option<u64>
 crate::door: impl Door :: pub fn serve(&self, req: &Request, now: u64) -> Answer
@@ -111,7 +111,7 @@ crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: TooLarge
 crate::inbox: impl Held
 crate::inbox: impl Inbox
 crate::inbox: impl Inbox :: pub fn collected(&self, account: &Key, link: &Key, id: &Key) -> Result<(), Refused>
-crate::inbox: impl Inbox :: pub fn new(dir: PathBuf, most: u64) -> io::Result<Inbox>
+crate::inbox: impl Inbox :: pub fn new(dir: PathBuf, room: Room) -> io::Result<Inbox>
 crate::inbox: impl Inbox :: pub fn read(&self, account: &Key, link: &Key, id: &Key, by: &Key, (from, to): (u64, u64), now: u64) -> Result<Vec<u8>, Refused>
 crate::inbox: impl Inbox :: pub fn room(&self, account: &Key, link: &Key) -> bool
 crate::inbox: impl Inbox :: pub fn take(&self, account: &Key, link: &Key, id: &Key, (at, of): (u64, u64), bytes: &[u8], now: u64) -> Took
@@ -124,9 +124,14 @@ crate::inbox: pub const FETCHING: u64
 crate::inbox: pub const LINK_FILES: usize
 crate::inbox: pub const LINK_WAITS: u64
 crate::inbox: pub const MOST_SEALED: u64
+crate::inbox: pub const SPARE: u64
 crate::inbox: pub const TOLD: usize
 crate::inbox: pub const UNFINISHED: u64
 crate::inbox: pub struct Inbox
+crate::inbox: pub struct Room
+crate::inbox: pub struct Room :: pub free: Box<dyn Fn() -> io::Result<u64> + Send + Sync>
+crate::inbox: pub struct Room :: pub most: u64
+crate::inbox: pub struct Room :: pub spare: u64
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub adds: bool
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub lock: Option<String>

@@ -32,6 +32,7 @@ crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub fl
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub page: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub spare_bytes: u64
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub state: PathBuf
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub tunnelled: bool
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String

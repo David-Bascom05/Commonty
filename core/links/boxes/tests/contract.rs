@@ -18,6 +18,7 @@ use commonty_accounts_worker::{
 use commonty_buckets_files::publish::FromBoxes;
 use commonty_links::added::{seal_added, size_of, Opening, Owner, HEAD};
 use commonty_links::door::{Answer, Door, Given, Refused, Request, Worker as _, ASK, FRESH};
+use commonty_links::inbox::Room;
 use commonty_links::index::{digest, Entry as Listed, Index, Parts, MOST_LINKS, MOST_PARTS};
 use commonty_links::link::{Key, Keys, Link};
 use commonty_links::pieces::Pieces;
@@ -239,7 +240,7 @@ fn a_stranger_opens_a_link_and_no_box_learns_a_name_or_a_byte() {
     assert!(film.len() > 900_000);
     let files = [("Summer/beach.mp4", film.clone()), ("Summer/empty", Vec::new()), ("oma.jpg", film[..5000].to_vec())];
     let p = w.put(&keys, &files);
-    let door = Door::new(dir.path().join("door"), 20 << 30, Box::new(asked.clone())).unwrap();
+    let door = Door::new(dir.path().join("door"), room(), Box::new(asked.clone())).unwrap();
     let pieces = w.pieces(&dir.path().join("cache"), 0);
     let first = w.next(None, &[(&keys, &p)]).unwrap();
     w.send(&door, &asked, first.index(), &[&p]);
@@ -287,7 +288,7 @@ fn ending_a_link_ends_it_and_the_others_stay() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let asked = w.asked();
-    let door = |name: &str| Door::new(dir.path().join(name), 20 << 30, Box::new(asked.clone())).unwrap();
+    let door = |name: &str| Door::new(dir.path().join(name), room(), Box::new(asked.clone())).unwrap();
     let (here, away) = (door("here"), door("away"));
     let pieces = w.pieces(&dir.path().join("cache"), 0);
     let (one, two) = (Link::new().unwrap().keys(None), Link::new().unwrap().keys(None));
@@ -413,7 +414,7 @@ fn links_go_on_when_a_device_of_the_member_is_taken_away() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let asked = w.asked();
-    let door = Door::new(dir.path().join("door"), 20 << 30, Box::new(asked.clone())).unwrap();
+    let door = Door::new(dir.path().join("door"), room(), Box::new(asked.clone())).unwrap();
     // a second device, in the key group
     let second = key(3);
     w.users.add_way(&w.owner, &w.way, &second, 0, None).unwrap();
@@ -479,7 +480,7 @@ fn only_a_members_own_device_gives_a_door_anything() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let asked = w.asked();
-    let door = Door::new(dir.path().join("door"), 20 << 30, Box::new(asked.clone())).unwrap();
+    let door = Door::new(dir.path().join("door"), room(), Box::new(asked.clone())).unwrap();
     let now = *w.transport.now.lock().unwrap();
     let i = index(1, &[]).bytes();
     let give = |account: &Key, by: &SigningKey, bytes: &[u8], signature: [u8; 64]| {
@@ -531,8 +532,17 @@ struct Running {
     _dir: tempfile::TempDir,
 }
 
+fn room() -> Room {
+    Room { most: 20 << 30, spare: 0, free: Box::new(|| Ok(u64::MAX)) }
+}
+
 impl Running {
     fn new(w: &World) -> Running {
+        Running::keeping(w, 0)
+    }
+
+    /// With so much of its disk kept free.
+    fn keeping(w: &World, spare: u64) -> Running {
         let dir = tempfile::tempdir().unwrap();
         let page = dir.path().join("page");
         std::fs::create_dir_all(page.join("site")).unwrap();
@@ -551,6 +561,7 @@ impl Running {
             cache: dir.path().join("cache"),
             cache_bytes: 64 << 20,
             added_bytes: 20 << 30,
+            spare_bytes: spare,
             page,
             tunnelled: true,
         };
@@ -681,6 +692,31 @@ fn strangers_who_send_slowly_keep_no_device_out() {
         .collect();
     assert_eq!(door.give(&w, &w.way, &index(1, &[])).0, 200);
     drop(held);
+}
+
+#[test]
+fn a_door_whose_disk_is_nearly_full_says_that_there_is_no_room() {
+    let w = World::new();
+    // no disk has so much free
+    let door = Running::keeping(&w, u64::MAX);
+    let keys = Link::new().unwrap().keys(None);
+    let p = w.put(&keys, &[("a.jpg", b"a".to_vec())]);
+    let links = entries(&[(&keys, &p)]).into_iter().map(|(id, e)| (id, Listed { adds: true, ..e })).collect();
+    let next = Next::new(&w.users, &w.owner, None, links).unwrap();
+    // what a member's own devices send is not a stranger's
+    assert_eq!(door.give(&w, &w.way, next.index()).0, 200);
+    assert_eq!(door.put(&format!("/v1/parts/{}/{}", hex::encode(w.owner), hex::encode(digest(&p.bytes()))), &[], &p.bytes()).0, 204);
+    w.order(&next);
+    let sealed = seal_added(&Owner::new().unwrap().adds(), &keys.id, "from Oma.jpg", &mut &[7; 5000][..]).unwrap();
+    let at = format!("/v1/added/{}/{}?at=0&of={}", hex::encode(keys.id), "5".repeat(64), sealed.len());
+    let mut got = door.put(&at, &[], &sealed).0;
+    // ordered moments ago
+    for _ in 0..200 {
+        if got != 429 { break }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        got = door.put(&at, &[], &sealed).0;
+    }
+    assert_eq!(got, 507);
 }
 
 #[test]

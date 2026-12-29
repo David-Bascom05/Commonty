@@ -218,7 +218,7 @@ pub fn world_with(other: Option<&str>) -> LinkWorld {
     let config = move || serving::Config {
         listen, users_url: String::new(), fleet: hex::encode(owner_key), names_key: hex::encode(names_key),
         admins: vec![admin_public.clone()], boxes: paths.clone(), state: state.clone(),
-        cache: cache.clone(), cache_bytes: 64 << 20, added_bytes: 64 << 20, page: page.clone(), tunnelled: true,
+        cache: cache.clone(), cache_bytes: 64 << 20, added_bytes: 64 << 20, spare_bytes: 0, page: page.clone(), tunnelled: true,
     };
     let door = rt.spawn(serving::run(config(), Box::new(Http::new(&url)), listener));
     LinkWorld { ann, phone, other, users, site, listen, door, config: Box::new(config), url, rt, tmp, _svc: Box::new(svc), _one: one }

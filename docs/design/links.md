@@ -445,7 +445,7 @@ Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
 | Two devices that fetch at once store a file twice | each keeps the other's note of what it took | `two_devices_that_fetch_at_once_take_each_file_once` |
 | Another visitor or a box reads or alters what is added | sealed to the owner, each piece at its place | `what_is_added_opens_for_the_owner_of_that_link_and_nobody_else`, `what_was_added_and_altered_moved_or_cut_does_not_open` |
 | A file is lost as another device's key is not here yet | it waits | `a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it` |
-| Adding fills the box or the owner's storage | the limits above | `nobody_fills_a_boxs_disk_through_a_link`, `only_a_link_that_says_so_takes_files_and_only_while_it_holds`, and that it stops when full in `what_others_add_through_a_link_comes_to_a_folder_of_its_own` |
+| Adding fills the box or the owner's storage | the limits above; and a door takes nothing more once less than 5 GB of its disk is free, whatever filled it | `nobody_fills_a_boxs_disk_through_a_link`, `only_a_link_that_says_so_takes_files_and_only_while_it_holds`, and that it stops when full in `what_others_add_through_a_link_comes_to_a_folder_of_its_own`, `a_box_whose_disk_is_nearly_full_takes_nothing_more_whatever_filled_it`, `a_door_whose_disk_is_nearly_full_says_that_there_is_no_room` |
 
 Counts are in memory: a door that restarts starts its day again.
 

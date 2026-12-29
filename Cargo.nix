@@ -10375,6 +10375,10 @@ rec {
             packageId = "commonty-links";
           }
           {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -10409,10 +10413,6 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
-          }
-          {
-            name = "commonty-storage";
-            packageId = "commonty-storage";
           }
           {
             name = "commonty-storage-net";

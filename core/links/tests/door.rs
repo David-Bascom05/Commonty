@@ -27,6 +27,10 @@ struct Cloud {
 #[derive(Clone, Default)]
 struct Users(Arc<Cloud>);
 
+fn room(most: u64) -> Room {
+    Room { most, spare: 0, free: Box::new(|| Ok(u64::MAX)) }
+}
+
 impl Worker for Users {
     fn orders(&self, accounts: &[Key]) -> Option<(Vec<Option<Order>>, u64)> {
         assert!(accounts.len() <= GROUP);
@@ -89,7 +93,7 @@ impl World {
     }
 
     fn door(&self, name: &str) -> Door {
-        Door::new(self.dir.path().join(name), 20 << 30, Box::new(self.users.clone())).unwrap()
+        Door::new(self.dir.path().join(name), room(20 << 30), Box::new(self.users.clone())).unwrap()
     }
 
     fn order(&self, account: Key, index: &Index) {
@@ -233,7 +237,7 @@ fn a_door_that_cannot_read_an_index_does_not_start_without_it() {
     // there, and not to be read as a file now
     std::fs::rename(dir.join(&name), w.dir.path().join("aside")).unwrap();
     std::fs::create_dir(dir.join(&name)).unwrap();
-    assert!(Door::new(dir.clone(), 20 << 30, Box::new(w.users.clone())).is_err());
+    assert!(Door::new(dir.clone(), room(20 << 30), Box::new(w.users.clone())).is_err());
     std::fs::remove_dir(dir.join(&name)).unwrap();
     std::fs::rename(w.dir.path().join("aside"), dir.join(&name)).unwrap();
     assert!(served(&w.door("a").serve(&ask([9; 32]), w.at(100))), "and none of its parts went meanwhile");
@@ -721,6 +725,28 @@ fn only_a_link_that_says_so_takes_files_and_only_while_it_holds() {
 }
 
 #[test]
+fn a_box_whose_disk_is_nearly_full_takes_nothing_more_whatever_filled_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let free = Arc::new(Mutex::new(Some(SPARE + 2 * MOST_BYTES)));
+    let said = free.clone();
+    let room = Room { most: u64::MAX, spare: SPARE, free: Box::new(move || said.lock().unwrap().ok_or_else(|| std::io::Error::other("not read"))) };
+    let inbox = Inbox::new(dir.path().join("in"), room).unwrap();
+    let (piece, of) = (vec![0; MOST_BYTES as usize], 3 * MOST_BYTES);
+    let take = |id: u8, at: u64| inbox.take(&ANN, &LINK, &[id; 32], (at, of), &piece, 0);
+    assert_eq!(take(1, 0), Took::Have(MOST_BYTES));
+    // something else filled the disk: neither a new one nor one that began
+    for now in [Some(SPARE + MOST_BYTES), Some(SPARE), Some(0), None] {
+        *free.lock().unwrap() = now;
+        assert_eq!((take(2, 0), take(1, MOST_BYTES)), (Took::Full, Took::Full), "{now:?}");
+        // what is here is still known, and its owner still gets what waits
+        assert_eq!(take(1, 0), Took::Have(MOST_BYTES));
+    }
+    // there is room again: it goes on from where it was
+    *free.lock().unwrap() = Some(SPARE + 2 * MOST_BYTES);
+    assert_eq!((take(1, MOST_BYTES), take(1, 2 * MOST_BYTES)), (Took::Have(2 * MOST_BYTES), Took::Have(of)));
+}
+
+#[test]
 fn nobody_fills_a_boxs_disk_through_a_link() {
     let w = World::new();
     let dir = w.dir.path().join("in");
@@ -728,7 +754,7 @@ fn nobody_fills_a_boxs_disk_through_a_link() {
     let whole = vec![0; LEAST as usize];
     let id = |n: u32| { let mut k = [0; 32]; k[..4].copy_from_slice(&n.to_be_bytes()); k };
     // for all: three pieces, whoever they are for
-    let small = Inbox::new(dir.clone(), 3 * (MOST_BYTES + 4096)).unwrap();
+    let small = Inbox::new(dir.clone(), room(3 * (MOST_BYTES + 4096))).unwrap();
     let of = 10 * MOST_BYTES;
     for n in 0..3u32 {
         assert_eq!(small.take(&id(n), &LINK, &id(n), (0, of), &piece, 0), Took::Have(MOST_BYTES));
@@ -737,7 +763,7 @@ fn nobody_fills_a_boxs_disk_through_a_link() {
     assert_eq!(small.take(&id(0), &LINK, &id(0), (MOST_BYTES, of), &piece, 0), Took::Full, "nor does one that began go on");
     // the room is counted again after a restart, less a piece that may be half
     drop(small);
-    let small = Inbox::new(dir, 3 * (MOST_BYTES + 4096)).unwrap();
+    let small = Inbox::new(dir, room(3 * (MOST_BYTES + 4096))).unwrap();
     assert_eq!(small.take(&id(0), &LINK, &id(0), (MOST_BYTES, of), &piece, 0), Took::From(0));
     for n in 0..3u32 {
         assert_eq!(small.take(&id(n), &LINK, &id(n), (0, of), &piece, 0), Took::Have(MOST_BYTES));
@@ -752,7 +778,7 @@ fn nobody_fills_a_boxs_disk_through_a_link() {
     assert_eq!(small.waiting(&id(3), &[1; 32], 0).files.len(), 1, "a whole one waits for its owner, however long");
 
     // more than a device is told of at once: it is told that there is more
-    let many = Inbox::new(w.dir.path().join("many"), u64::MAX).unwrap();
+    let many = Inbox::new(w.dir.path().join("many"), room(u64::MAX)).unwrap();
     for n in 0..=TOLD as u32 {
         assert_eq!(many.take(&ANN, &LINK, &id(n), (0, LEAST), &whole, 0), Took::Have(LEAST));
     }
