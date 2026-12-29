@@ -89,7 +89,7 @@ function forwards(all, done) {
 }
 
 function systemRow(s, done, title = "Use your networks in every program") {
-  if (!s.systemOffered) return el("c-row", { icon: "lock", title, meta: "This device can only use them in Commonty" });
+  if (!s.systemOffered) return el("c-row", { icon: "globe", title, meta: "This device can only use them in Commonty" });
   const toggle = el("c-toggle", { label: title, checked: s.system });
   const set = (on) => ask({ do: "system", on });
   toggle.addEventListener("change", async () => {
@@ -103,7 +103,7 @@ function systemRow(s, done, title = "Use your networks in every program") {
       text: "Every program on this device will reach your networks' computers, sites and servers by name. The system asks you to allow it next.",
       onyes: async () => { try { await set(true); } catch (e) { fail(e); throw e; } } });
   });
-  return el("c-row", { icon: "lock", title, end: toggle });
+  return el("c-row", { icon: "globe", title, end: toggle });
 }
 
 // The switch alone, for a guest: they have Games and no Settings, and a game

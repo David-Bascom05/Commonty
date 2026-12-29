@@ -77,6 +77,12 @@ await look({
   also: async (p, mode, width) => {
     if (mode !== "full") return [];
     const found = [];
+    // a security key's sign stands only beside one, and an install stick's ticket
+    for (const t of ["account", "admin", "storage", "hardware", "device", "network", "keys", "developer"]) {
+      await p.run(`import("./app.js").then((m) => { m.go("settings", { tab: "${t}" }); })`);
+      await p.rest();
+      for (const w of await p.run(`[...document.querySelectorAll("#view .i-key")].map((i) => i.parentElement.textContent.trim()).filter((w) => !/^(YubiKey|Claim ticket)/.test(w))`)) found.push(`${t}: a security key's sign beside ${w}`);
+    }
     for (const [screen, params] of [...[...FORMS, "whatsNew", "licences", "bugReport"].map((f) => [f, {}]), ["decideRemoval", { key: "2222222222" }]]) {
       await p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params)}); })`);
       await p.until("document.querySelector('.flow .card-in')", screen);
