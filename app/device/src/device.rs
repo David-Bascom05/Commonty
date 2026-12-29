@@ -71,6 +71,8 @@ pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10)
 
 // what the uploader last saw, for the status (which never waits)
 
+const SET_UP_AGAIN: &str = "This device is being set up again. Try once more in a moment";
+
 /// Where setting this device up again is (account.rs, sign_in_again)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Again {
@@ -928,7 +930,13 @@ impl Device {
         let began = std::time::Instant::now();
         self.tick();
         // a lock that comes during the slow work below wins over this unlock
-        let ticket = self.inner().lock.begin_unlock();
+        let ticket = {
+            let inner = self.inner();
+            if inner.again == Again::TakesOver {
+                return Err(SET_UP_AGAIN.into());
+            }
+            inner.lock.begin_unlock()
+        };
         // one at a time: the files opened twice, only the later one writes
         let _one = self.unlocking.lock().unwrap_or_else(|e| e.into_inner());
         let key = self.go_on_again(pin).and_then(|()| HeldKey::load(self.store.as_ref(), pin)).inspect_err(|e| {
@@ -966,7 +974,7 @@ impl Device {
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
         if inner.again == Again::TakesOver {
-            return Err("This device is being set up again. Try once more in a moment".into());
+            return Err(SET_UP_AGAIN.into());
         }
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -1993,7 +2001,7 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        let _up = self.not_setting_up().ok_or("This device is being set up again. Try once more in a moment")?;
+        let _up = self.not_setting_up().ok_or(SET_UP_AGAIN)?;
         crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
     }
 
