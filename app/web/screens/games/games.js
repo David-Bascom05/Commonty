@@ -889,6 +889,7 @@ function consoleSection(s) {
   const wait = (text) => { note.textContent = text; note.hidden = !text; };
   wait(off() ? "The server is off. Its console starts with it." : "Waiting for the server's box to answer…");
   let next = 0;
+  let boot = false;
   let alive = true;
   let view = null;
   // what is shown, to lay out again when the width changes
@@ -911,14 +912,18 @@ function consoleSection(s) {
     try {
       const r = await ask({ do: "console", id: s.id, after: next });
       if (!alive) return;
-      // a server started again counts its lines from the beginning
-      if (r.next < next) { kept = []; next = 0; await view.write(new TextEncoder().encode(CLEAR)); } else {
+      // a server started again counts its lines from the beginning, and so
+      // does its game after what its system printed as it started
+      const other = !!r.boot !== boot;
+      boot = !!r.boot;
+      cmd.hidden = boot;
+      if (r.next < next || other) { kept = []; next = 0; await view.write(new TextEncoder().encode(CLEAR)); } else {
         const lines = r.lines.map(([, line]) => line);
         kept = [...kept, ...lines].slice(-KEPT_LINES);
         next = r.next;
         if (lines.length) await show(lines);
       }
-      wait(kept.length ? "" : "Nothing printed yet. Lines show here as the game prints them.");
+      wait(kept.length ? "" : boot ? "The server is starting. What its system prints shows here." : "Nothing printed yet. Lines show here as the game prints them.");
     } catch (e) {
       // what was printed stays
       wait(off() ? "The server is off. Its console starts with it." : `${sentence(e?.message ?? e)}. Trying again.`);
@@ -949,8 +954,8 @@ function consoleSection(s) {
   });
   // one black screen, the command typed on its last line; a click anywhere in
   // it types there, unless it marked text to copy, and so does a letter
-  const term = el("div", { className: "term", onclick: () => { if (!view?.pick) type(); } }, place, note,
-    el("div", { className: "cmdline" }, el("span", { text: ">", ariaHidden: "true" }), line));
+  const cmd = el("div", { className: "cmdline" }, el("span", { text: ">", ariaHidden: "true" }), line);
+  const term = el("div", { className: "term", onclick: () => { if (!view?.pick) type(); } }, place, note, cmd);
   place.addEventListener("keydown", (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) type(); });
   const type = () => line.querySelector("input")?.focus({ preventScroll: true });
   const box = el("div", {}, term, el("div", { className: "row" }, all));
@@ -961,12 +966,17 @@ function consoleSection(s) {
 // a server that was stopped is not woken by joining: who can start it, in place of Join
 const stopped = (owner, up) => el("p", { className: "spec stopped", text: up ? `Stopped. ${owner} or a manager can start it.` : `Stopped. Only ${owner} can start it.` });
 
+// a server that was started and whose system never answered
+const lasted = (n) => (n < 120 ? `${n} minutes` : n < 2880 ? `${Math.floor(n / 60)} hours` : `${Math.floor(n / 1440)} days`);
+const notUp = (s) => el("p", { className: "spec not-up", role: "status", text: `${s.name} did not come up. Its system has not answered in the ${lasted(s.silent)} since it was started.${s.can.delete ? "" : ` Only ${s.owner} can start it again.`}` });
+const showConsole = () => { [...document.querySelectorAll(".server-page c-tabs button")].find((b) => b.textContent === "Console")?.click(); };
+
 // the panel at the top: the server, how to join it, Start and Stop
 function head(s, again) {
   const g = byId.get(s.game);
   const addr = s.port ? `${s.address}:${s.port}` : s.address;
   const st = s.state.state;
-  const up = st === "running" || st === "starting";
+  const up = ["running", "starting", "unheard", "silent"].includes(st);
   const owner = s.can.delete;
   const join = s.can.join && ["asleep", "unknown"].includes(st)
     ? doing("Join", { do: "join", id: s.id }, () => { toast("Waking it: the game connects once it is up"); again(); }, !owner) : null;
@@ -974,6 +984,8 @@ function head(s, again) {
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
       s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, again, false) : null) : null,
+      st === "silent" && owner ? main("Try again", () => end(s, "restart", again)) : null,
+      st === "silent" && s.can.console ? btn("Show its console", () => showConsole()) : null,
       s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
       join,
       owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
@@ -982,6 +994,7 @@ function head(s, again) {
     el("div", { className: "body" },
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ...[g?.name ?? s.game, s.owner && `${s.owner}'s`].filter(Boolean).map((x) => ` · ${x}`)),
+      st === "silent" ? notUp(s) : null,
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
       copyable(addr, "Address"),
@@ -1093,7 +1106,7 @@ export const guestServer = {
             s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
             el("p", { className: "spec", text: "Needs this device on the server's network." }),
             net,
-            el("div", { className: "row" }, ["stopped", "failed", "down"].includes(s.state?.state) ? null : join,
+            el("div", { className: "row" }, ["stopped", "failed", "down", "silent"].includes(s.state?.state) ? null : join,
               btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),

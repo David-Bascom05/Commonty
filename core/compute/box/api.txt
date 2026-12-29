@@ -231,9 +231,11 @@ crate::qemu: pub struct Installed :: pub images: PathBuf
 crate::qemu: pub struct Installed :: pub nested: bool
 crate::qemu: pub struct Installed :: pub qemu: PathBuf
 crate::qemu: pub struct Installed :: pub qemu_img: PathBuf
+crate::qmp: impl Drop for Ends
 crate::qmp: impl Drop for Line
 crate::qmp: impl Line
 crate::qmp: impl Line :: pub fn ask(&mut self, msg: &str) -> Result<Value, String>
+crate::qmp: impl Line :: pub fn ends(&self) -> Ends
 crate::qmp: impl Line :: pub fn read_capped(&mut self, cap: u64) -> Result<Vec<u8>, String>
 crate::qmp: impl Line :: pub fn send_line(&mut self, msg: &[u8]) -> Result<(), String>
 crate::qmp: pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
@@ -246,6 +248,7 @@ crate::qmp: pub fn read_guest_file(line: &mut Line, path: &str) -> Result<Vec<u8
 crate::qmp: pub fn start(socket: &Path, uid: u32, links: Vec<(String, std::os::fd::OwnedFd)>, limit: Duration) -> Result<(), String>
 crate::qmp: pub fn start_main(socket: &Path, macs: &[&str]) -> Result<(), String>
 crate::qmp: pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::qmp: pub struct Ends(Weak<Mutex<Child>>)
 crate::qmp: pub struct Line
 crate::seed: pub const RESOLVERS: [&str; 4]
 crate::seed: pub fn hostname(c: &Computer) -> String

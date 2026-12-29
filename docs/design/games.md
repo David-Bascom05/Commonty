@@ -696,6 +696,15 @@ Decided 2026-12-08 (David).
   what it waits for when there is nothing), its last line the one to type
   commands into the game. Owner and those with Manage only (an
   organisation's Manage included).
+- A server that was started and whose system never answers (box part from
+  0.50): its box says for how long nothing was heard and gives what the
+  system printed as its console. The app calls it starting for the first
+  three minutes, then says that it did not come up and for how long, with
+  its console and Try again (a restart); it says running as soon as its
+  system answers, however late. Nothing is asked of its game meanwhile, and
+  there is nothing to save: no game runs before the box gives its settings.
+  With an older box the app counts from when the box first said that the
+  system does not answer.
 - RCON is spoken by the runner inside the VM, to the game on its own
   loopback, with a password made at creation. The RCON port is never on the
   network. Where a game has no RCON, its console takes the same commands.
