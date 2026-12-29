@@ -5,7 +5,7 @@
 //! may
 #![cfg(unix)]
 use commonty_app_translate::models::Manifest;
-use commonty_app_translate::voice::{Out, Utterance, Voice};
+use commonty_app_translate::voice::{self, Out, Utterance, Voice};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::testing::{alone, PIN};
@@ -29,6 +29,9 @@ struct Phone {
     /// what the folder a person picks holds as `m`; none: they pick none
     folder: Option<Vec<u8>>,
     said: Mutex<Vec<Utterance>>,
+    /// the first piece is said until this is false
+    slow: AtomicBool,
+    paced: Mutex<Vec<(u64, u32)>>,
     /// its work is this device's `behind`; none: threads
     device: Option<Device>,
     used: std::sync::atomic::AtomicU64,
@@ -92,12 +95,18 @@ impl Voice for Phone {
     }
     fn say(&self, u: &Utterance) {
         self.said.lock().unwrap().push(u.clone());
+        if self.slow.load(Ordering::SeqCst) {
+            return;
+        }
         let (to, id) = (self.to.get().cloned(), u.id);
         std::thread::spawn(move || {
             if let Some(t) = to.and_then(|t| t.upgrade()) {
                 t.said(id);
             }
         });
+    }
+    fn pace(&self, id: u64, speed: u32) {
+        self.paced.lock().unwrap().push((id, speed));
     }
     fn hush(&self) {}
     fn settings(&self) {}
@@ -443,6 +452,25 @@ fn listening_only_never_speaks_on_the_speaker() {
     let (_dir, t, p) = spoken(phone(), json!({ "do": "set", "listenOnly": true, "ownSpeaker": true }));
     t.stop();
     assert_eq!(*p.said.lock().unwrap(), []);
+}
+
+#[test]
+fn a_faster_voice_is_kept_and_changes_what_is_being_said() {
+    let slow = phone();
+    slow.slow.store(true, Ordering::SeqCst);
+    let (dir, t, p) = spoken(slow, json!({ "do": "set", "ownSpeaker": true }));
+    assert_eq!(state(&t)["choices"]["faster"], false);
+    hear_until(&t, "a piece", || !p.said.lock().unwrap().is_empty());
+    let u = p.said.lock().unwrap()[0].clone();
+    assert!(u.speed <= voice::NORMAL);
+    ask(&t, json!({ "do": "set", "faster": true }));
+    let paced = p.paced.lock().unwrap().clone();
+    assert!(matches!(paced[..], [(id, speed)] if id == u.id && speed >= u.speed), "{paced:?}");
+    // another choice leaves the voice alone
+    ask(&t, json!({ "do": "set", "textSize": 2 }));
+    assert_eq!(p.paced.lock().unwrap().len(), 1);
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["choices"]["faster"], true);
 }
 
 #[test]

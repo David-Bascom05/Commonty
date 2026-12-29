@@ -74,6 +74,8 @@ pub struct Choices {
     pub speak: bool,
     /// without earbuds, theirs may be spoken on the phone's speaker
     pub own_speaker: bool,
+    /// the voice may go up to `voice::FASTEST` in ordinary talk too
+    pub faster: bool,
     /// the language picked for typed text (`Tongue::code`); empty: the other
     /// one of the two
     pub into: String,
@@ -81,7 +83,7 @@ pub struct Choices {
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false, into: String::new() }
+        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false, faster: false, into: String::new() }
     }
 }
 
@@ -370,7 +372,11 @@ impl Translate {
                 return Ok(());
             }
             talk.clear(Some(c.yours));
-            lock(&self.speech).clear();
+            {
+                let mut speech = lock(&self.speech);
+                speech.clear();
+                speech.pace(c.faster);
+            }
             self.running.store(true, Ordering::SeqCst);
             talk.id
         };
@@ -713,10 +719,17 @@ impl Translate {
                 if let Some(b) = action["ownSpeaker"].as_bool() {
                     c.own_speaker = b;
                 }
+                if let Some(b) = action["faster"].as_bool() {
+                    c.faster = b;
+                }
                 if let Some(into) = action["into"].as_str().and_then(Tongue::of) {
                     c.into = into.code.into();
                 }
                 self.keep(&c)?;
+                let paced = lock(&self.speech).pace(c.faster);
+                for (id, speed) in paced {
+                    self.host.voice().pace(id, speed);
+                }
                 if action.get("into").is_some() {
                     let text = zeroize::Zeroizing::new(lock(&self.typed).text().to_string());
                     if !text.is_empty() {
