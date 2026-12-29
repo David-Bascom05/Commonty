@@ -5061,3 +5061,74 @@ fn a_record_named_and_brought_back_shows_the_same_everywhere() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A guest who wrote a note, was away for long and is a writer again is not
+/// asked about the note where it shows already, nor about a play that counts:
+/// added on the person's word, it would count twice
+#[test]
+fn a_writer_again_is_not_asked_about_what_it_shows() {
+    let of_b = SigningKey::from_bytes(&[12; 32]).verifying_key().to_bytes();
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let reads = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut b = {
+            let reads = reads.clone();
+            let accepts = move |s: &[u8; 32]| if *s == of_b && reads.load(std::sync::atomic::Ordering::SeqCst) { Standing::Reads } else { Standing::Now };
+            Db::open(&d.path().join("b"), keys(12), Box::new(accepts), Indexes::default()).unwrap()
+        };
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("c"), 13));
+        add(&mut a, "of a");
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+        add(&mut b, "of b");
+        b.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        if on(0) {
+            sync(&mut b, &boxes, days(1));
+        }
+        reads.store(true, std::sync::atomic::Ordering::SeqCst);
+        if on(1) {
+            sync(&mut a, &boxes, days(48));
+        }
+        if on(2) {
+            let _ = b.checkpoint(&boxes);
+            b.refresh().unwrap();
+        }
+        if on(3) {
+            sync(&mut b, &boxes, days(97));
+        }
+        if on(4) {
+            sync(&mut a, &boxes, days(97));
+        }
+        for now in [150, 200] {
+            sync(&mut a, &boxes, days(now));
+            sync(&mut c, &boxes, days(now));
+        }
+        if on(5) {
+            sync(&mut b, &boxes, days(200));
+        }
+        reads.store(false, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..4 {
+            for db in [&mut b, &mut a, &mut c] {
+                let _ = db.syncer().unwrap().sync_at(&boxes, days(200));
+                db.refresh().unwrap();
+            }
+        }
+        let shows = |db: &Db| db.list(&T, 30).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some("of b"));
+        let asked = b.unsent().iter().any(|u| u.value.as_deref() == Some(b"of b"));
+        let there = [shows(&a), shows(&b), shows(&c)];
+        if asked && there.contains(&true) || !asked && there != [true; 3] {
+            wrong.push(format!("way {way:06b}: shown {there:?}, asked {asked}"));
+        }
+        let more = b.unsent().iter().filter(|u| u.field == "plays").count() as u64;
+        let total = [&a, &b, &c].map(|db| db.total(&T, [7; 16], PLAYS));
+        if total.iter().any(|t| t + more != 1) {
+            wrong.push(format!("way {way:06b}: {total:?} of 1 play, asked about {more} more"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
