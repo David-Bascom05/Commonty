@@ -29,7 +29,11 @@ let far = ""; // the other language of typed text, not the person's own: Swap go
 async function call(action) {
   const s = await ask({ talk: seen?.talk ?? 0, rev: seen?.rev ?? 0, ...action });
   if (s.saved) return s;
-  if (!seen || s.talk !== seen.talk) { lines = new Map(); opened = new Set(); }
+  if (!seen || s.talk !== seen.talk) {
+    lines = new Map();
+    // after a new Start the lines before it stand, and so does what was open in them
+    opened = new Set([...opened].filter((key) => s.lines.some((l) => key.endsWith(` ${l.line}`))));
+  }
   for (const l of s.lines) lines.set(l.line, l);
   seen = s;
   return s;
