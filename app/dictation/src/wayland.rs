@@ -293,6 +293,8 @@ struct Alone<'a> {
     /// the app with the keyboard, where it was asked last, and what it says of itself
     app: Option<String>,
     front: Option<Front>,
+    /// how long that may take
+    most: Duration,
     /// after whose press it types
     of: Pressed,
 }
@@ -357,8 +359,9 @@ impl There for Alone<'_> {
     }
 }
 
-/// How long the apps have to say which of them is in front: the microphone waits for it
+/// How long the apps have to say which of them is in front: as a recording begins, which waits for it, and as its text is typed
 const FRONT: Duration = Duration::from_millis(250);
+const FRONT_TYPING: Duration = Duration::from_secs(1);
 /// And that one which of its fields has the keyboard
 const FIELD: Duration = Duration::from_millis(700);
 
@@ -370,7 +373,7 @@ const LEFT: i32 = 0xff51;
 const RIGHT: i32 = 0xff53;
 
 fn selection(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
-    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, app: None, front: None, of: Pressed::Command }))
+    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, app: None, front: None, most: FRONT, of: Pressed::Command }))
 }
 
 impl Alone<'_> {
@@ -391,7 +394,7 @@ impl Alone<'_> {
 impl Platform for Alone<'_> {
     // what says nothing of itself may be a terminal. An X program's window says its name to the X server GNOME runs for them
     fn active_app(&mut self) -> Option<String> {
-        self.front = front::front(None, FRONT);
+        self.front = front::front(None, self.most);
         self.app = match &self.front {
             Some(f) => Some(f.app.clone()),
             None => commonty_voice_typex::Typer::open(None).ok().and_then(|t| t.active_app()),
@@ -522,14 +525,14 @@ fn own_key(sitting: &Sitting, id: &str) {
         };
         // a no is not asked again
         let may = keyboard.map(drop);
-        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, of: Pressed::Dictate };
+        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, most: FRONT, of: Pressed::Dictate };
         // where the answer to a command is written
-        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, of: Pressed::Command };
+        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, most: FRONT, of: Pressed::Command };
         let mut commands = Commands::default();
         // which key began the recording, or was pressed last
         let mut by = Pressed::Dictate;
         let name = id.to_string();
-        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, app: None, front: None, of: Pressed::Dictate }));
+        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, app: None, front: None, most: FRONT_TYPING, of: Pressed::Dictate }));
         let mut dictator = Dictator::default();
         let mut listening = false;
         let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();

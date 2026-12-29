@@ -1,5 +1,5 @@
 //! What has the keyboard on a Wayland desktop, as far as the app in front says it on the accessibility bus (docs/design/dictation.md,
-//! Which app and field, on GNOME). Wayland itself tells no app of another. GTK's programs, LibreOffice and GNOME's browser say which of
+//! The app and its field, on GNOME). Wayland itself tells no app of another. GTK's programs, LibreOffice and GNOME's browser say which of
 //! their windows is active, which thing in it has the keyboard, and whether that is a terminal or a password field; others say nothing,
 //! and then nothing is known here. No window's title is read, and of a text only what stands right before the cursor.
 use std::time::{Duration, Instant};

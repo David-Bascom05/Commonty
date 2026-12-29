@@ -568,7 +568,7 @@ readers use and GNOME has running (`core/voice/portal/src/front.rs`). GNOME's ow
 made with Chrome, only once accessibility is switched on for them, which Dictation does not do: it would make them slower. An X program's
 name comes from the X server that GNOME runs for it.
 
-- Asked when a dictation begins (a quarter of a second at most) and when its text is typed. Exactly one window must say it is in front.
+- Asked when a dictation begins (a quarter of a second at most) and when its text is typed (a second). Exactly one window must say it is in front.
 - Known: cleaned up, spoken marks, "no wait", its own tone, "never dictate into this app", all as on X11. Not known: typed as heard, on one
   line, since it may be a terminal.
 - A password field: typed, and kept in no history. Settings says that Firefox, Chrome and some others do not tell.
