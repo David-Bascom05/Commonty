@@ -30,6 +30,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { says } from "../../kit/failure.js";
 import { confirmPopup } from "../../kit/popup.js";
 import "../../kit/toolbar.js";
@@ -243,14 +244,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
 
   // a point of a page in the screen's pixels, for its text layer
-  const widths = new ResizeObserver((all) => {
+  const widths = watchSizes((all) => {
     for (const { target } of all) target.style.setProperty("--pt", `${target.clientWidth / sizes[Number(target.dataset.page) - 1].w}px`);
   });
 
   // the pages are another size: --tall for a whole page, and pictures as sharp as that, once it is still
   let still = 0;
   let breadth = 0;
-  const room = new ResizeObserver(() => {
+  const room = watchSizes(() => {
     pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
     // what was at the top stays there
     const other = pages.clientWidth !== breadth;
@@ -259,7 +260,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     sharpen();
   });
   room.observe(pages);
-  const row = new ResizeObserver(fit);
+  const row = watchSizes(fit);
   row.observe(root);
   function sharpen() {
     clearTimeout(still);

@@ -8,6 +8,7 @@
 
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
@@ -812,7 +813,7 @@ export const photos = {
     // and what is on screen made ready again: another size of window is
     // another viewer, and maybe other photos on screen (the first open after
     // a resize found its picture neither fitted nor decoded, 2026-12-20)
-    const ro = new ResizeObserver(() => {
+    const ro = watchSizes(() => {
       if (sizer.clientWidth === builtFor) drawSoon(); else build();
       window.__photos.resizedAt = performance.now();
       clearTimeout(settle);

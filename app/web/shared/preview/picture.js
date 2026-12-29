@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/iconbutton.js";
 import "../../kit/slider.js";
@@ -183,7 +184,7 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
   divider.addEventListener("pointerdown", (e) => divider.setPointerCapture(e.pointerId));
   divider.addEventListener("pointermove", (e) => { if (divider.hasPointerCapture(e.pointerId)) cutAt(local(e)[0] / place().w); });
   divider.addEventListener("keydown", (e) => { const by = { ArrowLeft: -0.02, ArrowRight: 0.02, Home: -1, End: 1 }[e.key]; if (by) { e.preventDefault(); cutAt(share + by); } });
-  const looks = new ResizeObserver(() => { if (at && fitted) fit(); else if (at) stir(); });
+  const looks = watchSizes(() => { if (at && fitted) fit(); else if (at) stir(); });
   looks.observe(stage);
 
   // An SVG is drawn by the browser as images, where it runs nothing and fetches

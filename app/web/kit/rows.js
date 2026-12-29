@@ -4,6 +4,8 @@
 // before the page draws: the others follow in short turns
 "use strict";
 
+import { watchSizes } from "./sizes.js";
+
 const BLOCK = 50; // rows laid out or left out together
 const TURN = 8; // the most milliseconds the other rows take of the page at once
 const NEAR = 800; // pixels past the view's edges that are made ahead
@@ -53,7 +55,7 @@ export function rows(host, items, make) {
   // a list that is not shown (a phone shows the open message in its place) has
   // no heights and no view: drawn once it is
   if (items.length > 2 * BLOCK && !host.getClientRects().length) {
-    const shown = new ResizeObserver(() => {
+    const shown = watchSizes(() => {
       if (host.getClientRects().length) rows(host, items, make);
       else if (!host.isConnected) shown.disconnect();
     });
@@ -136,7 +138,7 @@ export function rows(host, items, make) {
       if (!next) return false; // no row is left to go by
       restyled.unobserve(sample);
       sample = next;
-      watched();
+      restyled.observe(sample);
     }
     const now = sample.getBoundingClientRect().height;
     if (!(now > 0 && Math.abs(now - high) >= 1)) return false;
@@ -146,22 +148,9 @@ export function rows(host, items, make) {
     return true;
   };
   const show = showInView(host, scroller);
-  const stop = () => { left = []; cancelAnimationFrame(soon); scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
+  const stop = () => { left = []; scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
   // only parts' room changes here, never the sample: it cannot call itself again
-  const restyled = new ResizeObserver(() => { if (host.isConnected) settled(); else stop(); });
-  // Begun in the next frame, before sizes are told in it: a list may be drawn
-  // while they are (an answer is taken up between two watchers' calls), and a
-  // row watched from then on could not be told any more in that frame, which the
-  // browser reports as an error of the page. A row taken off the list by then
-  // tells nothing: another is looked for
-  let soon = 0;
-  const watched = () => {
-    cancelAnimationFrame(soon);
-    soon = requestAnimationFrame(() => {
-      if (drawn.get(host) !== stop) return;
-      if (sample.isConnected || !host.isConnected) restyled.observe(sample); else settled();
-    });
-  };
+  const restyled = watchSizes(() => { if (host.isConnected) settled(); else stop(); });
   const near = () => {
     if (!settled()) pinned();
     const view = scroller.getBoundingClientRect();
@@ -188,7 +177,7 @@ export function rows(host, items, make) {
   const watch = () => {
     pinned();
     drawn.set(host, stop);
-    watched();
+    restyled.observe(sample);
     scroller.addEventListener("scroll", near, { passive: true });
   };
 
