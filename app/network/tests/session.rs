@@ -1,36 +1,41 @@
 // The change-over in a person's real systemd session, for the machine test
-// `network-locked` (tests/network/locked.nix): this program is the app there,
-// without its window, and is started again by the app's own code as the
-// service. No harness: the service's arguments are its own. By itself it does
-// nothing.
-//   session box <folder>          alice's box, which carries her computer `db`
-//   session app <folder> <own>    the app, told what to do through `<own>/ask`
-//   session network-service ...   the service, as the app starts it
-#[cfg(target_os = "linux")]
+// `network-locked` (tests/network/locked.nix): `the_app` is the app there,
+// without its window, and is started again by the app's own code as
+// `the_service`; `the_box` carries alice's computer `db`. The arguments of each
+// come in ARGS, a line each. By themselves they do nothing.
+#![cfg(target_os = "linux")]
 #[path = "../../../core/network/tests/world/mod.rs"]
 mod world;
 
-#[cfg(not(target_os = "linux"))]
-fn main() {}
+const ARGS: &str = "COMMONTY_TRY_SESSION";
 
-#[cfg(target_os = "linux")]
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let run = || tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    match args.first().map(String::as_str) {
-        Some("network-service") => {
-            if let Err(e) = commonty_app_network::drive::carrying::started(&args[1..]) {
-                eprintln!("network-service: {e}");
-                std::process::exit(1);
-            }
-        }
-        Some("box") => run().block_on(there::a_box(args[1].as_ref())),
-        Some("app") => run().block_on(there::app(args[1].as_ref(), args[2].as_ref())),
-        _ => println!("run by the machine test network-locked"),
-    }
+fn args() -> Option<Vec<String>> {
+    Some(std::env::var(ARGS).ok()?.lines().map(str::to_string).collect())
 }
 
-#[cfg(target_os = "linux")]
+fn run(f: impl std::future::Future<Output = ()>) {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(f)
+}
+
+#[test]
+fn the_service() {
+    let Some(a) = args() else { return };
+    let ended = commonty_app_network::drive::carrying::started(&a);
+    assert!(ended.is_ok(), "network-service: {ended:?}");
+}
+
+#[test]
+fn the_box() {
+    let Some(a) = args() else { return };
+    run(there::a_box(a[0].as_ref()));
+}
+
+#[test]
+fn the_app() {
+    let Some(a) = args() else { return };
+    run(there::app(a[0].as_ref(), a[1].as_ref()));
+}
+
 mod there {
     use crate::world::*;
     use commonty_app_network::drive::carrying::{self, Way};

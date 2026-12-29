@@ -30,7 +30,7 @@ def told(who, what):
 
 
 def service():
-    return machine.execute("pgrep -f 'session network-service'")[1].split()
+    return machine.execute("pgrep -f '[s]ession the_service'")[1].split()
 
 
 def through(port):
@@ -62,7 +62,7 @@ def changes_over(who):
 def signs_out(who, lingers=False):
     told(who, "quit")
     machine.send_chars("exit\n")
-    machine.wait_until_fails("pgrep -f 'session network-service'", timeout=120)
+    machine.wait_until_fails("pgrep -f '[s]ession the_service'", timeout=120)
     uid = machine.succeed(f"id -u {who}").strip()
     if lingers:
         machine.succeed(f"systemctl is-active user@{uid}.service")
@@ -74,7 +74,7 @@ def quits_and_stays(who, port):
     told(who, "lock")
     assert through(port), "locked, it stays"
     told(who, "quit")
-    machine.wait_until_fails("pgrep -f 'session app'")
+    machine.wait_until_fails("pgrep -f '[s]ession the_app'")
     assert through(port), "closed, it stays"
 
 
@@ -103,7 +103,7 @@ try:
         assert opens("ann")["up"] and service() == [pid]
         told("ann", "unlock")
         assert service() == [pid] and through(port)
-        machine.succeed("pkill -9 -f 'session app'")
+        machine.succeed("pkill -9 -f '[s]ession the_app'")
         assert service() == [pid] and through(port)
         opens("ann")
 
@@ -163,7 +163,7 @@ try:
 
     with subtest("the device removed while it is locked: over within minutes, for good"):
         machine.succeed("touch /srv/box/remove")
-        machine.wait_until_fails("pgrep -f 'session network-service'", timeout=400)
+        machine.wait_until_fails("pgrep -f '[s]ession the_service'", timeout=400)
         assert not through(port)
 finally:
     print(machine.execute("tail -n 60 /home/ann/log /home/ben/log; journalctl -b --no-pager -u attic -n 30")[1])

@@ -6,7 +6,25 @@
 { pkgs, lib, ... }:
 let
   rust = import ../../core/rust.nix { inherit pkgs lib; };
-  session = "${(rust.workspace { }).workspaceMembers.commonty-app-network.testPrograms}/tests/session";
+  # Nix gives a crate its own folder alone: the records its tests share with
+  # core/network's are put beside them
+  programs =
+    (rust.workspace { }).workspaceMembers.commonty-app-network.testPrograms.overrideAttrs
+      (old: {
+        postPatch = (old.postPatch or "") + ''
+          cp -r ${../../core/network/tests/world} tests/world
+          sed -i 's|"../../../core/network/tests/world/mod.rs"|"world/mod.rs"|' tests/*.rs
+        '';
+      });
+  # each of its parts by the name the machine's script looks for. The app starts
+  # what APPIMAGE names, when it lies in APPDIR itself: this, with the service's
+  # arguments. One thread, so that the service's limits are its whole process's
+  session = pkgs.writeShellScript "session" ''
+    part=$1; shift
+    [ "$part" != network-service ] || part=service
+    COMMONTY_TRY_SESSION=$(printf '%s\n' "$@") APPDIR=${programs} APPIMAGE=$0 RUST_TEST_THREADS=1 \
+      exec ${programs}/tests/session "the_$part" --exact --nocapture
+  '';
 in
 {
   nodes.machine =
