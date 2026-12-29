@@ -1165,7 +1165,7 @@ mod tests {
         }
     }
 
-    // where the start line says the games of no named world folder keep theirs,
+    // where the start line says these games keep their worlds,
     // and the settings that name it
     #[test]
     fn a_world_goes_where_the_start_line_says() {
@@ -1180,8 +1180,12 @@ mod tests {
         ] {
             let game = games.game(id).unwrap();
             assert!(game.recipe.startup.contains(says), "{id}: {}", game.recipe.startup);
-            // V Rising's folder of them is named, and holds what is laid out
-            let named: &[&str] = if id.starts_with("v-rising") { &["save-data/Saves"] } else { &[] };
+            // the folders named hold what is laid out
+            let named: &[&str] = match id {
+                "v-rising" | "v-rising-bepinex" => &["save-data/Saves"],
+                "don-t-starve-together" => &["DoNotStarveTogether/config/server/Master/save", "DoNotStarveTogether/config/server/Caves/save"],
+                _ => &[],
+            };
             assert_eq!(game.world, named, "{id}");
             for var in Uploads::of(id).unwrap().settings() {
                 assert!(game.settings.iter().any(|s| s.var == *var), "{id} has no {var}");
