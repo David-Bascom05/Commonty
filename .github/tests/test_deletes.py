@@ -70,7 +70,9 @@ MAY = {
         SPENT: "not_one_pin",
     },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
-    "app/device/src/files.rs": {ASKED: "files"},
+    "app/device/src/files.rs": {ASKED: "own_files"},
+    "app/device/src/given.rs": {"the space has the change, or says for good that this person may not": "back_one"},
+    "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
@@ -80,7 +82,15 @@ MAY = {
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
+    "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
+    "app/device/src/shared/waiting.rs": {
+        # what is shown of a space's list, sealed; the files are on the boxes
+        "the users service, asked now, says the account is in no such space": "space_read_behind",
+        "the account removed this device: made again from the boxes": "space_lists_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
+    "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},
@@ -331,6 +341,11 @@ MAY = {
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
+    "core/storage/store/src/here.rs": {
+        # copies of what the boxes hold; what was not sent yet is in cache/
+        OWN: "put trim",
+        "the account removed this device: copies only": "forget_here",
+    },
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
     "core/storage/store/src/nofollow.rs": {CARRIES: "remove_dir remove_file remove_strict"},

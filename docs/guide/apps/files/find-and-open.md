@@ -11,6 +11,8 @@ description: Browse folders, search names and what is in files, read a file and 
 
 Click **Name**, **Changed** or **Size** over the list to sort by it, and again to turn the order round. The first two buttons at the top right show the files as a **List** or a **Grid**.
 
+To keep a file or folder at hand, right-click it and pick **Star**. It is then under **Starred** at the side, on every device.
+
 ## Search
 
 Type part of a name in **Search files**, at the top. Files and folders with it in their name, and the files in such a folder, show as you type, from every folder. Press Enter to open the first.
@@ -28,6 +30,17 @@ Double-click a file, or tap it on a phone. Text, code and Markdown files are sho
 Any other file shows its name, what kind it is and its size. To use it, click **Save** at the top, or see [Save files on this computer](download.md).
 
 The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder. In a PDF, or once you click a model or a picture, these keys are its own: use the buttons in the top bar.
+
+## Keep files on this device
+
+What you keep opens without a connection.
+
+1. Right-click a file or folder, or press the three dots beside it.
+2. Pick **Keep on this device**.
+
+An arrow beside its name turns green once all of it is here. What is added to a kept folder comes by itself. To undo it, pick **Stop keeping on this device**: the file stays on your boxes. [Storage](../../your-boxes/storage.md) in Settings lists everything you keep.
+
+What you opened lately also stays for a while.
 
 ## See its details
 
@@ -54,6 +67,7 @@ Your photos are in **Photos** there, by their own names, in a folder for each ye
 - **No files yet**: nothing has been added. [Add some](upload.md).
 - **Nothing found**: no name and no file has all of what you typed. Try fewer words, or a shorter part of one.
 - **This could not be shown**: the line under it says why. Click **Try again**.
+- **Not on this device**: you are offline, and it was not kept here. It opens once you are online.
 - A file you added on another device is not there: check that the other device is online and unlocked. The list changes by itself when the file arrives.
 
 ## Related

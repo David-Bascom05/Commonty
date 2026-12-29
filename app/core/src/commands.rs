@@ -19,6 +19,7 @@ pub const COMMANDS: &[&str] = &[
     "lock",
     "leave",
     "activity",
+    "notices",
     "sign_in",
     "manage",
     "mail",
@@ -60,6 +61,7 @@ pub const COMMANDS: &[&str] = &[
     "explain",
     "emoji",
     "files",
+    "here",
 ];
 
 /// The commands a locked window may call: unlocking, signing in or
@@ -418,6 +420,13 @@ pub struct Thing {
     pub size: u64,
     /// seconds since 1970
     pub time: u64,
+    /// saved in a shared space on this device, and not sent yet
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unsent: bool,
+    /// what it is shown as, where that is not its name: a second version
+    /// that an earlier version of the app named by a number
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One thing, decrypted for the window to show and nothing else

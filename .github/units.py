@@ -41,6 +41,8 @@ WALKED = {
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # nothing of it shows in the walk: its own tests and the device's hold it
+    "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
     # nothing in the window uses it yet: its page brings a section of its own
     "commonty-app-backup": ["shell"],
@@ -73,6 +75,7 @@ SCREENS = {
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
+    "app/web/shared/notify": ["shell", "projects"],
     "app/web/shared/pdf": ["files", "pages", "mail"],
     "app/web/shared/file": ["files", "mail", "git"],
     "app/web/shared/video": ["files", "photos", "movies"],

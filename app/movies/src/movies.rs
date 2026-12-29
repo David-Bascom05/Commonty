@@ -29,12 +29,12 @@ use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The person's own library's space.
-const ME: &str = "me";
+pub(crate) const ME: &str = "me";
 const RECENT: usize = 12;
 
 #[derive(Clone)]
-struct Opened {
-    lib: Arc<RwLock<Movies>>,
+pub(crate) struct Opened {
+    pub(crate) lib: Arc<RwLock<Movies>>,
     token: String,
     space: String,
 }
@@ -122,7 +122,7 @@ pub fn forget() {
     crate::movies_cast::locked();
 }
 
-struct Store<'a>(&'a Device);
+pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
@@ -367,6 +367,15 @@ impl MoviesExt for Device {
         // screen is this device's copy, and what needs the client waits there
         self.unlocked_here()?;
         let space = space_of(action)?;
+        // for Files: every film and episode by a name a person reads. Movies shows
+        // the space it did
+        if action["do"] == "named" {
+            let o = opened(self, &space)?;
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let now = commonty_app_device::device::now() as i64;
+            return Ok(json!(crate::movies_named::named(m.library(), |t| shown_as(&m, t, now)).into_iter()
+                .map(|(name, v)| json!({ "id": v.id, "title": v.title, "name": name, "size": v.size, "time": v.added })).collect::<Vec<_>>()));
+        }
         mem(self, |m| m.shown = Some(space.clone()));
         let o = opened(self, &space)?;
         // the person's own storage: progress, ratings, their list and choices
@@ -394,6 +403,7 @@ impl MoviesExt for Device {
                     let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).set_probed(b, found);
                     Ok(())
                 });
+                if space == ME { if let Err(e) = crate::movies_here::take_over(self) { eprintln!("movies: downloads not taken over yet: {e}"); } }
                 if let Err(e) = read { if space == ME { return Err(e); } eprintln!("movies: the family library not read: {e}"); }
                 // the boxes that convert are asked behind (commands.rs)
                 Ok(home_now(self.movies_converts(false), rights))
@@ -446,6 +456,8 @@ impl MoviesExt for Device {
                 };
                 // kept here at once; the person's own storage written with the library free
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).prefs_here(p.clone())?;
+                // what is kept follows how many are kept ahead
+                self.here_soon();
                 Movies::store_prefs(&mine, &p)?;
                 Ok(json!({ "ok": true }))
             }
@@ -462,7 +474,9 @@ impl MoviesExt for Device {
                 if store { send_unsent(&o, &mine)?; }
                 // watched to the end, with auto-remove: its download goes, and
                 // the window asks for the next episodes
-                let want = if store && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
+                // (a person's own is kept as every app's things are: movies_here.rs)
+                if store && space == ME { crate::movies_here::watched(self, v)?; }
+                let want = if store && space != ME && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
                     o.lib.write().unwrap_or_else(|e| e.into_inner()).download_rounds()?
                 } else { Vec::new() };
                 Ok(json!({ "ok": true, "download": want }))
@@ -843,6 +857,10 @@ impl MoviesExt for Device {
     /// on from its last part.
     fn movies_download(&self, action: &Value) {
         let Some(video) = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).map(str::to_string) else { return };
+        if !matches!(space_of(action), Ok(s) if s != ME) {
+            if let Err(e) = crate::movies_here::keep_one(self, &video) { eprintln!("movies: not kept on this device: {e}"); }
+            return;
+        }
         let Some(s) = self.this_sitting() else { return };
         if s.memory(|m: &mut Mem| m.downloading.insert(video.clone(), 0)) != Some(None) { return; }
         let res = (|| -> Result<(), String> {
@@ -947,7 +965,7 @@ pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
     opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
 }
 
-fn opened(device: &Device, space: &str) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
     if let Some(o) = open()? { return Ok(o); }
@@ -1014,7 +1032,7 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
 // changed each time, what was read last is gone over once more where it
 // stands, with nothing asked of storage and the library never held while
 // storage is asked: what another device added is there, the change is kept
-fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+pub(crate) fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     let mut over = None;
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
@@ -1061,12 +1079,19 @@ fn this_device() -> String {
 
 /// A title as the screens draw it: what TMDB said while it may be shown,
 /// else ours.
+// a title's name and year: as looked up, else as it came
+fn shown_as(m: &Movies, t: &library::Title, now: i64) -> (String, Option<u32>) {
+    let found = meta::shown(m.details(&t.id), now);
+    (found.map_or(&t.name, |f| &f.title).clone(), found.and_then(|f| f.year).or(t.year))
+}
+
 fn title_json(m: &Movies, t: &library::Title, now: i64) -> Value {
     let found = meta::shown(m.details(&t.id), now);
+    let (name, year) = shown_as(m, t, now);
     let lib = m.library();
     let count = lib.videos_of(&t.id).count();
     json!({
-        "id": t.id, "kind": t.kind, "name": found.map_or(t.name.as_str(), |f| f.title.as_str()), "year": found.and_then(|f| f.year).or(t.year),
+        "id": t.id, "kind": t.kind, "name": name, "year": year,
         "overview": found.map_or("", |f| f.overview.as_str()), "poster": found.and_then(|f| f.poster.clone()), "backdrop": found.and_then(|f| f.backdrop.clone()),
         "still": t.still, "count": count, "added": lib.videos_of(&t.id).map(|v| v.added).max().unwrap_or(t.added),
         "rating": m.records().get(&t.id).and_then(|r| r.rating), "listed": m.records().get(&t.id).is_some_and(|r| r.listed),
