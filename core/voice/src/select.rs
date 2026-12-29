@@ -31,6 +31,11 @@ impl std::fmt::Display for Unread {
 }
 impl std::error::Error for Unread {}
 
+/// Why a text was not pasted, or may not have been
+pub const LARGE: &str = "What is on your clipboard is too large to be kept meanwhile, so nothing was written";
+pub const UNREAD: &str = "What is on your clipboard could not be kept meanwhile, so nothing was written";
+pub const UNTAKEN: &str = "Nothing there asked for the text: it can only be read, or does not paste";
+
 /// What some password fields show, and give, in place of the letters (GTK's do)
 const COVERS: &[char] = &['●', '•', '∙', '⚫', '⬤', '*', '\u{f12f}'];
 

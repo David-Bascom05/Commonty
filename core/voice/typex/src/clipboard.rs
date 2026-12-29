@@ -2,6 +2,7 @@
 //! letter typed could be a shortcut there (archive, delete); Ctrl+V into a text that can only be read does nothing. What was on the
 //! clipboard, in every form it was there, is put back after. In GNOME on Wayland the desktop hands X's clipboard to every app, and back.
 use crate::{libx11, xlock, Display, Typer};
+use commonty_voice::select::{LARGE, UNREAD, UNTAKEN};
 use libloading::Symbol;
 use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CString};
 use std::sync::{Mutex, OnceLock};
@@ -25,10 +26,6 @@ const QUIET: Duration = Duration::from_millis(150);
 const MOST: usize = 250_000;
 /// What a clipboard says of itself, or by a number that is only good there
 const NOT_KEPT: &[&str] = &["TARGETS", "TIMESTAMP", "MULTIPLE", "SAVE_TARGETS", "DELETE", "INSERT_SELECTION", "INSERT_PROPERTY", "PIXMAP", "BITMAP", "DRAWABLE", "COLORMAP"];
-
-const LARGE: &str = "What is on your clipboard is too large to be kept meanwhile, so nothing was written";
-const UNREAD: &str = "What is on your clipboard could not be kept meanwhile, so nothing was written";
-const UNTAKEN: &str = "Nothing there asked for the text: it can only be read, or does not paste";
 
 /// One form of what is on the clipboard
 struct Item {

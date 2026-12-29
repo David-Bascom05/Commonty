@@ -93,6 +93,7 @@ crate::wayland: impl Platform for Alone<'_>
 crate::wayland: impl Platform for Portal<'_>
 crate::wayland: impl Stopped
 crate::wayland: impl There for Alone<'_>
+crate::wayland: impl There for Portal<'_>
 crate::wayland: pub const APP_ID: &str
 crate::wayland: pub const SILENCE: Duration
 crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String

@@ -2,7 +2,7 @@
 //! thread that answers as xdg-desktop-portal does (Requests with a Response
 //! signal each, the session handle as a string). The real desktops are tried
 //! on the laptop; this holds the protocol as the portal documents it.
-use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, press, presses, Edge, Error, Pressed, Sign, LONGEST};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, press, presses, Edge, Error, Pressed, Sign, CONTROL, LEFT, LONGEST, SHIFT};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -57,6 +57,8 @@ fn bus() -> Bus {
 struct Log {
     bound: Vec<(String, String, String)>,
     keys: Vec<(i32, u32)>,
+    /// the same by the keys' own numbers
+    codes: Vec<(i32, u32)>,
     sessions: Vec<String>,
     decline_next_start: bool,
     /// Start is answered a moment later
@@ -124,7 +126,8 @@ fn fake(address: &str) -> Fake {
                     let assign = l.lock().unwrap().assign.clone();
                     let mut results: HashMap<&str, Value> = HashMap::new();
                     if let Some(t) = assign {
-                        let list: Vec<(String, HashMap<String, Value>)> = if t.is_empty() { vec![] } else { vec![(l.lock().unwrap().bound.last().unwrap().0.clone(), HashMap::from([("trigger_description".to_string(), Value::from(t.clone()))]))] };
+                        let now = |id: &str, t: &str| (id.to_string(), HashMap::from([("trigger_description".to_string(), Value::from(t.to_string()))]));
+                        let list: Vec<(String, HashMap<String, Value>)> = if t.contains('=') { t.split(' ').filter_map(|p| p.split_once('=')).map(|(id, t)| now(id, t)).collect() } else if t.is_empty() { vec![] } else { vec![now(&l.lock().unwrap().bound.last().unwrap().0, &t)] };
                         results.insert("shortcuts", Value::from(list));
                     }
                     respond(&token_of(&opts), 0, results);
@@ -166,6 +169,11 @@ fn fake(address: &str) -> Fake {
                     l.lock().unwrap().keys.push((keysym, state));
                     c.reply(&header, &()).unwrap();
                 }
+                "NotifyKeyboardKeycode" => {
+                    let (_s, _o, code, state): (ObjectPath, HashMap<String, OwnedValue>, i32, u32) = msg.body().deserialize().unwrap();
+                    l.lock().unwrap().codes.push((code, state));
+                    c.reply(&header, &()).unwrap();
+                }
                 _ => {}
             }
         }
@@ -181,16 +189,16 @@ fn signal(f: &Fake, name: &str, session: &str, id: &str) {
 fn the_shortcut_is_bound_once_and_its_press_and_release_come_and_nothing_else() {
     let b = bus();
     let f = fake(&b.1);
-    let (mut sc, closer) = bind(Some(&b.1), APP, "dictate", "Dictate: hold to talk", "CTRL+ALT+space").expect("bound");
+    let (mut sc, closer) = bind(Some(&b.1), APP, &[("dictate", "Dictate: hold to talk", "CTRL+ALT+space")]).expect("bound");
     assert_eq!(f.log.lock().unwrap().bound, [("dictate".into(), "Dictate: hold to talk".into(), "CTRL+ALT+space".into())]);
     let session = f.log.lock().unwrap().sessions[0].clone();
     // another shortcut of this session, and a session that is not ours: neither is heard
     signal(&f, "Activated", &session, "other");
     signal(&f, "Activated", "/org/freedesktop/portal/desktop/session/x/y", "dictate");
     signal(&f, "Activated", &session, "dictate");
-    assert_eq!(sc.wait(), Some(Edge::Down));
+    assert_eq!(sc.wait(), Some((0, Edge::Down)));
     signal(&f, "Deactivated", &session, "dictate");
-    assert_eq!(sc.wait(), Some(Edge::Up));
+    assert_eq!(sc.wait(), Some((0, Edge::Up)));
     // dropping the closer ends the wait
     drop(closer);
     assert_eq!(sc.wait(), None);
@@ -221,7 +229,7 @@ fn another_program_on_the_bus_is_not_the_portal() {
     f.log.lock().unwrap().slow = false;
 
     // nor does its press of the shortcut
-    let (mut sc, _closer) = bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").unwrap();
+    let (mut sc, _closer) = bind(Some(&b.1), APP, &[("dictate", "d", "CTRL+x")]).unwrap();
     let session = f.log.lock().unwrap().sessions.last().unwrap().clone();
     let press = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
     let me = sc.connection().unique_name().unwrap().to_string();
@@ -230,7 +238,7 @@ fn another_program_on_the_bus_is_not_the_portal() {
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     signal(&f, "Deactivated", &session, "dictate");
-    assert_eq!(sc.wait(), Some(Edge::Up), "the forged press was not heard");
+    assert_eq!(sc.wait(), Some((0, Edge::Up)), "the forged press was not heard");
 }
 
 #[test]
@@ -266,7 +274,7 @@ fn keys_are_typed_by_keysym_press_then_release_and_a_no_is_a_no() {
 fn no_portal_on_the_bus_is_told_so() {
     let b = bus();
     // nothing owns the portal's name here
-    assert!(matches!(bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").err(), Some(Error::NoPortal | Error::Failed(_))));
+    assert!(matches!(bind(Some(&b.1), APP, &[("dictate", "d", "CTRL+x")]).err(), Some(Error::NoPortal | Error::Failed(_))));
 }
 
 #[test]
@@ -275,12 +283,53 @@ fn the_app_says_who_it_is_and_the_trigger_the_person_chose_is_reported() {
     let f = fake(&b.1);
     // the person changed the trigger in the desktop's own dialog
     f.log.lock().unwrap().assign = Some("Ctrl+Super+D".into());
-    let (sc, _c) = bind(Some(&b.1), APP, "dictate", "Dictate: hold to talk", "CTRL+ALT+space").unwrap();
-    assert_eq!(sc.trigger.as_deref(), Some("Ctrl+Super+D"));
+    let (sc, _c) = bind(Some(&b.1), APP, &[("dictate", "Dictate: hold to talk", "CTRL+ALT+space")]).unwrap();
+    assert_eq!(sc.given, [Some("Ctrl+Super+D".to_string())]);
     // a desktop that sends no list is taken to have bound it, with no trigger to show
     f.log.lock().unwrap().assign = None;
-    let (sc2, _c2) = bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").unwrap();
-    assert_eq!(sc2.trigger, None);
+    let (sc2, _c2) = bind(Some(&b.1), APP, &[("dictate", "d", "CTRL+x")]).unwrap();
+    assert_eq!(sc2.given, [Some(String::new())]);
+}
+
+#[test]
+fn two_shortcuts_are_asked_for_in_one_question_and_each_says_which_it_is() {
+    let b = bus();
+    let f = fake(&b.1);
+    let two = [("dictate", "Dictate", "CTRL+ALT+space"), ("command", "Selected text", "CTRL+ALT+SHIFT+space")];
+    f.log.lock().unwrap().assign = Some("dictate=Ctrl+Alt+Space command=Ctrl+J".into());
+    let (mut sc, _c) = bind(Some(&b.1), APP, &two).unwrap();
+    let asked = { let l = f.log.lock().unwrap(); (l.bound.len(), l.sessions.len()) };
+    assert_eq!(asked, (2, 1));
+    assert_eq!(sc.given, [Some("Ctrl+Alt+Space".to_string()), Some("Ctrl+J".to_string())]);
+    let session = f.log.lock().unwrap().sessions[0].clone();
+    for (id, name, comes) in [("command", "Activated", (1, Edge::Down)), ("dictate", "Activated", (0, Edge::Down)), ("command", "Deactivated", (1, Edge::Up))] {
+        signal(&f, name, &session, id);
+        assert_eq!(sc.wait(), Some(comes));
+    }
+    // the person took the second out: the first is there all the same. Not the other way round
+    f.log.lock().unwrap().assign = Some("dictate=Ctrl+Alt+Space".into());
+    assert_eq!(bind(Some(&b.1), APP, &two).unwrap().0.given, [Some("Ctrl+Alt+Space".to_string()), None]);
+    f.log.lock().unwrap().assign = Some("command=Ctrl+J".into());
+    assert_eq!(bind(Some(&b.1), APP, &two).err(), Some(Error::NotBound));
+}
+
+#[test]
+fn keys_with_one_held_go_by_their_numbers_after_the_persons_own_are_let_go() {
+    let b = bus();
+    let f = fake(&b.1);
+    let (kb, _closer, _) = keyboard(Some(&b.1), APP, None).unwrap();
+    kb.with_held(CONTROL, &[47], &|| true).unwrap();
+    let codes = std::mem::take(&mut f.log.lock().unwrap().codes);
+    let (first, rest) = codes.split_at(codes.len() - 4);
+    assert!(first.iter().all(|k| k.1 == 0) && [29, 97, 42, 54, 56, 100, 125, 126].iter().all(|k| first.contains(&(*k, 0))), "{first:?}");
+    assert_eq!(rest, [(29, 1), (47, 1), (47, 0), (29, 0)]);
+    // a lock in the middle: not one key more, and none stays down
+    let n = std::cell::Cell::new(0);
+    let still = || n.replace(n.get() + 1) < 3;
+    assert_eq!(kb.with_held(SHIFT, &[LEFT; 50], &still), Err(Error::Ended));
+    let codes = f.log.lock().unwrap().codes.clone();
+    assert_eq!(codes[8..], [(42, 1), (105, 1), (105, 0), (105, 1), (105, 0), (42, 0)]);
+    assert!(f.log.lock().unwrap().keys.is_empty());
 }
 
 #[test]
@@ -288,7 +337,7 @@ fn a_shortcut_the_person_took_out_of_the_list_is_not_bound() {
     let b = bus();
     let f = fake(&b.1);
     f.log.lock().unwrap().assign = Some(String::new());
-    assert_eq!(bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").err(), Some(Error::NotBound));
+    assert_eq!(bind(Some(&b.1), APP, &[("dictate", "d", "CTRL+x")]).err(), Some(Error::NotBound));
 }
 
 #[test]
@@ -312,7 +361,7 @@ fn the_keyboard_session_is_kept_by_a_token_and_a_keyboard_not_allowed_is_a_no() 
 fn a_desktop_that_does_not_know_the_program_says_so() {
     let b = bus();
     let _f = fake(&b.1);
-    assert_eq!(bind(Some(&b.1), "org.other.app", "dictate", "d", "CTRL+x").err(), Some(Error::Unknown));
+    assert_eq!(bind(Some(&b.1), "org.other.app", &[("dictate", "d", "CTRL+x")]).err(), Some(Error::Unknown));
 }
 
 #[test]
