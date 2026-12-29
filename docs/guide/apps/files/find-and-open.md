@@ -40,6 +40,8 @@ What you keep opens without a connection.
 
 An arrow beside its name turns green once all of it is here. What is added to a kept folder comes by itself. To undo it, pick **Stop keeping on this device**: the file stays on your boxes. [Storage](../../your-boxes/storage.md) in Settings lists everything you keep.
 
+It works in a shared space too, for files up to 16 MB. When you leave the space, they go from this device.
+
 What you opened lately also stays for a while.
 
 ## See its details

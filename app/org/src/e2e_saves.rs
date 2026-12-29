@@ -644,6 +644,60 @@ fn a_shared_file_opened_here_opens_with_no_connection() {
     });
 }
 
+// Kept here and never opened: a file and a folder of a space come by
+// themselves, with what is added to the folder and under a new name, and open
+// with no connection after a restart. Out of the space, they go
+#[test]
+fn a_shared_file_kept_here_opens_though_it_never_was() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.shared_save_file(id, "lake/a.txt", b"the lake").unwrap();
+        ann.shared_save_file(id, "other.txt", b"not kept").unwrap();
+        let of = |d: &Device, name: &str| d.things().unwrap().into_iter().find(|t| t.name == name).unwrap().namespace.unwrap();
+        let text = |d: &Device, name: &str| d.space_view(name, Some(&of(d, name))).map(|v| v.text.unwrap());
+        within("the list has them", || ann.things().unwrap().len() == 3);
+        let plan = format!("//{id}/{}/plan.txt", of(&ann, "plan.txt"));
+        let kept = json!([{ "app": "files", "id": plan, "title": "plan.txt" }, { "app": "files", "id": format!("//{id}//lake/"), "title": "lake" }]);
+        let none = json!([{ "app": "files", "id": format!("//{id}//sea/"), "title": "sea" }]);
+        assert!(ann.here(&json!({ "do": "keep", "things": none })).is_err(), "no such folder");
+        let size = ann.here(&json!({ "do": "size", "things": kept })).unwrap();
+        assert_eq!((size["bytes"].as_u64(), size["have"].as_u64(), copies(&ann)), (Some(16), Some(0), 0));
+        ann.here(&json!({ "do": "keep", "things": kept })).unwrap();
+        let has = |d: &Device, i: usize, files: u64, bytes: u64| {
+            let l = d.here(&json!({ "do": "list" })).unwrap();
+            let t = &l["things"][i];
+            (t["files"].as_u64(), t["bytes"].as_u64(), t["have"].as_u64()) == (Some(files), Some(bytes), Some(bytes))
+        };
+        within("both are here", || has(&ann, 0, 1, 8) && has(&ann, 1, 1, 8));
+        assert_eq!(copies(&ann), 2, "and nothing else");
+
+        ann.shared_save_file(id, "lake/b.txt", b"more").unwrap();
+        within("what is new in the folder follows", || { let _ = ann.things(); has(&ann, 1, 2, 12) });
+        ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": of(&ann, "plan.txt"), "from": "plan.txt", "to": "moved.txt" }] })).unwrap()).unwrap();
+        within("it is kept under its new name", || {
+            let _ = ann.shared_maintenance();
+            let _ = ann.things();
+            has(&ann, 0, 1, 8) && ann.here(&json!({ "do": "list" })).unwrap()["things"][0]["id"].as_str().unwrap().ends_with("/moved.txt")
+        });
+
+        cut.store(true, SeqCst);
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        for (name, is) in [("moved.txt", "the plan"), ("lake/a.txt", "the lake"), ("lake/b.txt", "more")] {
+            assert_eq!(text(&ann, name).unwrap(), is, "{name}");
+        }
+        assert!(text(&ann, "other.txt").is_err(), "not kept, never opened");
+
+        cut.store(false, SeqCst);
+        reached(&ann);
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
+        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        let _ = org(json!({ "do": "leave", "id": id }));
+        within("out of the space, they go", || { let _ = ann.things(); copies(&ann) == 0 });
+    });
+}
+
 // Taken out of the space: what was opened stays while nobody answers, and is
 // off the disk the first time the device hears of it, whatever is on the screen
 #[test]

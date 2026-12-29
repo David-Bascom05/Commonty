@@ -74,6 +74,12 @@ const answers = {
   },
   org: ({ action }) => (action.do === "spaces" ? { current: null, spaces: [{ id: null, title: "sam", sections: ["files"] }, { id: "b1", title: "ourfamily", kind: "family", sections: ["files"], adds: true }, { id: "b2", title: "acme", kind: "work", sections: ["files"], adds: false }] } : null),
   set_setting: ({ name, value }) => ({ [name]: value }),
+  here: ({ action: a }) => {
+    const is = (t) => a.things.some((x) => x.id === t.id);
+    if (a.do === "keep") device.kept = [...(device.kept ?? []).filter((t) => !is(t)), ...a.things.map((t) => ({ ...t, files: 1, bytes: 5, have: 5, gone: false }))];
+    if (a.do === "letGo") device.kept = device.kept.filter((t) => !is(t));
+    return { things: device.kept ?? [], lately: 0, waits: { why: "nothing" }, busy: false };
+  },
   movies: ({ action }) => (action.do === "named" ? device.films : { ok: true }),
   music: ({ action }) => (action.do === "named" ? device.songs : { ok: true }),
   photos: ({ action }) => {
@@ -717,6 +723,34 @@ tests["sharing asks first, with who reads it"] = async () => {
   await until("closed", () => !document.querySelector(".c-popup"));
 };
 
+tests["a space's file and folder are kept on this device, each by its own id"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), here = await import("/here.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, thing = "7".repeat(64);
+  const f = (name, more = {}) => ({ namespace: thing, name, size: 5, time: now, ...more });
+  doing.list = () => ({ things: [f("lake/a.txt"), f("plan.txt"), f("large.bin", { size: 17 * 1024 * 1024 }), f("new.txt", { unsent: true })], folders: [], renames: true });
+  const labels = () => all(".c-menu button").map((b) => b.textContent);
+  const menu = async (id) => {
+    document.querySelector(".c-menu")?.remove();
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    await until("a menu", () => labels().includes("Open"));
+  };
+  const KEEP = "Keep on this device";
+  try {
+    await pickSpace("b1"); go("files"); await until("the space's files", () => names().includes("plan.txt"));
+    for (const id of ["large.bin", "new.txt"]) { await menu(id); check(`${id}: none to keep`, !labels().includes(KEEP), labels()); }
+    for (const id of ["plan.txt", "lake"]) {
+      await menu(id);
+      all(".c-menu button").find((b) => b.textContent === KEEP).click();
+      await until(`${id} is marked`, () => row(id).querySelector(".c-here"));
+    }
+    const ids = here.kept().things.map((t) => t.id).join();
+    check("by the space, the item and the name", ids === `//b1/${thing}/plan.txt,//b1//lake/`, ids);
+    go("files", { folder: "lake" }); await until("in the folder", () => names().join() === "lake/a.txt");
+    check("what is in it is marked too", row("lake/a.txt").querySelector(".c-here"));
+  } finally { doing.list = list; document.querySelector(".c-menu")?.remove(); await pickSpace(null); }
+};
+
 tests["a space's file says who has it, and only what one gave is taken back"] = async () => {
   const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
   await fresh(["mine.txt"]);
@@ -752,7 +786,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     files.look({ details: false });
     device.asked = []; await press("lake", "Take back"); await until("the question", () => document.querySelector(".c-popup"));
     const text = document.querySelector(".c-popup").textContent;
-    check("what goes, for whom, and what stays", ["Take lake back from ourfamily?", "1 file.", "deleted there for everyone, for good", "What others added stays."].every((s) => text.includes(s)), text);
+    check("what goes, for whom, and what stays", ["Take lake back from ourfamily?", "1 file.", "goes to the Trash there, for everyone", "What others added stays."].every((s) => text.includes(s)), text);
     check("asked before it is done", !device.asked.some((a) => a.do === "takeBack"), device.asked);
     document.querySelector(".c-popup .c-btn.danger").click(); await until("asked", () => device.asked.some((a) => a.do === "takeBack"));
     check("exactly one's own", JSON.stringify(device.asked.find((a) => a.do === "takeBack").files) === JSON.stringify(gave), device.asked);

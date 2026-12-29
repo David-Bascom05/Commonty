@@ -12,7 +12,7 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 mod names;
-mod opened;
+pub(crate) mod opened;
 mod placed;
 mod waiting;
 pub use names::Rename;
