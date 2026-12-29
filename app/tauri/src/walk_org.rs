@@ -252,7 +252,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceMenu", "document.querySelector('.fs-pane header button').click(); document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 }))",
      "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Keep on this device,Rename,Move,Move to ourfamily,Move to garden-club,Who has it,Delete' && !document.querySelector('.c-menu button:disabled')"),
     // out of it: asked first, with who reads it there
-    ("SpaceAcross", "__w.click('.c-menu button', 'Move to ourfamily')",
+    ("SpaceAcross", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Move to ourfamily'), 300)",
      "=document.querySelector('.c-popup')?.textContent.includes('Move overview.txt to ourfamily?') && document.querySelector('.c-popup').textContent.includes('Can open and change: david, ann') && !document.querySelector('.c-popup .c-btn.primary').disabled"),
     ("SpaceAcrossNot", "document.querySelector('.c-popup .c-btn.quiet').click()", "=!document.querySelector('.c-popup')"),
     ("SpaceRename", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Rename'), 300)", "=document.querySelector('.fs-row .fs-name')?.value === 'overview.txt'"),
