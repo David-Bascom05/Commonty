@@ -10,6 +10,7 @@ import { popup, confirmPopup } from "../../kit/popup.js";
 import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
+import { computerDesktop } from "./desktop.js";
 import { computerTerminal } from "./terminal.js";
 import { afterPurge, backupLine } from "./backups.js";
 import { computerSettings, computersSettings, terminals } from "./settings.js";
@@ -590,6 +591,8 @@ export const computer = {
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
               Object.assign(terminalButton(c), { disabled: c.state !== "running" }),
+              terminals() ? el("c-button", { label: "Open desktop", variant: "secondary", disabled: c.state !== "running",
+                onclick: () => go("computerDesktop", { id: c.id, name: c.name }) }) : null,
               terminals() ? el("c-button", { label: "Open website or program", variant: "secondary", disabled: c.state !== "running",
                 onclick: () => import("./reach.js").then((m) => m.reachPopup(c)).catch(fail) }) : null),
             el("p", { className: "cp-addr mono", text: c.address })),
@@ -641,4 +644,4 @@ export const computer = {
   leave() { clearInterval(ticker); },
 };
 
-export const screens = { computers, computer, computerTerminal, computersSettings, computerSettings };
+export const screens = { computers, computer, computerDesktop, computerTerminal, computersSettings, computerSettings };

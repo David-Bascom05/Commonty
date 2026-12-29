@@ -3651,6 +3651,14 @@ fn desktop() -> Vec<Step> {
         s("ComputerReachRefused", "__w.type('.cp-reach-by input', '1'); __w.click('.cp-reach-by button', 'Open')", "=document.querySelector('.c-toast.error:last-child')?.textContent.includes('nothing answers there')"),
         s("ComputerReachOver", "__w.click('.cp-reach-pop button', 'Disconnect')", "=!document.querySelector('.c-veil')"),
         // no terminal opened: said, never nothing
+        s("ComputerDesktop", "__w.click('.cp-connect button', 'Open desktop')", "=document.querySelector('.cp-desk')?.textContent.includes('build has no desktop yet')"),
+        s("ComputerDesktopFailed", "__w.click('.cp-desk button', 'Install desktop')", "=document.querySelector('.cp-desk')?.textContent.includes('enough free space') && Boolean(document.querySelector('.cp-desk c-button'))"),
+        s("ComputerDesktopInstalling", "__w.click('.cp-desk button', 'Try again')", "=document.querySelector('.cp-desk')?.textContent.includes('It takes a few minutes')"),
+        s("ComputerDesktopOpen", "", "=(() => { const c = document.querySelector('.cp-desk canvas'); if (!c || c.width < 1) return false; const p = c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data; return p[0] === 200 && p[1] === 200 && !document.querySelector('.c-toast.error') && [...document.querySelectorAll('.cp-desk-acts c-button')].filter((b) => !b.hidden).length === 3; })()"),
+        s("ComputerDesktopLocked", "window.dispatchEvent(new CustomEvent('commonty-locked'))", "=!document.querySelector('.cp-desk').childElementCount"),
+        s("ComputerDesktopAgain", "__w.click('.cp-term-head button', 'build'); setTimeout(() => __w.click('.cp-connect button', 'Open desktop'), 300)", "=Boolean(document.querySelector('.cp-desk canvas'))"),
+        s("ComputerDesktopEnd", "__w.click('.cp-desk-acts button', 'End desktop')", "=document.querySelector('.c-popup-text')?.textContent.includes('what is not saved there is lost')"),
+        s("ComputerDesktopEnded", "__w.click('.c-veil button', 'End desktop')", "=document.querySelector('.cp-one h1')?.textContent === 'build'"),
         s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal opened') && !document.querySelector('.cp-connect button').disabled"),
         // no terminal program here: in the app, whatever the setting says
         s("ComputerTerminalNone", "__w.world({ noTerminal: true }).then(() => { window.__cpTerm = document.querySelector('.cp-one h1').textContent; __w.click('.cp-connect button', 'Open terminal'); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),

@@ -1,4 +1,5 @@
 # commonty-app-computers: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod desktop
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod reach
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod terminal
 crate: impl Service for Computers
@@ -77,6 +78,9 @@ crate::computers: pub trait ComputersExt :: fn nows_kept(&self, sitting: &Sittin
 crate::computers: pub trait ComputersExt :: fn seal_kept(&self, file: &str, v: &Value)
 crate::computers: pub trait ComputersExt :: fn unsealed(&self, file: &str, username: &str) -> Option<Value>
 crate::computers: pub use commonty_app_device::ask_pace::openssh_public
+crate::desktop: pub fn open(mut login: Login) -> Result<(Arc<One>, Typing), String>
+crate::desktop: pub fn state(said: &str) -> Result<Value, String>
+crate::desktop: pub fn told(login: Login, what: &str) -> Result<Value, String>
 crate::images: impl ImagesExt for Device
 crate::images: pub fn attach(answer: &mut Value, builds: &Value)
 crate::images: pub trait ImagesExt
@@ -96,6 +100,7 @@ crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] impl std::io:
 crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn between(s: std::net::TcpStream, address: &str)
 crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn end(child: &mut std::process::Child)
 crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn why(child: &mut std::process::Child) -> No
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn words(no: No) -> String
 crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a>
 crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a> :: pub carry: &'a dyn Fn(std::net::TcpStream)
 crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a> :: pub keys: &'a[SigningKey]
@@ -114,8 +119,10 @@ crate::keys: #[derive(Debug, PartialEq)] pub enum Look
 crate::keys: #[derive(Debug, PartialEq)] pub enum Look :: Closed
 crate::keys: #[derive(Debug, PartialEq)] pub enum Look :: Fine
 crate::keys: #[derive(Debug, PartialEq)] pub enum Look :: Later
+crate::keys: impl Login<'_> :: pub fn fed(mut self, more: &[String], script: Option<&str>, into: Option<std::process::Stdio>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No>
 crate::keys: impl Login<'_> :: pub fn run(self, script: &str) -> Result<(), No>
-crate::keys: impl Login<'_> :: pub fn start(mut self, more: &[String], script: Option<&str>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No>
+crate::keys: impl Login<'_> :: pub fn said(self, script: &str) -> Result<String, No>
+crate::keys: impl Login<'_> :: pub fn start(self, more: &[String], script: Option<&str>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No>
 crate::keys: pub const FOLDER: &str
 crate::keys: pub const OFFERED: usize
 crate::keys: pub fn line(k: &SigningKey) -> String
@@ -222,6 +229,7 @@ crate::saves: pub trait Source :: fn write(&self, path: &str, bytes: &[u8]) -> R
 crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken
 crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub data: Vec<u8>
 crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub ended: Option<i32>
+crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub why: Option<String>
 crate::terminal: #[derive(Default)] pub struct Terminals
 crate::terminal: impl Drop for Terminals
 crate::terminal: impl One
@@ -240,6 +248,7 @@ crate::terminal: impl commonty_app_device::sitting::OfSitting for Terminals
 crate::terminal: pub const MOST_HELD: usize
 crate::terminal: pub const MOST_OPEN: usize
 crate::terminal: pub const MOST_TYPED: usize
+crate::terminal: pub fn held_by(ours: std::fs::File, child: Child) -> std::io::Result<(Arc<One>, Typing)>
 crate::terminal: pub fn run(mut command: Command, cols: u16, rows: u16) -> Result<(Arc<One>, Typing), String>
 crate::terminal: pub struct One
 crate::terminal: pub struct Typing(std::fs::File, Receiver<Vec<u8>>)

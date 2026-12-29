@@ -21,6 +21,17 @@ On macOS and Linux you can open what runs on the computer, such as a site you ar
 
 It stays open until you click **Disconnect** or Commonty locks.
 
+## Open its desktop
+
+On macOS and Linux you can use a computer with windows and a mouse.
+
+1. Open the computer and click **Open desktop**.
+2. The first time, click **Install desktop**. It takes a few minutes and about 1 GB of the computer's disk.
+
+What is open there stays open when you leave the page or Commonty locks. **End desktop** closes all of it.
+
+To bring text over, copy it here, click **Paste text**, then paste it there. The other way, copy it there and click **Copy text**. There is no sound.
+
 ## From your terminal
 
 On macOS and Linux, turn the command on as for [Files](../files/command-line.md), switching on **Computers** in **Settings**, under **Services**. Then:

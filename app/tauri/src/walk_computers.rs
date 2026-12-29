@@ -107,6 +107,38 @@ fn listed(w: &[Made]) -> Value {
     v
 }
 
+/// how far dev's desktop is: none, one install that failed, installing, there
+static DESKTOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A screen of 64 by 48 in one colour, as a VNC server sends it (RFC 6143):
+/// what noVNC says back is read and let go
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn screen() -> Result<u64, String> {
+    use std::os::{fd::OwnedFd, unix::{net::UnixStream, process::CommandExt}};
+    const SAYS: &str = r"hears() { head -c $1 >/dev/null; }
+printf 'RFB 003.008\n'; hears 12; printf '\001\001'; hears 1; printf '\000\000\000\000'; hears 1
+printf '\000\100\000\060\040\030\000\001\000\377\000\377\000\377\000\010\020\000\000\000\000\000\000\003dev'; hears 20
+printf '\000\000\000\001\000\000\000\000\000\100\000\060\000\000\000\000'; head -c 12288 /dev/zero | tr '\000' '\310'
+exec cat >/dev/null";
+    let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
+    let into = theirs.try_clone().map_err(|e| e.to_string())?;
+    let child = std::process::Command::new("sh").arg("-c").arg(SAYS).stdin(OwnedFd::from(into)).stdout(OwnedFd::from(theirs)).stderr(std::process::Stdio::piped())
+        .process_group(0).spawn().map_err(|e| e.to_string())?;
+    held(commonty_app_computers::terminal::held_by(std::fs::File::from(OwnedFd::from(ours)), child).map_err(|e| e.to_string())?)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn held((one, typing): (std::sync::Arc<commonty_app_computers::terminal::One>, commonty_app_computers::terminal::Typing)) -> Result<u64, String> {
+    let n = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().add(&one)?;
+    std::thread::spawn(move || typing.run());
+    std::thread::spawn(move || one.read(|| {
+        if let Some(app) = crate::walk::APP.get() {
+            crate::tell::changed(app, &["computers-terminal"]);
+        }
+    }));
+    Ok(n)
+}
+
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
     if action["do"] == "list" {
         let began = Instant::now();
@@ -171,14 +203,22 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             let local = if action["id"] == "0123456789abcdef" { crate::walk_ssh::command("dev")?.unwrap_or(local) } else { local };
             let size = |k: &str| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(80);
             let (one, typing) = commonty_app_computers::terminal::run(local, size("cols"), size("rows"))?;
-            let n = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().add(&one)?;
-            std::thread::spawn(move || typing.run());
-            std::thread::spawn(move || one.read(|| {
-                if let Some(app) = crate::walk::APP.get() {
-                    crate::tell::changed(app, &["computers-terminal"]);
-                }
-            }));
-            Ok(json!({ "terminal": n }))
+            Ok(json!({ "terminal": held((one, typing))? }))
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        "desktopOpen" => Ok(json!({ "terminal": screen()? })),
+        "desktopEnd" => Ok(Value::Null),
+        // the first install fails; the second is there at the next look
+        what @ ("desktop" | "desktopInstall") => {
+            use std::sync::atomic::Ordering::SeqCst;
+            let at = DESKTOP.load(SeqCst);
+            let at = if what == "desktopInstall" || at == 2 { DESKTOP.fetch_add(1, SeqCst) + 1 } else { at };
+            Ok(match at {
+                0 => json!({ "state": "none" }),
+                1 => json!({ "state": "failed", "why": "E: You don't have enough free space in /var/cache/apt/archives/." }),
+                2 => json!({ "state": "installing" }),
+                _ => json!({ "state": "ready" }),
+            })
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>

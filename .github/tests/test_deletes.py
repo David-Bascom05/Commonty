@@ -44,7 +44,7 @@ MAY = {
         "a person deleted that chat, and the deletion is kept; one not read clears nothing": "clear_chats",
     },
     "app/computers/src/kept.rs": {ASKED: "told"},
-    "app/computers/src/keys.rs": {OWN: "start"},
+    "app/computers/src/keys.rs": {OWN: "fed"},
     "app/core/src/crash.rs": {
         ASKED: "drop_all remove",
         SPENT: "adopt_native",
