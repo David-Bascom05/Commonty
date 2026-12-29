@@ -52,8 +52,10 @@ export async function standIn(dir, see) {
     keep: (a) => {
       const old = items.find((l) => l.id === a.id);
       if (old) Object.assign(old, { user: a.user, password: a.password });
-      else items.push(login(`new${items.length}`, a.name, a.user, a.origin, { password: a.password }));
-      if (a.folder) see(`in folder ${JSON.stringify(a.folder)}`);
+      else {
+        items.push(login(`new${items.length}`, a.name, a.user, a.origin, { password: a.password }));
+        see(`in folder ${JSON.stringify(a.folder ?? null)}`);
+      }
       return {};
     },
   };
