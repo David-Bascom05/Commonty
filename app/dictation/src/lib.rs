@@ -665,14 +665,14 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
     // what to expect, for the words shown while the person speaks
     rec.hint(settings.languages, vocab.context(400));
     let run = rec.start(kind, microphone)?;
+    // never the recorder itself: a lock drops it, and the microphone with it
+    let watched = Watched(Arc::downgrade(&rec), run);
     let meeting = (kind == Kind::Meeting).then(|| new_id(api.device));
     let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice, l.with) = (meeting, None, Some(with)));
-    // never the recorder itself: a lock drops it, and the microphone with it
-    let watched = Arc::downgrade(&rec);
     let id = api.device.to_string();
-    device.behind(APP, move |sitting| {
+    let begun = device.behind(APP, move |sitting| {
         while working(sitting) {
-            match watched.upgrade() {
+            match watched.0.upgrade() {
                 // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
                 Some(r) if left_alone(sitting, run) || (r.is_full(run) && (is_talk(sitting, run) || is_command(sitting, run))) => return r.cancel_run(run),
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
@@ -681,12 +681,21 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        // locked: an earlier recording that is still worked out may hold the recorder, and the microphone with it
-        if let Some(r) = watched.upgrade() {
-            r.cancel_run(run);
-        }
     });
-    Ok(run)
+    // no watch, and so closed again
+    if begun { Ok(run) } else { Err("The recording could not begin".into()) }
+}
+
+/// The watch over a recording: no recording goes on without it. An earlier one that is still worked out may hold the recorder over a
+/// lock, and the microphone with it; and a lock that comes at once leaves the watch no time to begin
+struct Watched(std::sync::Weak<Recorder>, u64);
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Some(r) = self.0.upgrade() {
+            r.cancel_run(self.1);
+        }
+    }
 }
 
 /// How long the page of a recording spoken into a message may be silent about it: it asks twice a second

@@ -80,6 +80,8 @@ crate: impl Viewer :: pub fn made_sheets(&self, how: Sheets, cancel: &Cancel) ->
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
+crate: impl Viewer :: pub fn numberable(&self, cancel: &Cancel) -> Result<usize, Failure>
+crate: impl Viewer :: pub fn numbered(&self, to: &Value, cancel: &Cancel) -> Result<(Vec<u8>, u64), Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn open_with(bytes: impl Into<Arc<Vec<u8>>>, password: &str, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>

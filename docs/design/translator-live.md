@@ -594,6 +594,34 @@ Median / slowest tenth, from the end of the sentence:
 - **Silence after only 160 or 240 ms** falls inside words: Mandarin ones came
   out twice, and 4.2 to 5.3% were misheard.
 
+### Dense talk
+
+Why the slowest tenth of the four meetings came later (13.6 instead of 11.2 s):
+one of them has more words than the voice can say. At 1.3 its words take 111%
+of the time (113% with the 6 words more the listener then wrote), so the voice
+falls behind by the minute: from 3 s in the first 20 s of it to 14 s. The other
+three stayed as they were (10.3 to 9.5, 10.0 to 10.6 and 7.6 to 7.6 s).
+
+Built, 2026-12-29: a voice still behind at 1.3 goes on to 1.5, from 2 s waited,
+wholly at 4 s. And Faster, a person's choice: up to 1.5 in ordinary talk too.
+The app's own queue on the same recordings, from when a word is written, median
+/ slowest tenth. Calculated, not heard:
+
+| | Before | Normal | Faster |
+| --- | --- | --- | --- |
+| Four Mandarin meetings into English | 6.1 / 13.6 s | 4.7 / 8.1 s | 3.5 / 7.0 s |
+| The densest of them | 12.9 / 14.6 s | 5.9 / 8.8 s | 4.4 / 7.4 s |
+| Read English into Mandarin | 1.8 / 2.7 s | 1.8 / 2.7 s | 1.8 / 2.5 s |
+| Read Mandarin into English | 1.8 / 2.8 s | 1.8 / 2.8 s | 1.7 / 2.6 s |
+| Words faster than 1.3: meetings, read into Mandarin, into English | none | 51, 0, 2% | 83, 34, 47% |
+
+- **No word is left out for it.** Of 1,524 words given to the voice in the
+  meetings it left out two sounds of thinking and one word said twice, and
+  said "it is" as "it's".
+- **Not built: going on to the newest line when 8 s behind.** 10.3 s for the
+  slowest tenth instead of 9.4 (a simpler count of the same), and 5% of the
+  words only on the screen.
+
 ### Work in half an hour
 
 What warms the phone, counted in the same replays with its computing times. It
