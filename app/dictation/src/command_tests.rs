@@ -249,7 +249,7 @@ fn the_key_pressed_there_writes_what_waits_and_only_over_those_words() {
         pressed(s, &mut app, &me).unwrap().unwrap();
         assert_eq!(app.all(), "Dear Ann, it are late. Bye");
         // old words with a line break: refused before the person goes there
-        let before = std::mem::replace(&mut app.field.1, "it\nare late".into());
+        app.field.1 = "it\nare late".into();
         let two = taken_from(s, &app);
         arm(s, two, &json!({ "text": "It is late" })).unwrap();
         pressed(s, &mut app, &me).unwrap().unwrap();
@@ -257,7 +257,6 @@ fn the_key_pressed_there_writes_what_waits_and_only_over_those_words() {
         assert!(pressed(s, &mut app, &me).is_none());
         // a text that can only be read: the page offers to copy the answer
         app = App { name: None, only_read: true, ..App::new() };
-        app.field.1 = before;
         let id = taken_from(s, &app);
         arm(s, id, &json!({ "text": "It is late" })).unwrap();
         pressed(s, &mut app, &me).unwrap().unwrap();
