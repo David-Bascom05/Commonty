@@ -7,6 +7,14 @@ mp4box.js 2.6.0 (GPAC, Telecom ParisTech), BSD 3-Clause
   (mp4box-BSD-3-Clause.txt). It cuts videos into the pieces the window
   plays. Source: https://github.com/gpac/mp4box.js
 
+noVNC 1.7.0 (The noVNC authors), under the Mozilla Public License 2.0
+  (MPL-2.0.txt): it draws a computer's desktop. It is as its authors publish
+  it, unchanged. Source: https://github.com/novnc/noVNC. In it are
+  pako (Vitaly Puzrin and Andrey Tupitsin), under the MIT License
+  (vendor/novnc/vendor/pako/LICENSE), and DES by Dave Zimmerman of Widget
+  Workshop, after Jef Poskanzer's and AT&T's, whose notices are at the head
+  of vendor/novnc/core/crypto/des.js
+
 Public Sans (The Public Sans Project Authors) and IBM Plex Mono (IBM
   Corp.), under the SIL Open Font License 1.1 (OFL-1.1.txt): the app's
   fonts. Public Sans is also built into the app, to write words on an

@@ -252,11 +252,14 @@ const REVIEWED: &[&str] = &["allow-", "innerHTML", "DOMParser", "setAttribute", 
 
 /// A vendored script let use the REVIEWED words: its bytes pinned, each
 /// word's count as reviewed. Any other byte, or any count changed, fails;
-/// NEVER, `contentWindow` and `srcdoc` stay banned in it outright
+/// NEVER, but for `others`, `contentWindow` and `srcdoc` stay banned in it
 pub struct Vendored {
     pub name: &'static str,
     pub sha256: &'static str,
     pub words: &'static [(&'static str, usize)],
+    /// NEVER words that name something else in these very bytes, as often
+    /// as reviewed
+    pub others: &'static [(&'static str, usize)],
 }
 
 /// MapLibre GL JS 6.22.0 (app/web/vendor/maplibre/VENDOR), reviewed
@@ -271,11 +274,23 @@ pub const VENDORED: &[Vendored] = &[
         name: "vendor/maplibre/maplibre-gl.mjs",
         sha256: "69aabd76b8f12c0ea23ad7baa1aa2450bf03779260c27cec184c17db25468dbc",
         words: &[("allow-", 14), ("innerHTML", 1), ("DOMParser", 1), ("setAttribute", 36), ("postMessage", 4), (".src=", 5)],
+        others: &[],
     },
     Vendored {
         name: "vendor/maplibre/maplibre-gl-worker.mjs",
         sha256: "14531afed0d916ee11ae33d6be255a0ed815e705f4215cf7bf742c871290f850",
         words: &[("allow-", 10), ("postMessage", 4)],
+        others: &[],
+    },
+    // noVNC 1.7.0 (app/web/vendor/novnc/VENDOR), reviewed 2026-12-29:
+    // `.src =` fills an image it made from a rectangle's bytes (a data:
+    // address) and empties it; 'frame' is the kind of a drawing step in its
+    // own queue, never an element. Its other files use none of the words
+    Vendored {
+        name: "vendor/novnc/core/display.js",
+        sha256: "10d298551124a172c97dcb54d8d30fca416e6038b064c93ba5f7cf079fa4bf1f",
+        words: &[(".src =", 2)],
+        others: &[("'frame'", 3)],
     },
 ];
 
@@ -309,7 +324,8 @@ fn vendored(v: &Vendored, text: &str) -> Vec<String> {
         bad.push(format!("{} is not the reviewed file (sha256 {sum})", v.name));
     }
     for word in NEVER.iter().chain(&["contentWindow", "srcdoc"]) {
-        if text.contains(word) {
+        let reviewed = v.others.iter().find(|(w, _)| w == word).map_or(0, |(_, n)| *n);
+        if text.matches(word).count() != reviewed {
             bad.push(format!("{} uses {word}", v.name));
         }
     }
@@ -581,7 +597,21 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
     fn pin(text: &str, words: &'static [(&'static str, usize)]) -> Vendored {
         use sha2::{Digest, Sha256};
         let sum: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        Vendored { name: "vendor/x.mjs", sha256: Box::leak(sum.into_boxed_str()), words }
+        Vendored { name: "vendor/x.mjs", sha256: Box::leak(sum.into_boxed_str()), words, others: &[] }
+    }
+
+    // a banned word that names something else in a pinned file passes as often
+    // as reviewed, and no other banned word with it
+    #[test]
+    fn a_banned_word_passes_in_the_reviewed_bytes_alone() {
+        let held = |text: &str| vendored(&Vendored { others: &[("'frame'", 2)], ..pin(text, &[]) }, text);
+        assert_eq!(held("a('frame'); b('frame');"), Vec::<String>::new());
+        for text in ["a('frame');", "a('frame', 'frame', 'frame')", "a('frame'); b('frame'); c('iframe')", "a('frame'); b('frame'); x.contentWindow"] {
+            assert!(!held(text).is_empty(), "{text}");
+        }
+        let text = "a('frame'); b('frame');";
+        assert!(!vendored(&Vendored { others: &[("'frame'", 2)], ..pin("other bytes", &[]) }, text).is_empty());
+        assert!(!vendored(&pin(text, &[]), text).is_empty(), "unreviewed");
     }
 
     // a worker of the app's own may be posted to, by the reviewed call
