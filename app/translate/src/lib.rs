@@ -1035,6 +1035,7 @@ impl Translate {
             "lines": talk.since(from),
             "behind": talk.behind,
             "lost": talk.lost,
+            "noisy": self.running() && talk.noisy,
             // for a minute, once a talk
             "battery": talk.low.filter(|(_, at)| at.elapsed() < self.host.patience() / 5).map(|(left, _)| left),
             "error": talk.error,

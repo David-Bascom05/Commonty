@@ -39,6 +39,7 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   characters at most) stands in the talk at once, translated and as typed, for
   the other person to read; the talk goes on, and it is not said aloud unless
   asked for (Say again). Start goes on under what was said, until Close or a lock;
+  in a place too loud for it the talk says to move the phone closer;
   while the phone speaks from its own speaker it does not listen, and both
   halves say so;
   a talk in which nobody speaks for 5 minutes ends and says so, for the screen

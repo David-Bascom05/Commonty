@@ -1344,3 +1344,25 @@ fn a_low_battery_is_said_once_in_a_talk() {
     hear_until(&t, "a new talk says it again", || said(&t) == 5);
     ask(&t, json!({ "do": "stop" }));
 }
+
+#[test]
+fn a_place_too_loud_for_the_talk_is_said_until_it_is_quieter() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    // words come, and the place is as loud between them as in them
+    let until = |loud: i16, noisy: bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while state(&t)["noisy"] != noisy {
+            assert!(Instant::now() < end, "never {noisy}");
+            t.hear(&[loud; 3840]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    until(1500, true);
+    until(0, false);
+    until(1500, true);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(state(&t)["noisy"], json!(false));
+}

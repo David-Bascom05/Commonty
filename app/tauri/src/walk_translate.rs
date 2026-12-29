@@ -33,6 +33,8 @@ const SOUND: usize = 3840;
 
 struct Phone;
 
+/// the walk's place is as loud as its voices
+static LOUD: AtomicBool = AtomicBool::new(false);
 static BATTERY: AtomicU8 = AtomicU8::new(80);
 
 impl Host for Phone {
@@ -67,7 +69,7 @@ impl Host for Phone {
         std::thread::spawn(move || {
             while MIC.load(Ordering::SeqCst) == mine {
                 if let Some(t) = now() {
-                    t.hear(&[0; SOUND]);
+                    t.hear(&[if LOUD.load(Ordering::SeqCst) { 1500 } else { 0 }; SOUND]);
                 }
                 std::thread::sleep(Duration::from_millis(60));
             }
@@ -191,6 +193,10 @@ pub fn translate(action: &Value) -> Result<Value, String> {
     }
     if let Some(left) = action["battery"].as_u64() {
         BATTERY.store(left as u8, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
+    if let Some(on) = action["loud"].as_bool() {
+        LOUD.store(on, Ordering::SeqCst);
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if let Some(on) = action["speaking"].as_bool() {

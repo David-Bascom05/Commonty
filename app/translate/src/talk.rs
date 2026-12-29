@@ -39,6 +39,8 @@ pub struct Talk {
     pub rev: u64,
     pub lines: Vec<Line>,
     pub behind: bool,
+    /// the place is so loud that much is misheard
+    pub noisy: bool,
     /// some sound was not heard at all
     pub lost: bool,
     pub error: Option<String>,
@@ -91,6 +93,10 @@ impl Talk {
             Event::Behind { ms, lost_ms } => {
                 self.behind = ms > 0;
                 self.lost |= lost_ms > 0;
+                self.rev += 1;
+            }
+            Event::Noisy { on } => {
+                self.noisy = on;
                 self.rev += 1;
             }
             Event::Failed { say, .. } => {
