@@ -54,6 +54,7 @@ const allowed = new Set([
   "explain",
   "emoji",
   "files",
+  "tv",
   "translate",
   "here",
 ]);

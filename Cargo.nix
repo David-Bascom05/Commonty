@@ -1183,6 +1183,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-cast" = rec {
+      packageId = "commonty-shared-cast";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-cast";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-shared-notify" = rec {
       packageId = "commonty-shared-notify";
       build = internal.buildRustCrateWithFeatures {
@@ -7909,6 +7919,10 @@ rec {
             packageId = "commonty-movies-store";
           }
           {
+            name = "commonty-shared-cast";
+            packageId = "commonty-shared-cast";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -7919,26 +7933,6 @@ rec {
           {
             name = "hex";
             packageId = "hex";
-          }
-          {
-            name = "num-bigint";
-            packageId = "num-bigint 0.5.1";
-          }
-          {
-            name = "ring";
-            packageId = "ring";
-          }
-          {
-            name = "rustls";
-            packageId = "rustls";
-            usesDefaultFeatures = false;
-            features = [ "ring" "std" "tls12" "logging" ];
-          }
-          {
-            name = "rustls-webpki";
-            packageId = "rustls-webpki";
-            usesDefaultFeatures = false;
-            features = [ "ring" "std" ];
           }
           {
             name = "serde";
@@ -7998,14 +7992,6 @@ rec {
             packageId = "image";
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
-          }
-          {
-            name = "rcgen";
-            packageId = "rcgen";
-          }
-          {
-            name = "rsa";
-            packageId = "rsa";
           }
           {
             name = "tempfile";
@@ -12317,6 +12303,59 @@ rec {
         ];
 
       };
+      "commonty-shared-cast" = rec {
+        crateName = "commonty-shared-cast";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/cast; };
+        libName = "commonty_shared_cast";
+        dependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint 0.5.1";
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rsa";
+            packageId = "rsa";
+          }
+        ];
+
+      };
       "commonty-shared-notify" = rec {
         crateName = "commonty-shared-notify";
         version = "0.1.0";
@@ -12652,6 +12691,10 @@ rec {
           {
             name = "commonty-accounts-guests";
             packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
           }
           {
             name = "commonty-accounts-worker";

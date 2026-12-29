@@ -147,14 +147,19 @@ fn hex_key(s: &str) -> Result<Key, String> {
 /// a box the device was told of: over the network when its name is a
 /// network address, else a folder (tests, boxes in a folder)
 fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
-    if let Some((key, routes)) = parse_spec(&b.path) {
-        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, access.signer.clone(), routes));
-        return Some(match access.owner {
+    reach_at(&b.path, access.signer.clone(), access.owner)
+}
+
+/// The same, for `signer` in the space of `owner` (none: the box's own)
+pub(crate) fn reach_at(path: &str, signer: Arc<dyn KeySigner>, owner: Option<Key>) -> Option<Arc<dyn PieceStore>> {
+    if let Some((key, routes)) = parse_spec(path) {
+        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, signer, routes));
+        return Some(match owner {
             Some(owner) => Arc::new(Scoped::new(remote, &owner)),
             None => remote,
         });
     }
-    DirStore::open(Path::new(&b.path))
+    DirStore::open(Path::new(path))
         .ok()
         .map(|d| Arc::new(d) as Arc<dyn PieceStore>)
 }
@@ -1766,6 +1771,19 @@ impl Device {
             Manage::Watch => self.watch(&users, &me)?,
             Manage::Allow => self.allow(&users, &account, &me)?,
             Manage::Deny => self.deny(&users, &me),
+            Manage::Tvs => Step { tvs: Some(self.tv_views()?), ..Step::default() },
+            Manage::RemoveTv { key } => {
+                self.remove_tv(&hex_key(key)?)?;
+                Step { done: true, ..Step::default() }
+            }
+            Manage::TvPin { key, pin } => {
+                self.tv_pin(&hex_key(key)?, pin.as_ref().map(|p| p.as_str()))?;
+                Step { done: true, ..Step::default() }
+            }
+            Manage::TvPhotos { key, albums } => {
+                self.tv_albums(&hex_key(key)?, albums)?;
+                Step { done: true, ..Step::default() }
+            }
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -2139,6 +2157,11 @@ impl Device {
             c.save().map_err(|e| e.to_string())?;
             c.sync().map(|_| ()).map_err(|e| e.to_string())
         })
+    }
+
+    /// as if the last sync that took everything in was at `at`
+    pub fn test_view_from(&self, at: u64) {
+        self.inner().heard = at;
     }
 
     pub fn test_boxes(&self) -> Vec<BoxRec> {

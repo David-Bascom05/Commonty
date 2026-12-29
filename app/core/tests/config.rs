@@ -58,7 +58,8 @@ fn all_scripts() -> String {
 }
 
 // the page's one frame, for mail, is sandboxed with nothing allowed and none
-// of the page's code loosens it; the page is one document, index.html
+// of the page's code loosens it; the page is one document, index.html. A TV
+// has a page of its own (docs/design/tv.md)
 #[test]
 fn the_mail_frame_holds() {
     let web = place("COMMONTY_APP_WEB", "../web");
@@ -77,7 +78,18 @@ fn the_mail_frame_holds() {
     }
     let mut found = Vec::new();
     pages(&web, &mut found);
-    assert_eq!(found, vec![web.join("index.html")], "index.html is the only page");
+    found.sort();
+    assert_eq!(found, vec![web.join("index.html"), web.join("tv.html")], "index.html is the only page, and a TV's its own");
+    // a TV shows no mail: its page has no frame at all, one script, from a
+    // file, and neither it nor what its script is made of makes a frame
+    let tv = fs::read_to_string(web.join("tv.html")).expect("tv.html");
+    assert_eq!((tv.matches("<script").count(), tv.matches("<iframe").count()), (1, 0));
+    assert!(tv.contains("<script type=\"module\" src=\"screens/tv/tv.js\"></script>"));
+    for (name, text) in all.iter().filter(|(n, _)| n.starts_with("screens/tv/")) {
+        for bad in ["iframe", "innerHTML", "insertAdjacentHTML", "srcdoc", "document.write", "/app.js"] {
+            assert!(!text.contains(bad), "{name} has {bad}");
+        }
+    }
 }
 
 // the isolation frame passes exactly the window's commands

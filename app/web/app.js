@@ -118,7 +118,7 @@ const screens = {
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
-  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, tvChange: settings.tvChange, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, testRecovery: settings.testRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   whatsNew: about.whatsNew, bugReport: about.bugReport,

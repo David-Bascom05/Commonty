@@ -91,6 +91,11 @@ struct World {
     took: bool,
     /// the digits are there to compare, on both sides
     compared: bool,
+    /// it is a TV that asks, and the TVs let in
+    tv: bool,
+    tvs: Vec<&'static str>,
+    tv_pin: bool,
+    tv_albums: Vec<String>,
     /// "Test my recovery", as the status shows it
     recovery_test: Value,
     holding: Option<String>,
@@ -129,6 +134,10 @@ static WORLD: Mutex<World> = Mutex::new(World {
     camera: cfg!(target_os = "android"),
     took: false,
     compared: false,
+    tv: false,
+    tvs: Vec::new(),
+    tv_pin: false,
+    tv_albums: Vec::new(),
     recovery_test: Value::Null,
     holding: None,
     update_ready: false,
@@ -173,15 +182,16 @@ fn joining(w: &World) -> Value {
 }
 
 // the approving side, as the app tells it
-fn adding(state: &str) -> Value {
+fn adding(state: &str, tv: bool) -> Value {
     let shows = state == "waiting";
     let asks = !shows && state != "expired";
     json!({ "adding": {
         "state": state,
         "code": if shows { SHORT } else { "" },
         "qr": if shows { commonty_app_device::signin::qr(&format!("{}{SHORT}", commonty_app_core::commands::ADD_LINK)) } else { Vec::new() },
-        "name": if asks { "Pixel 9" } else { "" },
-        "kind": if asks { "phone" } else { "" },
+        "name": match (asks, tv) { (false, _) => "", (_, false) => "Pixel 9", _ => "Living room" },
+        "kind": match (asks, tv) { (false, _) => "", (_, false) => "phone", _ => "TV" },
+        "tv": tv,
         "check": (state == "ready" || state == "added").then_some(CHECK),
         "older": false,
     }, "done": state == "added" })
@@ -789,17 +799,41 @@ fn manage(action: Value) -> Result<Value, String> {
         "offer" => {
             let mut w = world();
             (w.compared, w.took) = (false, false);
-            Ok(adding("waiting"))
+            Ok(adding("waiting", w.tv))
         }
         "watch" => {
             let w = world();
-            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }))
+            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }, w.tv))
         }
         "read" => {
-            world().took = true;
-            Ok(adding("asking"))
+            let mut w = world();
+            w.took = true;
+            Ok(adding("asking", w.tv))
         }
-        "allow" => Ok(adding("added")),
+        "allow" => {
+            let mut w = world();
+            if w.tv { w.tvs.push("Living room"); }
+            Ok(adding("added", w.tv))
+        }
+        "tvs" => {
+            let w = world();
+            Ok(json!({ "tvs": w.tvs.iter().map(|n| json!({ "key": "bb01", "name": n, "added": 1_790_000_000, "pin": w.tv_pin, "albums": w.tv_albums })).collect::<Vec<_>>() }))
+        }
+        "tvPin" => {
+            if action["pin"].as_str().is_some_and(|p| p != "204816") {
+                return Err("another PIN than was typed".into());
+            }
+            world().tv_pin = action["pin"].is_string();
+            Ok(json!({ "done": true }))
+        }
+        "tvPhotos" => {
+            world().tv_albums = action["albums"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+            Ok(json!({ "done": true }))
+        }
+        "removeTv" => {
+            world().tvs.clear();
+            Ok(json!({ "done": true }))
+        }
         "deny" => {
             world().compared = false;
             Ok(json!({ "done": false }))
@@ -1239,6 +1273,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             w.recovery_test = t.clone();
         }
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
+        w.tv = value["tv"].as_bool().unwrap_or(w.tv);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
@@ -2449,6 +2484,10 @@ fn desktop() -> Vec<Step> {
         // casting lets it go at once
         s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
             r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
+        // the window is the TV's remote: a jump, a pause and a subtitle chosen go there, a pause made
+        // with the TV's own remote shows here, and the film goes on here where the TV left it
+        s("PlayerCasts", r#"(async () => { const p = __prep, st = () => p.ask({ do: 'castState' }), until = async (f) => { for (let i = 0; i < 100; i++) { if (await f()) return true; await p.wait(100); } return false; }; const c = window.__cast = {}; c.here = await until(() => __mv.v().paused && __mv.b('Play on a TV').ariaPressed === 'true'); p.go(100); c.jump = await until(async () => (await st()).at === 100); __mv.b('Subtitles').click(); await p.wait(300); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); c.sub = await until(async () => typeof (await st()).sub === 'number'); c.none = !document.querySelector('.mv-subs').textContent; __mv.b('Pause').click(); c.pause = await until(async () => !(await st()).playing); await p.wait(2300); await p.ask({ do: 'castControl', what: 'play' }); c.remote = await until(() => __mv.b('Pause')); __mv.b('Play on a TV').click(); c.back = await until(() => !__mv.v().paused && !__mv.v().seeking && __mv.v().currentTime >= 100 && __mv.v().currentTime < 115); c.off = (await st()).on === null; c.kept = __mv.b('Subtitles').ariaPressed === 'true'; c.done = true; })().catch((e) => window.__errors.push('walk: ' + e))"#,
+            r#"=(() => { const c = window.__cast; window.__note = JSON.stringify(c); return c?.done && c.here && c.jump && c.sub && c.none && c.pause && c.remote && c.back && c.off && c.kept; })()"#),
         // closing the player, and next the lock (which ends the player), let it go at once
         s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
@@ -3203,7 +3242,21 @@ fn desktop() -> Vec<Step> {
         s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
         s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
-        s("AddKey", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
+        // a TV's code: what it may play is said before the press, and it is
+        // listed apart from the devices, to be removed
+        s("AddTvAsks", "__w.world({ camera: false, tv: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('settings', { tab: 'account' }); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); setTimeout(() => __w.world({ compared: true }), 900); }))", "=document.querySelector('.adding h2')?.textContent === 'Let this TV play your films?' && document.querySelector('.adding .who')?.textContent.includes('Living room') && document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No'"),
+        s("AddTvAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Your films will appear on it')"),
+        s("TvListed", "__w.click('.adding c-button button', 'Done')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.querySelector('c-row .title')?.textContent === 'Living room'"),
+        // an album turned on for it; its PIN, set and then taken away
+        s("TvChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow h1')?.textContent === 'Living room' && [...document.querySelectorAll('.flow c-toggle button')].some((b) => b.ariaLabel === 'Grandma 90' && b.ariaChecked === 'false')"),
+        s("TvAlbumOn", "document.querySelector('.flow c-toggle button').click(); setTimeout(() => __w.click('.back-link'), 300)", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Shows photo albums')"),
+        s("TvPin", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow c-toggle button')?.ariaChecked === 'true' && document.querySelector('c-pin#tv-pin') && !document.querySelector('.flow').textContent.includes('Remove PIN')"),
+        s("TvPinSet", "__w.type('#tv-pin input', '204816'); __w.click('.flow c-button button', 'Save PIN')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Asks for a PIN')"),
+        s("TvPinChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow')?.textContent.includes('Remove PIN')"),
+        s("TvPinOff", "__w.click('.flow c-button button', 'Remove PIN')", "=(() => { const t = [...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent; return t?.includes('Shows photo albums') && !t.includes('Asks for a PIN'); })()"),
+        s("TvRemoveAsks", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act:last-child').click()", "=[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').textContent.includes('will stop playing within seconds')"),
+        s("TvRemoved", "__w.click('.sect c-row .acts .danger', 'Remove')", "=!document.querySelector('.tab').textContent.includes('Living room') && [...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').hidden"),
+        s("AddKey", "__w.world({ camera: false, tv: false, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "=document.querySelector('c-pin#again') && [...document.querySelectorAll('h1')].some((h) => h.textContent === 'Add a passkey')"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         // the recovery key tested behind the window: a wrong one refused, then

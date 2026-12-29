@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { drawQr } from "../../kit/qr.js";
 import { invoke, $, take, status, go, refresh, toast } from "../../app.js";
 
 // the logo, a card, and what goes below it
@@ -233,22 +234,6 @@ export const login = {
     return gate(card(f), [out]);
   },
 };
-
-export function drawQr(canvas, rows) {
-  const scale = window.devicePixelRatio || 1;
-  canvas.width = canvas.height = Math.round(220 * scale);
-  const n = rows.length + 2;
-  const cell = canvas.width / n;
-  const g = canvas.getContext("2d");
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = "#16304F";
-  rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === "1") g.fillRect(Math.floor((x + 1) * cell), Math.floor((y + 1) * cell), Math.ceil(cell), Math.ceil(cell));
-    }
-  });
-}
 
 // a new device waits for one already in to let it in
 let polling = 0;

@@ -464,52 +464,47 @@ M6, built last:
   relays the segments.
 - Accepted: anyone on the home network who can see the traffic sees that
   film while it is cast. The video leaves the app only to the receiver.
-- Built (2026-12-10, `app/tauri/src/movies_cast.rs`): one mDNS question
-  for `_googlecast._tcp` and `_airplay._tcp`, its answers read by hand
-  (names compressed, any bytes taken without a panic); the player's TV
-  button lists what answered. No receiver is handed a film's link until it
-  has proved what it is, on the connection the link then goes over (the
-  code's `Proven` type is the only way to it); a receiver that cannot is
-  told nothing but the question.
-- Chromecast (`movies_cast_auth.rs`): TLS to port 8009, then Cast device
-  authentication before anything else: a fresh 16-byte nonce, and the
-  answer must carry a device certificate chain reaching one of Google's two
-  Cast root CAs, pinned byte for byte as Chromium ships them
-  (`cast_roots/`, BSD licence), every certificate in date, the device
-  certificate allowed to sign, our nonce echoed, and the device key's
-  RSA SHA-256 signature over the nonce and the TLS certificate of this very
-  connection. As in Chromium, the chain may be signed with SHA-1, and a
-  chain of long-term certificates (over five years) that has run out is
-  checked as of a week before it did (Chromecasts shipped with chains that
-  have since run out, and Google's senders still take them); unlike
-  Chromium, a missing nonce or a SHA-1 answer is refused, and no revocation
-  list is read. Then CastMessages written by hand, launching the Default
-  Media Receiver, loading the URL at the point in the film, then play,
-  pause, seek and stop, the receiver's pings answered and its status read
-  for the time shown.
-- AirPlay (`movies_airplay.rs`): paired once with the PIN the TV shows
-  (`/pair-pin-start`, then HomeKit pair-setup: SRP-6a over the 3072-bit
-  group with SHA-512, user `Pair-Setup`, then Ed25519 long-term keys
-  swapped and each one's signature checked). Never on its own, and each
-  step the person's: the window names the TV and its device id and says
-  the PIN must be on that TV's own screen, with "No PIN appeared" to stop;
-  a PIN is tried once; the TV's key is kept only after the person approves
-  its fingerprint (eight bytes of its SHA-256). A failed or abandoned
-  pairing makes the next one with that TV wait, 15 seconds doubling to 15
-  minutes. (A receiver posing as the TV learns at most whether one guess
-  at the PIN was right: SRP gives it no way to test PINs offline.) The TV's key and this
-  device's key for it are kept sealed to the device key in
-  `movies/tvs.sealed`, by the TV's own id (`deviceid`). Before every cast,
-  pair-verify (X25519, HKDF-SHA-512, ChaCha20-Poly1305): the TV must sign
-  the exchange with the key paired here under the same pairing id. A TV
-  whose key changed is refused and the window says so; it is paired again
-  only after the person chooses to forget it. Then, on that connection,
-  `/play` with the URL and start position, `/rate`, `/scrub`, `/stop`.
-  Receivers that play only over AirPlay 2's encrypted control channel take
-  the pairing but refuse `/play`; the window says so.
-- Only MP4 or MOV with H.264 or HEVC and AAC is cast; anything else says
-  so and plays here (converting for a TV is not built). Closing the player leaves the TV playing; the TV
-  button again stops it and the film goes on here from where it got to.
+- Finding TVs, the proof of what one is and playing on it are the casting
+  every app shares ([casting.md](casting.md)); `movies_cast.rs` keeps the
+  paired TVs, says what is played, and ends the cast at a lock.
+- Closing the player leaves the TV playing; the TV button again stops it
+  and the film goes on here from where it got to. Play and pause on the
+  TV's own remote show in the window.
+- A film the TV does not play as it is (`movies_cast_film.rs`): MP4 or MOV
+  with H.264 or HEVC and AAC goes as the file. Any other goes as HLS, in
+  pieces of fMP4 made where the window's own conversions are (a box, or this
+  device): H.264 of eight bits and HEVC are copied, cut at the film's own
+  keyframes (`core/movies/core/src/keyframes.rs` reads them from the file),
+  with the sound made AAC; anything else is encoded again, in even pieces.
+  A TV that refuses a film is given it encoded again, once; if it refuses
+  that too, the window says so.
+- The list names the whole film from the start
+  (`core/movies/convert/src/hls.rs`), and a piece is made when the TV asks
+  for it. So a jump, from the window or the TV's remote, is the TV asking
+  for another piece: the conversion before it ends and one begins there. A
+  film paused past the ten minutes above is loaded anew where it stood.
+- Subtitles: a Chromecast is given the text ones beside the film and told
+  which to show; an AirPlay TV gets them in the HLS list, so a film with
+  one chosen goes in pieces there. Picture ones are burned in, which encodes
+  the film again. They can be changed while the TV plays.
+
+Threats of the pieces, each with a test (`movies_cast_film_test.rs`,
+the shared casting's own, `hls.rs`, `keyframes.rs`, ffmpeg's `sandbox.rs`):
+
+- Someone else on the network asks for a piece, or guesses at one: every
+  name is under the same random address, to the one TV, and none answers
+  once the cast ends or the film is loaded anew
+  (`a_tvs_pieces_go_to_the_tv_alone`,
+  `a_refused_picture_is_converted_and_the_old_address_ends`).
+- A TV jumping about keeps a box busy: one conversion at a time, the one
+  before ended first, and requests at once share it
+  (`a_jump_begins_another_conversion_and_ends_the_one_before`,
+  `requests_at_once_share_one_conversion`).
+- A damaged film's index or a conversion's bytes: refused, never a panic,
+  and lengths are bounded (`a_damaged_index_is_none_and_never_a_panic`,
+  `damage_is_said_and_never_a_panic`).
+- A receiver that is not the TV: it must prove itself (casting.md) before
+  an address is sent, and nothing is served before that.
 - Later, kept open: an Android TV app. The library, metadata, progress and
   players are the app's own code, so an Android TV build is the same app
   with a layout for a remote control; nothing in the library or the
@@ -760,8 +755,6 @@ Not yet:
 - MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
   language and size are also in Settings, Movies.
-- Casting a film that needs converting (relaying converted pieces to the
-  TV); AirPlay 2's encrypted control channel; Cast revocation lists.
 - A family library's videos converted on boxes (the library owner's and
   members' boxes): they convert on the viewer's device.
 

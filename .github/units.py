@@ -41,6 +41,8 @@ WALKED = {
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # casting: the player's TV button
+    "commonty-shared-cast": ["movies"],
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
@@ -71,6 +73,9 @@ SCREENS = {
     "app/web/screens/settings": ["settings"],
     "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
+    # a TV's own page, which no walk shows: tests/default.nix, tv-window
+    "app/web/screens/tv": [],
+    "app/web/tv.html": [],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],

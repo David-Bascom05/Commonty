@@ -1939,17 +1939,12 @@ dependencies = [
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",
+ "commonty-shared-cast",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
- "num-bigint 0.5.1",
- "rcgen",
- "ring",
- "rsa",
- "rustls",
- "rustls-webpki",
  "serde",
  "serde_json",
  "tauri",
@@ -3189,6 +3184,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-shared-cast"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "num-bigint 0.5.1",
+ "rcgen",
+ "ring",
+ "rsa",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-shared-notify"
 version = "0.1.0"
 dependencies = [
@@ -3286,6 +3296,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-network",

@@ -43,7 +43,8 @@ BY_CARGO = {"accounts", "app-audit", "backup", "calendar", "ci", "cli", "compute
 # no entry
 ALLOWED = {
     "storage-speed": "timings: a shared hosted runner is no measure of them",
-    "android-vm": "the phone walk under an emulator (KVM): not yet tried on a hosted runner",
+    "android-vm": "the phone walk under an emulator (KVM): by hand (vm.yml, check) until it has passed on a hosted runner",
+    "android-tv-vm": "the app on an Android TV emulator (KVM): by hand, as android-vm",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",
     "ci-image-android": "a 40 GB runner image, built by the box that offers it",
@@ -105,6 +106,8 @@ FILES = {
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    "tests/android/tv.sh": None,  # the android-tv-vm check, above
+    "tests/android/emulator.sh": None,  # sourced by walk.sh and tv.sh
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)

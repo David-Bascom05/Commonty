@@ -138,6 +138,7 @@ crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
+crate::commands: pub fn tv(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
 crate::copying: #[cfg(not(target_os = "linux"))] pub fn walk_clipboard(_: &AppHandle, _: Option<&str>) -> Result<serde_json::Value, String>
 crate::copying: #[cfg(target_os = "linux")] pub fn walk_clipboard(app: &AppHandle, put: Option<&str>) -> Result<serde_json::Value, String>
@@ -291,6 +292,16 @@ crate::testexit: pub fn set(app: &tauri::AppHandle)
 crate::testexit: pub fn stopping() -> bool
 crate::titlebar: #[cfg(not(target_os = "linux"))] pub fn buttons()
 crate::titlebar: #[cfg(target_os = "linux")] pub fn buttons()
+crate::tv: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::tv: pub fn is_one() -> bool
+crate::tv: pub fn may_be_one() -> bool
+crate::tv: pub fn on(app: &tauri::AppHandle) -> bool
+crate::tv: pub fn scheme(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
+crate::tv: pub fn start(app: &tauri::App, dir: &Path) -> Result<(), Box<dyn std::error::Error>>
+crate::tv: pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<()>
+crate::tvtest: pub fn on() -> bool
+crate::tvtest: pub fn run(app: tauri::AppHandle)
+crate::tvtest: pub fn start()
 crate::walk: #[cfg(target_os = "android")] pub fn start_android()
 crate::walk: impl commonty_photos_store::Blobs for MemBlobs
 crate::walk: pub const SECTIONS: &[&str]

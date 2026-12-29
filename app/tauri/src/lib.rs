@@ -57,6 +57,8 @@ mod walk_crash;
 mod projects;
 mod walk_ai;
 mod save;
+mod tv;
+mod tvtest;
 mod walk_monty;
 mod walk_movies;
 mod walk_music;
@@ -152,10 +154,14 @@ fn handler() -> Handler {
         commands::people,
         commands::explain,
         commands::files,
+        commands::tv,
         commands::translate,
         commands::here,
     ]);
     let real = gated(real);
+    let real: Handler = Box::new(move |invoke| {
+        if tv::on(invoke.message.webview_ref().app_handle()) { tv::handle(invoke) } else { real(invoke) }
+    });
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
@@ -308,7 +314,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 /// The app's runs that test it. (--live-check is not one: it is the live
 /// services' own check, with the test account)
-const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--smoke"];
+const TEST_MODES: [&str; 6] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--tv-test", "--smoke"];
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -342,7 +348,7 @@ pub fn run() {
     let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
-    let context = context();
+    let mut context = context();
     // WebKit's own caches kept small, before the window starts (webdata.rs);
     // never for the walk's or a test's isolated folders' sake alone
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -362,6 +368,7 @@ pub fn run() {
     smoke::start();
     agenttest::start();
     doortest::start();
+    tvtest::start();
     livecheck::start();
     frametest::start();
     walk::start();
@@ -389,6 +396,9 @@ pub fn run() {
             let origin = request.headers().get("origin").and_then(|v| v.to_str().ok()).filter(|o| photos::app_origin(o)).map(str::to_string);
             let preflight = request.method() == tauri::http::Method::OPTIONS;
             std::thread::spawn(move || {
+                if tv::on(&handle) {
+                    return responder.respond(tv::scheme(&handle, &request));
+                }
                 let device = handle.state::<Device>();
                 // a video: the part the player asked for, from its opening
                 // seconds on this device or a range of storage (photos.rs)
@@ -500,6 +510,14 @@ pub fn run() {
             #[cfg(target_os = "android")]
             if android::test_run() {
                 commonty_app_device::signin::refuse_pinned();
+            }
+            // a TV is not one of the person's devices: its own page, and
+            // nothing below, which is all for a device (tv.rs)
+            if tv::is_one() {
+                return tv::start(app, &dir);
+            }
+            if tv::may_be_one() {
+                tv::window(app, None)?;
             }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
@@ -739,7 +757,12 @@ pub fn run() {
         })
         .on_window_event(window_event)
         .invoke_handler(handler())
-        .build(context)
+        .build({
+            if tv::may_be_one() {
+                context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
+            }
+            context
+        })
         .expect("the app could not start")
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {

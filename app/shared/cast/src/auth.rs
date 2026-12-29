@@ -1,14 +1,10 @@
-//! Cast device authentication (docs/design/movies.md, Casting): a Chromecast
-//! proves what it is before it is handed a film's link. Asked with a fresh
+//! Cast device authentication (docs/design/casting.md): a Chromecast
+//! proves what it is before it is sent an address. Asked with a fresh
 //! nonce, it answers with its device certificate chain, which must reach one
 //! of Google's Cast roots pinned here, and its device key's signature over the
 //! nonce and the certificate this very TLS connection was made with.
 //! Following Chromium (cast_auth_util.cc, cast_cert_validator.cc), except that
 //! the nonce must be echoed, SHA-256 is required, and no CRL is read.
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use commonty_app_org::prelude::*;
 use rustls::pki_types::{alg_id, AlgorithmIdentifier, CertificateDer, InvalidSignature, SignatureVerificationAlgorithm, UnixTime};
 use std::time::Duration;
 

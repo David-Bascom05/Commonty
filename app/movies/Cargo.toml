@@ -1,6 +1,6 @@
 [package]
 name = "commonty-app-movies"
-description = "The app's Movies: the library, the player's conversions, casting and AirPlay (docs/design/movies.md)"
+description = "The app's Movies: the library, the player's conversions, casting (docs/design/movies.md)"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,7 @@ rust-version = "1.92"
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-shared-cast = { path = "../shared/cast" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
@@ -21,10 +22,6 @@ commonty-storage = { path = "../../core/storage/store" }
 commonty-storage-net = { path = "../../core/storage/net" }
 blake3 = "1"
 hex = "0.4"
-num-bigint = "0.5"
-ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
@@ -41,9 +38,6 @@ testing = []
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
-# a fake Chromecast's certificates, made in the test (movies_cast.rs)
-rcgen = "0.14"
-rsa = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 base64 = "0.22"
 tempfile = "3"

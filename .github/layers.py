@@ -145,9 +145,9 @@ def now():
 
 
 WINDOW = "app/tauri"
-# crates of core that run in the window's process with a person's pictures and
-# films, moved there from Photos and Movies: looked at as those are
-WATCHED = ("core/storage/ffmpeg", "core/storage/media")
+# crates that run in the window's process with a person's pictures and films,
+# moved from Photos and Movies to where apps share them: looked at as those are
+WATCHED = ("core/storage/ffmpeg", "core/storage/media", "app/shared/cast")
 # every way a thread, or a task that outlives its caller, is started
 # (thread::scope ends with its caller)
 STARTS = re.compile(r"thread::spawn\b|thread::Builder\b|\bspawn_blocking\b|async_runtime::spawn\b|tokio::spawn\b|task::spawn\b"

@@ -40,7 +40,7 @@ pub(crate) struct Opened {
 }
 // what Movies holds while unlocked
 #[derive(Default)]
-struct Mem {
+pub(crate) struct Mem {
     // the libraries open, by space
     open: HashMap<String, Opened>,
     // the space the window shows now: converting and the scheme follow it
@@ -63,7 +63,7 @@ impl OfSitting for Mem {
     const APP: &'static str = "movies";
 }
 // `f` with what Movies holds now
-fn mem<R>(device: &Device, f: impl FnOnce(&mut Mem) -> R) -> Option<R> { device.this_sitting()?.memory(f) }
+pub(crate) fn mem<R>(device: &Device, f: impl FnOnce(&mut Mem) -> R) -> Option<R> { device.this_sitting()?.memory(f) }
 
 /// The space an action names: the person's own, or an organisation's record.
 fn space_of(action: &Value) -> Result<String, String> {
@@ -289,7 +289,7 @@ pub trait MoviesExt {
     fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>;
     fn movie_file(&self, video: &str) -> Result<(u64, String), String>;
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
-    fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>;
+    fn movie_cast_info(&self, video: &str) -> Result<library::Video, String>;
     fn movies_token(&self) -> Result<String, String>;
     #[cfg(not(target_os = "android"))]
     fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>;
@@ -611,12 +611,11 @@ impl MoviesExt for Device {
         let o = opened(self, &space)?;
         Ok(range(&o, self.movies_reader(&space).as_ref(), video, at, len)?.0)
     }
-    /// A video's length in bytes, container, MediaSource type and seconds, for casting it.
-    fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String> {
+    /// A video as the library knows it, for casting it.
+    fn movie_cast_info(&self, video: &str) -> Result<library::Video, String> {
         let o = opened(self, &self.movies_space())?;
         let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        let v = m.library().videos.get(video).ok_or("no such video")?;
-        Ok((v.size, v.container.clone(), commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"), v.duration_ms as f64 / 1000.0))
+        m.library().videos.get(video).cloned().ok_or_else(|| "no such video".into())
     }
     fn movies_token(&self) -> Result<String, String> { Ok(opened(self, &self.movies_space())?.token) }
 
@@ -1046,7 +1045,7 @@ pub(crate) fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), Stri
 
 // A place kept here whose save to the person's own storage failed is sent with
 // the next save or sync, with the library free
-fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
+pub(crate) fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
     let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
     for title in titles {
         let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
@@ -1059,7 +1058,7 @@ fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
 }
 
 // Every picture the screens draw, kept on this device, read with the library free
-fn fetch_art(o: &Opened, b: &dyn Blobs) {
+pub(crate) fn fetch_art(o: &Opened, b: &dyn Blobs) {
     let missing = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_missing();
     for name in missing {
         let Ok(obj) = Movies::art_object(&name) else { continue };

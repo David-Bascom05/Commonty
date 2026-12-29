@@ -8,7 +8,11 @@ use commonty_app_core::lock::Why;
 use commonty_app_device::signin::{self, Config};
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, BoxSeen, Service};
+use commonty_accounts_limited::ordered::Order;
 use commonty_app_device::sitting::Sitting;
+use commonty_app_device::tvs::{Record, TvPart};
+use commonty_storage_net::tv::Heads;
+use commonty_storage_net::tv_give::{Giving, Orders, Tv};
 use commonty_app_keystore::FileStore;
 use commonty_storage::client::Client;
 use std::collections::BTreeSet;
@@ -85,9 +89,34 @@ impl Service for Ear {
     fn boxes_known(&self, _: &Device, _: &[BoxSeen]) {
         heard("boxes_known");
     }
+    fn tv_folders(&self) -> &'static [&'static str] {
+        heard("tv_folders");
+        &["ear/"]
+    }
+    fn tv_part(&self, _: &Device, _: &serde_json::Value, _: &mut Giving) -> Result<TvPart, String> {
+        heard("tv_part");
+        Ok(TvPart { whole: true, ..TvPart::default() })
+    }
+    fn tv_left(&self, _: &Device, _: &Record) -> Result<(), String> {
+        heard("tv_left");
+        Err("not this time".into())
+    }
     fn update_ready(&self) -> Option<String> {
         heard("update_ready");
         None
+    }
+}
+
+/// The users Worker, silent
+struct Silent;
+impl Heads for Silent {
+    fn head(&self, _: &[u8; 32], _: &[u8; 32]) -> Result<Option<Order>, String> {
+        Err("no network".into())
+    }
+}
+impl Orders for Silent {
+    fn order(&self, _: &[u8; 32], _: &[u8; 32], _: &Order) -> Result<(), String> {
+        Err("no network".into())
     }
 }
 
@@ -185,6 +214,14 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::update_ready(), None);
     assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
+    // a TV's part, by the app's name; an app that is not there is an error
+    let tv = Tv::new([1; 32], [2; 32], 1).unwrap();
+    let mut giving = Giving::start(&tv, &Silent, &Default::default());
+    assert_eq!(hooks::tv_folders("ear"), Ok(&["ear/"][..]));
+    assert!(hooks::tv_part(&device, "ear", &serde_json::Value::Null, &mut giving).unwrap().whole);
+    let record = Record { name: "tv".into(), added: 1, tv: tv.clone(), given: Default::default(), lock: None };
+    assert_eq!(hooks::tv_left(&device, "ear", &record), Err("ear: not this time".into()));
+    assert!(hooks::tv_folders("later").is_err() && hooks::tv_part(&device, "later", &serde_json::Value::Null, &mut giving).is_err());
     assert_eq!(hooks::kept_files(&device, "ear", "a"), Ok(Some(vec!["b".to_string()])));
     assert_eq!(hooks::kept_files(&device, "ear", "gone"), Ok(None));
     assert!(hooks::kept_files(&device, "nobody", "a").is_err());

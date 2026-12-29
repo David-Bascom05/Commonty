@@ -1,13 +1,10 @@
-//! AirPlay pairing (docs/design/movies.md, Casting): a TV is paired once with
+//! AirPlay pairing (docs/design/casting.md): a TV is paired once with
 //! the PIN it shows (HomeKit pair-setup: SRP-6a over the 3072-bit group with
 //! SHA-512, then Ed25519 long-term keys swapped), its key kept sealed on this
 //! device, and before every cast it proves that key (pair-verify: X25519,
-//! HKDF-SHA-512, ChaCha20-Poly1305) on the connection the film's link then
-//! goes over. A TV whose key changed is refused, never paired again silently.
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use commonty_app_org::prelude::*;
+//! HKDF-SHA-512, ChaCha20-Poly1305) on the connection the address is then
+//! sent over. A TV whose key changed is refused, never paired again silently.
+use crate::random;
 use num_bigint::BigUint;
 use ring::{aead, agreement, digest, hkdf, rand::SystemRandom, signature};
 use std::io::{Read, Write};
@@ -144,7 +141,6 @@ pub fn open(key: &[u8; 32], n: &[u8; 8], sealed: &[u8]) -> Option<Vec<u8>> {
 
 fn signs(key: &[u8], msg: &[u8], sig: &[u8]) -> bool { signature::UnparsedPublicKey::new(&signature::ED25519, key).verify(msg, sig).is_ok() }
 
-fn random<const N: usize>() -> Result<[u8; N], String> { commonty_storage::crypto::random_bytes::<N>().map_err(|e| e.to_string()) }
 
 // ---- HTTP, one connection kept open
 
@@ -268,7 +264,7 @@ pub fn pair_setup(h: &mut Http, pin: &str) -> Result<Paired, String> {
 }
 
 /// A connection to a TV that proved, on it, the key paired here.
-pub struct Proven(pub Http);
+pub struct Proven(pub(crate) Http);
 
 /// Pair-verify: the TV signs this exchange with its long-term key, which
 /// must be the one paired here; then we sign it with ours.

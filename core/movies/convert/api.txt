@@ -1,11 +1,32 @@
 # commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod daemon
+crate: pub mod hls
 crate: pub mod plan
 crate: pub mod segments
 crate: pub use commonty_storage_convert as order
 crate: pub use commonty_storage_ffmpeg::
 crate::daemon: pub const RANGE_WAIT: Duration
 crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
+crate::hls: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cuts
+crate::hls: impl Cuts
+crate::hls: impl Cuts :: pub fn ask(&self, n: usize) -> f64
+crate::hls: impl Cuts :: pub fn at_keyframes(keys: &[u64], end_ms: u64) -> Option<Cuts>
+crate::hls: impl Cuts :: pub fn even(end_ms: u64) -> Cuts
+crate::hls: impl Cuts :: pub fn holding(&self, secs: f64) -> usize
+crate::hls: impl Cuts :: pub fn is_empty(&self) -> bool
+crate::hls: impl Cuts :: pub fn left_ms(&self, n: usize) -> u64
+crate::hls: impl Cuts :: pub fn len(&self) -> usize
+crate::hls: impl Cuts :: pub fn playlist(&self) -> String
+crate::hls: impl Cutter
+crate::hls: impl Cutter :: pub fn at(&self) -> usize
+crate::hls: impl Cutter :: pub fn end(&mut self) -> (usize, Vec<u8>)
+crate::hls: impl Cutter :: pub fn init(&mut self, mut b: Vec<u8>) -> Result<Vec<u8>, String>
+crate::hls: impl Cutter :: pub fn new(cuts: &Cuts, from: usize) -> Cutter
+crate::hls: impl Cutter :: pub fn push(&mut self, mut b: Vec<u8>) -> Result<Vec<(usize, Vec<u8>)>, String>
+crate::hls: pub const PIECE_MS: u64
+crate::hls: pub fn master(bits: u64, codecs: &str, subs: &[String], on: Option<usize>) -> String
+crate::hls: pub fn subtitle(n: usize, end_ms: u64) -> String
+crate::hls: pub struct Cutter
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub audio: bool
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub hevc: bool
