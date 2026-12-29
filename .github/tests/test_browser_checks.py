@@ -15,7 +15,9 @@ def outside(text):
     the helper and the one font"""
     text = re.sub(r"(?m)^\s*#.*\n", "", text)
     rest = re.sub(r"(?ms)^  (inBrowser|fonts) =\n?.*?;\n(?=  \S)", "", text)
-    return re.findall(r"pkgs\.(?:ungoogled-)?chromium\b|pkgs\.firefox\b|makeFontsConf", rest)
+    # a second browser beside the helper's own: in a check the helper makes
+    alone = re.sub(r"(?ms)^  \S+ = inBrowser .*?^  '';\n", "", rest)
+    return re.findall(r"pkgs\.(?:ungoogled-)?chromium\b|makeFontsConf", rest) + re.findall(r"pkgs\.firefox\b", alone)
 
 
 class BrowserChecks(unittest.TestCase):
@@ -26,7 +28,7 @@ class BrowserChecks(unittest.TestCase):
 
     def test_one_of_its_own_is_found(self):
         text = CHECKS.read_text()
-        for more in ("${pkgs.chromium}/bin/chromium", "FONTCONFIG_FILE = pkgs.makeFontsConf { };"):
+        for more in ("${pkgs.chromium}/bin/chromium", "${pkgs.firefox}/bin/firefox", "FONTCONFIG_FILE = pkgs.makeFontsConf { };"):
             self.assertEqual(len(outside(text + f"  mine =\n    {more}\n")), 1, more)
 
     def test_the_helper_asks_the_browser_for_a_font_first(self):
