@@ -1154,6 +1154,27 @@ Threats, and the test for each:
   the newest record of a tag counts, deleting one is a record too.
   Unrelated boxes are boxes of different owners in different homes; the
   owner's own build counts by itself.
+- On its page the owner makes a release or a draft, changes its name, notes
+  and pre-release mark, and adds and takes out files. Which files is asked by
+  the system's own dialog, opened by the app: the window names none. They are
+  stored beside whatever else goes on, and only then named in the release. A
+  file taken out is deleted unless a release, a run, a package or a commit
+  names it too; that is looked up before anything is written.
+- A draft is shown to its owner only: no page and no address of the site gives
+  it. A public repository's draft, record and files, is in the owner's
+  storage, encrypted, and no box can read it. Publishing copies the files into
+  the clear, then writes the public record, then deletes the draft's; making a
+  release a draft again goes the other way and purges the files from the
+  boxes. A power cut between leaves the old one or the new one, never neither.
+  Drafts stay behind when a repository goes public.
+- No file goes while a record of the repository cannot be read, in either place:
+  it may be the only one that names it. Deleting a release or taking a file out
+  then changes nothing and says why; publishing and adding go on, and what was
+  left goes at a later change.
+- Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
+  download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
+  newest release that is neither a draft nor a pre-release (`/releases/latest`
+  leads to it), as on GitHub.
 
 ## Packages
 

@@ -576,6 +576,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "git" | "git_save" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
             *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
         }),
+        // files picked in the system's own dialog, and added as the app adds them
+        "git_add" => {
+            let commonty_git::app::Action::ReleaseAdd { repo, tag, .. } = commonty_app_git::git::action(args["action"].clone())? else { return Err("nothing to add".into()) };
+            let files = crate::walk_save::pick("soups.pdf", b"%PDF- soups", "GitPickDialog")?;
+            if files.is_empty() { return Ok(Value::Null); }
+            walk_git()?.run(commonty_git::app::Action::ReleaseAdd { repo, tag, files, stored: vec![] })
+        }
         // Hidden asks for the device's PIN when the walk's world needs one
         "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
             Err("type the device PIN".into()),
@@ -1535,9 +1542,16 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitTag"].as_str() {
+            walk_git()?.push_tag(repo, "v1.0")?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(repo) = value["gitPart"].as_str() {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
+        }
+        if let Some(repo) = value["gitEarlier"].as_str() {
+            walk_git()?.earlier(repo)?;
         }
         if let Some(repo) = value["gitTaller"].as_str() {
             walk_git()?.push_taller(repo, "taller")?;
@@ -3225,6 +3239,11 @@ fn desktop() -> Vec<Step> {
         s("GitTabActivity", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Activity'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Activity' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
         s("GitTabImages", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Images'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Images' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
         still("GitTabFast", "__w.world({ gitSlow: 0 })", ".git", "only the walk's network changes: the page stays as it is"),
+        // a release kept as a draft, given a file, published, and the file taken out
+        s("GitReleaseDraft", "__w.world({ gitTag: 'garden' }).then(() => { __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { __w.click('.repo-main .tools button', 'New release'); setTimeout(() => { [...document.querySelectorAll('.rel-form c-field')].find((f) => f.label === 'Notes').value = 'Soups for the *cold* months.'; __w.click('.rel-form button', 'Save draft'); }, 300); }, 300); })", "=!document.querySelector('.rel-form') && [...document.querySelectorAll('.rel .rel-head c-badge')].map((b) => b.textContent).join() === 'Draft' && document.querySelector('.rel .notes em')?.textContent === 'cold'"),
+        s("GitReleaseFile", "__w.click('.rel button', 'Add files')", "=document.querySelector('.rel .asset .linkish')?.textContent === 'soups.pdf' && document.querySelector('.rel .asset .size').textContent === '11 B'"),
+        s("GitReleasePublished", "document.querySelector('.rel [aria-label=\"Change v1.0\"]').click(); setTimeout(() => __w.click('.rel-form button', 'Publish'), 300)", "=!document.querySelector('.rel-form') && [...document.querySelectorAll('.rel .rel-head c-badge')].map((b) => b.textContent).join() === 'Newest' && document.querySelectorAll('.rel .asset').length === 1"),
+        s("GitReleaseFileGone", "document.querySelector('.rel [aria-label=\"More for soups.pdf\"]').click(); setTimeout(() => { __w.click('.c-menu button', 'Delete'); setTimeout(() => __w.click('.rel .asset button', 'Delete'), 300); }, 300)", "=document.querySelectorAll('.rel').length === 1 && !document.querySelector('.rel .asset')"),
         s("GitIssues", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && document.querySelector('.states .state[aria-current=page]')?.textContent === '0 Open'"),
         s("GitNewIssue", "__w.click('.tools a.gbtn', 'New issue')", "#issue-title"),
         s("GitIssueOpened", "__w.type('#issue-title', 'Frost dates are wrong'); __w.type('#issue-body', '**Tomatoes** go out too early.'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #1' && document.querySelector('.tcomment.first .cbody strong')?.textContent === 'Tomatoes' && document.querySelector('.tstatus c-badge')?.textContent === 'Open'"),
@@ -3284,7 +3303,11 @@ fn desktop() -> Vec<Step> {
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
         s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),
-        s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
+        // another repository of the name, of a device that left: asked about both
+        s("GitDeleteBothAsk", "__w.world({ gitEarlier: 'garden' }).then(() => { __w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever'); })", "=document.querySelector('.c-popup h2')?.textContent === 'Delete both repositories named garden?' && document.querySelector('.c-popup').textContent.includes('Nothing is deleted yet')"),
+        s("GitDeleteBothNot", "__w.click('.c-popup button', 'Cancel')", "=!document.querySelector('.c-popup') && document.querySelector('.danger-zone') !== null"),
+        s("GitDeleteBothAgain", "__w.click('.confirm button', 'Delete forever')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete both repositories named garden?'"),
+        s("GitDeleted", "__w.click('.c-popup button', 'Delete both')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
         // A repository opened cold, as after a restart (nothing of Git's kept
         // in the page or in memory) while Git's home takes its fresh look:
         // its real files within 100 ms, one opened before and ones never
