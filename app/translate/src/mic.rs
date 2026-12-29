@@ -49,11 +49,19 @@ impl Host for Phone {
         let wanted: Vec<_> = files.iter().map(|f| serde_json::json!({ "name": f.name, "size": f.size })).collect();
         android::translate_folder(&serde_json::json!({ "into": into, "files": wanted })).map_err(plain)
     }
-    fn mic_start(&self, echo: bool) -> Result<(), String> {
-        android::translate_mic(if echo { "echo" } else { "on" }).map_err(plain)
+    fn mic_ask(&self) -> Result<(), String> {
+        android::translate_ask().map_err(plain)
+    }
+    fn mic_settings(&self) {
+        if let Err(e) = android::app_settings() {
+            eprintln!("translate: the app's settings: {e}");
+        }
+    }
+    fn mic_start(&self, echo: bool, talk: u64) -> Result<(), String> {
+        android::translate_mic(Some((echo, talk))).map_err(plain)
     }
     fn mic_stop(&self) {
-        if let Err(e) = android::translate_mic("off") {
+        if let Err(e) = android::translate_mic(None) {
             eprintln!("translate: the microphone: {e}");
         }
     }
@@ -140,9 +148,14 @@ impl Told for Translate {
     fn heard(&self, sound: &[i16]) {
         self.hear(sound);
     }
-    // told on the screen's thread, so the stopping is another's
     fn ended(self: Arc<Self>) {
-        self.aside(|t| t.stop());
+        self.closed();
+    }
+    fn lost(self: Arc<Self>, of: u64) {
+        self.mic_lost(of);
+    }
+    fn held(self: Arc<Self>, of: u64, on: bool) {
+        Translate::held(&self, of, on);
     }
     fn playing(&self, speaker: bool, on: bool) {
         Translate::playing(self, if speaker { Out::Speaker } else { Out::Earbuds }, on);

@@ -55,7 +55,7 @@ impl Workspace {
     }
 
     pub(crate) fn money_write(&mut self, team: &str, now: i64, w: Vec<(Key, Value)>) -> Result<(), String> {
-        let (me, dev) = (self.me.clone(), self.device.clone());
+        let (me, dev) = (self.teams[self.at(team)?].me.clone(), self.device.clone());
         let m = self.extras.money.get_mut(team).ok_or("this needs the team's Money grant")?;
         let before = m.version;
         let n = w.len();
@@ -157,7 +157,7 @@ impl Workspace {
             .time_entries()
             .into_iter()
             .filter(|e| e.issue == id)
-            .map(|e| json!({ "id": e.id, "person": e.person, "name": self.name_of(&e.person), "date": e.date, "hours": e.hours, "note": e.note, "mine": e.by == self.me }))
+            .map(|e| json!({ "id": e.id, "person": e.person, "name": self.name_of(&e.person), "date": e.date, "hours": e.hours, "note": e.note, "mine": e.by == self.teams[t].me }))
             .collect();
         let hours: f64 = entries.iter().filter_map(|e| e["hours"].as_f64()).sum();
         json!({
@@ -410,10 +410,10 @@ impl Workspace {
         let t = self.find(&issue)?;
         let hours = num(a, "hours").filter(|h| *h > 0.0 && *h <= MAX_HOURS).ok_or("hours are more than 0 and at most 24")?;
         let date = date_of(a, "date")?.unwrap_or_else(|| today(now));
-        let person = opt(a, "person").unwrap_or_else(|| self.me.clone());
+        let person = opt(a, "person").unwrap_or_else(|| self.teams[t].me.clone());
         let note = bounded(s(a, "note"), 1000, "A note")?;
         let nonce = self.new_id();
-        let id = crate::store::time_id(&self.me, &nonce);
+        let id = crate::store::time_id(&self.teams[t].me, &nonce);
         self.write(t, now, vec![(Key::new(Entity::Time, &id, "created"), json!({ "nonce": nonce, "person": person, "issue": issue, "date": date, "hours": (hours * 100.0).round() / 100.0, "note": note }))]);
         if !self.teams[t].team.time_entries().iter().any(|e| e.id == id) {
             return Err("your role may not log this time".into());
@@ -488,7 +488,7 @@ impl Workspace {
             .map(|e| {
                 let i = team.issue(&e.issue);
                 json!({ "id": e.id, "person": e.person, "name": self.name_of(&e.person), "issue": e.issue, "key": i.as_ref().map(|i| self.key(t, i)),
-                        "title": i.map(|i| i.title), "date": e.date, "hours": e.hours, "note": e.note, "mine": e.by == self.me })
+                        "title": i.map(|i| i.title), "date": e.date, "hours": e.hours, "note": e.note, "mine": e.by == self.teams[t].me })
             })
             .collect();
         Ok(json!({ "entries": rows, "report": report, "timer": self.timer_json(now), "team": team.id }))
@@ -503,7 +503,7 @@ impl Workspace {
         let projects = tm.projects();
         let report = reports::costs(&tm.time_entries(), &m.rates(), &m.costs(), &m.budgets(), &|i| tm.issue(i).and_then(|x| x.project), &|p| projects.iter().find(|x| x.id == p).map(|x| x.name.clone()).unwrap_or_else(|| "No project".into()));
         let rates: Vec<Value> = m.rates().into_iter().map(|r| json!({ "id": r.id, "person": r.person, "name": self.name_of(&r.person), "from": r.from, "perHour": r.per_hour })).collect();
-        let (rung, _) = m.rung_of(&self.me, 0);
+        let (rung, _) = m.rung_of(&self.teams[t].me, crate::store::NOW);
         Ok(json!({ "rates": rates, "costs": m.costs(), "budgets": m.budgets(), "report": report, "today": today(now), "manage": rung >= Rung::Manage }))
     }
 
@@ -524,7 +524,7 @@ impl Workspace {
         let what = bounded(s(a, "what").trim().to_string(), 300, "What it was")?;
         let date = date_of(a, "date")?.unwrap_or_else(|| today(now));
         let nonce = self.new_id();
-        let id = crate::store::cost_id(&self.me, &nonce);
+        let id = crate::store::cost_id(&self.teams[self.at(&team)?].me, &nonce);
         self.money_write(&team, now, vec![(Key::new(Entity::Cost, &id, "created"), json!({ "nonce": nonce, "project": project, "issue": opt(a, "issue"), "date": date, "amount": amount, "what": what }))])?;
         self.money_view(&team, now)
     }
@@ -558,7 +558,7 @@ impl Workspace {
                 Some(workload::Load { issue: i.id.clone(), person, start, finish, amount: i.estimate.unwrap_or(0) as f64 })
             })
             .collect();
-        let people: Vec<String> = self.people().into_iter().filter(|p| p.kind == Kind::Person).map(|p| p.account).collect();
+        let people: Vec<String> = self.people(t).into_iter().filter(|p| p.kind == Kind::Person).map(|p| p.account).collect();
         let grid = workload::grid(&loads, &people, &team.capacity(), &s_.calendar, from, weeks);
         let by: HashMap<&str, &Issue> = issues.iter().map(|i| (i.id.as_str(), i)).collect();
         let issue_info: serde_json::Map<String, Value> = loads.iter().filter_map(|l| by.get(l.issue.as_str()).map(|i| (l.issue.clone(), json!({ "key": self.key(t, i), "title": i.title })))).collect();
@@ -797,7 +797,7 @@ impl Workspace {
         for id in &ids {
             let t = self.find(id)?;
             let def = self.teams[t].team.field_defs().into_iter().find(|f| f.id == field).ok_or("not a field of this team")?;
-            let v = crate::fields::value(&def, &raw, &self.people())?;
+            let v = crate::fields::value(&def, &raw, &self.people(t))?;
             self.write(t, now, vec![(Key::new(Entity::Issue, id, &format!("custom:{field}")), v)]);
         }
         self.rows_of(&ids, now)
@@ -861,7 +861,7 @@ impl Workspace {
             });
             m.statuses.insert(st.clone(), pick.map(|s| s.id.clone()).unwrap_or_default());
         }
-        let people = self.people();
+        let people = self.people(t);
         for p in &f.people {
             let w = lower(p);
             let hit = people.iter().find(|x| x.kind == Kind::Person && (lower(&x.name) == w || lower(&x.account) == w));
@@ -934,7 +934,7 @@ impl Workspace {
         let source = found.format.map(|f| format!("{f:?}")).unwrap_or_default();
         for inc in &found.issues {
             let nonce = self.new_id();
-            let id = rules::issue_id(&self.me, &nonce);
+            let id = rules::issue_id(&self.teams[t].me, &nonce);
             let mut desc = inc.description.clone();
             let mut notes: Vec<String> = vec![];
             if !inc.key.is_empty() {
@@ -975,7 +975,7 @@ impl Workspace {
             for (k, v) in &inc.custom {
                 match mapping.fields.get(k).filter(|f| !f.is_empty()).and_then(|f| defs.iter().find(|d| &d.id == f)) {
                     Some(def) => {
-                        if let Ok(val) = crate::fields::value(def, &json!(v), &self.people()) {
+                        if let Ok(val) = crate::fields::value(def, &json!(v), &self.people(t)) {
                             fw.push((Key::new(Entity::Issue, &id, &format!("custom:{}", def.id)), val));
                         }
                     }
@@ -993,7 +993,7 @@ impl Workspace {
                     continue;
                 }
                 let cn = self.new_id();
-                let cid = rules::comment_id(&self.me, &cn);
+                let cid = rules::comment_id(&self.teams[t].me, &cn);
                 let by = if who.is_empty() { String::new() } else { format!("{who}, in {source}:\n\n") };
                 fw.push((Key::new(Entity::Comment, &cid, "created"), json!({ "issue": id, "text": format!("{by}{text}"), "nonce": cn })));
             }

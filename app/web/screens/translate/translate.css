@@ -31,6 +31,8 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-lines { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; gap: 10px; }
 .tr-line { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--ink); font-family: var(--sans); font-size: var(--tr-text); line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
 .tr-line .grey, .tr-line.waiting .solid { color: var(--ink-3); }
+.tr-listening { color: var(--ink-3); font-size: var(--tr-text); }
+.tr-screen.talking > .tr-allow { align-self: center; margin-bottom: 8px; }
 .tr-original { display: block; font-size: .7em; color: var(--ink-3); margin-top: 2px; } /* smaller than its line, whatever size is chosen */
 .tr-screen.size-0 { --tr-text: 17px; }
 .tr-screen.size-1 { --tr-text: 22px; }

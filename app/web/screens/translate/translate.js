@@ -37,7 +37,10 @@ async function act(action = { do: "state" }) {
     await call(action);
   } catch (e) {
     if (at !== page) return;
-    fail(e);
+    // a refused microphone is said on the screen, with the way out
+    await call({ do: "state" }).catch(() => {}); // the first error is the one to say
+    if (at !== page) return;
+    if (action.do !== "start" || !seen?.refused) fail(e);
   }
   if (at !== page || !at) return;
   draw();
@@ -72,11 +75,11 @@ function download(m) {
   if (m.adding) return [said("Adding files…")];
   const part = m.size ? Math.min(100, Math.floor(100 * m.here / m.size)) : 0;
   const problem = m.problem ? el("c-notice", { tone: "warn", text: m.problem }) : null;
-  const pick = m.listed && !m.downloading ? button("Choose folder", () => act({ do: "add" }), { variant: "secondary", full: true }) : null;
+  const pick = m.listed && !m.downloading ? button("Add from a folder", () => act({ do: "add" }), { variant: "secondary", full: true }) : null;
   if (!m.published) return [said("The translation files can't be downloaded yet."), problem, pick];
   const half = m.here > 0;
   return [
-    said(m.downloading ? `${size(m.here)} of ${size(m.size)}`
+    said(m.downloading ? `Downloading: ${size(m.here)} of ${size(m.size)}`
       : half ? `Translation files: ${size(m.size - m.here)} of ${size(m.size)} still to download.`
         : `Translation files: ${size(m.size)} to download.`),
     m.downloading ? el("progress", { max: 100, value: part }) : null,
@@ -88,6 +91,13 @@ function download(m) {
   ];
 }
 
+// why there is no talk, where there is a reason
+function stopped() {
+  if (seen.refused) return [el("c-notice", { tone: "warn", text: "Commonty may not use the microphone. In the phone's settings: Permissions, Microphone, Allow." }),
+    button("Phone settings", () => act({ do: "micSettings" }), { variant: "secondary", size: "small", className: "tr-allow" })];
+  return seen.error ? [el("c-notice", { tone: "warn", text: seen.error })] : [];
+}
+
 function setup() {
   const c = seen.choices;
   const theirs = c.yours === "en" ? "zh" : "en";
@@ -97,6 +107,8 @@ function setup() {
     start.disabled = true;
     start.label = "Starting…";
     await act({ do: "start" });
+    // the line to tell the other person was read
+    if (seen?.running && !c.told) act({ do: "set", told: true });
     start.disabled = false;
     start.label = "Start";
   }, { full: true });
@@ -106,7 +118,8 @@ function setup() {
       who("Them", theirs)),
     toggle("Listen only", c.listenOnly, (on) => act({ do: "set", listenOnly: on })),
     ...voice(c),
-    c.told ? null : el("p", { className: "tr-said", text: "Tell the person you are talking to." }),
+    ...stopped(),
+    c.told ? null : el("p", { className: "tr-said", text: "Tell the other person that this phone listens and translates." }),
     start,
     button("Type text", () => { typing = typed(); drawn = ""; draw(); typing.box.focus(); }, { variant: "secondary", full: true, className: "tr-type" }),
   ];
@@ -160,7 +173,9 @@ function line(l, lang) {
 // what one of the two reads: what the other said
 function pane(reader, lang) {
   const said = [...lines.values()].filter((l) => l.side && l.side !== reader);
-  return el("div", { className: `tr-pane ${reader}` }, el("div", { className: "tr-lines" }, ...said.map((l) => line(l, lang))));
+  // nothing yet: that it listens, in the reader's language
+  const waits = !said.length && seen.running && !seen.held ? el("p", { className: "tr-listening", lang, text: lang === "zh" ? "正在听…" : "Listening…" }) : null;
+  return el("div", { className: `tr-pane ${reader}` }, el("div", { className: "tr-lines" }, ...said.map((l) => line(l, lang)), waits ?? ""));
 }
 
 // now, as the person's own clock says it, for a saved talk's name; to the second,
@@ -187,7 +202,8 @@ function talk() {
   return [
     c.listenOnly ? null : pane("theirs", theirs),
     bar,
-    seen.error ? el("c-notice", { tone: "warn", text: seen.error }) : null,
+    ...(seen.running ? [] : stopped()),
+    seen.held ? el("c-notice", { tone: "warn", text: "A call or another app has the microphone. This goes on after it." }) : null,
     seen.voice.behind ? el("c-notice", { tone: "warn", text: "The voice is behind the text." })
       : seen.behind ? el("c-notice", { tone: "warn", text: "The phone is falling behind." }) : null,
     seen.lost ? el("c-notice", { tone: "warn", text: "Some speech was not heard." }) : null,
@@ -199,7 +215,7 @@ function draw() {
   if (!page || !seen) return;
   const talking = seen.running || lines.size > 0;
   // drawn again only when what shows has changed: a tap is not lost
-  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
+  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
   if (now === drawn) return;
   drawn = now;
   const able = seen.models.ready && seen.models.enoughMemory;

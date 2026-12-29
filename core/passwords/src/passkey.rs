@@ -22,15 +22,18 @@ pub struct Asked<'a> {
     pub allow: &'a [Vec<u8>],
 }
 
-/// Whether `site` may ask for passkeys of `rp`: itself or a name it is under,
-/// of two parts at least, over https. This computer's own `localhost` too
+/// Whether `site` may ask for passkeys of `rp`, or have one made for it: its
+/// own name or one it is under, over https, as browsers have it. Not one under
+/// which others get names too (`github.io`, endings.rs). This computer's own
+/// `localhost` as well
 pub fn may_ask(site: &Site, rp: &str) -> bool {
     if site.host == "localhost" {
         return rp == "localhost";
     }
     // a number is not under another number
     let numbers = site.host.rsplit('.').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()));
-    site.https && !numbers && rp.contains('.') && (site.host == rp || site.host.strip_suffix(rp).is_some_and(|r| r.ends_with('.')))
+    let under = || site.host.strip_suffix(rp).is_some_and(|r| r.ends_with('.')) && crate::endings::site_of(rp).is_some();
+    site.https && !numbers && rp.contains('.') && (site.host == rp || under())
 }
 
 /// A passkey's id in bytes. The Bitwarden apps write their own as a UUID and
@@ -156,17 +159,11 @@ pub struct Wanted<'a> {
     pub have: &'a [Vec<u8>],
 }
 
-/// Whether `site` may have one made for `rp`: for its own name alone. For one
-/// it is under, the public list of endings would have to say whose that is
-pub fn may_make(site: &Site, rp: &str) -> bool {
-    site.host == rp && may_ask(site, rp)
-}
-
 /// Where a new passkey goes: the login of that person kept for this very
 /// site, or none, for a new one. One that asks for the PIN is as good: the PIN
 /// is asked then. An error where the site has one of ours already
 pub fn place<'a>(items: impl Iterator<Item = &'a Value> + Clone, w: &Wanted) -> Result<Option<&'a Value>, String> {
-    if !may_make(w.site, w.rp) {
+    if !may_ask(w.site, w.rp) {
         return Err("this site may not have a passkey made for that name".into());
     }
     if !w.have.is_empty() && items.clone().flat_map(passkeys).any(|k| k["rpId"] == w.rp && k["credentialId"].as_str().and_then(id_bytes).is_some_and(|id| w.have.contains(&id))) {
@@ -193,7 +190,7 @@ fn cbor_bytes(b: &[u8]) -> Vec<u8> {
 /// be saved first, and the answer for the site, which has no secret.
 /// `verified` as in [`sign`]
 pub fn make(into: Value, w: &Wanted, verified: bool, now: &str) -> Result<(Value, Value), String> {
-    if !may_make(w.site, w.rp) || into["type"] != 1 {
+    if !may_ask(w.site, w.rp) || into["type"] != 1 {
         return Err("this site may not have a passkey made for that name".into());
     }
     if B64URL.decode(w.challenge).map_or(true, |c| c.len() < 16) || B64URL.decode(w.handle).map_or(true, |h| h.is_empty() || h.len() > 64) {
@@ -309,7 +306,7 @@ mod tests {
         for (from, rp) in [
             ("https://evil.test", "library.test"), ("https://evillibrary.test", "library.test"), ("https://library.test.evil.test", "library.test"),
             ("http://library.test", "library.test"), ("https://library.test", "test"), ("https://library.test", "www.library.test"),
-            ("https://library.test", ""), ("https://library.test", ".library.test"), ("https://10.0.0.1", "0.0.1"),
+            ("https://library.test", ""), ("https://library.test", ".library.test"), ("https://10.0.0.1", "0.0.1"), ("https://library.github.io", "github.io"),
         ] {
             let s = site(from);
             let a = Asked { site: &s, rp, challenge: CHALLENGE, allow: &[] };
@@ -379,14 +376,25 @@ mod tests {
     }
 
     #[test]
-    fn one_is_made_for_the_very_site_alone() {
+    fn one_is_made_for_the_site_or_a_name_it_is_under() {
         let r = login("library.test", "0");
-        for (from, rp) in [("https://www.library.test", "library.test"), ("https://evil.test", "library.test"), ("http://library.test", "library.test"), ("https://library.test", "www.library.test"),
-            ("https://ana.github.io", "github.io"), ("https://10.0.0.1", "10.0.0.1"), ("https://library.test", "")] {
+        for (from, rp) in [("https://evil.test", "library.test"), ("https://evillibrary.test", "library.test"), ("http://library.test", "library.test"), ("https://library.test", "www.library.test"),
+            ("https://ana.github.io", "github.io"), ("https://shop.co.uk", "co.uk"), ("https://a.b.ck", "b.ck"), ("https://a.test", "test"), ("https://10.0.0.1", "10.0.0.1"), ("https://library.test", "")] {
             let s = site(from);
             assert!(place([&r].into_iter(), &wanted(&s, rp, &[])).is_err() && make(r.clone(), &wanted(&s, rp, &[]), true, "").is_err(), "{from} for {rp}");
         }
-        assert!(may_make(&site("http://localhost:3000"), "localhost"));
+        // for the name above: every page of the site may ask for it then, and no other
+        let s = site("https://www.library.test");
+        let (made, answer) = make(r.clone(), &wanted(&s, "library.test", &[]), false, "").unwrap();
+        assert_eq!(made["login"]["fido2Credentials"][1]["rpId"], "library.test");
+        let client: Value = serde_json::from_slice(&B64URL.decode(answer["client"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(client["origin"], "https://www.library.test", "the page that asked is said as it is");
+        for (from, may) in [("https://library.test", true), ("https://login.library.test", true), ("https://evil.test", false)] {
+            let s = site(from);
+            let id = B64URL.decode(answer["id"].as_str().unwrap()).unwrap();
+            assert_eq!(list([&made].into_iter(), &Asked { site: &s, rp: "library.test", challenge: CHALLENGE, allow: &[id] }).len(), may as usize, "{from}");
+        }
+        assert!(may_ask(&site("http://localhost:3000"), "localhost") && may_ask(&site("https://github.io"), "github.io"));
         // a broken request
         let s = site("https://library.test");
         for (challenge, handle) in [("c2hvcnQ", "dXNlcg"), (CHALLENGE, ""), (CHALLENGE, "***")] {

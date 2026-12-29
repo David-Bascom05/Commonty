@@ -42,6 +42,7 @@ crate: pub mod crypto
 crate: pub mod details
 crate: pub mod draft
 crate: pub mod emergency
+crate: pub mod endings
 crate: pub mod fit
 crate: pub mod hub
 crate: pub mod icons
@@ -239,6 +240,7 @@ crate::emergency: pub trait Holder: Send + Sync :: fn keep(&self, grant: &str, w
 crate::emergency: pub trait Holder: Send + Sync :: fn refuse(&self, grant: &str) -> Result<(), Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn release(&self, grant: &str, now: Time) -> Result<Vec<String>, Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn request(&self, grant: &str, at: Time) -> Result<(), Refused>
+crate::endings: pub fn site_of(host: &str) -> Option<&str>
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Here
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Near(String)
@@ -406,7 +408,6 @@ crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>
 crate::passkey: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, a: &Asked) -> Vec<Value>
 crate::passkey: pub fn make(into: Value, w: &Wanted, verified: bool, now: &str) -> Result<(Value, Value), String>
 crate::passkey: pub fn may_ask(site: &Site, rp: &str) -> bool
-crate::passkey: pub fn may_make(site: &Site, rp: &str) -> bool
 crate::passkey: pub fn once(what: &str, host: &str, challenge: &str) -> String
 crate::passkey: pub fn place<'a>(items: impl Iterator<Item = &'a Value> + Clone, w: &Wanted) -> Result<Option<&'a Value>, String>
 crate::passkey: pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Option<u32>), String>

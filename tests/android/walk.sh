@@ -105,7 +105,7 @@ $adb shell pm grant $pkg android.permission.RECORD_AUDIO
 $adb shell run-as $pkg touch files/translate-test files/translate-run
 $adb logcat -c
 $adb shell am start -W -n $pkg/.MainActivity >&2
-most=90 until_ok "words from the microphone's sound" seen "translate test: heard"
+most=90 until_ok "words from the microphone's sound" seen "translate test: heard" || { log >&2; exit 1; }
 most=15 until_ok "the microphone service" mic_service
 most=15 until_ok "the notification" translating
 # off the screen the phone lets an app hear through a service of the
@@ -120,10 +120,10 @@ most=15 until_ok "the microphone off the screen" hears_away || {
 }
 $adb shell am start -W -n $pkg/.MainActivity >&2
 $adb shell su 0 am startservice -n $pkg/.TranslateService -a org.commonty.app.STOP_TRANSLATING >&2
-most=60 until_ok "words again, started after Stop" seen "translate test: heard again"
+most=60 until_ok "words again, started after Stop" seen "translate test: heard again" || { log >&2; mic_says >&2; exit 1; }
 most=15 until_ok "the microphone service again" mic_service
 $adb shell input keyevent KEYCODE_SLEEP
-most=30 until_ok "the lock ending it" seen "translate test: locked, running false words false"
+most=30 until_ok "the lock ending it" seen "translate test: locked, running false words false" || { log >&2; exit 1; }
 most=30 until_ok "the service stopping" mic_stopped
 # the scripted words' own, anywhere the app keeps things
 written=$($adb shell "run-as $pkg grep -rlE 'subway station|地铁站' ." || true)

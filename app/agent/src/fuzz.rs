@@ -216,22 +216,30 @@ fn the_requests_the_fuzz_starts_from_are_requests() {
 
 static WHERE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 static HELD: Mutex<Vec<std::os::fd::OwnedFd>> = Mutex::new(Vec::new());
+// the connected sockets the helper looked at, for the message when none was the app's
+static LOOKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 // the app's end of the connection held a second time, as a process holds it
 // that starts between a Mac's accept and its close-on-exec (two steps there)
 fn a_program_beside_one_that_holds_its_connection(pid: u32) -> Option<Program> {
     use std::os::fd::BorrowedFd;
+    // a Mac's temporary folder is a link (/var -> /private/var): both sides as the disk has them
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let path = WHERE.get().map(|p| real(p));
     let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(256, 4096) as i32;
     for fd in 3..limit {
         let mut listens: libc::c_int = 0;
         let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-        // a socket, not the one that listens
-        if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut listens as *mut libc::c_int).cast(), &mut size) } != 0 || listens != 0 {
+        // the one that listens is left; a system that does not answer this for a unix
+        // socket (macOS) is told apart below, as the listener has no other end
+        if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut listens as *mut libc::c_int).cast(), &mut size) } == 0 && listens != 0 {
             continue;
         }
         let Ok(copy) = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned() else { continue };
         let socket = UnixStream::from(copy);
-        if socket.local_addr().is_ok_and(|a| a.as_pathname() == WHERE.get().map(|p| p.as_path())) {
+        let (Ok(local), Ok(peer)) = (socket.local_addr(), socket.peer_addr()) else { continue };
+        guard(&LOOKED).push(format!("{fd}: {:?} to {:?}", local.as_pathname(), peer.as_pathname()));
+        if local.as_pathname().map(real) == path {
             guard(&HELD).push(socket.into());
         }
     }
@@ -250,11 +258,13 @@ fn a_connection_ends_for_the_command_also_while_another_process_holds_it() {
     socket.write_all(&frame(b'J', br#"{"version":0,"service":"git","interactive":false}"#)).unwrap();
     let mut answer = Vec::new();
     let ended = socket.read_to_end(&mut answer);
-    assert!(!guard(&HELD).is_empty(), "nobody else held the connection");
+    let looked = guard(&LOOKED).clone();
+    assert!(!guard(&HELD).is_empty(), "nobody else held the connection: {} sockets looked at for {path:?}: {looked:?}", looked.len());
     assert!(String::from_utf8_lossy(&answer).contains("another version of Commonty"), "{answer:?}");
     ended.expect("the connection was not ended");
     server.stop();
     guard(&HELD).clear();
+    guard(&LOOKED).clear();
 }
 
 #[test]

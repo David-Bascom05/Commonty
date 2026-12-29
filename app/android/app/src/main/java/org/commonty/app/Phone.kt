@@ -532,21 +532,39 @@ object Phone {
         }
     }
 
+    // Whether the microphone may be used; the person is asked, until Android
+    // no longer does after refusals
+    @JvmStatic
+    fun translateAsk(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (!front) return failure("Open Commonty to start translating.")
+        val may = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+            ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+        return if (may) ok() else failure("Allow the microphone to translate.")
+    }
+
+    // This app's page in the phone's settings, where a refused permission is allowed
+    @JvmStatic
+    fun appSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = try {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        ok()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
     // The translator's microphone (TranslateService.kt): opened only with the
-    // app in front, the permission asked the first time; the screen kept on
-    // while it runs
+    // app in front, once allowed (translateAsk); the screen kept on while it runs
     @JvmStatic
     fun translateMic(context: Context, mode: String): String {
-        val service = Intent(context, TranslateService::class.java).putExtra(TranslateService.ECHO, mode == "echo")
+        val service = Intent(context, TranslateService::class.java)
         if (mode == "off") {
             context.stopService(service)
             return ok()
         }
+        val open = JSONObject(mode)
+        service.putExtra(TranslateService.ECHO, open.getBoolean("echo")).putExtra(TranslateService.TALK, open.getLong("talk"))
         if (!front) return failure("Open Commonty to start translating.")
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
-            if (!granted) return failure("Allow the microphone to translate.")
-        }
         askNotifications(context)
         return try {
             ContextCompat.startForegroundService(context, service)
