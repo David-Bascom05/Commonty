@@ -115,7 +115,7 @@ wifi_on() {
   local t
   for t in $(seq 45); do
     if (( t % 15 == 1 )); then phone "svc wifi enable; cmd wifi set-wifi-enabled enabled" >&2; fi
-    if (( t % 15 == 8 )); then phone "cmd wifi connect-network AndroidWifi open" >&2; fi
+    if (( t % 15 == 8 )); then root "cmd wifi start-scan; cmd wifi connect-network AndroidWifi open" >&2; fi
     if [[ $(phone 'ip -o -4 addr show wlan0') == *inet* ]]; then
       say "the Wi-Fi is there again after ${t} looks"
       sleep 8
@@ -123,7 +123,8 @@ wifi_on() {
     fi
     sleep 2
   done
-  phone "settings get global wifi_on; cmd wifi status; dumpsys connectivity | grep -m5 NetworkAgentInfo" >&2
+  root "cmd wifi status; cmd wifi list-networks; cmd wifi list-scan-results" >&2
+  root "dumpsys wifi" | grep -iE "disabled reason|WifiConnectivityManager|autojoin|NetworkSelectionStatus" | tail -n 40 >&2
   say "it could not be asked: the Wi-Fi does not come back"; exit 1
 }
 
@@ -133,13 +134,24 @@ hotel() {
   phone "svc data disable" > /dev/null; wifi_off; sleep 3
   wifi_on; sleep 12
   answer "$1: Android finds the page" "$(phone "dumpsys connectivity" | grep -c 'CAPTIVE_PORTAL') times named, asked: $(count '^direct http check')"
-  phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
-  local spot
-  spot=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | grep -iE 'text="sign in to' | head -1 |
-    sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
-  # shellcheck disable=SC2086
-  if [ -n "$spot" ]; then $adb shell input tap $spot; sleep 15; fi
-  answer "$1: its notice, and the page seen" "${spot:+a notice}, $(count '^direct http hotel') times"
+  local spot='' at_all='' shade t
+  # the first press may only unfold the system's notices
+  for t in 1 2 3; do
+    phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
+    shade=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n') || true
+    spot=$(grep -iE 'text="[^"]*sign in to' <<< "$shade" | head -1 |
+      sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
+    if [ -z "$spot" ]; then
+      say "no notice: $(grep -oE ' text="[^"]+"' <<< "$shade" | tr -d '\n' | cut -c1-600)"
+      sleep 5; continue
+    fi
+    at_all=yes
+    # shellcheck disable=SC2086
+    $adb shell input tap $spot
+    sleep 15
+    [ "$(count '^direct http hotel')" = 0 ] || break
+  done
+  answer "$1: its notice, and the page seen" "${at_all:+a notice}, $(count '^direct http hotel') times"
   say "in front: $(phone "dumpsys activity activities" | grep -m1 -E 'mResumedActivity|topResumedActivity'); asked for: $(grep '^direct http' "$at/heard" | sort | uniq -c | tr -s ' \n' ' ')"
   phone "input keyevent KEYCODE_HOME; cmd statusbar collapse" > /dev/null
   rm "$at/portal"
