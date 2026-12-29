@@ -97,6 +97,9 @@ pub enum Sheet {
     Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
     /// the first row of an area into its others, or its first column
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    /// cells drawn on to fill `to`, which holds them; without it down, as far as the cells beside them go.
+    /// `other`: one number counts, all else is put in again as it is
+    Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 },
     /// how cells look
     Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
     /// rows, or columns, put in before `at` or taken out from it on

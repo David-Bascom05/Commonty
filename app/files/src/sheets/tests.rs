@@ -155,6 +155,21 @@ fn rows_are_filtered_and_saved_so() {
 }
 
 #[test]
+fn cells_are_drawn_on_and_the_page_is_told_how_far() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "1"], [121, 0, "2"], [122, 0, "3"], [120, 1, "Mon"]])).unwrap();
+    let series = |area: Value, to: Value, other: bool| ask(&d, json!({ "do": "series", "session": s, "sheet": "Budget", "area": area, "to": to, "other": other, "now": 46382.5 }));
+    let out = series(json!([120, 1, 120, 1]), Value::Null, false).unwrap();
+    assert_eq!((&out["area"], &out["at"]), (&json!([120, 1, 122, 1]), &json!(["Budget", 121, 1])));
+    assert_eq!(series(json!([120, 0, 122, 0]), json!([120, 0, 123, 0]), false).unwrap()["area"], json!([120, 0, 123, 0]));
+    assert!(series(json!([120, 0, 122, 0]), json!([0, 0, 0, 0]), false).is_err());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 122, 1), holds(&d, 123, 0)), (Holds::Text("Wed".into()), Holds::Number(4.0)));
+}
+
+#[test]
 fn a_look_is_given_told_to_the_page_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

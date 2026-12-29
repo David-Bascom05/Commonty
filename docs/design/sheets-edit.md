@@ -53,6 +53,8 @@ a file is shown is previews.md's.
 - How wide columns are and how high rows, and which are hidden, from **Width and
   height** or by pulling a side among the letters or numbers; pressed twice, a side
   goes to what fits.
+- Cells are drawn on over those beside them by the corner of what is chosen, or by
+  pressing it twice down as far as the column beside goes. Ctrl+D and Ctrl+R repeat.
 - Undo and Redo, as far back as it was opened, over a save too.
 - Nothing is written before Save. Leaving with changes asks first.
 - A cell that can't be changed says why: the sheet is protected, it belongs to
@@ -106,6 +108,22 @@ more than four million cells).
   typed until it has: it could go into another cell.
 - As they were: what stands still on the screen, and names that say a cell from
   where they are used.
+
+## Filling
+
+`core/sheets/src/series.rs` goes on from the cells chosen, one way at a time.
+
+- In each row or column, cells of one kind next to each other are a beginning:
+  numbers go on along the straight line nearest to them, days by days, or by
+  months where each is the same day of its month (or its last), times by hours,
+  names of days and months and quarters round again, words with a number at
+  their end or in front by that number. All else is put in again and again.
+- One number alone is repeated, one day or time counts; with Ctrl the other way.
+- Formulas mean the cells as far from them as before, looks go along.
+- Rows that a filter hides are passed over, by Ctrl+D and Delete too: what can't be
+  seen is not written on. A row hidden by hand is a row like any other, as in Excel.
+- Names of days and months are English alone. Excel also knows those of the
+  computer's language, and lists a person made.
 
 ## Sorting
 
@@ -220,6 +238,8 @@ as any other.
 | a filter is taken for another than it is | days, cases, empty cells and kinds not known are told apart | tests/web/office.test.mjs, `a_table_is_filtered_in_its_own_file` |
 | a width or height loses cells, or shows rows a filter hides | read again, every cell is compared; rows a filter hides are left alone | `rows_a_filter_hides_stay_hidden`, `real_workbooks_are_the_same_with_other_widths` |
 | the window sends widths that can't be | in order, within the sheet, numbers alone, 100,000 rows at most; a protected sheet is refused | `a_size_that_can_t_be_is_refused_and_changes_nothing` |
+| cells that can't be seen are written on | rows a filter hides are passed over | `rows_a_filter_hides_are_passed_over`, tests/window/previews.mjs |
+| the window asks for a fill that can't be, or without an end | it reaches one way and holds where it began, 100,000 cells at most | `what_can_t_be_drawn_on_is_refused_and_changes_nothing`, `a_function_not_known_here_and_a_hostile_text_are_no_danger` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |

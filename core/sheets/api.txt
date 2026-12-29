@@ -98,6 +98,10 @@ crate::load: impl Column
 crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>
+crate::series: impl Began
+crate::series: impl Book
+crate::series: impl Book :: pub fn series(&mut self, sheet: usize, from: Area, to: Option<Area>, other: bool, now: f64) -> Result<(Changed, Area), Refused>
+crate::series: impl Goes
 crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines
 crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub at: u32
 crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub columns: bool

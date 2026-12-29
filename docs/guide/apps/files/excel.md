@@ -20,7 +20,14 @@ Type numbers, dates, money and percent as you would in Excel: `1,200`, `12/24/20
 
 Drag over the cells, or hold Shift and click the last one. Then copy, cut or paste as anywhere else, or press Delete to empty them. You can paste from and to Excel and other programs.
 
-To repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. A formula you copy looks at the cells next to its new place. When you cut cells and paste them elsewhere, the formulas that use them follow.
+With a mouse you can fill the cells beside those you chose:
+
+1. Type how it begins, such as `1` and `2`, `Monday`, `Item 1` or a date, and choose those cells.
+2. Drag the small square at their corner, down or to any side. Double-click it to fill down as far as the cells beside them go.
+
+Numbers go on in the same steps, dates by day or by month, and names of days and months in English start over at the end. One number alone is repeated. Hold Ctrl when you let go for the opposite: one number counts up, and everything else is repeated.
+
+To only repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. Rows that a filter hides stay as they are. A formula you copy looks at the cells next to its new place. When you cut cells and paste them elsewhere, the formulas that use them follow.
 
 ## Type a formula
 

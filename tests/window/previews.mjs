@@ -149,6 +149,12 @@ const APP = `() => {
     }
     if (ask.do === "size") return said({}, [ask.sheet, 0, 0]);
     if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
+    if (ask.do === "series") {
+      const [t, l, b, r] = ask.area, area = ask.to ?? [t, l, b + 3, r], to = [];
+      for (let y = area[0]; y <= area[2]; y++) for (let x = area[1]; x <= area[3]; x++) if (y < t || y > b || x < l || x > r) to.push([[ask.sheet, y, x].join("|"), 777]);
+      steps.length = done; steps.push({ at: [ask.sheet, area[0], area[1]], to, from: to.map(([k]) => [k, get(k)]) }); done++;
+      return { ...said(change(to), steps[done - 1].at), area };
+    }
     if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
     if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
     if (ask.do === "redo") { if (done === steps.length) return said({}, null); const s = steps[done++]; return said(change(s.to), s.at); }
@@ -557,6 +563,39 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     hold(!h.columns && h.sizes[0][0] === 4 && Math.abs(h.sizes[0][2] - high - 15) < 1.1, `a height pulled: ${JSON.stringify(h)} ${high}`);
     hold(f.columns && f.sizes[0][0] === 2 && f.sizes[0][2] > 50, `pressed twice it fits: ${JSON.stringify(f)}`);
     hold(await p.run("p.querySelector('.guide').hidden") && await name() === "B3", "what is chosen stays");
+    // the corner of a cell pulled down, then to the right, given up, and pressed twice
+    const corner = () => p.run("(() => { const b = p.querySelector('.pane > .grip').getBoundingClientRect(); return [b.left + 3, b.top + 3]; })()"), drew = async () => JSON.parse(await asked("series"));
+    await press(3, "H"); await known(); await p.rest();
+    let [gx, gy] = await corner();
+    await at_side("move", gx, gy);
+    hold(await p.run("p.querySelector('.over').classList.contains('draws')"), "the pointer says that the corner can be pulled");
+    await at_side("down", gx, gy); await at_side("move", gx + 5, gy + 50); await p.rest();
+    await p.keep("cell-series");
+    hold(await p.run("p.querySelectorAll('.pane > .point').length === 1") && await name() === "H3", "what would be filled is shown");
+    await p.key("Escape", 27); await at_side("up", gx + 5, gy + 50);
+    hold((await drew()).length === 0 && await p.run("!p.querySelector('.pane > .point')"), "Escape gives it up");
+    await at_side("down", gx, gy); await at_side("up", gx, gy);
+    hold((await drew()).length === 0, "pressed once it does nothing");
+    await at_side("down", gx, gy); await at_side("move", gx + 5, gy + 50); await at_side("up", gx + 5, gy + 50);
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent.startsWith('H3:H')", "what was filled is chosen");
+    const [one] = await drew();
+    hold(one.area.join() === "2,7,2,7" && one.to[0] === 2 && one.to[1] === 7 && one.to[2] > 3 && one.to[3] === 7 && one.other === false, `pulled down: ${JSON.stringify(one)}`);
+    hold(await p.run("[...p.querySelectorAll('.c')].some((e) => e.textContent.includes('777'))"), "and stands there");
+    await p.rest();
+    [gx, gy] = await corner();
+    await at_side("down", gx, gy); await at_side("move", gx + 90, gy + 8); await at_side("up", gx + 90, gy + 8);
+    await p.until("p.view.still && window.asked.filter((a) => a.do === 'series').length === 2", "pulled to the right");
+    const two = (await drew())[1];
+    hold(two.area.join() === one.to.join() && two.to[2] === one.to[2] && two.to[3] > 7, `several, to the right: ${JSON.stringify(two)}`);
+    await p.rest();
+    await press(3, "H"); await known(); await p.rest();
+    [gx, gy] = await corner();
+    await at_side("dblclick", gx, gy);
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'H3:H6'", "pressed twice, as far as the app says");
+    hold((await drew())[2].to === null, "how far it is left to the app");
+    hold(await p.run("window.asked.filter((a) => a.do === 'series').every((a) => Object.keys(a).sort().join() === 'area,do,now,other,session,sheet,to')"), "with nothing the app does not take");
+    for (let i = 0; i < 3; i++) { await p.run("p.querySelector('[aria-label=Undo]').click()"); await p.until("p.view.still", "one back"); await p.rest(); }
+    await press(3, "B"); await known();
     // by its number a row is chosen whole, by its letter a column
     const head = (t, side) => p.run(`(() => { const b = [...p.querySelectorAll('.pane${side} > .h')].find((h) => h.textContent === '${t}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
     await p.click(...await head("8", ".side"));

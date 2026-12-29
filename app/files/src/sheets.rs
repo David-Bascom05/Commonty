@@ -47,7 +47,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
     }
 }
 
@@ -65,6 +65,12 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
         }
         Sheet::Paste { sheet, area, now, .. } => book.paste(place(book, sheet)?, area_of(area), *now).map_err(|e| e.0)?,
         Sheet::Fill { sheet, area, across, now, .. } => book.fill(place(book, sheet)?, area_of(area), *across, *now).map_err(|e| e.0)?,
+        Sheet::Series { sheet, area, to, other, now, .. } => {
+            let (changed, a) = book.series(place(book, sheet)?, area_of(area), to.as_ref().map(area_of), *other, *now).map_err(|e| e.0)?;
+            let mut out = told(book, &changed);
+            out["area"] = json!([a.top, a.left, a.bottom, a.right]);
+            return Ok(out);
+        }
         Sheet::Dress { sheet, area, look, .. } => {
             let (look, numbers) = look_of(look)?;
             book.dress(place(book, sheet)?, area_of(area), look, numbers).map_err(|e| e.0)?

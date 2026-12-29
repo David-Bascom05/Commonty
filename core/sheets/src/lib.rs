@@ -16,6 +16,9 @@ mod graph;
 mod load;
 mod package;
 mod save;
+mod series;
+#[cfg(test)]
+mod series_tests;
 mod shift;
 mod size;
 #[cfg(test)]

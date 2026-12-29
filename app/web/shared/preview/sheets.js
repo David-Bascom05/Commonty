@@ -15,6 +15,7 @@ const KEPT = 60; // of those kept
 const LONGEST = 20_000; // ms its worker may take for the next cells
 const PT = 13 / 11; // px of our letters for a point: Excel's 11 are the page's 13
 const NEAR = 4; // px from the side of a row or column, where it is pulled
+const GRIP = 7; // px of the corner that cells are drawn on by
 const CELL = 3; // px beside a cell's words
 
 adopt("preview-sheets", `
@@ -92,6 +93,11 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       if (x >= lefts[fc]) x += over.scrollLeft;
       if (y >= tops[fr]) y += over.scrollTop;
       return x >= lefts[columns] || y >= tops[shown] ? null : [find(tops, y), find(lefts, x)];
+    },
+    // where the corner of a cell is in the window of the sheet, if it can be seen
+    corner(r, c) {
+      const { x, y, w, h } = this.rect(r, c, r, c), [fr, fc] = frozen;
+      return (r < fr || y + h > HEAD + at.tops[fr]) && (c < fc || x + w > first + lefts[fc]) ? [x + w, y + h] : null;
     },
     first: () => [frozen[0] || find(at.tops, over.scrollTop), frozen[1] || find(lefts, over.scrollLeft)],
     reveal(r, c) {
@@ -276,7 +282,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       if (r2 >= shown || c2 >= columns) continue;
       for (const up of [0, 1]) for (const by of [0, 1]) {
         const [a, z] = rows[up], [m, n] = cols[by];
-        if (r < z && r2 >= a && c < n && c2 >= m) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c] - 1, tops[r] - 1, lefts[c2 + 1] - lefts[c] + 1, tops[r2 + 1] - tops[r] + 1));
+        if (name === "grip") { if (r >= a && r < z && c >= m && c < n) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c + 1] - GRIP + 2, tops[r + 1] - GRIP + 2, GRIP, GRIP)); } else if (r < z && r2 >= a && c < n && c2 >= m) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c] - 1, tops[r] - 1, lefts[c2 + 1] - lefts[c] + 1, tops[r2 + 1] - tops[r] + 1));
       }
     }
     for (const up of [0, 1]) for (const by of [0, 1]) panes[up][by].replaceChildren(...lines[up][by], ...out[up][by]);

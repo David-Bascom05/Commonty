@@ -4,6 +4,7 @@ use crate::formula::{self, Area, Expr, Uses, COLUMNS, ROWS};
 use crate::graph::{Around, Graph};
 use crate::load::{self, Loaded};
 use crate::package::Package;
+use crate::series::How;
 use crate::styles::{Look, Made, Numbers, Shape, Styles};
 use crate::work::{year, Run};
 use crate::{functions, typed, Order, Refused, Value};
@@ -14,12 +15,13 @@ use std::sync::Arc;
 pub(crate) type Key = (usize, u32, u32);
 
 /// cells changed at once, and all that undo keeps
-const AT_ONCE: usize = 100_000;
+pub(crate) const AT_ONCE: usize = 100_000;
 const KEPT: usize = 2_000_000;
 /// characters of a cell, as in Excel
 const LONGEST: usize = 32_767;
-const NONE: Refused = Refused("There is no such cell.");
-const MANY: Refused = Refused("That is more cells than can be changed at once.");
+pub(crate) const NONE: Refused = Refused("There is no such cell.");
+pub(crate) const MANY: Refused = Refused("That is more cells than can be changed at once.");
+const OVER: &str = "A formula over several cells can't be copied here.";
 /// functions that fetch or run something: never typed here, whatever the file has
 const REACHES_OUT: [&str; 4] = ["WEBSERVICE", "RTD", "CALL", "REGISTER.ID"];
 /// the year where the clock says none
@@ -316,7 +318,7 @@ impl Book {
         Said { text, fixed: self.fixed(sheet, row, column), style }
     }
 
-    fn fixed(&self, sheet: usize, r: u32, c: u32) -> Option<Refused> {
+    pub(crate) fn fixed(&self, sheet: usize, r: u32, c: u32) -> Option<Refused> {
         let Some(s) = self.sheets.get(sheet).filter(|s| s.file.is_some() && r < ROWS && c < COLUMNS) else { return Some(NONE) };
         let within = |all: &[Area]| all.iter().any(|a| a.holds(r, c));
         if s.locked && self.styles.get(s.style(r, c)).locked {
@@ -458,12 +460,8 @@ impl Book {
         if !a.is_real() {
             return Err(NONE);
         }
-        let (first, rest) = if across { (Area { right: a.left, ..a }, Area { left: a.left + 1, ..a }) } else { (Area { bottom: a.top, ..a }, Area { top: a.top + 1, ..a }) };
-        if rest.top > rest.bottom || rest.left > rest.right {
-            return Ok(self.told(&[]));
-        }
-        let held = self.hold(sheet, first, false)?;
-        self.lay(&held, sheet, rest, now, false)
+        let first = if across { Area { right: a.left, ..a } } else { Area { bottom: a.top, ..a } };
+        self.spread(sheet, first, a, How::Copied, now)
     }
 
     fn lay(&mut self, held: &Held, sheet: usize, to: Area, now: f64, follow: bool) -> Result<Changed, Refused> {
@@ -502,27 +500,27 @@ impl Book {
                     after.insert(at, None);
                     continue;
                 };
+                let was = (held.from.0, held.from.1 + from.0, held.from.2 + from.1);
+                if !held.cut {
+                    after.insert(at, Some(self.copied(cell, was, at, &run)?));
+                    continue;
+                }
                 let mut new = (*cell).clone();
                 if new.formula != 0 {
-                    let was = (held.from.0, held.from.1 + from.0, held.from.2 + from.1);
                     if self.formulas[new.formula as usize].over.is_some() {
-                        return Err(Refused("A formula over several cells can't be copied here."));
+                        return Err(Refused(OVER));
                     }
                     // not trusted there, not trusted here
                     if self.sheets[was.0].get(was.1, was.2).is_some_and(|x| x.formula == new.formula) {
                         self.sure(was, &run);
                     }
                     let text = self.text_of(new.formula, was.1, was.2);
-                    if held.cut {
-                        let text = self.followed(&text, (was.0, sheet), by.as_ref()).unwrap_or(text);
-                        new.formula = self.like(new.formula, text, at);
-                        // what was last saved goes along with it
-                        if self.formulas[new.formula as usize].strange {
-                            after.insert(at, Some(new));
-                            continue;
-                        }
-                    } else if !text.contains("#REF!") && self.text_of(new.formula, at.1, at.2).contains("#REF!") {
-                        return Err(Refused("A formula copied there would need cells past the edge of the sheet."));
+                    let text = self.followed(&text, (was.0, sheet), by.as_ref()).unwrap_or(text);
+                    new.formula = self.like(new.formula, text, at);
+                    // what was last saved goes along with it
+                    if self.formulas[new.formula as usize].strange {
+                        after.insert(at, Some(new));
+                        continue;
                     }
                     (new.value, new.stale) = (Value::Empty, false);
                 }
@@ -538,6 +536,25 @@ impl Book {
             }
         }
         self.apply(after, now, &quiet)
+    }
+
+    /// A cell of `was` as it is copied to `at`: its formula means the cells as far from it
+    pub(crate) fn copied(&mut self, cell: &Cell, was: Key, at: Key, run: &Run) -> Result<Cell, Refused> {
+        let mut new = cell.clone();
+        if new.formula != 0 {
+            if self.formulas[new.formula as usize].over.is_some() {
+                return Err(Refused(OVER));
+            }
+            // not trusted there, not trusted here
+            if self.sheets[was.0].get(was.1, was.2).is_some_and(|x| x.formula == new.formula) {
+                self.sure(was, run);
+            }
+            if !self.text_of(new.formula, was.1, was.2).contains("#REF!") && self.text_of(new.formula, at.1, at.2).contains("#REF!") {
+                return Err(Refused("A formula copied there would need cells past the edge of the sheet."));
+            }
+            (new.value, new.stale) = (Value::Empty, false);
+        }
+        Ok(new)
     }
 
     fn followed(&self, text: &str, sheets: (usize, usize), by: Option<&Move>) -> Option<String> {

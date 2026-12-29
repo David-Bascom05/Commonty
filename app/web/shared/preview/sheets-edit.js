@@ -25,6 +25,7 @@ const COLOURS = [["Black", "#000000"], ["Dark gray", "#595959"], ["Gray", "#a6a6
 const NUMBERS = [["General", "general"], ["Number", "number", "1,234.50"], ["Percent", "percent", "12.50%"], ["Dollars", "dollars", "$1,234.50"], ["Euros", "euros", "€1,234.50"], ["Pounds", "pounds", "£1,234.50"],
   ["Date", "date"], ["Time", "time", "18:30"], ["Text", "text"], null, ["One decimal more", "more"], ["One decimal fewer", "fewer"]];
 const LISTED = 300; // values of a column listed at once
+const REACH = 6; // px around the corner of what is chosen, where it is drawn on
 const PAGE = 0.9; // of what is in view, for Page Down
 
 adopt("preview-sheets-edit", `
@@ -47,6 +48,9 @@ adopt("preview-sheets-edit", `
 .pv-sheet .sel::before { content: ""; position: absolute; inset: 0; background: var(--focus); opacity: .1; }
 .pv-sheet .point { pointer-events: none; z-index: 2; border: 2px dashed var(--focus); }
 .pv-sheet .guide { pointer-events: none; place-self: start; position: relative; z-index: 5; background: var(--focus); } .pv-sheet .guide.across { width: 2px; } .pv-sheet .guide.down { height: 2px; }
+.pv-sheet .grip { pointer-events: none; z-index: 3; border: 1px solid var(--paper); background: var(--focus); }
+@media (pointer: coarse) { .pv-sheet .grip { display: none; } }
+.pv-sheet .draws { cursor: crosshair; }
 .pv-sheet .wider .h { cursor: col-resize; } .pv-sheet .higher .h { cursor: row-resize; }
 .pv-sheet .cur { pointer-events: none; z-index: 2; border: 2px solid var(--focus); }
 .pv-sheet .room { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; overflow: hidden; }
@@ -440,7 +444,11 @@ export function editing({ of, ask, body, root, tools, over, view }) {
           if (!all.length) { look(); return; }
           what = { ...rest, sizes: all.map(([c, texts]) => [c, c, Math.max(...texts.map(([t, l]) => view.needs(t, l)))]).sort((a, b) => a[0] - b[0]), hidden: null };
         }
-        if (what.filter) what = { do: "filter", ...(await lists({ filter: what.filter })).ask }; heard(await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) }), false, goes); } catch (e) {
+        if (what.filter) what = { do: "filter", ...(await lists({ filter: what.filter })).ask }; const out = await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) });
+        // what was filled is chosen, unless something else is by now
+        if (out.area && !now && at && view.name() === sheet && joined().join() === what.area.join()) { const [t, l, b, r] = out.area; at = { r: t, c: l, r2: b, c2: r }; known.key = ""; view.redraw(); }
+        heard(out, false, goes);
+      } catch (e) {
         refused++;
         known.key = "";
         if (sum && !now && !ended && at && view.name() === sheet) { choose(sum[0], sum[1]); last.then(() => { if (!now && !ended && at && at.r === sum[0] && at.c === sum[1]) begin(sum[2], false); }); } else look();
@@ -453,6 +461,31 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   function fill(across) {
     const [t, l, b, r] = area(), one = across ? l === r : t === b, from = across ? [t, one ? l - 1 : l, b, r] : [one ? t - 1 : t, l, b, r];
     if (from[0] >= 0 && from[1] >= 0) changes({ do: "fill", area: from, across });
+  }
+  // the corner of what is chosen, pulled over the cells beside it, one way: `to` is what would be filled
+  let drawn = null, rolls = 0;
+  const grips = (e) => { const [, , r, c] = at ? joined() : [], k = at && !moving() && e.pointerType !== "touch" ? view.corner(r, c) : null, b = over.getBoundingClientRect(); return Boolean(k) && Math.abs(e.clientX - b.left - k[0]) <= REACH && Math.abs(e.clientY - b.top - k[1]) <= REACH; };
+  function draw_to(e) {
+    const b = over.getBoundingClientRect(), s = view.sheet(), [t, l, z, r] = drawn.from, x = e.clientX - b.left, y = e.clientY - b.top, box = view.rect(t, l, z, r);
+    const inside = { clientX: Math.max(b.left + 60, Math.min(b.left + over.clientWidth - 3, e.clientX)), clientY: Math.max(b.top + 30, Math.min(b.top + over.clientHeight - 3, e.clientY)) }, hit = view.hit(inside);
+    if (!hit) return;
+    // the way it is pulled further
+    const down = Math.max(y - box.y - box.h, box.y - y, 0), across = Math.max(x - box.x - box.w, box.x - x, 0);
+    drawn.to = !down && !across ? [t, l, z, r] : down >= across ? [Math.min(t, hit[0]), l, Math.max(z, Math.min(s.shown - 1, hit[0])), r] : [t, Math.min(l, hit[1]), z, Math.max(r, hit[1])];
+    drawn.e = { clientX: e.clientX, clientY: e.clientY };
+    // past the window's edge the sheet goes along
+    const [dy, dx] = [y > over.clientHeight ? 1 : y < 22 ? -1 : 0, x > over.clientWidth ? 1 : x < 0 ? -1 : 0];
+    if ((dy || dx) && !rolls) rolls = setInterval(() => { if (!drawn) return; const p = drawn.e, q = over.getBoundingClientRect(); over.scrollTop += (p.clientY > q.top + over.clientHeight) * 40 - (p.clientY < q.top + 22) * 40; over.scrollLeft += (p.clientX > q.left + over.clientWidth) * 60 - (p.clientX < q.left) * 60; draw_to(p); }, 50);
+    else if (!dy && !dx) { clearInterval(rolls); rolls = 0; }
+    view.redraw();
+  }
+  function drawn_to(e) {
+    const { from, to } = drawn;
+    drawn = null;
+    clearInterval(rolls);
+    rolls = 0;
+    view.redraw();
+    if (e && to.join() !== from.join()) changes({ do: "series", area: from, to, other: e.ctrlKey || e.metaKey });
   }
   function step(way) { end(true); tell(null); shifts++; turn(async () => { try { heard(await asks({ do: way }), true); } finally { shifts--; } }); }
   function save() {
@@ -467,10 +500,10 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     });
   }
 
-  // each cell chosen that can be typed in: of those made one, the first
+  // each cell chosen that can be typed in: of those made one, the first; none that a filter hides
   function chosen(f) {
     const out = [], s = view.sheet(), rows = Math.min(bottom(), s.rows - 1), columns = Math.min(right(), s.columns - 1);
-    for (let r = top(); r <= rows; r++) for (let c = left(); c <= columns; c++) { const m = merged(r, c); if ((!m || (m[0] === r && m[1] === c)) && out.push(f(r, c)) > FILLED) return null; }
+    for (let r = top(); r <= rows; r++) if (!(s.filtered?.length && s.tops[r + 1] === s.tops[r])) for (let c = left(); c <= columns; c++) { const m = merged(r, c); if ((!m || (m[0] === r && m[1] === c)) && out.push(f(r, c)) > FILLED) return null; }
     return out;
   }
   function clear() { const all = chosen((r, c) => [r, c, ""]); if (all) set(all); else tell("That is more cells than can be changed at once."); }
@@ -524,6 +557,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       else e.stopPropagation();
       return;
     }
+    if (drawn) { if (key === "Escape") { done(); drawn_to(null); } return; }
     if (e.target !== over) return;
     if (at && mod && !e.altKey && !e.shiftKey && /^[biu]$/i.test(key)) { done(); const k = { b: "bold", i: "italic", u: "under" }[key.toLowerCase()]; dress({ [k]: !has.look[k] }); return; }
     if (!at) { if (ARROWS[key] && !mod) { done(); choose(...view.first()); } return; }
@@ -546,6 +580,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     if (e.button || e.target.closest?.(".room > textarea")) return;
     const hit = view.hit(e), head = hit ? null : view.head(e);
     if (!hit && !head) return;
+    if (hit && !pointing() && grips(e)) { end(true); const a = joined(); drawn = { from: a, to: a, e }; over.setPointerCapture?.(e.pointerId); return; }
     const edge = head && e.pointerType !== "touch" && !pointing() ? view.edge(e) : null;
     if (edge) { end(true); if (!moving()) { const [n, column, was] = edge; pulled = { n, column, was, to: was, from: column ? e.clientX : e.clientY, moved: false }; over.setPointerCapture?.(e.pointerId); } return; }
     if (pointing()) { point_at(e, e.shiftKey); dragging = e.pointerType === "mouse" && "point"; if (dragging) over.setPointerCapture?.(e.pointerId); return; }
@@ -566,14 +601,16 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   over.addEventListener("mousedown", (e) => { if ((dragging === "point" || pointing()) && (view.hit(e) || view.head(e))) e.preventDefault(); });
   over.addEventListener("pointermove", (e) => {
     if (pulled) { pull(e); return; }
+    if (drawn) { draw_to(e); return; }
+    over.classList.toggle("draws", !dragging && Boolean(view.sheet()) && !pointing() && grips(e));
     const edge = !dragging && e.pointerType !== "touch" && view.sheet() && !pointing() ? view.edge(e) : null;
     over.classList.toggle("wider", Boolean(edge?.[1]));
     over.classList.toggle("higher", Boolean(edge && !edge[1]));
   });
   over.addEventListener("pointermove", (e) => { if (dragging === "point") { const p = now?.point, hit = p && !p.whole ? view.hit(e) : null; if (p?.whole ? view.head(e) : hit && (hit[0] !== p.r2 || hit[1] !== p.c2)) point_at(e, true); } else if (dragging && dragging !== "cell") { const head = view.head(e); if (head && head[1] === (dragging === "column") && head[0] !== (head[1] ? at.c2 : at.r2)) line_of(head, true); } else if (dragging) { const hit = view.hit(e); if (hit && (hit[0] !== at.r2 || hit[1] !== at.c2)) choose(...hit, true); } });
-  for (const kind of ["pointerup", "pointercancel"]) over.addEventListener(kind, () => { dragging = false; if (pulled) let_go(kind === "pointerup"); });
+  for (const kind of ["pointerup", "pointercancel"]) over.addEventListener(kind, (e) => { dragging = false; if (pulled) let_go(kind === "pointerup"); if (drawn) drawn_to(kind === "pointerup" ? e : null); });
   over.addEventListener("click", (e) => { if (e.pointerType !== "touch" || e.target.closest("a")) return; const typing = Boolean(now); press(e); if (typing && now) return; const key = `${at?.r} ${at?.c}`; if (tapped === key) change(); tapped = key; });
-  over.addEventListener("dblclick", (e) => { const edge = now ? null : view.edge(e); if (edge) { fit(edge[1], ...with_it(edge[0], edge[1])); return; } if (!now && view.hit(e)) change(); });
+  over.addEventListener("dblclick", (e) => { if (!now && view.sheet() && grips(e)) { changes({ do: "series", area: joined(), to: null, other: false }); return; } const edge = now ? null : view.edge(e); if (edge) { fit(edge[1], ...with_it(edge[0], edge[1])); return; } if (!now && view.hit(e)) change(); });
   // a press on what is chosen keeps it; anywhere else chooses there first
   contextMenu(over, (e) => {
     if (e.target.closest("a") || !view.sheet() || moving()) return null;
@@ -617,7 +654,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       const m = merged(at.r, at.c), one = ["cur", at.r, at.c, m?.[2] ?? at.r, m?.[3] ?? at.c];
       const p = pointing() === now?.point ? now?.point : null, s = view.sheet();
       if (p) return [one, ["point", p.whole === "column" ? 0 : Math.min(p.r, p.r2), p.whole === "row" ? 0 : Math.min(p.c, p.c2), p.whole === "column" ? s.shown - 1 : Math.max(p.r, p.r2), p.whole === "row" ? s.lefts.length - 2 : Math.max(p.c, p.c2)]];
-      return top() === bottom() && left() === right() ? [one] : [["sel", top(), left(), bottom(), right()], one];
+      const [, , r, c] = joined(), grip = now || c >= s.lefts.length - 1 ? [] : [["grip", r, c, r, c]], to = drawn && drawn.to !== drawn.from ? [["point", ...drawn.to]] : [];
+      return [...(top() === bottom() && left() === right() ? [] : [["sel", top(), left(), bottom(), right()]]), one, ...grip, ...to];
     },
     /// what the worker says: true where it was for this
     heard(data) {
@@ -640,6 +678,6 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     left() { end(true); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; has = { style: -1, look: {} }; downs(); },
     /// not saved: the page is not to be given up for one slow answer
     holds: () => root.holds?.() ?? false,
-    leave() { ended = true; session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },
+    leave() { ended = true; clearInterval(rolls); session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },
   };
 }
