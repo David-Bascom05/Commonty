@@ -796,7 +796,18 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
-- An organisation is joined by the person's own yes: until then their devices
+- Adding somebody to an organisation invites them, at a users service with
+  invitations (`core/accounts/worker/src/invited.rs`): they are no member,
+  hold no key of it and see nothing of it until they say yes. Home and
+  Settings, Organisations show them the invitation, with who sent it and what
+  it gives: Accept or Decline. The organisation's page shows them as Invited,
+  then Accepted, with Withdraw. A yes is to that one invitation; after it the
+  first device of anybody who may add people takes them in, with its next
+  sync or when it opens the page, and their keys follow. A team with somebody
+  who is not in the organisation is not given all of it. Test:
+  `an_organisation_founded_shared_with_git_only_and_left`.
+- At an older service adding is at once, and an organisation is joined by the
+  person's own yes on their side only: until then their devices
   take no part in its private network, and its game servers are asked about as
   anybody's (games.md). Everything else of it is theirs as before. Home says
   that it waits, and Settings, Organisations asks once: Accept, or Leave. Its

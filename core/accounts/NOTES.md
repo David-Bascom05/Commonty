@@ -240,6 +240,22 @@
   records yet; a box key the record lists is the way in when they do.
   `POST /v1/access/mine` lists a person's records. Team names are plain to
   the record's people.
+- Nobody comes into an organisation without their own yes (`invited.rs`).
+  Whoever may make the change that takes a person in signs it as an
+  invitation (`POST /v1/access/invite`, `say`: invite, withdraw, accept,
+  decline); the person signs yes to that very change and that very
+  invitation; only then is the change taken (`NotAccepted`). Being in is
+  having a role or reaching everything, so somebody given parts of it is not
+  asked, and nobody who is in already is. `POST /v1/access/invited` lists a
+  record's invitations, or one's own. Each is one row (`~i:<person>:<id>`)
+  with a mark (`~j:<id>:<person>`), good for 30 days, at most 200 a record;
+  `~k:<id>` says that somebody said yes, and `access/mine` says it with the
+  record (`accepted`), so no device asks for it. The change is then made by
+  the first device of someone who may (`access_take_in`), which checks both
+  signatures and that the person neither came nor went since: the service's
+  word takes nobody in. `/v1/info` says `invitations`; the record's form is
+  as it was. Tests: `nobody_comes_into_an_organisation_without_their_own_yes`,
+  `a_device_takes_nobody_in_on_the_services_word`.
 - An organisation's key is a hash of the fleet, its founder, the founding's
   sequence number and its name (`wire::org_key`): no secret exists for it,
   and it cannot be aimed at a key in use. A held name is not founded over.

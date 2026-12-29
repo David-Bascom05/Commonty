@@ -81,6 +81,10 @@ pub enum Org {
         pin: Option<Zeroizing<String>>,
     },
     Leave { id: String },
+    /// this person's answer to an invitation
+    Answer { id: String, yes: bool },
+    /// an invitation taken back
+    Withdraw { id: String, person: String },
     /// a team, its people and one grant, made together
     AddTeam {
         id: String,
@@ -223,7 +227,7 @@ impl Org {
         };
         match self {
             Org::List | Org::Spaces => Ok(()),
-            Org::Read { id: i } | Org::Leave { id: i } | Org::DropTeam { id: i, .. } => id(i),
+            Org::Read { id: i } | Org::Leave { id: i } | Org::Answer { id: i, .. } | Org::DropTeam { id: i, .. } => id(i),
             Org::Found { name, kind } => {
                 if !name_ok(name) {
                     return Err(format!("{name} is not a name an organisation can have"));
@@ -257,7 +261,7 @@ impl Org {
                 }
                 grant(r, at)
             }
-            Org::Remove { id: i, person: p, .. } | Org::Part { id: i, person: p, .. } => id(i).and(person(p)),
+            Org::Withdraw { id: i, person: p } | Org::Remove { id: i, person: p, .. } | Org::Part { id: i, person: p, .. } => id(i).and(person(p)),
             Org::AddTeam { id: i, name, people, rung: r, at, .. } => {
                 id(i)?;
                 if !team_name_ok(name) {
@@ -308,7 +312,7 @@ impl Org {
     /// grant), handing over ownership, or taking any of it back. Only the
     /// organisation's settings, leaving it oneself and founding one do not
     pub fn asks_again(&self) -> bool {
-        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Open { .. } | Org::Leave { .. })
+        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Open { .. } | Org::Leave { .. } | Org::Answer { .. } | Org::Withdraw { .. })
     }
 
     /// The device PIN the window sent with a change that asks again

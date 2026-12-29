@@ -492,6 +492,9 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
             Ok(yes) => commonty_app_org::org::ask_first(&mut out, &|id| commonty_accounts::users::hex32(id).is_ok_and(|k| yes.contains(&k))),
             Err(e) => eprintln!("organisations: which this person said yes to: {e}"),
         },
+        // the yes to an invitation is the yes to what being in it brings; no
+        // second question once they are in
+        Org::Answer { id, yes: true } => device.org_agreed(id, true).unwrap_or_else(|e| eprintln!("organisations: said yes, and it will be asked again: {e}")),
         Org::Leave { id } => device.org_agreed(id, false).unwrap_or_else(|e| eprintln!("organisations: left, and the yes to it stays: {e}")),
         _ => {}
     }

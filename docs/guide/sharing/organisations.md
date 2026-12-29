@@ -12,6 +12,8 @@ On its page, **Storage** says whose space it uses. **A leaver's things** says wh
 
 ## When someone adds you
 
-Open **Settings**, then **Organisations**. The group stands under **Invitations**. Click **Accept** to join its private network and game servers, or **Leave** to get out. You can use its files either way until you leave.
+Open **Settings**, then **Organisations**. The group stands under **Invitations**. Click **Accept** to join, or **Decline**. Nothing of it is yours to see until you accept, and you are in once a device of theirs is online.
+
+If you were added without being asked, the choice is **Accept** or **Leave**: you can use its files either way, and **Accept** joins its private network and game servers.
 
 **Leave** takes you out. An owner cannot leave this way.

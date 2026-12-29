@@ -507,6 +507,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("ungrant", &grant),
         org("remove", &person),
         org("leave", ""),
+        org("answer", r#","yes":true"#),
+        org("withdraw", &person),
         org("addTeam", r#","name":"t""#),
         org("dropTeam", r#","team":1"#),
         org("join", r#","team":1,"usernames":["bo"]"#),

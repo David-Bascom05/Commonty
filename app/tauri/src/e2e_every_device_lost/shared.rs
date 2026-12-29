@@ -27,11 +27,28 @@ pub(super) fn found(d: &Device, name: &str) {
         org(d, json!({ "do": "add", "id": space, "username": person, "role": "member", "pin": PIN }));
     }
     let owner = d.users().unwrap().state().unwrap().account_named(name).unwrap();
-    commonty_git::order::set(&owner, Some(Arc::new(Ordered)));
+    // of no sitting: a device locked by a test beside this one takes away what is of one
+    commonty_git::order::set_for(&owner, Arc::new(Ordered), || Some(u64::MAX));
     // the album and the repository; the folder comes with its first file
     photos(d, json!({ "do": "sharedNew", "org": space, "name": format!("Album of {name}") }));
     let made = d.git_in(Some(&space), commonty_app_git::git::action(json!({ "do": "create", "repo": "songs", "description": format!("Songs of {name}"), "public": false })).unwrap());
     made.unwrap_or_else(|e| panic!("{name}'s repository: {e}"));
+}
+
+// yes to every space this person is invited to
+pub(super) fn agrees(d: &Device) {
+    for i in org(d, json!({ "do": "spaces" }))["invited"].as_array().unwrap() {
+        org(d, json!({ "do": "answer", "id": i["id"], "yes": true }));
+    }
+}
+
+// the founder's app takes in who said yes
+pub(super) fn all_in(d: &Device, name: &str) {
+    let space = spaces(d)[name].clone();
+    until("not everybody who said yes is in", || {
+        let _ = d.shared_maintenance();
+        org(d, json!({ "do": "read", "id": space }))["people"].as_array().unwrap().len() == PEOPLE.len()
+    });
 }
 
 // one person's own of everything, in every space
@@ -156,6 +173,10 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
     let _ = d.shared_maintenance();
     match part {
         "founds" => found(&d, SPACES[0]),
+        "agrees" => {
+            agrees(&d);
+            all_in(&d, SPACES[0]);
+        }
         "adds" => adds(&d, "ann", 10, at),
         "new-adds" => {
             let picture = id(&d.photos_add(vec![("again.jpg".into(), jpeg(77), 1_700_000_500)]).unwrap()[0]);
@@ -200,6 +221,9 @@ fn seen() -> &'static [Value; 4] {
         }
         ann("founds");
         found(&others[0], SPACES[1]);
+        others.iter().for_each(|d| agrees(d));
+        ann("agrees");
+        all_in(&others[0], SPACES[1]);
         ann("adds");
         for (n, d) in others.iter().enumerate() {
             let _ = d.shared_maintenance();

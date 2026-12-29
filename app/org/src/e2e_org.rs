@@ -124,8 +124,13 @@ fn a_change_is_handed_to_the_box_as_it_is_made() {
     };
     let id = org(&ann, json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap()["id"].as_str().unwrap().to_string();
     assert!(!on(&ann));
-    let v = org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": "member", "pin": PIN })).unwrap();
+    org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": "member", "pin": PIN })).unwrap();
+    assert!(!on(&ann), "invited is not in");
+    org(&ravi, json!({ "do": "answer", "id": id, "yes": true })).unwrap();
+    // taken in by the upkeep, with nobody looking
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     assert!(on(&ann));
+    let v = org(&ann, json!({ "do": "read", "id": id })).unwrap();
     let key = v["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].clone();
     org(&ann, json!({ "do": "remove", "id": id, "person": key, "pin": PIN })).unwrap();
     assert!(!on(&ann));
@@ -174,6 +179,30 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     assert_eq!(r["mine"][0]["label"], "Git");
     // ravi raises nothing of his own
     assert!(org(&ravi, json!({ "do": "configure", "id": id, "storage": "shared", "leaving": "go" })).is_err());
+
+    // to all of it he is invited, and is in it by his own yes alone
+    let member = json!({ "do": "setRole", "id": id, "person": people[1]["key"], "role": "member", "pin": PIN });
+    let v = org(&ann, member.clone()).unwrap();
+    assert_eq!(v["invited"], json!([{ "key": people[1]["key"], "username": "ravi", "gives": "Member", "accepted": false }]));
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    let role = |d: &Device| org(d, json!({ "do": "list" })).unwrap()[0]["role"].clone();
+    assert_eq!(role(&ravi), Value::Null, "in before his yes");
+    let his = || org(&ravi, json!({ "do": "spaces" })).unwrap()["invited"].clone();
+    assert_eq!(his(), json!([{ "id": id, "title": "acme", "kind": "work", "role": "member", "gives": "Member", "by": "ann", "accepted": false }]));
+    // no, and asked again; taken back, and his yes comes too late
+    let answer = |yes: bool| org(&ravi, json!({ "do": "answer", "id": id, "yes": yes }));
+    answer(false).unwrap();
+    assert_eq!((his(), &org(&ann, json!({ "do": "read", "id": id })).unwrap()["invited"]), (json!([]), &json!([])));
+    org(&ann, member.clone()).unwrap();
+    let v = org(&ann, json!({ "do": "withdraw", "id": id, "person": people[1]["key"] })).unwrap();
+    assert_eq!(v["invited"], json!([]));
+    assert!(answer(true).is_err());
+    // yes: ann's device takes him in at its next pass, without her
+    org(&ann, member).unwrap();
+    answer(true).unwrap();
+    assert_eq!((his()[0]["accepted"].clone(), role(&ravi)), (json!(true), Value::Null));
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    assert_eq!((role(&ravi), his()), (json!("member"), json!([])));
 
     // the last space is remembered on the device
     ravi.set_setting("space", &json!(id)).unwrap();

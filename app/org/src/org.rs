@@ -17,6 +17,8 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
+use commonty_accounts::access::Invited;
+use commonty_accounts_worker::invited::{taken_in, Say};
 use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
@@ -37,6 +39,22 @@ pub struct Read {
 pub trait Records {
     fn read(&self, id: &Key) -> Result<Read, String>;
     fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>;
+    /// Whether nobody comes in without their own yes (the users service's
+    /// word: one from before invitations adds at once)
+    fn invites(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// The person is invited to what `op` gives them
+    fn invite(&self, _id: &Key, _next: u64, _person: &Key, _op: &Value) -> Result<(), String> {
+        Err("this users service has no invitations".into())
+    }
+    /// The invitations it waits on
+    fn invited(&self, _id: &Key) -> Result<Vec<Invited>, String> {
+        Ok(vec![])
+    }
+    fn withdraw(&self, _i: &Invited) -> Result<(), String> {
+        Err("this users service has no invitations".into())
+    }
 }
 
 /// The checked names log, as the views and changes need it
@@ -91,15 +109,16 @@ fn words(r: Refused) -> String {
     }
 }
 
-/// A change as the Worker will parse it, tried on a copy of the record
-fn tried(a: &Access, me: &Key, op: &Value) -> Result<Op, String> {
+/// A change as the Worker will parse it, tried on a copy of the record: the
+/// change, and the record after it
+fn tried(a: &Access, me: &Key, op: &Value) -> Result<(Op, Access), String> {
     let parsed = op_from(&op.to_string()).map_err(|_| "not a change the users service takes".to_string())?;
     let Parsed::Op(op) = parsed else {
         return Err("not a change to a record".into());
     };
     let mut copy = a.clone();
     act(&mut copy, me, &op, now(), &[]).map_err(words)?;
-    Ok(op)
+    Ok((op, copy))
 }
 
 /// Whether the rules let `me` make this change now
@@ -407,7 +426,16 @@ fn apply(r: &dyn Records, me: &Key, id: &Key, build: &dyn Fn(&Access) -> Result<
             Some(c) if *c != op => return Err("the organisation changed meanwhile: look again".into()),
             _ => confirmed = Some(op.clone()),
         }
-        tried(&rd.access, me, &op)?;
+        let (parsed, after) = tried(&rd.access, me, &op)?;
+        // who is not in yet is invited; the change is made after their yes
+        let new = if rd.access.kind == Kind::Personal { vec![] } else { taken_in(&rd.access, &after, &parsed) };
+        if !new.is_empty() && r.invites()? {
+            return match (&parsed, new.as_slice()) {
+                (Op::Grant(Grant { who: AWho::Team(_), .. }), _) => Err("some of this team are not in the organisation yet: add them first".into()),
+                (_, [one]) => r.invite(id, rd.next, one, &op),
+                _ => Err("one person at a time".into()),
+            };
+        }
         match r.change(id, rd.next, &op) {
             Err(e) if lost_place(&e) && tries < 4 => tries += 1,
             other => return other,
@@ -434,7 +462,7 @@ pub fn change(
 ) -> Result<Key, String> {
     action.check()?;
     let id = match action {
-        Org::List | Org::Spaces | Org::Found { .. } => return Err("not a change to a record".into()),
+        Org::List | Org::Spaces | Org::Found { .. } | Org::Answer { .. } => return Err("not a change to a record".into()),
         Org::Read { id }
         | Org::Add { id, .. }
         | Org::SetRole { id, .. }
@@ -442,6 +470,7 @@ pub fn change(
         | Org::Ungrant { id, .. }
         | Org::Remove { id, .. }
         | Org::Leave { id }
+        | Org::Withdraw { id, .. }
         | Org::AddTeam { id, .. }
         | Org::DropTeam { id, .. }
         | Org::Join { id, .. }
@@ -459,7 +488,14 @@ pub fn change(
     let one = |op: Value| apply(r, me, &id, &move |_: &Access| Ok(op.clone()));
     let made = |build: &dyn Fn(&Access) -> Result<Value, String>| apply(r, me, &id, build);
     match action {
-        Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } => {}
+        Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } | Org::Answer { .. } => {}
+        Org::Withdraw { person: p, .. } => {
+            let k = hex_key(p)?;
+            // gone already is what was asked for
+            if let Some(i) = r.invited(&id)?.iter().find(|i| i.person == k) {
+                r.withdraw(i)?;
+            }
+        }
         Org::Add { username, role, rung, at, .. } => {
             let k = person(names, username)?;
             made(&|a: &Access| {
@@ -595,6 +631,43 @@ fn other_record(pinned: &Key, name: &str) -> Value {
     })
 }
 
+// a users service from before invitations has none
+fn none_before(r: Result<Vec<Invited>, String>) -> Result<Vec<Invited>, String> {
+    match r {
+        Err(e) if e.contains("(404)") => Ok(vec![]),
+        other => other,
+    }
+}
+
+/// What an invitation gives, in words
+fn gives(i: &Invited) -> (Value, String) {
+    match op_from(&i.what.op) {
+        Ok(Parsed::Op(Op::Add(_, r))) => (json!(role_name(r)), label_of(role_name(r))),
+        Ok(Parsed::Op(Op::Grant(g))) => (Value::Null, format!("Everything · {}", label_of(rung_name(g.rung)))),
+        _ => (Value::Null, "Team".into()),
+    }
+}
+
+/// An organisation's page with those it waits for
+pub fn with_invited(mut v: Value, r: &dyn Records, id: &Key, names: &Names) -> Value {
+    let all = if v["can"]["add"] == true { r.invited(id) } else { Ok(vec![]) };
+    let all = all.unwrap_or_else(|e| {
+        eprintln!("an organisation's invitations: {e}");
+        vec![]
+    });
+    v["invited"] = all
+        .iter()
+        .map(|i| json!({ "key": hex::encode(i.person), "username": (names.name_of)(&i.person), "gives": gives(i).1, "accepted": i.what.yes.is_some() }))
+        .collect();
+    v
+}
+
+/// One invitation of this person's own
+pub fn invitation_view(i: &Invited, title: &str, by: Option<String>) -> Value {
+    let (role, label) = gives(i);
+    json!({ "id": hex::encode(i.record), "title": title, "kind": i.kind, "role": role, "gives": label, "by": by, "accepted": i.what.yes.is_some() })
+}
+
 /// The users Worker's records, read and changed by this device
 struct Live<'a> {
     users: &'a Users,
@@ -606,6 +679,18 @@ impl Records for Live<'_> {
     fn read(&self, id: &Key) -> Result<Read, String> {
         let ch = self.users.access_read(id, &self.account, &Speak(self.me.as_ref()))?;
         Ok(Read { next: ch.changes.len() as u64, whose: ch.create.whose, access: ch.access })
+    }
+    fn invites(&self) -> Result<bool, String> {
+        self.users.invites()
+    }
+    fn invite(&self, id: &Key, next: u64, person: &Key, op: &Value) -> Result<(), String> {
+        self.users.access_invite(id, next, person, op, &self.account, &Speak(self.me.as_ref()))
+    }
+    fn invited(&self, id: &Key) -> Result<Vec<Invited>, String> {
+        none_before(self.users.access_invited(Some(id), &self.account, &Speak(self.me.as_ref())))
+    }
+    fn withdraw(&self, i: &Invited) -> Result<(), String> {
+        self.users.access_answer(i, Say::Withdraw, &self.account, &Speak(self.me.as_ref()))
     }
     fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String> {
         self.users.access_change(id, index, &self.account, &Speak(self.me.as_ref()), op)
@@ -631,6 +716,11 @@ impl OrgExt for Device {
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         self.load_access_seen(&users)?;
+        // the page of an organisation shows who said yes as in it
+        if matches!(action, Org::Read { .. }) {
+            let by = Speak(me.as_ref());
+            self.take_in(&users, &users.access_mine(&account, &by, now())?, &account, &by);
+        }
         let held = || users.access_held().iter().map(|(id, c)| (*id, c.len())).collect::<std::collections::BTreeMap<_, _>>();
         let before = held();
         let out = self.org_with(action, &users, account, me);
@@ -735,7 +825,27 @@ impl OrgExt for Device {
                 let orgs = self.org_with(&Org::List, users, account, me)?;
                 let orgs: Vec<Value> = orgs.as_array().cloned().unwrap_or_default().into_iter().filter(|o| o["error"].is_null()).collect();
                 let username = st.username(&account).unwrap_or_default();
-                Ok(spaces(&username, &orgs, self.settings().space.as_deref()))
+                let mut v = spaces(&username, &orgs, self.settings().space.as_deref());
+                // what is not told of now is told of next time: the spaces show anyway
+                let own = none_before(users.access_invited(None, &account, &Speak(live.me.as_ref()))).unwrap_or_else(|e| {
+                    eprintln!("invitations into organisations: {e}");
+                    vec![]
+                });
+                let org = |k: &Key| names_log::account_of(&st.names.accounts, k).is_some_and(|i| !names_log::is_person(&st.names.accounts[i]));
+                v["invited"] = own
+                    .iter()
+                    .filter(|i| org(&i.whose))
+                    .map(|i| invitation_view(i, &named(&i.whose), hex_key(&i.what.account).ok().and_then(|k| st.username(&k))))
+                    .collect();
+                Ok(v)
+            }
+            Org::Answer { id, yes } => {
+                let id = hex_key(id)?;
+                let by = Speak(me.as_ref());
+                let all = users.access_invited(None, &account, &by)?;
+                let i = all.iter().find(|i| i.record == id).ok_or("that invitation is gone")?;
+                users.access_answer(i, if *yes { Say::Accept } else { Say::Decline }, &account, &by)?;
+                Ok(Value::Null)
             }
             Org::Read { id } => {
                 let id = hex_key(id)?;
@@ -743,7 +853,7 @@ impl OrgExt for Device {
                 let mut pins = self.org_pins()?;
                 pin(&mut pins, &r.whose, &id)?;
                 self.save_org_pins(&pins)?;
-                Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
+                Ok(with_invited(view(&id, &named(&r.whose), &r.access, &account, &names), &live, &id, &names))
             }
             Org::Found { name, kind } => {
                 let kind = if kind == "family" { Kind::Family } else { Kind::Work };
@@ -767,7 +877,7 @@ impl OrgExt for Device {
                 let again = |pin: &Option<Zeroizing<String>>| self.ask_again(pin);
                 let id = change(action, &live, &account, &names, &again)?;
                 let r = live.read(&id)?;
-                Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
+                Ok(with_invited(view(&id, &named(&r.whose), &r.access, &account, &names), &live, &id, &names))
             }
         }
     }

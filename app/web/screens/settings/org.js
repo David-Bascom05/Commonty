@@ -10,7 +10,7 @@ import "../../kit/chips.js";
 import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
-import { loadSpaces } from "../../space.js";
+import { invitations, loadSpaces, onSpaces } from "../../space.js";
 import { picker } from "../../shared/people/picker.js";
 
 let list = null;
@@ -27,6 +27,8 @@ function listChanged() {
     else w.draw();
   }
 }
+
+onSpaces(listChanged);
 
 function watch(node, draw) {
   watchers.add({ node, draw });
@@ -205,6 +207,18 @@ function orgPage(v) {
     }
     return row;
   });
+  for (const i of v.invited ?? []) {
+    const row = el("c-row", { icon: "person", title: i.username, meta: i.gives, badge: i.accepted ? "Accepted" : "Invited", badgeTone: i.accepted ? "green" : "grey",
+      action: "Withdraw", danger: true, confirm: `Withdraw ${i.username}'s invitation?` });
+    row.onaction = async () => {
+      try {
+        await act(v.id, { do: "withdraw", person: i.key });
+        toast("Invitation withdrawn");
+        go("settings", tab);
+      } catch (e) { fail(e); }
+    };
+    people.push(row);
+  }
   const teams = v.teams.map((t) => {
     const row = el("c-row", {
       icon: "team", title: t.name, meta: t.people.map((x) => x.username).join(", ") || undefined,
@@ -253,7 +267,7 @@ function personPage(v, key) {
   const setRole = async () => {
     try {
       await act(v.id, { do: "setRole", person: p.key, role: wanted, pin: status.needsPin ? take("again") : null });
-      toast(`${p.username} is ${wanted === "admin" ? "an" : "a"} ${wanted}`);
+      toast(views.get(v.id)?.invited?.some((i) => i.key === p.key) ? `${p.username} is invited` : `${p.username} is ${wanted === "admin" ? "an" : "a"} ${wanted}`);
     } catch (err) { fail(err); }
     go("settings", { ...tab, person: p.key });
   };
@@ -350,6 +364,25 @@ function invitation(o) {
   return row;
 }
 
+// one this person is invited to: they are in it after their yes, once a
+// device of who may take them in is on
+function invite(i) {
+  const row = el("c-row", { icon: i.kind === "family" ? "team" : "all", title: i.title,
+    meta: i.accepted ? `You are in once ${i.by ?? i.title} is online` : i.by ? `From ${i.by}` : undefined,
+    badge: i.accepted ? "Accepted" : i.gives, badgeTone: i.accepted ? "green" : roleTone[i.role] ?? "grey",
+    action2: i.accepted ? undefined : "Accept", action: "Decline", danger: true, confirm: `Decline ${i.title}?` });
+  const say = (yes) => async () => {
+    try {
+      await invoke("org", { action: { do: "answer", id: i.id, yes } });
+      toast(yes ? `You accepted ${i.title}` : `You declined ${i.title}`);
+    } catch (e) { fail(e); }
+    await loadSpaces();
+  };
+  row.onaction2 = say(true);
+  row.onaction = say(false);
+  return row;
+}
+
 // Settings, Organisations: the families, then the other organisations,
 // each group with its own New and left out when the person has none (its
 // New then waits below); one opened is its own page (`p.org`), a person in
@@ -365,6 +398,7 @@ export function orgsTab(p) {
     if (o.error) row.update({ meta: o.error, badge: undefined, action2: undefined });
     return row;
   })), button("New", () => go("orgFound", { kind })));
+  loadSpaces();
   watch(box, () => {
     if (!list) { box.replaceChildren(rows(empty("Loading…"))); return; }
     const asked = list.filter((o) => o.asked);
@@ -372,7 +406,7 @@ export function orgsTab(p) {
     const work = list.filter((o) => o.kind !== "family");
     const missing = [!families.length ? button("New family", () => go("orgFound", { kind: "family" })) : null,
       !work.length ? button("New organisation", () => go("orgFound", { kind: "work" })) : null].filter(Boolean);
-    box.replaceChildren(...[asked.length ? section("Invitations", rows(...asked.map(invitation))) : null,
+    box.replaceChildren(...[asked.length || invitations().length ? section("Invitations", rows(...invitations().map(invite), ...asked.map(invitation))) : null,
       families.length ? group("Family", families, "family") : null,
       work.length ? group("Organisations", work, "work") : null,
       missing.length ? el("div", { className: "org-new" }, ...missing) : null].filter(Boolean));
@@ -486,7 +520,7 @@ const orgAdd = {
         } else {
           const { name } = await username.pick();
           await act(v.id, { do: "add", username: name, ...chosen, pin: status.needsPin ? take("again") : null });
-          toast(`${name} added`);
+          toast(views.get(v.id)?.invited?.some((i) => i.username === name) ? `${name} is invited` : `${name} added`);
           go("settings", tab);
         }
       }, username, ...wh.parts, pinField(), el("c-button", { label: who ? "Save" : "Add", type: "submit", full: true })));

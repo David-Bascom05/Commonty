@@ -5,10 +5,12 @@ crate::org: impl OrgExt for Device
 crate::org: impl Records for Live<'_>
 crate::org: pub fn ask_first(v: &mut Value, yes: &dyn Fn(&str) -> bool)
 crate::org: pub fn change(action: &Org, r: &dyn Records, me: &Key, names: &Names, again: &AskAgain) -> Result<Key, String>
+crate::org: pub fn invitation_view(i: &Invited, title: &str, by: Option<String>) -> Value
 crate::org: pub fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String>
 crate::org: pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value
 crate::org: pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key, founded: bool) -> Value
 crate::org: pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value
+crate::org: pub fn with_invited(mut v: Value, r: &dyn Records, id: &Key, names: &Names) -> Value
 crate::org: pub struct Names<'a>
 crate::org: pub struct Names<'a> :: pub name_of: &'a dyn Fn(&Key) -> Option<String>
 crate::org: pub struct Names<'a> :: pub person: &'a dyn Fn(&str) -> Option<Key>
@@ -25,7 +27,11 @@ crate::org: pub trait OrgExt :: fn save_access_seen(&self, users: &Users) -> Res
 crate::org: pub trait OrgExt :: fn save_org_pins(&self, pins: &Pins) -> Result<(), String>
 crate::org: pub trait Records
 crate::org: pub trait Records :: fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>
+crate::org: pub trait Records :: fn invite(&self, _id: &Key, _next: u64, _person: &Key, _op: &Value) -> Result<(), String>
+crate::org: pub trait Records :: fn invited(&self, _id: &Key) -> Result<Vec<Invited>, String>
+crate::org: pub trait Records :: fn invites(&self) -> Result<bool, String>
 crate::org: pub trait Records :: fn read(&self, id: &Key) -> Result<Read, String>
+crate::org: pub trait Records :: fn withdraw(&self, _i: &Invited) -> Result<(), String>
 crate::org: pub type AskAgain<'a> = dyn Fn(&Option<Zeroizing<String>>) -> Result<(), String> + 'a
 crate::org: pub type Pins = std::collections::BTreeMap<Key, Key>
 crate::org: pub use commonty_app_device::shared::ORGANISATIONS
