@@ -349,7 +349,7 @@ and trailing silence so nothing is spent on it.
 | macOS | `CGEventTap` listening only (`kCGEventTapOptionListenOnly`) for the hotkey's keys and `flagsChanged` for Fn | Needs Input Monitoring; asked once, with the system's own prompt |
 | Linux X11 | `XGrabKey` on the root window (press and release) | |
 | Linux Wayland, GNOME 48+ and KDE Plasma 6 | GlobalShortcuts portal (`org.freedesktop.portal.GlobalShortcuts`): `CreateSession`, `BindShortcuts`, `Activated` and `Deactivated` give press and release | The desktop shows its own dialog to confirm the shortcut, once |
-| Linux Wayland, GNOME before 48 | One custom shortcut in GNOME's own keyboard settings (`gsettings`, `media-keys custom-keybindings`), added by a button in Dictation's settings and removed there; the person's own are not touched. GNOME starts `commonty-app --dictate`, which calls the running app on the session bus (`org.commonty.app.Dictation`, one call, `Press`, which answers nothing) | One key without Ctrl, Alt, Shift or Super: F9 is offered first. GNOME does not say when a key is let go, so a press starts, and the next one or three seconds of silence end. It repeats a held key's press (first after half a second, then every 30 ms, each a program started, about one core's work while it is held): these are one press, and when they stop the key was let go, so it can also be held to talk. A person who turned key repeat off presses twice |
+| Linux Wayland, GNOME before 48 | One custom shortcut in GNOME's own keyboard settings (`gsettings`, `media-keys custom-keybindings`), added by a button in Dictation's settings and removed there; the person's own are not touched. GNOME calls the running app on the session bus with `gdbus` (`org.commonty.app.Dictation`, one call, `Press`, which answers nothing), and starts `commonty-app --dictate` only where none answers: an AppImage is slow to start | One key without Ctrl, Alt, Shift or Super: F9 is offered first. GNOME does not say when a key is let go, so a press starts, and the next one or three seconds of silence end. It repeats a held key's press (first after half a second, then every 30 ms, each a program started, about one core's work while it is held): these are one press, and when they stop the key was let go, so it can also be held to talk. A person who turned key repeat off presses twice |
 | Linux Wayland, wlroots (Sway, Hyprland), niri, COSMIC | The member binds `commonty dictate toggle` (or `start` and `stop`) in the desktop's own shortcut settings; the command reaches the running app over its existing local socket (agent.md) | Settings shows the command to copy and, on Sway and Hyprland, the line for the config. No evdev reading by default: reading `/dev/input` means reading every key typed on the machine |
 
 The shortcut ends only the dictation it began. A dictation nobody ends stops
@@ -973,6 +973,9 @@ only their purpose is written here (GNOME 48's and KDE's were not seen: they wer
 
 4. While it writes, the person stays in the window and presses no keys: Settings says so beside the shortcut. A lock, or the end of the
    session by GNOME's sharing sign, ends the typing at that key; the whole text is in the history.
+
+No desktop file is needed: portal 1.18 names a program by the unit it runs in, for an AppImage opened in Files by the file's name, and
+asks once more when that name changes. With several layouts the text is typed in the one in use, and is not where that lacks a character.
 
 A key that is another shortcut, the person's own or one of GNOME's, is refused with what it does; one that they give to GNOME later is
 said beside the shortcut.

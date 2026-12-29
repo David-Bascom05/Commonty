@@ -16,6 +16,8 @@ context.modules = [ { name = libpipewire-module-loopback args = { audio.position
   playback.props = { node.name = "mic" media.class = "Audio/Source" } } } ]
 C
 gsettings set org.gnome.desktop.input-sources sources "${SOURCES:-[('xkb', 'us')]}"
+# the last used is the one in use
+gsettings set org.gnome.desktop.input-sources mru-sources "${IN_USE:-[]}"
 gnome-shell --headless --wayland --no-x11 --unsafe-mode --virtual-monitor 1280x800 > /tmp/out/shell.log 2>&1 &
 for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && gdbus call --session -d org.gnome.Mutter.RemoteDesktop -o / -m org.freedesktop.DBus.Peer.Ping > /dev/null 2>&1 && break; sleep 0.25; done
 sleep 2
