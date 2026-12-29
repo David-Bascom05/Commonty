@@ -170,6 +170,25 @@ pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) ->
     a.done()
 }
 
+// Whether a private repository's jobs get the address of GitHub's API
+const GITHUB_API: &str = "ci-settings/github-api";
+
+pub fn github_api(c: &mut dyn Storage, repo: &str) -> bool {
+    owned(c, repo).is_ok() && Private::new(c, repo).get(GITHUB_API).is_ok_and(|v| v == b"on")
+}
+
+pub fn set_github_api(c: &mut dyn Storage, repo: &str, on: bool) -> Result<(), String> {
+    owned(c, repo)?;
+    let mut a = Private::new(c, repo);
+    a.put_all(None, &[(GITHUB_API.into(), if on { b"on".to_vec() } else { b"off".to_vec() })])?;
+    a.done()
+}
+
+/// The repository's choices its jobs are planned with
+pub fn settings(c: &mut dyn Storage, repo: &str) -> commonty_ci_workflow::Settings {
+    commonty_ci_workflow::Settings { on_failure: on_failure(c, repo), github_api: github_api(c, repo), ..Default::default() }
+}
+
 /// Sets (or replaces) a repository's secret
 #[allow(clippy::too_many_arguments)]
 pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String> {

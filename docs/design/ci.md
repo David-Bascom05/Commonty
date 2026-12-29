@@ -58,8 +58,9 @@ Walls hit so far:
   `GITHUB_GRAPHQL_URL`, `github.api_url`). The job of a private repository
   gets one that is nowhere instead (`https://github-api-off.invalid`), unless
   its workflow gives an address itself (`env: GITHUB_API_URL:
-  https://api.github.com`, at its top or in the job) or `github.api_url` in
-  its signed input is GitHub's. A failed job whose log shows it says how to
+  https://api.github.com`, at its top or in the job) or the repository's own
+  setting does (`github_api` in `core/git/remote/src/secrets.rs`, which makes
+  `github.api_url` in the signed input GitHub's). A failed job whose log shows it says how to
   give it (`api_address` in `core/ci/executor/src/engine.rs`). An action that
   has GitHub's address written into its own code still uses it.
 

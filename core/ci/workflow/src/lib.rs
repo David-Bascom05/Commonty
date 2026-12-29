@@ -40,11 +40,13 @@ pub struct Settings {
     pub own_devices_only: bool,
     /// what a failed job does to the rest, unless the workflow says
     pub on_failure: Option<graph::OnFailure>,
+    /// a private repository's jobs get the address of GitHub's API
+    pub github_api: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { folder: DEFAULT_FOLDER.into(), secret_mode: None, own_devices_only: false, on_failure: None }
+        Settings { folder: DEFAULT_FOLDER.into(), secret_mode: None, own_devices_only: false, on_failure: None, github_api: false }
     }
 }
 
@@ -164,6 +166,10 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
                 allowance_left: facts.allowance_left,
             };
             let run = Run { id: facts.run_id + i as u64, number: facts.run_number + i as u64, attempt: 1, job: job.id.clone() };
+            let mut context = context::context(facts.repo, &w, event, &run);
+            if facts.settings.github_api {
+                context.github["api_url"] = event::GITHUB_API.into();
+            }
             jobs.push(Planned {
                 workflow: w.path.clone(),
                 workflow_digest: digest(bytes),
@@ -176,7 +182,7 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
                 oidc: job.oidc,
                 audiences: job.audiences.clone(),
                 decision: decide(request),
-                context: context::context(facts.repo, &w, event, &run),
+                context,
             });
         }
     }
@@ -230,6 +236,17 @@ mod tests {
         // out of minutes: home
         let p = plan(&facts(&r, &s, Who { writer: true, approved: false }, false), &[(".commonty/workflows/ci.yml".into(), CI.to_vec())], &e);
         assert!(p.jobs[0].decision == TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::None));
+    }
+
+    #[test]
+    fn jobs_are_told_of_githubs_api_only_when_the_repository_says() {
+        let r = repo(false);
+        let e = Event::push(&r, "refs/heads/main", event::ZERO, &"b".repeat(40), false, "david", None, vec![]);
+        for (github_api, url) in [(false, event::API), (true, event::GITHUB_API)] {
+            let s = Settings { github_api, ..Settings::default() };
+            let p = plan(&facts(&r, &s, Who { writer: true, approved: false }, true), &[(".commonty/workflows/ci.yml".into(), CI.to_vec())], &e);
+            assert!(p.jobs.iter().all(|j| j.context.github["api_url"] == url));
+        }
     }
 
     #[test]

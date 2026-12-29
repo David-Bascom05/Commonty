@@ -19,6 +19,7 @@ fn owners_alone(action: &commonty_git::app::Action) -> bool {
             | Action::EnvironmentWaiting { .. }
             | Action::EnvironmentApprove { .. }
             | Action::OnFailure { .. }
+            | Action::GithubApi { .. }
     )
 }
 
@@ -207,6 +208,7 @@ mod owners_alone_tests {
             serde_json::json!({ "do": "secretSet", "repo": "a", "name": "A", "value": "v" }),
             serde_json::json!({ "do": "secretDelete", "repo": "a", "name": "A" }),
             serde_json::json!({ "do": "onFailure", "repo": "a", "choice": "stop" }),
+            serde_json::json!({ "do": "githubApi", "repo": "a", "on": true }),
         ] {
             assert!(owners_alone(&action(refused)));
         }

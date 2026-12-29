@@ -134,7 +134,6 @@ crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub 
 crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub git: PathBuf
 crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub homes: BTreeMap<String, Option<PathBuf>>
 crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub path: String
-crate::engine: pub const GITHUB_API: &str
 crate::engine: pub const NO_GITHUB_API: &str
 crate::engine: pub const OIDC_TOKEN: &str
 crate::engine: pub const OIDC_URL: &str

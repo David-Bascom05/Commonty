@@ -24,6 +24,7 @@ export function ciData(call, wrote) {
     setEnvironmentSecret: (r, environment, name, value) => wrote(call({ do: "secretSet", repo: r, name, value, environment })),
     environmentWaiting: (r) => call({ do: "environmentWaiting", repo: r }),
     approveRun: (r, run, environment) => wrote(call({ do: "environmentApprove", repo: r, run, environment })),
+    githubApi: (r, on) => call({ do: "githubApi", repo: r, on: on ?? null }),
     onFailure: (r, choice) => call({ do: "onFailure", repo: r, choice: choice ?? null }),
   };
 }
@@ -172,6 +173,21 @@ function onFailureCard(p, host) {
     el("p", { className: "note", text: "A workflow that says otherwise is followed." })), select);
 }
 
+function githubApiCard(p, host) {
+  const place = el("span", {});
+  host.data.githubApi(p.repo).then((r) => {
+    let kept = Boolean(r.on), saving = Promise.resolve();
+    const t = el("c-toggle", { label: "Give jobs GitHub's API", checked: kept, onchange: (e) => {
+      const on = e.detail;
+      // one after the other, as they were pressed
+      saving = saving.then(() => host.data.githubApi(p.repo, on)).then(() => { kept = on; host.toast("Saved"); }, (err) => { t.checked = kept; host.fail(err); });
+    } });
+    place.replaceChildren(t);
+  }).catch((e) => host.fail(e));
+  return el("section", { className: "card set inline" }, el("div", { className: "grow-row ci-fails" }, el("h2", { text: "Give jobs GitHub's API" }),
+    el("p", { className: "note", text: "While this repository is private, an action that asks GitHub's API can tell GitHub its name." })), place);
+}
+
 // a button that asks once more before it deletes
 function twice(host, what, done) {
   let asked = false;
@@ -253,4 +269,4 @@ export function approvals(p, host) {
   return box;
 }
 
-export const ciSettings = (p, host) => [secretsCard(p, host), environmentsCard(p, host), onFailureCard(p, host)];
+export const ciSettings = (p, host) => [secretsCard(p, host), environmentsCard(p, host), onFailureCard(p, host), githubApiCard(p, host)];

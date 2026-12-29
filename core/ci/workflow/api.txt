@@ -20,6 +20,7 @@ crate: #[derive(Clone, PartialEq, Eq)] pub struct Planned :: pub workflow_digest
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Planned :: pub workflow_name: String
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub folder: String
+crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub github_api: bool
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub on_failure: Option<graph::OnFailure>
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub own_devices_only: bool
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub secret_mode: Option<SecretMode>
@@ -190,6 +191,7 @@ crate::event: impl Repo :: pub fn full_name(&self) -> String
 crate::event: impl Repo :: pub fn url(&self) -> String
 crate::event: pub const API: &str
 crate::event: pub const FILTER_BUDGET: u64
+crate::event: pub const GITHUB_API: &str
 crate::event: pub const MOST_CHANGED: usize
 crate::event: pub const SERVER: &str
 crate::event: pub const ZERO: &str

@@ -365,6 +365,7 @@ pub fn settings(account: Option<&SettingsRecord>, repo: Option<&SettingsRecord>)
         secret_mode: repo.and_then(|r| r.mode.as_deref()).and_then(mode_from),
         own_devices_only: repo.is_some_and(|r| r.own_devices_only),
         on_failure: None,
+        github_api: false,
     };
     (s, account_mode)
 }

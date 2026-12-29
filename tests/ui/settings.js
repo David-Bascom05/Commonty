@@ -232,9 +232,22 @@ const TESTS = {
     must(!document.querySelector(".c-popup") && !box.querySelector(".rule-edit"), "asked though nothing changed");
   },
   async "a box to tick is drawn as one, not as a field"() {
-    await page("actions", { secrets: () => [], environments: () => [], onFailure: () => ({ onFailure: "default" }) });
+    await page("actions", { secrets: () => [], environments: () => [], onFailure: () => ({ onFailure: "default" }), githubApi: () => ({ on: false }) });
     const r = labelled("Each run waits for your approval").querySelector("input").getBoundingClientRect();
     must(r.width < 24 && r.height < 24, `${r.width} by ${r.height}`);
+  },
+  async "whether jobs get GitHub's API is saved as chosen, and a refusal puts it back"() {
+    let on = false, refuse = false;
+    const p = await page("actions", { secrets: () => [], environments: () => [], onFailure: () => ({ onFailure: "default" }),
+      githubApi: (r, to) => { if (to !== undefined && refuse) fails(); on = to ?? on; return { on }; } });
+    const t = [...box.querySelectorAll("c-toggle")].find((x) => x.label === "Give jobs GitHub's API");
+    must(t && !t.checked, "not shown as off");
+    const flip = async () => { (t.querySelector("input,button") ?? t).click(); await settle(60); };
+    await flip();
+    must(p.asked("githubApi").at(-1).join() === "githubApi,garden,true" && on && t.checked, "not saved");
+    refuse = true;
+    await flip();
+    must(t.checked && on, "shown as off though it was refused");
   },
   async "what is heard of a repository is saved as chosen, and a refusal puts it back"() {
     let level = "participating";
