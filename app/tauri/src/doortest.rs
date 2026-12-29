@@ -229,6 +229,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
         ("scan_code", json!({})),
         ("opened_code", json!({})),
+        ("opened_note", json!({})),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),

@@ -342,6 +342,7 @@ export async function refresh() {
   clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
+  if (current?.screen.frame === "app") openedByNote();
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
@@ -720,6 +721,14 @@ async function openedByCode() {
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); } });
+
+// a mail's notice pressed on the phone: the message, and what was asked
+async function openedByNote() {
+  if (!status?.unlocked) return;
+  let note = null;
+  try { note = await invoke("opened_note"); } catch { return; } // locked meanwhile: asked again once it is not
+  if (note && status?.unlocked) go("mail", { open: note.id, act: note.act });
+}
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

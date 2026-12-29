@@ -37,6 +37,7 @@ pub const COMMANDS: &[&str] = &[
     "git",
     "scan_code",
     "opened_code",
+    "opened_note",
     "org",
     "agent",
     "photos",
@@ -94,6 +95,22 @@ pub fn scanned_code(text: &str) -> Option<String> {
     let t = t.strip_prefix(ADD_LINK).or_else(|| t.strip_prefix("commonty://add#")).unwrap_or(t);
     (!t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         .then(|| t.to_ascii_uppercase())
+}
+
+/// What a mail's notice on a phone was pressed for
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Noted {
+    pub id: String,
+    /// "open", "archive" or "reply"
+    pub act: String,
+}
+
+/// As the phone hands it over: a message's id and one of the three, nothing
+/// else reaches the window
+pub fn noted(said: &serde_json::Value) -> Option<Noted> {
+    let (id, act) = (said["id"].as_str()?, said["act"].as_str()?);
+    let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (hex && ["open", "archive", "reply"].contains(&act)).then(|| Noted { id: id.into(), act: act.into() })
 }
 
 /// The permission that lets the window call a command
@@ -1096,6 +1113,17 @@ mod tests {
         for bad in ["", "   ", "https://example.com", "<script>", "a b", &"A".repeat(65), "ünï"] {
             assert_eq!(scanned_code(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_notice_names_a_message_and_what_to_do() {
+        let id = "0f".repeat(16);
+        let say = |id: &str, act: &str| noted(&serde_json::json!({ "id": id, "act": act }));
+        assert_eq!(say(&id, "reply"), Some(Noted { id: id.clone(), act: "reply".into() }));
+        for (id, act) in [(id.as_str(), "send"), ("x", "open"), (&"0F".repeat(16), "open"), ("", "archive")] {
+            assert_eq!(say(id, act), None, "{id} {act}");
+        }
+        assert_eq!(noted(&serde_json::json!({ "ok": true })), None);
     }
 
     #[test]

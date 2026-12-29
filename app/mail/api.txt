@@ -62,6 +62,7 @@ crate::mail: pub trait MailExt :: fn mark(&self, ids: &[String], marks: &Marks) 
 crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
+crate::mail: pub trait MailExt :: fn to_say(&self) -> Option<(u64, Value)>
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
 crate::mail: pub use crate::words::WORDS
 crate::old: impl From<String> for End
