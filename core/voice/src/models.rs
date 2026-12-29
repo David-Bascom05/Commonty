@@ -12,6 +12,9 @@ use std::path::PathBuf;
 pub enum Role {
     /// speech to text, the small one a device begins with: Whisper small
     Small,
+    /// speech to text, faster and with more mistakes: Whisper base. It hears instead of the small one where the
+    /// person asked for it (`choose`)
+    Base,
     /// speech to text, better and larger: Qwen3-ASR (30 languages, with its punctuation). Used as soon as it is here
     Ears,
     /// the audio part of Qwen3-ASR (llama.cpp reads it beside the model): fetched and kept with `Ears`
@@ -47,6 +50,17 @@ pub fn built_in() -> Vec<Wanted> {
                 "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
                 "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
                 190_085_487,
+            ),
+        },
+        Wanted {
+            role: Role::Base,
+            name: "Whisper base",
+            licence: "MIT",
+            file: file(
+                "Q5_1",
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
+                "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+                59_707_625,
             ),
         },
         Wanted {
@@ -115,7 +129,7 @@ pub fn wanted(role: Role) -> Wanted {
 /// brings what finds the speech, for Whisper makes words up where nobody speaks.
 pub fn files(role: Role) -> Vec<Wanted> {
     match role {
-        Role::Small => vec![wanted(Role::Small), wanted(Role::Voice)],
+        Role::Small | Role::Base => vec![wanted(role), wanted(Role::Voice)],
         Role::Ears => vec![wanted(Role::Ears), wanted(Role::Projector)],
         other => vec![wanted(other)],
     }
@@ -132,10 +146,24 @@ pub fn held(store: &Store, role: Role) -> bool {
     files(role).iter().all(|w| store.path(&w.file).is_some())
 }
 
+/// Beside the models: there while the person wants the faster of the two small ones.
+const FASTER: &str = "faster";
+
+/// The person asked for this role, and all of it is here. Both small ones are kept: the way back is no download.
+pub fn choose(store: &Store, role: Role) -> std::io::Result<()> {
+    let faster = store.dir().join(FASTER);
+    match role {
+        Role::Base => std::fs::write(faster, b""),
+        Role::Small => std::fs::remove_file(faster).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        _ => Ok(()),
+    }
+}
+
 /// The model that hears these languages here: the best of those the store holds. None: none is downloaded.
 pub fn hears(store: &Store, languages: &[String]) -> Option<Role> {
-    let best = if needs_whisper(languages) { [Role::Whisper, Role::Small].as_slice() } else { &[Role::Ears, Role::Small, Role::Whisper] };
-    best.iter().copied().find(|r| held(store, *r))
+    let small = if store.dir().join(FASTER).exists() { [Role::Base, Role::Small] } else { [Role::Small, Role::Base] };
+    let (first, last) = if needs_whisper(languages) { (Role::Whisper, None) } else { (Role::Ears, Some(Role::Whisper)) };
+    [first].into_iter().chain(small).chain(last).find(|r| held(store, *r))
 }
 
 /// The speech model and its audio part, checked, if the store holds both.
@@ -182,7 +210,7 @@ mod tests {
             assert!(!w.licence.is_empty());
         }
         let roles: Vec<Role> = built_in().iter().map(|w| w.role).collect();
-        assert_eq!(roles, [Role::Small, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(roles, [Role::Small, Role::Base, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
     }
 
     #[test]
@@ -190,7 +218,7 @@ mod tests {
         let dir = tmp("a");
         let store = Store::new(&dir).unwrap();
         assert_eq!(hears(&store, &[]), None);
-        assert_eq!(missing(&store), [Role::Small, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(missing(&store), [Role::Small, Role::Base, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
         assert!(ready(&store, Role::Voice).is_none());
         // a source that sends other bytes than the pinned file: refused, nothing kept
         let lie = FromFn(|_: &str| Ok(vec![7u8; 885_098]));
@@ -232,7 +260,18 @@ mod tests {
             (hears(&store, &[]), hears(&store, &sw))
         };
         assert_eq!(put(Role::Small), (Some(Role::Small), Some(Role::Small)), "the small one hears every language");
-        assert_eq!(put(Role::Ears), (Some(Role::Ears), Some(Role::Small)), "Qwen3-ASR does not have Swahili");
+        assert_eq!(put(Role::Base), (Some(Role::Small), Some(Role::Small)), "the faster one only where it was asked for");
+        choose(&store, Role::Base).unwrap();
+        assert_eq!((hears(&store, &[]), hears(&store, &sw)), (Some(Role::Base), Some(Role::Base)));
+        store.remove(&wanted(Role::Base).file.sha256).unwrap();
+        assert_eq!(hears(&store, &[]), Some(Role::Small), "asked for and gone: the other hears");
+        put(Role::Base);
+        choose(&store, Role::Small).unwrap();
+        choose(&store, Role::Small).unwrap();
+        assert_eq!(hears(&store, &[]), Some(Role::Small));
+        // a better one is used whichever of the two was asked for
+        choose(&store, Role::Base).unwrap();
+        assert_eq!(put(Role::Ears), (Some(Role::Ears), Some(Role::Base)), "Qwen3-ASR does not have Swahili");
         assert_eq!(put(Role::Whisper), (Some(Role::Ears), Some(Role::Whisper)));
         let _ = std::fs::remove_dir_all(dir);
     }

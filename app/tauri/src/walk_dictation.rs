@@ -8,6 +8,8 @@ struct Said {
     /// notes of a meeting that was not saved are there
     left: bool,
     model: bool,
+    /// the faster of the two small models was asked for
+    faster: bool,
     // the other device the last recording went to, which has a model
     // what is being recorded: "dictate" or "meeting"
     recording: Option<String>,
@@ -27,6 +29,7 @@ fn text(id: &str, kind: &str, folder: &str, title: &str, words: &str) -> Value {
 fn begin() -> Said {
     Said {
         model: false,
+        faster: false,
         left: true,
         recording: None,
         history: vec![
@@ -56,13 +59,23 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
     let has = |v: &Value, q: &str| ["title", "text"].iter().any(|k| v[*k].as_str().unwrap_or_default().to_lowercase().contains(&q.to_lowercase()));
     match asked("do").as_str() {
         "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "apps": [{ "app": "Slack", "key": "slack", "lines": false }, { "app": "thunderbird", "key": "thunderbird", "lines": true }], "counts": { "history": s.history.len(), "library": s.texts.len() } })),
-        "models" => Ok(json!({ "models": [
-            model("small", "Whisper small", 190_970_585, s.model, true, "speech, in 99 languages. Makes many mistakes in Chinese"),
+        "models" => {
+            let small = |role: &str, name: &str, size: u64, faster: bool, note: &str| {
+                let mut m = model(role, name, size, s.model && s.faster == faster, !faster && !s.model, note);
+                m["hears"] = json!(s.model && s.faster == faster);
+                m["instead"] = json!(s.model);
+                m
+            };
+            Ok(json!({ "models": [
+            small("small", "Whisper small", 190_970_585, false, "speech, in 99 languages. Makes many mistakes in Chinese"),
+            small("base", "Whisper base", 60_592_723, true, "faster, with more mistakes, above all when others talk nearby"),
             model("ears", "Qwen3-ASR 0.6B", 1_019_142_080, false, false, "fewer mistakes, in 30 languages. The one to choose for Chinese, with 22 dialects"),
             model("brain", "Qwen3.5 2B", 1_280_835_840, true, false, "tidies what you said"),
-        ] })),
+            ] }))
+        }
         "download" => {
             s.model = true;
+            s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
         "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "said": s.history.len() })),

@@ -989,11 +989,15 @@ works in every case):
 
 One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the chat (Qwen3.5) models, on one ggml.
 
-- **A device begins with Whisper small (Q5_1, 0.19 GB, MIT)**, which is enough to dictate and is there in a moment. **Qwen3-ASR-0.6B (Q8_0, 0.80 GB + its
+- **A device begins with Whisper small (Q5_1, 0.19 GB, MIT)**, which is enough to dictate and is there in a moment.
+  **Whisper base (Q5_1, 0.06 GB, MIT) is offered as "faster, more mistakes"**: a 5 s sentence took 0.28 s with it and 1.4 s with small on a
+  laptop's processor, and over 4,600 words it got 14.7 in a hundred wrong against 8.9 (26 against 13 when others talk). It hears only where it was
+  asked for; both files stay, so the way back is no download. **Qwen3-ASR-0.6B (Q8_0, 0.80 GB + its
   audio part 0.21 GB, Apache-2.0) is the better one**, offered beside it with its size, and used from the next recording on once it is here, through
   llama.cpp's `mtmd` (vendored from the same pinned release). Whisper large-v3-turbo (0.57 GB) is offered only for a language Qwen lacks (Hebrew,
   Ukrainian, Bengali, Urdu, Swahili, Tamil), when one of them is chosen. One is loaded at a time, the best that is here (`models::hears`). Qwen names
-  the language it heard and takes the vocabulary as context; Whisper does not take it.
+  the language it heard and takes the vocabulary as context; Whisper does not take it. What Whisper writes for a sound that is no speech
+  (`[BLANK_AUDIO]`, `(music)`) is taken out of dictations (`core/voice/src/marks.rs`); subtitles keep it.
 - **Words and speed, four cores of a 2.1 GHz Xeon, no GPU, 73 LibriSpeech utterances (481 s of speech):**
 
   | engine | word errors | time for 481 s | per utterance (median / p90) |
