@@ -127,12 +127,14 @@ crate::pages::sync_: pub struct Covered :: pub proof: Vec<String>
 crate::pages::sync_: pub trait Objects
 crate::pages::sync_: pub trait Objects :: fn age_secs(&self, _path: &str) -> Option<u64>
 crate::pages::sync_: pub trait Objects :: fn chain(&self) -> Chain
+crate::pages::sync_: pub trait Objects :: fn counts(&self, _device: &DeviceKey, _object: &[u8]) -> bool
 crate::pages::sync_: pub trait Objects :: fn crowd(&self) -> Option<usize>
 crate::pages::sync_: pub trait Objects :: fn delete(&mut self, _path: &str) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn device(&self) -> DeviceKey
 crate::pages::sync_: pub trait Objects :: fn get(&self, path: &str) -> Result<Vec<u8>, String>
 crate::pages::sync_: pub trait Objects :: fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
+crate::pages::sync_: pub trait Objects :: fn lines(&self) -> u64
 crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
 crate::pages::sync_: pub trait Objects :: fn own(&self) -> Vec<DeviceKey>
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>

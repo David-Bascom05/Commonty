@@ -1459,6 +1459,8 @@ pub(crate) mod tests {
         clock: Rc<Cell<u64>>,
     }
 
+    // a device that left, and those of its objects that count
+    type Left = (DeviceKey, HashSet<Vec<u8>>);
     // one device over it: its key, the account's chain as it knows it, and its own disk
     pub(crate) struct Mem {
         w: World,
@@ -1469,8 +1471,19 @@ pub(crate) mod tests {
         disk: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
         // the disk as the last put found it
         at_put: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+        // the lines of devices that left, as this one has them
+        left: Rc<RefCell<Vec<Left>>>,
+    }
+    impl Mem {
+        // what a listed device writes down when another leaves
+        fn line_of(&self, d: DeviceKey) -> Left {
+            let files = self.w.files.borrow();
+            (d, files.iter().filter(|(p, _)| parse_object(p) == Some(d)).map(|(_, b)| b.clone()).collect())
+        }
     }
     impl Objects for Mem {
+        fn counts(&self, d: &DeviceKey, object: &[u8]) -> bool { self.left.borrow().iter().any(|(k, l)| k == d && l.contains(object)) }
+        fn lines(&self) -> u64 { self.left.borrow().len() as u64 }
         fn list(&self, prefix: &str) -> Vec<String> {
             self.w.files.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
         }
@@ -1495,7 +1508,7 @@ pub(crate) mod tests {
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
     pub(crate) fn public(n: u8) -> DeviceKey { key(n).verifying_key().to_bytes() }
     pub(crate) fn mem(w: &World, n: u8, links: Vec<Vec<DeviceKey>>) -> Mem {
-        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, disk: Default::default(), at_put: Default::default() }
+        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, disk: Default::default(), at_put: Default::default(), left: Default::default() }
     }
 
     pub(super) fn two() -> (Mem, Mem, Shared) {
@@ -3487,6 +3500,64 @@ pub(crate) mod tests {
         let titles: Vec<String> = other.all_nodes().into_iter().map(|(_, n, _)| n.title).collect();
         assert!((0..30).all(|i| titles.contains(&format!("Note {i}"))));
         assert!(other.problems().is_empty(), "{:?}", other.problems());
+    }
+
+    // no device had opened Pages before the one that wrote was removed
+    #[test]
+    fn pages_nobody_had_opened_are_read_after_their_device_left() {
+        let w = World::default();
+        let all = vec![public(1), public(2), public(3)];
+        let mut ma = mem(&w, 1, vec![all.clone()]);
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        // several objects of one document, in several of the account's links
+        for (i, t) in ["the", "the old", "the old laptop"].iter().enumerate() {
+            edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": t }, { "do": "set_title", "title": format!("Recipe {i}") }]));
+            a.push(&mut ma).unwrap();
+            ma.links.push(all.clone());
+        }
+        let links: Vec<Vec<DeviceKey>> = ma.links.iter().cloned().chain([all[1..].to_vec()]).collect();
+        let mut mb = mem(&w, 2, links.clone());
+        let mut b = Pages::new(mb.device());
+        let gone = |p: &mut Pages| !p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().iter().any(|n| n["id"] == *page);
+        b.pull(&mb).unwrap();
+        assert!(gone(&mut b) && b.refused() > 0, "nothing says yet that they count");
+        let n = b.refused();
+        b.pull(&mb).unwrap();
+        assert_eq!(b.refused(), n, "and they are not tried over and over");
+        // the line, then what the removed device still writes: that is in no line
+        let line = mb.line_of(public(1));
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "written after it left" }]));
+        a.push(&mut ma).unwrap();
+        // another device's line of the same says nothing of this one
+        mb.left.borrow_mut().push((public(3), line.1.clone()));
+        b.pull(&mb).unwrap();
+        assert!(gone(&mut b));
+        mb.left.borrow_mut().push(line);
+        b.pull(&mb).unwrap();
+        let seen = |p: &mut Pages| { let r = p.handle(&json!({ "do": "read", "page": page })).unwrap(); (r["title"].as_str().unwrap().to_string(), r["blocks"][0]["text"].as_str().unwrap().to_string()) };
+        assert_eq!(seen(&mut b), ("Recipe 2".into(), "the old laptop".into()), "{:?}", b.problems());
+        // it writes them down whole, so that one without the line (an older app) reads them too
+        b.push(&mut mb).unwrap();
+        let mc = mem(&w, 3, links);
+        let mut c = Pages::new(mc.device());
+        c.pull(&mc).unwrap();
+        assert_eq!(seen(&mut c), ("Recipe 2".into(), "the old laptop".into()));
+    }
+
+    #[test]
+    fn a_line_does_not_make_a_changed_object_count() {
+        let w = World::default();
+        let (mut ma, mb) = (mem(&w, 1, vec![vec![public(1), public(2)]]), mem(&w, 2, vec![vec![public(1), public(2)], vec![public(2)]]));
+        let mut a = Pages::new(ma.device());
+        first(&mut a);
+        a.push(&mut ma).unwrap();
+        for f in w.files.borrow_mut().values_mut() { *f.last_mut().unwrap() ^= 1; }
+        // even where the line has what was changed: its device did not sign that
+        mb.left.borrow_mut().push(mb.line_of(public(1)));
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert!(b.refused() > 0 && b.all_nodes().is_empty());
     }
 
     #[test]

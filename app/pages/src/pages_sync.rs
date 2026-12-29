@@ -56,6 +56,11 @@ impl Chain {
         let last = self.links.iter().rposition(|l| l.contains(d))?;
         Some(self.start + last as u64 + 1)
     }
+    /// The same account with a device in every link, for an object of its that counts
+    fn with(&self, d: &DeviceKey) -> Chain {
+        let all = |l: &Vec<DeviceKey>| l.iter().copied().chain(std::iter::once(*d)).collect();
+        Chain { start: self.start, links: self.links.iter().map(all).collect() }
+    }
     /// The devices it listed once and does not now
     pub fn removed(&self) -> HashSet<DeviceKey> {
         let last = self.links.last().map_or(&[][..], |l| l);
@@ -96,6 +101,12 @@ pub trait Objects {
     /// In a shared content: how many objects its list holds, which has an end. There a document
     /// is made whole after fewer of them (`layout::should_compact_shared`)
     fn crowd(&self) -> Option<usize> { None }
+    /// Whether an object of a device that left the account counts all the same: a listed
+    /// device wrote down what that one had signed (docs/design/storage.md, What a device
+    /// that left had signed). `object`: as `get` gives it
+    fn counts(&self, _device: &DeviceKey, _object: &[u8]) -> bool { false }
+    /// How many such lines are here: when there are more, what was refused is asked for again
+    fn lines(&self) -> u64 { 0 }
     /// this device's signature, made where its key is kept
     fn sign(&self, message: &[u8]) -> [u8; 64];
     fn device(&self) -> DeviceKey;
@@ -248,7 +259,7 @@ pub struct Syncing {
     problems: Vec<String>,
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
-    refused_at: HashMap<String, (u64, Vec<u8>)>,
+    refused_at: HashMap<String, (u64, u64, Vec<u8>)>,
     // which writing of an object was refused: another under its name is read
     refused_as: HashMap<String, Option<(u64, u64)>>,
 }
@@ -344,8 +355,8 @@ impl Pages {
     }
 
     // where the list of pages and the account stand: what a refusal for want of either waits on
-    fn context(&self, chain: &Chain) -> (u64, Vec<u8>) {
-        (chain.position(), self.sidebars.get(PRIVATE).map(|d| d.version()).unwrap_or_default())
+    fn context(&self, chain: &Chain, lines: u64) -> (u64, u64, Vec<u8>) {
+        (chain.position(), lines, self.sidebars.get(PRIVATE).map(|d| d.version()).unwrap_or_default())
     }
 
     pub fn refused(&self) -> usize {
@@ -679,7 +690,7 @@ impl Pages {
     // what a pull asks for, in its order
     fn not_taken(&self, o: &dyn Objects) -> Vec<(DocId, Put, DeviceKey, u64, String)> {
         let side = sidebar_id(PRIVATE);
-        let now = self.context(&o.chain());
+        let now = self.context(&o.chain(), o.lines());
         let stamps = if self.sync.refused_at.is_empty() { HashMap::new() } else { o.stamps(ROOT) };
         let other = |p: &String| self.sync.refused_as.get(p).is_some_and(|s| *s != stamps.get(p).copied());
         let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
@@ -782,7 +793,7 @@ impl Pages {
         // that this pull read after it
         for pass in 0..2 {
             if pass == 1 {
-                let now = self.context(&chain);
+                let now = self.context(&chain, o.lines());
                 found = o.list(ROOT).into_iter()
                     .filter(|p| !self.sync.seen.contains(p))
                     .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
@@ -811,7 +822,13 @@ impl Pages {
                     let ledger = if what == Put::Update { self.sync.ledgers.entry(id).or_default() } else { self.sync.snap_ledgers.entry(id).or_default() };
                     let missed = Ledger::default();
                     let ledger = if self.sync.missed.contains(&path) { &missed } else { &*ledger };
-                    update::check(&signed, &id, kind, body, &Read { peers: &peers, creates_pages: false }, &chain, ledger).map_err(|r| {
+                    let read = Read { peers: &peers, creates_pages: false };
+                    update::check(&signed, &id, kind, body, &read, &chain, ledger).or_else(|r| {
+                        // its device has left: only what was written down of it counts, in whatever order it comes
+                        let left = chain.links.last().is_some_and(|l| !l.contains(&dev));
+                        if !left || !o.counts(&dev, &bytes) { return Err(r); }
+                        update::check(&signed, &id, kind, body, &read, &chain.with(&dev), &Ledger::default())
+                    }).map_err(|r| {
                         if what == Put::Update && matches!(r, update::Refusal::Backdated | update::Refusal::AfterRevoke) { old = Some(body.to_vec()); }
                         format!("refused ({r:?})")
                     })?;
@@ -830,7 +847,7 @@ impl Pages {
                     Err(why) => {
                         self.sync.refused += 1;
                         if let Some(b) = late { self.sync.late.insert(path.clone(), (id, b)); }
-                        let at = self.context(&chain);
+                        let at = self.context(&chain, o.lines());
                         self.sync.waits.remove(&path);
                         if not_signed(&bytes, &id, &dev, seq) { self.sync.foreign.insert(path.clone()); } else { self.sync.foreign.remove(&path); }
                         self.sync.refused_at.insert(path.clone(), at);
@@ -850,7 +867,7 @@ impl Pages {
                 let Some(doc) = doc else { continue };
                 if let Err(e) = doc.import(&body) {
                     self.sync.refused += 1;
-                    let at = self.context(&chain);
+                    let at = self.context(&chain, o.lines());
                     self.sync.refused_at.insert(path.clone(), at);
                     let of = stamps.get_or_insert_with(|| o.stamps(ROOT)).get(&path).copied();
                     self.sync.refused_as.insert(path.clone(), of);

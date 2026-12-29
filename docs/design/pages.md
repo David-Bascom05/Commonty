@@ -389,6 +389,15 @@ Risks, and what meets them:
   twice at most until the first copy goes. Once a device that wrote in the
   page is removed, whose own objects are refused from then on, each device
   that has its changes writes them into a snapshot in the same way.
+- What a device that left had written stays for devices that did not have it
+  yet, too: one that never opened Pages, one that joins later, one set up with
+  the recovery key or after a forgotten PIN. After a sync each device looks
+  once for Pages objects of a device that left, by their names, and writes a
+  line with their hashes (storage.md, What a device that left had signed).
+  An object is refused as before, and is asked about second: with such a line
+  it is read, checked as one signed while that device was listed. When another
+  line arrives, what was refused is asked about again. A space's pages need no
+  line: its access record says when a device could write.
 - A new device reads the newest snapshot and the updates after it. Phones
   read a snapshot without history (Loro's shallow snapshot) unless the
   person opens page history.
@@ -1335,7 +1344,9 @@ T20 A revoked or lowered device       a device's claimed access position never
                                        nothing past the last sequence number
                                        taken before the revoke
     test: whatever position and sequence number a revoked device claims,
-    nothing new of it is taken (a property test)
+    nothing new of it is taken (a property test);
+    what a line names is read by a device that never had it, what it does not
+    name is refused
 T21 Undo takes back or brings back     only this device's own edits, by letter;
     what is another person's           theirs since stays
     test: others' words, kinds and titles are there after any run of undos

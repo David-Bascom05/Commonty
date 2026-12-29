@@ -559,6 +559,8 @@ pub struct Client {
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
+    // what devices taken off the account had signed (left.rs)
+    pub(crate) left: crate::left::Read,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
     // results of walks over the whole catalog (memo.rs)
     memo: Mutex<memo::Memo>,
@@ -1178,6 +1180,7 @@ impl Client {
             said: HashMap::new(),
             quiet_for: HashMap::new(),
             left_seen: HashMap::new(),
+            left: Default::default(),
             health_told: Mutex::new(None),
             memo: Default::default(),
             saved: None,
@@ -2122,6 +2125,10 @@ impl Client {
             .filter(|m| m.sign != gone.sign)
             .cloned()
             .collect();
+        // the removal never waits for the line about it (left.rs)
+        if let Err(e) = self.note_leaving(&gone.sign) {
+            eprintln!("storage: what the boxes name was not noted: {e}");
+        }
         let before = self.account.clone();
         self.account.append(
             self.device.as_ref(),
@@ -2517,6 +2524,10 @@ impl Client {
         })
     }
 
+    pub(crate) fn boxes_reached(&self) -> impl Iterator<Item = &Arc<dyn PieceStore>> {
+        self.stores.values()
+    }
+
     // Every stripe and keep record signed again by this device: records a
     // revoked device signed no longer count on the boxes.
     pub fn resign_records(&mut self) -> usize {
@@ -2819,6 +2830,7 @@ impl Client {
             said: self.said.clone(),
             quiet_for: self.quiet_for.clone(),
             left_seen: self.left_seen.clone(),
+            left: self.left.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             memo: Default::default(),
             saved: self.saved,

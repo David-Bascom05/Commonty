@@ -239,6 +239,28 @@ fn sync_steps(held: Documents, client: &mut Client, taken: &mut usize) -> Result
     })
 }
 
+// What devices that left the account wrote in Pages stays: their objects are written down as
+// counting (docs/design/storage.md, What a device that left had signed). It is read beside the
+// client, for nobody waits for it, and by the objects' names, so Pages need not have been opened
+fn left(sitting: &Sitting) {
+    let d = sitting.device();
+    let Ok(copy) = d.read_copy() else { return };
+    for gone in copy.left_waiting("pages").unwrap_or_default() {
+        let (records, whole) = copy.left_files(&|p| pages::parse_object(p) == Some(gone.device));
+        let done = d.with_client_away(|c| -> Result<(), String> {
+            let say = |e: commonty_storage::Error| e.to_string();
+            if c.keep_left(gone.device, &records).map_err(say)? > 0 {
+                c.save().map_err(say)?;
+                sync_pages(sitting, c);
+            }
+            // (a file or a line a box could not give now is looked for again after the next sync)
+            if whole { c.left_done(&gone, "pages").map_err(say)?; }
+            Ok(())
+        });
+        if let Some(Err(e)) = done { eprintln!("pages: what a device that left wrote is not written down yet: {e}"); }
+    }
+}
+
 struct PagesService;
 
 impl commonty_app_device::hooks::Service for PagesService {
@@ -251,7 +273,10 @@ impl commonty_app_device::hooks::Service for PagesService {
         if device.with_client_away(|c| sync_pages(&sitting, c)).is_none() {
             eprintln!("pages: left for the next sync: the client is out");
         }
-        device.behind("pages", shared::sync);
+        device.behind("pages", |s| {
+            left(s);
+            shared::sync(s);
+        });
         // with the pages it brought
         device.here_soon();
     }
@@ -288,6 +313,8 @@ mod e2e_hold;
 mod e2e_files;
 #[cfg(all(test, unix))]
 mod e2e_shared;
+#[cfg(all(test, unix))]
+mod e2e_away;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e_here;
 #[cfg(test)]
