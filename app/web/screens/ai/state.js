@@ -208,6 +208,8 @@ export const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("f
 
 // Who is asked with a key looks at pictures; ChatGPT and the person's own hardware take none
 export const looks = (pin) => Boolean(pin?.provider && pin.provider !== CHATGPT);
+// What of a chat the provider `name` was never sent: all since its last answer in it. An answer from before a picture was given says nothing of the picture
+export const newTo = (name, path) => path.slice(path.findLastIndex((r) => r.provenance?.route === "provider" && r.provenance.name === name) + 1);
 // A picture as it goes: drawn anew, so that where and with what it was taken stays here, and no larger than is looked at
 export async function pictureOf(f) {
   const i = el("img", { src: `data:${f.type};base64,${await dataOf(f)}` });
