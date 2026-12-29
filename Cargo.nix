@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-calendar" = rec {
+      packageId = "commonty-calendar";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-calendar";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ci-client" = rec {
       packageId = "commonty-ci-client";
       build = internal.buildRustCrateWithFeatures {
@@ -8878,6 +8888,21 @@ rec {
             packageId = "ssh-key";
             usesDefaultFeatures = false;
             features = [ "std" "ed25519" "p256" ];
+          }
+        ];
+
+      };
+      "commonty-calendar" = rec {
+        crateName = "commonty-calendar";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/calendar; };
+        libName = "commonty_calendar";
+        dependencies = [
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
+            features = [ "tzdb-bundle-always" ];
           }
         ];
 
@@ -25915,6 +25940,11 @@ rec {
             target = { target, features }: false;
           }
           {
+            name = "jiff-tzdb";
+            packageId = "jiff-tzdb 1.0.0";
+            optional = true;
+          }
+          {
             name = "jiff-tzdb-platform";
             packageId = "jiff-tzdb-platform 1.0.0";
             optional = true;
@@ -25975,7 +26005,7 @@ rec {
           "tzdb-concatenated" = [ "std" ];
           "tzdb-zoneinfo" = [ "std" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "perf-inline" "std" "tz-fat" "tz-system" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "perf-inline" "std" "tz-fat" "tz-system" "tzdb-bundle-always" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
       };
       "jiff-core 0.1.8" = rec {
         crateName = "jiff-core";
