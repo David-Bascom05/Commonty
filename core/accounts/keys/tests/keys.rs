@@ -2248,7 +2248,7 @@ fn a_shared_files_pieces_go_to_the_boxes_side_by_side() {
     let all = Arc::new(Boxed::default());
     put(&boxes(&all, false, None, &[2]), "one full", true).unwrap();
     let why = put(&boxes(&all, false, None, &[1, 2]), "two full", true).unwrap_err();
-    assert_eq!(why, "not enough independent boxes accepted the shared data");
+    assert_eq!(why, commonty_accounts_keys::content::SPACE_FULL);
     // stored and never committed, as after a kill: nothing of it is there
     put(&boxes(&all, false, None, &[]), "cut off", false).unwrap();
     let healthy = boxes(&all, false, None, &[]);

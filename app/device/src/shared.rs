@@ -444,18 +444,16 @@ impl Device {
     /// One refused is tried again with the next turn, or given up: what is
     /// kept of it goes, the file it was made from stays where it is
     pub(crate) fn shared_again(&self, kept: &str) {
-        if let Some(s) = self.this_sitting() { s.memory(|g: &mut Going| g.refused.remove(kept)); }
+        self.note_beside(kept, |b| b.refused = None);
     }
     pub(crate) fn shared_drop(&self, kept: &str) -> Result<(), String> {
         let at = self.dir.join("shared/outbox").join(kept);
         if at.exists() { commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"), &at).map_err(|e| e.to_string())?; }
         self.beside_done(kept);
-        self.shared_again(kept);
         Ok(())
     }
     fn is_refused(&self, path: &std::path::Path) -> bool {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
-        self.this_sitting().and_then(|s| s.memory(|g: &mut Going| g.refused.contains(name))).unwrap_or(false)
+        path.file_name().and_then(|n| n.to_str()).is_some_and(|kept| self.refused_why(kept).is_some())
     }
     // where the files kept for `folder` of a space go, if one has its place.
     // Those kept are read once a sitting, then `save_stream_intent` tells
@@ -502,8 +500,15 @@ impl Device {
     pub(crate) fn shared_left(&self)->Result<bool,String>{
         if self.names_wait()? || self.across_waits()?{return Ok(true);}
         match std::fs::read_dir(self.dir.join("shared/outbox")){
-            // one refused waits for the person
-            Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path())))),
+            // one refused waits for the person, and what is for a full space
+            // for the next round: tried at once again it would find no room
+            Ok(left)=>{
+                let full=self.space_full()?;
+                Ok(left.flatten().any(|e|{
+                    let kept=e.file_name().to_string_lossy().into_owned();
+                    kept.ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path()) && !full.iter().any(|f|f.files.contains_key(&kept))
+                }))
+            }
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
             Err(e)=>Err(e.to_string()),
         }
@@ -798,8 +803,6 @@ struct StreamIntent {
 struct Going {
     to: std::collections::BTreeMap<(String, String), (String, String)>,
     read: bool,
-    /// the kept files the space refused: not tried until the person says so
-    refused: std::collections::BTreeSet<String>,
 }
 // the users service's own word that the space is not this person's: a clock
 // that is wrong or an account that is held is no such word
@@ -969,20 +972,32 @@ impl Device {
         let (mut tried, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let behind = self.names_before()?;
         let mut failures = Vec::new();
+        // the spaces found full in this round: what else is for them waits for
+        // the next, which begins with another of them
+        let mut full = std::collections::BTreeSet::new();
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
             // one that waits for another gets its turn once that one is sent
-            if self.is_refused(&path) || self.is_held(&path) || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| behind.contains(n)) {
+            if self.is_refused(&path) || self.is_held(&path) || !full.is_empty() && self.space_of(&path).is_some_and(|r| full.contains(&r)) || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| behind.contains(n)) {
                 if !held.insert(path) { break; }
                 continue;
             }
             if !tried.insert(path.clone()) { break; }
             let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
             let Err(error) = attempt else { held.clear(); continue };
+            let name = path.file_name().and_then(|n| n.to_str());
+            if error.contains(commonty_accounts_keys::content::SPACE_FULL) {
+                if let (Some(record), Some(kept)) = (self.space_of(&path), name) {
+                    self.note_beside(kept, |b| b.full = true);
+                    self.tell_page("files");
+                    full.insert(record);
+                    continue;
+                }
+            }
             // one that is refused holds up no other: Files shows it, with why
-            match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
-                (Some((intent, why)), Some(kept), Some(s)) => {
-                    s.memory(|g: &mut Going| g.refused.insert(kept.to_string()));
+            match (self.refused_for_good(&path, &error), name) {
+                (Some((intent, why)), Some(kept)) => {
+                    self.note_beside(kept, |b| b.refused = Some(why.clone()));
                     self.upload_refused(kept, &intent.record, &intent.name, intent.source.bytes, why);
                 }
                 _ => failures.push(error),

@@ -404,6 +404,12 @@ pub fn comes_in(boss: &Device, who: &Device, record: &Key, op: &serde_json::Valu
 /// A box of its own on the loopback network, taking `owner`'s account and
 /// gating shared spaces by the users service at `gate`; its spec
 #[cfg(unix)]
+/// The room on the disk of the box served in `dir`, for `serve_box`
+pub fn box_disk(dir: &Path) -> std::sync::Arc<commonty_storage::boxes::Faults> {
+    static DISKS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::sync::Arc<commonty_storage::boxes::Faults>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    DISKS.lock().unwrap().entry(dir.to_path_buf()).or_default().clone()
+}
+
 pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
     use commonty_storage::boxes::DirStore;
     use commonty_storage_net::remote::{spec, Route};
@@ -419,7 +425,7 @@ pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Ke
             });
             DirStore::remote(dir, &socket, 0)
         }
-        Kind::Plain | Kind::V046 => DirStore::create(dir).unwrap(),
+        Kind::Plain | Kind::V046 => DirStore::create(dir).unwrap().with_faults(box_disk(dir)),
     };
     let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
     let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };

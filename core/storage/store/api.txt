@@ -295,6 +295,7 @@ crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
 crate::boxes: pub fn gave_way(e: &io::Error) -> bool
 crate::boxes: pub fn giving_way() -> io::Error
+crate::boxes: pub fn no_room(e: &io::Error) -> bool
 crate::boxes: pub fn not_asked(e: &io::Error) -> bool
 crate::boxes: pub fn owner_prefix(owner: &[u8; 32]) -> String
 crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<Vec<String>>

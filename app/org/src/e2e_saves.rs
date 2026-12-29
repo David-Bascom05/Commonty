@@ -1066,3 +1066,66 @@ fn a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other() {
         assert_eq!(ann.with_client(|c| c.get("a.txt").map_err(|e| e.to_string())).unwrap(), b"a", "the person's own stays");
     });
 }
+
+// with no room on the space's boxes a file waits here, said once for the space;
+// others go meanwhile, and once there is room it goes by itself
+#[test]
+fn a_file_for_a_full_space_waits_and_goes_once_there_is_room() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, _| {
+        let disks: Vec<_> = (1..=3).map(|n| commonty_app_device::testing::box_disk(&ann.dir.parent().unwrap().join(format!("box{n}")))).collect();
+        let room = |on: bool| for d in &disks { if on { d.disarm() } else { d.full_after(0) } };
+        // the minute's round, now
+        let round = |d: &Device| { let _ = std::fs::remove_file(d.dir.join("shared/maintenance-cycle.json")); let _ = d.shared_maintenance(); };
+        room(false);
+        for n in ["a.txt", "b.txt"] { ann.shared_save_file(id, n, n.as_bytes()).unwrap(); }
+        let full = |d: &Device| d.uploads().unwrap()["fullSpaces"].clone();
+        let one = json!([{ "space": id, "name": "a.txt", "count": 2 }]);
+        within("said", || full(&ann) == one);
+        // more rounds than one file's failures: no other line, no row, nothing gone
+        for _ in 0..4 { round(&ann); }
+        assert_eq!(full(&ann)[0]["count"], 2);
+        assert_eq!(full(&ann).as_array().unwrap().len(), 1);
+        assert_eq!(ann.uploads().unwrap()["items"], json!([]));
+        assert_eq!(there(&ann, id), ["plan.txt"]);
+        // and it is known after a restart, before anything is tried
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(full(&ann)[0]["count"], 2);
+        room(true);
+        reached(&ann);
+        within("both went by themselves", || { round(&ann); full(&ann).is_null() && there(&ann, id) == ["a.txt", "b.txt", "plan.txt"] });
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["a.txt", "b.txt"] { assert_eq!(reads(&ann, id, n).as_deref(), Some(n)); }
+    });
+}
+
+// refused before the app was closed: its row is there after, with why, though
+// nobody can be asked then; tried again only when the person says so
+#[test]
+fn a_refused_file_is_not_tried_again_by_a_restart() {
+    a_shared_save_and_again(Kind::Plain, |ann, _, start, cut| {
+        let round = |d: &Device| { let _ = std::fs::remove_file(d.dir.join("shared/maintenance-cycle.json")); let _ = d.shared_maintenance(); };
+        let rows = |d: &Device| d.uploads().unwrap()["items"].as_array().unwrap().iter().map(|i| (i["name"].clone(), i["state"].clone(), i["why"].clone())).collect::<Vec<_>>();
+        let said = vec![(json!("a.txt"), json!("failed"), json!("You cannot add files there"))];
+        ann.queue_shared_file(&"ab".repeat(32), "a.txt", b"a").unwrap();
+        within("refused", || { round(&ann); rows(&ann) == said });
+        drop(ann);
+        cut.store(true, SeqCst);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(rows(&ann), said, "at once, from what is kept with it");
+        cut.store(false, SeqCst);
+        reached(&ann);
+        round(&ann);
+        assert_eq!(rows(&ann), said, "and once");
+        let id = || ann.uploads().unwrap()["items"][0]["id"].clone();
+        let ask = |what: &str| ann.files(&serde_json::from_value(json!({ "do": what, "id": id() })).unwrap()).unwrap();
+        ask("retry");
+        within("tried again, and refused again", || rows(&ann) == said);
+        ask("stop");
+        assert_eq!(rows(&ann), []);
+        let left = |d: &str| std::fs::read_dir(ann.dir.join(d)).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|e| e == "stream" || e == "sealed")).count();
+        assert_eq!((left("shared/outbox"), left("shared/beside")), (0, 0), "nothing of it is left");
+    });
+}

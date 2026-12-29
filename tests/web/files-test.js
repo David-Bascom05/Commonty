@@ -1021,6 +1021,22 @@ tests["a file moves to another shared folder once it is asked"] = async () => {
   } finally { doing.list = list; for (const x of ["acrossReaders", "across"]) delete device.more[x]; files.look({ details: false }); await pickSpace(null); go("files"); }
 };
 
+tests["a space with no room says so once, with what waits for it"] = async () => {
+  const store = await import("/screens/files/store.js");
+  await fresh(["a.txt"]);
+  let fullSpaces = [{ space: "b1", name: "Trip/film.mp4", count: 1 }];
+  device.more.uploads = () => ({ active: false, count: 0, done: 0, items: [], waits: [], fullSpaces });
+  const lines = () => all(".fs-line b").map((b) => b.textContent).join("|");
+  try {
+    await store.look();
+    await until("one", () => lines() === "ourfamily is full. film.mp4 waits here.");
+    fullSpaces = [{ space: "b1", name: "Trip/film.mp4", count: 3 }]; await store.look();
+    await until("more", () => lines() === "ourfamily is full. film.mp4 and 2 more wait here.");
+    fullSpaces = undefined; await store.look();
+    await until("room again", () => document.querySelector(".fs-sending").hidden);
+  } finally { delete device.more.uploads; }
+};
+
 tests["a save whose file somebody deleted or renamed is shown, and goes where the person says"] = async () => {
   const store = await import("/screens/files/store.js"), { go } = await import("/app.js");
   await fresh(["a.txt"]);

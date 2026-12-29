@@ -329,6 +329,8 @@ export const files = {
     // could go there. It waits, seen wherever one is in Files, until it is told where to go
     const spaceOf = (w) => spaceList().find((s) => s.id === w.space)?.title ?? "a shared space";
     const lost = (w) => (w.now ? `${base(w.name)} in ${spaceOf(w)} is now called ${base(w.now)}` : `${base(w.name)} was deleted in ${spaceOf(w)}`);
+    // it goes on by itself once there is room
+    const noSpace = (f) => `${spaceOf(f)} is full. ${base(f.name)}${f.count > 1 ? ` and ${f.count - 1} more wait` : " waits"} here.`;
     const choose = async (w) => {
       const { popup, confirmPopup } = await import("../../kit/popup.js");
       const place = (to) => store.upload({ do: "place", id: w.id, to });
@@ -606,7 +608,7 @@ export const files = {
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
       const u = store.uploads(), d = u?.down, out = u?.out;
-      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
+      const as = JSON.stringify([u?.waits, u?.fullSpaces, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -625,6 +627,7 @@ export const files = {
       const stop = () => act("Stop", "x", () => store.upload({ do: "stop", id: null }));
       const lines = [
         ...(u?.waits ?? []).map((w) => el("div", { className: "fs-line fs-waits" }, said(`${lost(w)}. Your change waits.`), small("Choose", () => choose(w).catch(fail)))),
+        ...(u?.fullSpaces ?? []).map((f) => line(icon("info", 16), said(noSpace(f)))),
         u?.active && u.full ? line(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop())
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))

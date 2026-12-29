@@ -26,7 +26,7 @@ pub(super) struct Waiting {
     /// the mark of what it was saved over
     pub(super) base: Option<Key>,
     time: u64,
-    size: u64,
+    pub(super) size: u64,
     // none: queued by an older version, its bytes beside its name
     pub(super) source: Option<commonty_storage::outbox::Source>,
 }
