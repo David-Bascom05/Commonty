@@ -815,7 +815,7 @@ export const photos = {
     // another viewer, and maybe other photos on screen (the first open after
     // a resize found its picture neither fitted nor decoded, 2026-12-20)
     const ro = watchSizes(() => {
-      if (sizer.clientWidth === builtFor) drawSoon(); else build();
+      if (sizer.clientWidth === builtFor) draw(); else build();
       window.__photos.resizedAt = performance.now();
       clearTimeout(settle);
       settle = setTimeout(onScreen, 80);

@@ -158,7 +158,10 @@ export class Terminal {
       this.resized?.(this.reader.cols, this.reader.rows);
     }
     for (const r of this.drawn.values()) { r.is = null; r.top = -1; }
-    this.soon();
+    // in this frame: a later one shows the old lines past the new edge first
+    cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.draw();
   }
 
   draw() {
