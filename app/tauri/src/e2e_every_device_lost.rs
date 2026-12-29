@@ -526,7 +526,7 @@ fn fill_mail(d: &Arc<Device>, fleet: &Fleet) {
     mail(d, json!({ "do": "send", "to": "ann", "subject": "To myself", "body": "buy paint" }));
     let file: Vec<DraftFile> = serde_json::from_value(d.attach_files(&[], vec![("list.txt".into(), b"paint, brushes".to_vec())]).unwrap()).unwrap();
     let text = DraftText { to: "bob".into(), subject: "Half written".into(), body: "I was thinking".into(), files: file };
-    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None, now: true }).unwrap();
+    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None }).unwrap();
 }
 
 // what a box does: the mail service's hold for this account, into its space

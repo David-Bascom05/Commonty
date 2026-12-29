@@ -1195,7 +1195,7 @@ mod tests {
         let id = chat::new_id();
         let name = chat::meta_path(&id).unwrap();
         let pin = |model: &str| Limit { provider: Some("p".into()), model: Some(model.into()), ..Limit::default() };
-        let first = Meta { title: "First".into(), folder: "Work".into(), pin: pin("a"), at: 10 };
+        let first = Meta { title: "First".into(), folder: "Work".into(), pin: pin("a"), at: 10, thorough: false };
         let theirs = Meta { pin: pin("b"), at: now() + 100, ..first.clone() };
         let bytes = |m: &Meta| serde_json::to_vec(m).unwrap();
         let on = d.with_client_mut(|c| {

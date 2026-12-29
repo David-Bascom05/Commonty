@@ -732,7 +732,7 @@ mod t {
         };
         let told = |d: &Device| {
             let id = load_memory(&super::DeviceStore(d)).unwrap().notes()[0].id.to_string();
-            super::command(&super::Monty::default(), &super::DeviceStore(d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).map(drop)
+            command(&super::Monty::default(), &super::DeviceStore(d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).map(drop)
         };
         ended_at_every_step(&before, &told, &shows);
         ended_at_every_step(
@@ -765,7 +765,7 @@ mod t {
             let mut phone = second(&d, &other.path().join("phone"), &slow);
             // the panel is open, its list read
             let m = super::Monty::default();
-            super::command(&m, &super::DeviceStore(&d), &json!({ "do": "memory_list" })).unwrap();
+            command(&m, &super::DeviceStore(&d), &json!({ "do": "memory_list" })).unwrap();
             let mut there: Memory = serde_json::from_slice(&phone.get(MEMORY_FILE).unwrap()).unwrap();
             there.add("Bob is my brother", Kind::Person, None, true, 2).unwrap();
             phone.put(MEMORY_FILE, &serde_json::to_vec(&there).unwrap()).unwrap();
@@ -775,7 +775,7 @@ mod t {
             slow.hold();
             let sync = held.then(|| hold_client(&d));
             let began = std::time::Instant::now();
-            let said = super::command(&m, &super::DeviceStore(&d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).unwrap();
+            let said = command(&m, &super::DeviceStore(&d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).unwrap();
             let took = began.elapsed();
             drop(sync);
             slow.release();
@@ -798,7 +798,7 @@ mod t {
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
-        let on = |yes: bool| super::command(&super::Monty::default(), &super::DeviceStore(&d), &json!({ "do": "memory_switch", "on": yes })).unwrap();
+        let on = |yes: bool| command(&super::Monty::default(), &super::DeviceStore(&d), &json!({ "do": "memory_switch", "on": yes })).unwrap();
         // a file an older version wrote
         on(true);
         d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
