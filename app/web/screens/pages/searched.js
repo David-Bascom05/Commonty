@@ -29,7 +29,7 @@ export async function searched(main, query, { ask, open, only }) {
     const hits = r.hits.filter((h) => !only || h.section === only);
     // (the spaces' pages come behind the person's own)
     if (sort) { const by = { changed: "at", made: "made" }[sort]; hits.sort((a, b) => b[by] - a[by]); }
-    list.replaceChildren(...(hits.length ? hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => open(h.id) },
+    list.replaceChildren(...(hits.length ? hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => open(h.id) }, // a page found, its whole row
       icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet })),
       h.at ? el("span", { className: "when", text: dayName(h.at), title: `Last edited: ${dayName(h.at)}, ${clock(h.at)}` }) : null))
       : [el("div", { className: "empty", text: "No page matches" })]));
