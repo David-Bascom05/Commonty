@@ -121,8 +121,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   through spam from there. Each word typed has to be said somewhere in a
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
-  `label:`, `has:attachment`, `is:unread` and `is:read` mean what they do in other
-  mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
+  `label:`, `has:attachment`, `is:unread`, `is:read` and `is:starred` mean what
+  they do in other mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
   to the day before), also with a month or a year alone.
 - The list works from the keyboard; `?` shows the keys. Several messages are
   archived, marked spam or marked read as one change of the list.
@@ -132,6 +132,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- A star is on a message and shows on its whole conversation; taking it off
+  takes it off all of it. It is the label `" starred"`, kept as `" archived"` is,
+  and moves nothing: under Starred is what has one, sent mail too, but not Spam
+  and the Trash. A star in old mail brought in is one here. A version that does
+  not know it lists `starred` among the labels.
 - Snooze puts received mail out of the inbox and its count until a time; under
   Snoozed it is listed with that, the soonest first. A label, its address and a
   search have it as before. The time is kept in `mail/later.json`, sealed and

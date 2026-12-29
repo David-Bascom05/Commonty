@@ -1,6 +1,6 @@
 // The inbox list's merge (index.rs): any two or three devices' changes, in
 // any order and repeated.
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, STARRED, TRASHED};
 use commonty_mail::summary::Checks;
 use proptest::prelude::*;
 use std::time::Instant;
@@ -215,5 +215,29 @@ fn a_message_put_back_from_the_trash_is_where_it_was() {
         assert!(both.entries[0].trashed() && both.entries[0].archived());
         index.entries[0].labels.pop();
         assert_eq!((seen(&index), index.unread()), (before, unread));
+    }
+}
+
+#[test]
+fn a_star_moves_nothing_and_syncs_by_itself() {
+    let stars = || Filter { label: Some(STARRED.into()), ..Filter::default() };
+    for (sent, spam, put, listed) in [(false, None, None, 1), (false, None, Some(ARCHIVED), 1), (true, None, None, 1), (false, Some(true), None, 0), (false, None, Some(TRASHED), 0)] {
+        let labels = put.into_iter().map(String::from).collect();
+        let was = Index { entries: vec![Entry { sent, spam, labels, ..entry(1) }] };
+        let mut now = was.clone();
+        now.entries[0].labels.push(STARRED.into());
+        assert_eq!((was.list(&stars()).len(), now.list(&stars()).len()), (0, listed), "sent {sent}, spam {spam:?}, {put:?}");
+        for f in [Filter::default(), Filter { archived: true, ..Filter::default() }, Filter { sent: true, ..Filter::default() }, Filter { spam: true, ..Filter::default() }, Filter { trash: true, ..Filter::default() }] {
+            assert_eq!(was.list(&f).len(), now.list(&f).len());
+        }
+        // another device labelled and read it meanwhile: both stand
+        let mut other = was.clone();
+        other.entries[0].labels.push("house".into());
+        other.entries[0].read = true;
+        for both in [Index::merge3(Some(&was), &now, &other), Index::merge3(Some(&was), &other, &now)] {
+            assert!(both.entries[0].starred() && both.entries[0].read && both.entries[0].labels.contains(&"house".to_string()));
+        }
+        // taken off on one, untouched on the other: it is off
+        assert!(!Index::merge3(Some(&now), &was, &now).entries[0].starred());
     }
 }

@@ -57,6 +57,7 @@ mod unread;
 mod words;
 // the colours and places of labels
 mod labelled;
+mod starred;
 // the signature
 mod signed;
 // mail put off until a time
@@ -660,6 +661,12 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let l = list(ann, MailFilter::default());
     let row = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Re: lunch").unwrap();
     let whole = row["conversation"].clone();
+    // a star on her own message in it shows on the row
+    ann.mail(&Mail::Star { ids: vec![whole[0].as_str().unwrap().into()], on: true }).unwrap();
+    let starred = |f| list(ann, f)["entries"].as_array().unwrap().iter().filter(|e| e["starred"] == true).map(|e| e["subject"].clone()).collect::<Vec<_>>();
+    assert_eq!(starred(MailFilter::default()), ["Re: lunch"]);
+    ann.mail(&Mail::Star { ids: vec![whole[0].as_str().unwrap().into()], on: false }).unwrap();
+    assert!(starred(MailFilter::default()).is_empty());
     assert_eq!((whole.as_array().unwrap().len(), &whole[1]), (2, &row["id"]));
     let open = |id: &Value| ann.mail(&Mail::Open { id: id.as_str().unwrap().into(), quietly: true }).unwrap();
     let m = open(&row["id"]);

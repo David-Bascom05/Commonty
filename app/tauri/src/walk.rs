@@ -18,6 +18,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 static SNOOZED: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+static STARRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static SIGNED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -334,6 +335,7 @@ fn entries() -> Vec<Value> {
     .enumerate()
     .map(|(i, mut e)| {
         e["start"] = json!(words.get(i).unwrap_or(&""));
+        e["starred"] = json!(STARRED.lock().unwrap().iter().any(|id| e["id"] == id.as_str()));
         // the third is the answer in a conversation
         if i == 2 {
             e["conversation"] = json!(["t1", "m3"]);
@@ -952,6 +954,7 @@ fn mail(action: Value) -> Result<Value, String> {
                     }
                     (until.is_some() == (f["snoozed"] == true)).then_some(e)
                 })
+                .filter(|e| f["label"] != " starred" || e["starred"] == true)
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
@@ -1030,6 +1033,13 @@ fn mail(action: Value) -> Result<Value, String> {
             all.retain(|(i, _)| *i != id);
             all.push((id, action["text"].clone()));
             Ok(json!({ "stamp": "1" }))
+        }
+        "star" => {
+            STARRED.lock().unwrap().retain(|id| !action["ids"].as_array().into_iter().flatten().any(|i| i == id.as_str()));
+            if action["on"] == true {
+                STARRED.lock().unwrap().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
+            }
+            Ok(json!({ "ok": true }))
         }
         "label" => {
             labelled().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
@@ -2066,6 +2076,9 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast:last-child button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        s("MailStarred", "__w.click('.mail .msg .star', ''); setTimeout(() => __w.click('.folder', 'Starred'), 500)", "=document.querySelector('.list-head h1').textContent === 'Starred' && document.querySelectorAll('.mail .msg').length === 1 && Boolean(document.querySelector('.mail .msg .star.lit'))"),
+        s("MailUnstarred", "__w.click('.mail .msg .star.lit', '')", "=document.querySelector('.mail c-empty')?.textContent.includes('Nothing starred')"),
+        s("MailStarredBack", "__w.click('.folder', 'Inbox')", "=document.querySelectorAll('.mail .msg').length === window.__n && !document.querySelector('.mail .msg .star.lit')"),
         s("MailSnoozed", "window.__n = document.querySelectorAll('.mail .msg').length; document.querySelector('.mail .msg .pick').click(); setTimeout(() => { __w.click('.pick-bar button[aria-label=More]'); setTimeout(() => { __w.click('.c-menu button', 'Snooze'); setTimeout(() => __w.click('.c-menu button', 'Tomorrow'), 300); }, 300); }, 300); setTimeout(() => __w.click('.folder', 'Snoozed'), 1500)", "=document.querySelectorAll('.mail .msg').length === 1 && document.querySelector('.mail .msg .time').textContent.startsWith('Tomorrow') && document.querySelector('.mail h1').textContent === 'Snoozed'"),
         s("MailSnoozeUndo", "__w.click('.c-toast:last-child button', 'Undo'); setTimeout(() => __w.click('.folder', 'Inbox'), 500)", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         // two dragged into a folder, seen there, and moved back by its menu

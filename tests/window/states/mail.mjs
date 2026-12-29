@@ -66,6 +66,10 @@ const APP = `(() => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
       window.__listed = true;
+      // on a row, a star is its whole conversation's
+      const lit = (e) => [e, ...older.filter((o) => e.conversation?.includes(o.id))].some((x) => x.starred);
+      if (a.filter.label === " starred") return { ...l, folders: [], entries: some(all).filter(lit).map((e) => ({ ...e, starred: true })) };
+      l.entries = l.entries.map((e) => ({ ...e, starred: lit(e) }));
       // put off, and come back since
       const clock = Date.now() / 1000, plain = !(a.filter.spam || a.filter.sent || a.filter.archived || a.filter.trash || a.filter.folder || a.filter.label || a.filter.to || a.filter.text);
       if (plain && all.some((e) => e.snoozed)) {
@@ -101,6 +105,7 @@ const APP = `(() => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
+    if (a.do === "star") { for (const e of [...all, ...older].filter((x) => a.ids.includes(x.id))) e.starred = a.on; return { ok: true }; }
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
   })(answers.mail);
@@ -586,6 +591,41 @@ await look({
         await over("3");
         await see(`${offers("3")} === "trash"`, "a sent message's row offers more than Delete");
         await p.move(2, 2);
+      }
+      // a star: pressed on a row it opens nothing, shows before it is saved,
+      // and goes when that fails; S, the open message and Starred know it
+      {
+        const lit = (id) => `document.querySelector('.msg[data-id="${id}"] .star')?.classList.contains("lit")`;
+        const tap = (id) => p.run(`document.querySelector('.msg[data-id="${id}"] .star').click()`);
+        const last = `JSON.stringify(window.__mail.findLast((a) => a.do === "star"))`;
+        const starredView = async () => {
+          if (width > 720) return press("Starred");
+          await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`);
+          await see(`document.querySelector(".c-menu")`, "the menu over the list does not open for Starred");
+          await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "Starred").click()`);
+        };
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        const tall = await p.run(`document.querySelector('.msg[data-id="1"]').getBoundingClientRect().height`);
+        await p.run(`window.__held = "star"`);
+        await tap("1");
+        await see(`${lit("1")} && !document.querySelector(".reader h2")`, "a star waits for its save, or opens its message");
+        await p.run(`window.__held = null; window.__answer("the disk is full")`);
+        await see(`${lit("1")} === false`, "a star that could not be saved stays");
+        await tap("1");
+        await see(`${lit("1")} && ${last} === '{"do":"star","ids":["1"],"on":true}'`, "a star is not on the message itself");
+        if (await p.run(`document.querySelector('.msg[data-id="1"]').getBoundingClientRect().height`) !== tall) found.push("a row grows with its star");
+        await starredView();
+        await see(`document.querySelector(".list-head h1").textContent === "Starred" && document.querySelectorAll(".msg").length === 1 && ${lit("1")}`, "Starred does not list what has a star, and only that");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/starred-${width}.png`, await p.shot());
+        await row("1");
+        await see(`document.querySelector(".sender .star.lit") && getComputedStyle(document.querySelector(".sender .star.lit button")).color === getComputedStyle(document.querySelector(".msg .star.lit")).color`, "the open message does not show its star");
+        if (await p.run(`document.querySelector(".tags")?.innerText.includes("starred")`)) found.push("a star is shown as a label");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/star-open-${width}.png`, await p.shot());
+        await p.run(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true }))`);
+        await see(`document.querySelector(".sender .star:not(.lit)") && ${last} === '{"do":"star","ids":["41","40","1"],"on":false}'`, "S does not take the star off the whole conversation");
+        await mail();
+        await see(`${there("1")} && !document.querySelector(".msg .star.lit")`, "a star taken off is still in the inbox");
       }
       // on a phone a finger pushes a message out of the inbox, to either side;
       // a little, or up and down, it does nothing, and none of it opens one

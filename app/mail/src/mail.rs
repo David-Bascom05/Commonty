@@ -273,7 +273,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), starred: labels::starred(e, whole), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
             }).collect(),
             unread: lists::unread(c, &awake),
             addresses: Vec::new(),
@@ -375,6 +375,7 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         start: String::new(),
         snoozed: None,
         back: None,
+        starred: e.starred(),
     }
 }
 
@@ -895,7 +896,7 @@ impl MailExt for Device {
                 let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
                 let (late, now) = (records::here::<Later>(self, LATER), records::now());
-                let entry = MailEntry { conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
+                let entry = MailEntry { starred: labels::starred(&e, whole), conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
                 let waits = entry.label == "unchecked";
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
@@ -963,6 +964,10 @@ impl MailExt for Device {
                     }
                     any.then_some(()).ok_or_else(|| "no such message".into())
                 })?;
+                json!({ "ok": true })
+            }
+            Mail::Star { ids, on } => {
+                labels::star(self, ids, *on)?;
                 json!({ "ok": true })
             }
             Mail::Snooze { emails } => json!({ "was": later::snooze(self, emails)? }),
