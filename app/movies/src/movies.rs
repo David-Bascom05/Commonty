@@ -132,8 +132,9 @@ pub struct Job {
     year: Option<u32>,
     path: PathBuf,
     parsed: commonty_movies_core::name::Parsed,
-    // how many starts of the app began on it, and the last of them: one the
-    // app ended at each time is left out, or it would be tried at every start
+    // how many starts of the app began on it with its library reached, and the
+    // last of them: one the app ended at each time is left out, or it would be
+    // tried at every start
     #[serde(default)]
     starts: u32,
     #[serde(default)]
@@ -167,6 +168,15 @@ fn keep_pending(o: &Opened, list: &[Job]) {
 pub(crate) fn left_by_starts(device: &Device, space: &str, files: &[(&std::path::Path, u32)]) {
     let jobs: Vec<Job> = files.iter().map(|(p, starts)| Job { space: space.into(), kind: Kind::Film, name: "Test".into(), year: None, path: p.to_path_buf(), parsed: Default::default(), starts: *starts, begun: 1 }).collect();
     keep_pending(&opened(device, ME).unwrap(), &jobs);
+}
+
+// the app closed and started again, for the list of films still to add
+#[cfg(all(test, unix))]
+pub(crate) fn another_start(device: &Device) {
+    let o = opened(device, ME).unwrap();
+    let mut jobs = pending(&o).unwrap();
+    for j in &mut jobs { j.begun = 1; }
+    keep_pending(&o, &jobs);
 }
 
 /// The device locked: what is not in its memory yet (sitting.rs).
@@ -892,20 +902,22 @@ impl MoviesExt for Device {
                 later.push(j);
                 continue;
             }
-            if left[0].begun != this_start() {
-                left[0].begun = this_start();
-                left[0].starts += 1;
-                keep(&later, &left);
-            }
-            let Job { space, kind, name, year, path, parsed, starts, .. } = left[0].clone();
+            let Job { space, kind, name, year, path, parsed, starts, begun } = left[0].clone();
+            let over = begun != this_start() && starts >= MOST_STARTS;
             let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let size = std::fs::metadata(&path).map_or(0, |m| m.len());
             note(&|st| st.current = file.clone());
-            let o = if starts > MOST_STARTS { Err(format!("not added in {MOST_STARTS} tries; import it again")) } else { opened(self, &space) };
-            let reached = std::cell::Cell::new(starts > MOST_STARTS);
+            let o = if over { Err(format!("not added in {MOST_STARTS} tries; import it again")) } else { opened(self, &space) };
+            let reached = std::cell::Cell::new(over);
             // each file its own session of a shared library, committed when it is in
             let res = o.and_then(|o| self.with_movies(&space, true, |b, _| {
                 reached.set(true);
+                // only now is it a try: a library not reached says nothing of the file
+                if begun != this_start() {
+                    left[0].begun = this_start();
+                    left[0].starts += 1;
+                    keep(&later, &left);
+                }
                 let p = path.clone();
                 // each read counted on its title's cover as it goes up
                 let (sitting, at) = (s.clone(), name.clone());
@@ -951,14 +963,16 @@ impl MoviesExt for Device {
             if res.is_err() && (!s.now() || self.movies_unlocked().is_err()) { return Ok(()); }
             // a shared library that nobody answers for is not the film's fault,
             // and one that is no longer theirs is said in plain words
-            let theirs = if res.is_err() && space != ME && starts <= MOST_STARTS { Some(crate::movies_waits::may(self, &space)) } else { None };
+            let theirs = if res.is_err() && space != ME && !over { Some(crate::movies_waits::may(self, &space)) } else { None };
             let passes = res.as_ref().is_err_and(|e| commonty_app_device::away::for_now(e));
             let waits = match &theirs { Some(Ok(true)) => passes || !reached.get(), Some(Err(_)) => true,
                 // storage was known when it began, and is not now
-                None => res.is_err() && space == ME && starts <= MOST_STARTS && !crate::movies_waits::current(self), _ => false };
+                None => res.is_err() && space == ME && !over && !crate::movies_waits::current(self), _ => false };
             let res = if matches!(theirs, Some(Ok(false))) { Err("you can no longer add films to this library".into()) } else { res };
             if waits || res.is_err() && by_itself && space == ME && !reached.get() {
-                later.push(left.remove(0));
+                // the app did not end at it: this was no try either
+                later.push(Job { starts, begun, ..left.remove(0) });
+                keep(&later, &left);
                 note(&|st| { st.total -= 1; st.adding.retain(|a| a.0 != name); });
                 continue;
             }

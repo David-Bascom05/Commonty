@@ -2,6 +2,7 @@
 // changes, and Trash's clean-up never takes a film another device restored.
 use commonty_movies_core::library::Kind;
 use commonty_movies_core::name::parse;
+use commonty_movies_store::waits::{carry, Change, Made};
 use commonty_movies_store::{Adding, Blobs, Movies};
 use commonty_storage::boxes::MemStore;
 use commonty_storage::client::Client;
@@ -571,5 +572,68 @@ fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
         assert_eq!(commonty_movies_store::outlived::settle(&Partly(b, false), &|_| None).unwrap(), Default::default(), "the video changed: {of_the_video}");
         let lib = w.look(1);
         assert!(lib.titles.contains_key(&t) && lib.videos.contains_key(&v), "once all of it is read, the video changed: {of_the_video}");
+    }
+}
+
+// A film put in Trash with no connection, and carried into the library 40 days
+// on: its days there begin that day, for the film and its files, on each device
+#[test]
+fn trash_that_waited_begins_the_day_it_is_there() {
+    let mut w = world();
+    let t = w.title.clone();
+    let late = 200 + 40 * DAY;
+    w.look(0);
+    let (b, m) = &mut w.devices[0];
+    let gone = Change::Trash { id: t.clone(), at: 200 };
+    m.set_waiting(vec![gone.clone()]).unwrap();
+    assert_eq!(m.library().titles[&t].trashed, Some(200), "in Trash here at once");
+    // nothing of it is emptied here meanwhile, though its days seem over
+    assert_eq!(m.purge(b, late).unwrap(), 0);
+    let c = m.carried(gone);
+    assert!(matches!(carry(b, &c, late).unwrap(), Made::There));
+    // made twice, days apart: the first day stands
+    assert!(matches!(carry(b, &c, late + 3 * DAY).unwrap(), Made::There));
+    m.set_waiting(vec![]).unwrap();
+    assert_eq!(m.purge(b, late).unwrap(), 0, "nor once it is there");
+    w.sync();
+    let v = w.video.clone();
+    let lib = w.look(1);
+    assert_eq!((lib.titles[&t].trashed, lib.videos[&v].trashed), (Some(late), Some(late)));
+    let (b, m) = &mut w.devices[1];
+    assert_eq!(m.purge(b, late + 30 * DAY - 1).unwrap(), 0);
+    assert_eq!(m.purge(b, late + 30 * DAY).unwrap(), 1);
+}
+
+// Put back while that Trash still waited: the files are found by the day they
+// got there, also when the line is lost with only the film itself back
+#[test]
+fn a_restore_behind_trash_that_waited_finds_the_files() {
+    for lost in [false, true] {
+        let mut w = world();
+        let (t, v) = (w.title.clone(), w.video.clone());
+        let late = 200 + 40 * DAY;
+        let (b, m) = &mut w.devices[0];
+        let (gone, back) = (Change::Trash { id: t.clone(), at: 200 }, Change::Restore { id: t.clone(), when: Some(200) });
+        m.set_waiting(vec![gone.clone(), back.clone()]).unwrap();
+        assert_eq!((m.library().titles[&t].trashed, m.library().videos[&v].trashed), (None, None));
+        carry(b, &m.carried(gone), late).unwrap();
+        m.set_waiting(vec![back.clone()]).unwrap();
+        assert_eq!(m.purge(b, late + 60 * DAY).unwrap(), 0, "one that is to come back is not emptied");
+        // read again with only the restore waiting, it is back here
+        m.refresh(b, &commonty_movies_store::Mine(b)).unwrap();
+        assert_eq!((m.library().titles[&t].trashed, m.library().videos[&v].trashed), (None, None));
+        // the day is told first, to be kept, and nothing is written yet
+        let Made::Dated(back) = carry(b, &m.carried(back), late).unwrap() else { panic!("no day") };
+        assert_eq!(back, Change::Restore { id: t.clone(), when: Some(late) });
+        if lost {
+            let name = format!("movies/t/{t}");
+            let mut r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+            r.as_object_mut().unwrap().remove("trashed");
+            b.put(&name, &serde_json::to_vec(&r).unwrap()).unwrap();
+        }
+        assert!(matches!(carry(b, &m.carried(back), late).unwrap(), Made::There));
+        w.sync();
+        let lib = w.look(1);
+        assert_eq!((lib.titles[&t].trashed, lib.videos[&v].trashed), (None, None), "lost: {lost}");
     }
 }
