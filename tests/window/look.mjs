@@ -32,9 +32,12 @@ const WRONG = `(() => {
     // out of the window itself, or of a part that scrolls sideways only to reach it
     if (lines(e).some((r) => r.width && (r.right > innerWidth + 1 || r.left < -1)) && !e.closest("[data-sideways]") && getComputedStyle(e).textOverflow !== "ellipsis") found.push(name(e) + " is out of the window");
   }
+  // a button of its own over a list (.fab) hides no row that scrolls out from under it
+  const clears = (e, r, on, q) => { if (!on.matches(".fab")) return false; let p = e.parentElement; while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+    return Boolean(p) && !p.contains(on) && p.scrollHeight - p.clientHeight - p.scrollTop >= r.bottom - q.top; };
   parts.forEach((a, i) => parts.slice(i + 1).forEach((b) => {
     if (a.contains(b) || b.contains(a)) return;
-    if (at.get(a).some((p) => at.get(b).some((q) => over(p, q)))) found.push(name(a) + " lies over " + name(b));
+    if (at.get(a).some((p) => at.get(b).some((q) => over(p, q) && !clears(a, p, b, q) && !clears(b, q, a, p)))) found.push(name(a) + " lies over " + name(b));
   }));
   return [...new Set(found)];
 })()`;
