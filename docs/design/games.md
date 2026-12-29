@@ -329,10 +329,11 @@ catalogue already; what is missing is the app's side.
 - **Not for an egg:** mods, players shown by name, kick, ban and say, beyond
   what can be typed in the console; and worlds from another host, whose places
   are known for the catalogue's games only.
-- **Tested by:** every egg the catalogue is made from, read by the app's
-  reader, gives the recipe the catalogue has; and eggs with a path that climbs
-  out, a variable twice, no port, an unknown image and a script too long are
-  each refused with the reason.
+- **Tested by:** every game of the catalogue, written as an egg and read by the
+  app's reader, gives the recipe the catalogue has; and eggs with a path that
+  climbs out, an image that needs what a server here lacks and a script too
+  long are each refused with the reason. A variable named twice counts once,
+  as the first says, and an egg that names no port gets a usual one.
 
 In this order, one small PR each: the reader with its tests; the tile, its form
 and the page before the start; a newer egg for a server that is there. All are
