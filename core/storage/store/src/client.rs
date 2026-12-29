@@ -5,7 +5,7 @@ pub use upload::{Prepared, Upload};
 mod memo;
 #[path = "take.rs"]
 mod take;
-pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
+pub use take::{take_reader, take_reader_on, take_reader_so_far, Held, SoFar, TakeStep, STEP};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};

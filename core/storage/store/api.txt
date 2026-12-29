@@ -1044,9 +1044,16 @@ crate::client::seen: impl Client :: pub fn rename_folder_seen(&mut self, from: &
 crate::client::seen: impl Client :: pub fn rename_seen(&mut self, seen: VersionId, to: &str, over: Option<VersionId>) -> Result<Option<VersionId>, Error>
 crate::client::seen: impl Client :: pub fn sent(&self) -> Result<Vec<Vec<u8>>, Error>
 crate::client::seen: impl Client :: pub fn version_at(&self, name: &str) -> Option<VersionId>
+crate::client::take: #[derive(Default)] pub struct SoFar
+crate::client::take: impl Client
+crate::client::take: impl Client :: pub fn has_content<R: Read>(&self, path: &str, open: impl Fn() -> Result<R, Error>) -> Result<bool, Error>
+crate::client::take: impl Client :: pub fn safe_on_boxes(&mut self, path: &str) -> bool
+crate::client::take: impl SoFar
+crate::client::take: impl SoFar :: pub fn reader(self, c: &Client) -> impl Read + '_
 crate::client::take: pub const STEP: usize
 crate::client::take: pub fn take_reader(path: &str, reader: impl Read, held: &mut Held<'_>) -> Result<VersionId, Error>
 crate::client::take: pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, held: &mut Held<'_>) -> Result<VersionId, Error>
+crate::client::take: pub fn take_reader_so_far(path: &str, reader: impl Read, held: &mut Held<'_>, so_far: &mut SoFar) -> Result<VersionId, Error>
 crate::client::take: pub type Held<'a> = dyn FnMut(&mut TakeStep<'_>) -> Result<(), Error> + 'a
 crate::client::take: pub type TakeStep<'a> = dyn FnMut(&mut Client) -> Result<(), Error> + 'a
 crate::client::upload: impl Client

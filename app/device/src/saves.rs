@@ -1789,6 +1789,15 @@ type Read<T> = Option<(Stamp, Arc<T>)>;
 #[derive(Default)]
 struct Records(BTreeMap<String, (Stamp, Arc<dyn Any + Send + Sync>)>);
 
+impl Saves {
+    pub(crate) fn device(&self) -> &Device {
+        &self.device
+    }
+    pub(crate) fn app(&self) -> &'static str {
+        self.app
+    }
+}
+
 /// An app's own saves: names under its folder (`<app>/`, or `.commonty/<app>/`), no other
 pub struct Saves {
     device: Device,
@@ -2101,7 +2110,7 @@ impl Saves {
     }
 
     // whether `write` and `delete` may touch it, storage free or not
-    fn owns(&self, name: &str) -> Result<(), String> {
+    pub(crate) fn owns(&self, name: &str) -> Result<(), String> {
         self.known().map_err(|e| e.to_string())?;
         under(self.app, name).then_some(()).ok_or_else(|| format!("not a name of {}'s", self.app))
     }
@@ -2139,6 +2148,10 @@ impl Saves {
     /// storage after. That version alone: one beside it takes its place
     pub fn delete(&self, name: &str) -> Result<(), String> {
         self.owns(name)?;
+        // a file on its way into storage (held.rs)
+        if self.held_let_go(name)? && self.device.read_copy()?.resolve(name).is_err() {
+            return Ok(());
+        }
         if self.at_once(name, |c| c.delete(name).map(drop))? {
             return Ok(());
         }
@@ -2167,6 +2180,9 @@ impl Saves {
     /// here, at once while a sync has the client, else as any file of
     /// storage's (plans.rs). For what `write` and `delete` keep
     pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        if let Some(held) = self.held_range(name, offset, len)? {
+            return Ok(held);
+        }
         let Some(kept) = self.kept(name)? else { return crate::plans::read(&self.device, name, offset, len) };
         let mut all = kept.ok_or_else(|| format!("{name} is not there"))?;
         let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(all.len());
@@ -2180,6 +2196,7 @@ impl Saves {
     /// device left of a file that waits here is listed beside it once storage
     /// has both
     pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String> {
+        self.held_into(prefix, list)?;
         let f = self.folder();
         // storage took these, perhaps after the list was made
         let listed: BTreeSet<String> = list.iter().map(|l| l.1.clone()).collect();
