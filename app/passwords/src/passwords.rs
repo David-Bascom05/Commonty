@@ -1532,10 +1532,11 @@ mod tests {
         b.sync();
         a.sync();
         boxes.iter().for_each(|b| b.offline.store(true, std::sync::atomic::Ordering::SeqCst));
-        a.put_on(&name, &entry("again"), texts(&a)[0].version.as_deref()).unwrap();
-        let now = texts(&a);
-        assert_eq!(now.iter().map(|r| r.away.is_some()).collect::<Vec<_>>(), [false, true]);
-        assert_eq!(now[0].bytes, entry("again"));
+        // (either of the two can be the one listed first)
+        let of = |away: bool| { let mut all = texts(&a); all.retain(|r| r.away.is_some() == away); assert_eq!(all.len(), 1); all.remove(0) };
+        let alone = of(true).version;
+        a.put_on(&name, &entry("again"), of(false).version.as_deref()).unwrap();
+        assert!(of(false).bytes == entry("again") && of(true).version == alone);
         assert!(a.has(&name) && !a.has("items/none.json"));
     }
 
