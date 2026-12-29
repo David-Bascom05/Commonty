@@ -72,6 +72,7 @@ await Promise.all([[1280, 800], [390, 844]].map(async ([width, height]) => {
   if (sent?.base !== "https://music.example" || sent.user !== "ann" || sent.password !== "walnut") not(`a server is added with ${JSON.stringify(Object.keys(sent ?? {}))}`);
   await type("Search Attic", "boats", true);
   await see(`window.__asked.some((a) => a.do === "serverBrowse" && a.query === "boats")`, "Enter does not search a server");
+  await see(`(() => { const f = document.querySelector(".mu-podcast .mu-find").getBoundingClientRect(), p = document.querySelector(".mu-podcast").getBoundingClientRect(); return f.width > 200 && f.left >= p.left && f.right <= p.right; })()`, "the search runs out of its page");
   await shot("search");
 
   // a podcast: found by name, and several from a list

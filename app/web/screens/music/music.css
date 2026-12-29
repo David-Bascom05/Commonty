@@ -294,7 +294,7 @@ button.mu-hubcover { cursor: pointer; }
 .mu-form p, .mu-found p { margin: 0; }
 .mu-form > :empty { display: none; }
 .mu-foot { display: contents; }
-.mu-podcast > .mu-find { display: block; margin: 12px 28px 0; max-width: 420px; }
+.mu-podcast > .mu-find { display: block; width: auto; margin: 12px 28px 0; max-width: 420px; }
 .mu-table .mu-about, .mu-said.short { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 2; }
 .mu-table .mu-about { margin-top: 4px; font-size: var(--t-sm); line-height: 1.4; color: var(--mu-muted); }
 .mu-said { max-width: 72ch; margin: 16px 28px; line-height: 1.5; color: var(--mu-soft); white-space: pre-line; overflow-wrap: anywhere; }
