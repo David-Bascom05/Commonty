@@ -4,15 +4,14 @@
   },
   "dropped": {
     "app/web/screens/photos/map.js": 1,
-    "app/web/screens/photos/photos.js": 6,
-    "app/web/screens/photos/video.js": 4
+    "app/web/screens/photos/photos.js": 7
   },
   "made": {
     "app/web/screens/photos/map.js": 3,
-    "app/web/screens/photos/photos.js": 4,
+    "app/web/screens/photos/photos.js": 8,
     "app/web/screens/photos/viewer.js": 2
   },
   "size": {
-    "app/web/screens/photos/photos.css": 24
+    "app/web/screens/photos/photos.css": 23
   }
 }

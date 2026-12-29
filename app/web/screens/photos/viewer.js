@@ -52,7 +52,7 @@ export function playIn(stage, url, id, opened, download) {
   stage.replaceChildren(v);
   const cannot = (why) => {
     if (stage.firstChild !== v) return;
-    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
+    const save = el("c-button", { variant: "secondary", size: "small", label: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
     stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
     URL.revokeObjectURL(address);
   };
