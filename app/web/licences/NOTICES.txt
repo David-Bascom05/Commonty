@@ -22,6 +22,11 @@ The live translator on Android: ONNX Runtime, llama.cpp and what they are
   built from, under MIT, BSD, Apache 2.0, Boost and Mozilla licences
   (translator.txt).
 
+The public suffix list (Mozilla Foundation and its contributors), under the
+  Mozilla Public License 2.0 (MPL-2.0.txt): in the browser extension, the
+  names under which others get names of their own. Source:
+  https://publicsuffix.org/list
+
 Tinos (Copyright 2026 The Tinos Project Authors), under the SIL Open Font
   License 1.1 (OFL-1.1.txt): the stand-in for Times when a PDF names it and
   does not carry it, cut to the letters the standard encodings need. Version
