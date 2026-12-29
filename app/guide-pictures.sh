@@ -16,9 +16,12 @@ picture() {
     FilesUploads) echo apps/files/upload ;;
     FilesTrash) echo apps/files/trash ;;
     FilesBuckets) echo apps/files/buckets ;;
+    ApiKeyNew) echo developers/new-key ;;
     GamesLibrary) echo apps/games/library ;;
     GamesRibbon) echo apps/games/start ;;
     GameServerPage) echo apps/games/server ;;
+    GameFriends) echo apps/games/friends ;;
+    Friends) echo sharing/friends ;;
     Mail) echo apps/mail/inbox ;;
     MailRead) echo apps/mail/message ;;
     MailCompose) echo apps/mail/write ;;

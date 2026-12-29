@@ -1,0 +1,12 @@
+[package]
+name = "commonty-calendar"
+description = "A person's appointments: when they are, over every time zone and repeat, calendar files in and out, reminders"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# the zones' rules, at the version Git's gix brings; its copy of them is for a
+# system that keeps none
+jiff = { version = "1.1", features = ["tzdb-bundle-always"] }

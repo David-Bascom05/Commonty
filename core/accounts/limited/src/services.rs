@@ -157,8 +157,20 @@ service! {
     }
 }
 
+service! {
+    /// What a TV was given to play (docs/design/tv.md). The thing is the TV's
+    /// shelf; a part is a file of the shelf, or `pieces/` and the stored
+    /// object a video is in. Never by a secret: a TV proves its own key.
+    Tv = "tv", thing "TV", access None,
+    places [AnyBox], served true,
+    {
+        Play = "play", "Play what it was given", Read, Part, writes false, stores false, risky false;
+        Note = "note", "Say where a film was stopped", Read, Thing, writes true, stores true, risky false;
+    }
+}
+
 /// Every declared service.
-pub const ALL: &[&ServiceDef] = &[Bucket::SERVICE, Repository::SERVICE];
+pub const ALL: &[&ServiceDef] = &[Bucket::SERVICE, Repository::SERVICE, Tv::SERVICE];
 
 pub fn service(id: &str) -> Option<&'static ServiceDef> {
     ALL.iter().copied().find(|s| s.id == id)

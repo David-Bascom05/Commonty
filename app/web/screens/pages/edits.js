@@ -91,6 +91,14 @@ export function sender(ask, show, later = setTimeout) {
   };
 }
 
+// what the line above a shared page says of words that do not go out: since when, and whether there is no room for them
+export function onlyHere(here) {
+  if (!here) return "";
+  const since = new Date(here.since), today = since.toDateString() === new Date().toDateString();
+  const at = since.toLocaleString(undefined, { ...(today ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+  return here.full ? `This space has no room for more changes. What you have written here since ${at} is kept on this device, and the others do not see it.`
+    : `What you have written here since ${at} is only on this device so far. The others see it as soon as it can be sent.`;
+}
 // what the line above the page says, or nothing. `held`: why the app takes no
 // edit now, when it does not
 export function unsaved({ waiting, unwritten, why }, held) {
