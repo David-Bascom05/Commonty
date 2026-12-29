@@ -55,13 +55,16 @@ pub(crate) struct Shelf {
     // until when a source is left alone, and whether it asked for that itself: one that did not answer
     // is still asked for what a person opens or plays
     rest: Mutex<HashMap<&'static str, (u64, bool)>>,
+    // when a followed podcast's feed was last asked, whether it answered or not (podcast_news.rs)
+    feeds: Mutex<HashMap<String, u64>>,
     // the newest search typed
     turn: AtomicU64,
     refreshing: AtomicBool,
     // how many are filling Home now (`filling`)
     filling: AtomicUsize,
-    // the newest thing pressed to play
+    // the newest thing pressed to play, and the newest page looked at
     pressed: AtomicU64,
+    shown: AtomicU64,
     // the recent searches and what was played are read, changed and written by one at a time
     mine: Mutex<()>,
     // names of what the catalogues answered, for suggestions; and the index of all names, by what it was made from
@@ -109,7 +112,7 @@ fn list(all: &[Found]) -> Vec<Value> { all.iter().map(found_json).collect() }
 impl Shelf {
     pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf {
         let gates = sources.iter().map(|_| Mutex::new(())).collect();
-        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
+        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), feeds: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), shown: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
             mine: Mutex::new(()), known: Mutex::new(None), index: Mutex::new(None), made: AtomicU64::new(0) }
     }
 
@@ -157,20 +160,25 @@ impl Shelf {
     // ---- Home ----------------------------------------------------------
 
     /// Home from this device alone: no source is asked. A row not here yet,
-    /// or with too little in it, is not in the list. `old`: worth a `refresh`.
+    /// or with too little in it, is not in the list. `old`: worth a `refresh`;
+    /// `again`: in how many seconds it is, for what a source left alone still owes.
     pub fn home(&self) -> Value {
-        let (mut rows, mut old, mut shown) = (Vec::new(), false, HashSet::new());
+        let (mut rows, mut old, mut shown, mut again) = (Vec::new(), false, HashSet::new(), None::<u64>);
         for (at, s) in self.sources.iter().enumerate() {
-            let resting = self.resting(s.key(), self.now());
+            let now = self.now();
+            let rest = held(&self.rest).get(s.key()).map_or(0, |(until, _)| until.saturating_sub(now));
+            let (resting, mut owes) = (rest > 0, false);
             for (key, title) in s.rows() {
                 let (items, o) = self.row_of(at, key, true, &|| false).unwrap_or((None, true));
                 old |= o && !resting;
+                owes |= o;
                 // a record is in the first row that has it, and in no other
                 let items: Vec<Found> = items.unwrap_or_default().into_iter().filter(|f| !shown.contains(&(f.source.clone(), f.id.clone()))).take(MOST_ROW).collect();
                 if items.len() >= LEAST_ROW { shown.extend(items.iter().map(|f| (f.source.clone(), f.id.clone()))); rows.push(json!({ "source": s.key(), "key": key, "title": title, "items": list(&items) })); }
             }
+            if resting && (owes || self.popular(at, true).iter().take(SONGS).any(|f| !matches!(self.page_of(s.key(), &f.id, true), Ok((Some(_), _))))) { again = Some(again.map_or(rest, |a| a.min(rest))); }
         }
-        json!({ "played": list(&self.played().unwrap_or_default()), "rows": rows, "old": old })
+        json!({ "played": list(&self.played().unwrap_or_default()), "rows": rows, "old": old, "again": again })
     }
 
     /// Home is being filled until what this gives is dropped: a row not there
@@ -366,6 +374,15 @@ impl Shelf {
     pub fn press(&self) -> u64 { self.pressed.fetch_add(1, SeqCst) + 1 }
     pub fn still_pressed(&self, press: u64) -> bool { self.pressed.load(SeqCst) == press }
 
+    /// The page shows other songs now: those of the page before are not made ready any more.
+    pub fn show(&self) -> u64 { self.shown.fetch_add(1, SeqCst) + 1 }
+    pub fn still_shown(&self, shown: u64) -> bool { self.shown.load(SeqCst) == shown }
+    /// `streams` for what nobody pressed: a source left alone is not asked.
+    pub fn streams_shown(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String> {
+        if self.resting(source, self.now()) { return Err(NOT_NOW.into()); }
+        self.streams(source, id)
+    }
+
     /// Every song of an album and where each is read, for the queue.
     pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String> {
         let page = self.page_of(source, id, false)?.0.ok_or(NOT_NOW)?;
@@ -478,6 +495,26 @@ impl Shelf {
     fn mine<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Vec<T>, String> {
         match self.keep.bytes(What::Mine, name)? { Some((_, b)) => serde_json::from_slice(&b).map_err(|e| e.to_string()), None => Ok(Vec::new()) }
     }
+    /// Whether a feed was asked less than `wait` seconds ago.
+    pub fn feed_asked(&self, feed: &str, now: u64, wait: u64) -> bool { held(&self.feeds).get(feed).is_some_and(|at| now.saturating_sub(*at) < wait) }
+    /// The feed is asked now, by whoever is told true: by one at a time.
+    pub fn ask_feed(&self, feed: &str, now: u64, wait: u64) -> bool {
+        let mut all = held(&self.feeds);
+        if all.get(feed).is_some_and(|at| now.saturating_sub(*at) < wait) { return false; }
+        all.insert(feed.into(), now);
+        true
+    }
+    /// The podcasts followed, as they were last read (podcast_news.rs).
+    pub fn podcasts(&self) -> Vec<crate::podcast_news::Seen> { self.mine("podcasts").unwrap_or_default() }
+    /// One read now, beside the others still followed; whether it has other episodes than before.
+    pub fn podcast_seen(&self, seen: crate::podcast_news::Seen, followed: &[String]) -> bool {
+        let _one = held(&self.mine);
+        let mut all = self.podcasts();
+        let new = all.iter().find(|s| s.feed() == seen.feed()).is_none_or(|was| was.news() != seen.news());
+        all.retain(|s| s.feed() != seen.feed() && followed.iter().any(|f| f == s.feed()));
+        all.push(seen);
+        self.keep.put(What::Mine, "podcasts", self.now(), &all).is_ok() && new
+    }
     pub fn recent(&self) -> Result<Vec<String>, String> { self.mine("searches") }
     fn played(&self) -> Result<Vec<Found>, String> { self.mine("played") }
 
@@ -539,9 +576,14 @@ impl Shelf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::Table;
     use super::*;
+
+    /// A shelf with no source, for what else it keeps
+    pub(crate) fn alone() -> Shelf {
+        Shelf::new(Keep::new(tempfile::tempdir().unwrap().keep(), [3; 32]), Vec::new(), Box::new(Arc::new(Table::new([]))), Box::new(|| 1))
+    }
     use std::sync::atomic::AtomicUsize;
 
     // a source of made-up records, that is down when the table says so
@@ -678,6 +720,7 @@ mod tests {
         let s = set(&FULL[2..]);
         s.shelf.refresh(&|| true, &|| {});
         assert_eq!(titles(&s.shelf.home()), ["Nine"], "the other source's rows, and not a word of the one that is down");
+        assert_eq!(s.shelf.home()["again"], REST, "when it is worth asking again: the page does so by itself");
         // the first of its rows was asked, not the second
         assert_eq!(s.table.asked().iter().filter(|u| u.contains("a.test")).count(), 1);
         s.shelf.refresh(&|| true, &|| {});
@@ -687,10 +730,12 @@ mod tests {
         s.table.set("a.test/new", Ok("Five,Six,Seven,Eight".into()));
         s.clock.fetch_add(REST + 1, SeqCst);
         s.shelf.refresh(&|| true, &|| {});
+        assert_eq!((&s.shelf.home()["old"], &s.shelf.home()["again"]), (&json!(false), &Value::Null), "all is here");
         s.table.set("a.test/popular", Err(Trouble::Wait(Duration::from_secs(900))));
         s.clock.fetch_add(ROW_OLD + 1, SeqCst);
         s.shelf.refresh(&|| true, &|| {});
         assert_eq!(titles(&s.shelf.home()), ["One", "Five", "Nine"]);
+        assert_eq!(s.shelf.home()["again"], 900);
         // it said how long to wait, and is not asked before
         let before = s.table.asked().len();
         s.clock.fetch_add(800, SeqCst);

@@ -1,0 +1,156 @@
+// `stage` in each app's own crate (made.md): each match arm or `stage ==`
+// is one start of the app, in turn by the release and by this version
+#[cfg(test)]
+mod between_versions {
+    use super::*;
+    use commonty_app_device::device::Device;
+    use serde_json::{json, Value};
+    // the device and its box, made by the first stage; each stage is a version of its own
+    fn on(dir: &std::path::Path, go: impl FnOnce(&Device)) {
+        use commonty_storage::boxes::DirStore;
+        let (laptop, at) = (dir.join("laptop"), dir.join("box"));
+        let d = if laptop.exists() { commonty_app_device::testing::again(&laptop) } else {
+            DirStore::create(&at).unwrap();
+            commonty_app_device::testing::alone(&laptop)
+        };
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let store = std::sync::Arc::new(DirStore::open(&at).unwrap());
+        d.with_client_mut(|c| { c.attach(9, "r", "h", "box", store); c.sync().map(drop).map_err(|e| e.to_string()) }).unwrap();
+        go(&d);
+        // this version: `folder(..).give(c, true)`, a sync, and `give` again; the release: a sync
+        d.lock(commonty_app_core::lock::Why::Asked);
+    }
+    #[test]
+    fn stage() {
+        let (dir, stage) = (std::env::var("DATA").unwrap(), std::env::var("STAGE").unwrap());
+        on(std::path::Path::new(&dir), |d| part(d, stage.parse().unwrap()));
+    }
+}
+
+// app/passwords/src/passwords.rs
+    use commonty_passwords::vault::Vault;
+    struct One(Device);
+    impl Shell for One { fn device(&self, f: &mut dyn FnMut(&Device)) { f(&self.0) } fn tell(&self, _: &str) {} fn show(&self) {} }
+    pub fn part(d: &Device, stage: u8) {
+        crate::register();
+        let s = DeviceStore(Arc::new(One(d.clone())));
+        let login = |n: &str, p: &str| json!({ "type": 1, "name": n, "login": { "username": "ana", "password": p } });
+        let mut v = Vault::load(&s).unwrap();
+        let all = |v: &Vault| { let mut a: Vec<(String, String, String)> = v.items.values().map(|i| (i["name"].as_str().unwrap().into(), i["login"]["password"].as_str().unwrap().into(), i["id"].as_str().unwrap().into())).collect(); a.sort(); a };
+        let have = |v: &Vault, want: &[(&str, &str)]| assert_eq!(all(v).iter().map(|a| (a.0.as_str(), a.1.as_str())).collect::<Vec<_>>(), want, "stage {stage}");
+        let id = |v: &Vault, n: &str| all(v).into_iter().find(|a| a.0 == n).unwrap().2;
+        if stage == 1 {
+            for (n, p) in [("Bank", "one"), ("Post", "two"), ("Shop", "three")] { v.create(&s, login(n, p)).unwrap(); }
+        } else if stage == 2 {
+            have(&v, &[("Bank", "one"), ("Post", "two"), ("Shop", "three")]);
+            let (b, p) = (id(&v, "Bank"), id(&v, "Post"));
+            v.update(&s, &b, login("Bank", "one new"), None).unwrap();
+            v.purge(&s, &p).unwrap();
+            v.create(&s, login("Rail", "four")).unwrap();
+            v.add_attachment(&s, &b, &"cd".repeat(16), "deed.pdf", b"the deed").unwrap();
+        } else if stage == 3 {
+            have(&v, &[("Bank", "one new"), ("Rail", "four"), ("Shop", "three")]);
+            assert_eq!(v.attachment(&s, &id(&v, "Bank"), &"cd".repeat(16)).unwrap().1, b"the deed");
+            let r = id(&v, "Rail");
+            v.update(&s, &r, login("Rail", "four back"), None).unwrap();
+        } else {
+            have(&v, &[("Bank", "one new"), ("Rail", "four back"), ("Shop", "three")]);
+            assert_eq!(v.attachment(&s, &id(&v, "Bank"), &"cd".repeat(16)).unwrap().1, b"the deed");
+        }
+    }
+
+// app/photos/src/photos.rs
+    pub fn part(d: &Device, stage: u8) {
+        crate::register();
+        let ask = |v: Value| d.photos(&v).unwrap_or_else(|e| panic!("stage {stage}: {v}: {e}"));
+        let album = "a".repeat(32);
+        let ids = || { ask(json!({ "do": "open", "view": "timeline" })); let mut all: Vec<String> = vec![]; for m in ask(json!({ "do": "summary" })).as_array().unwrap() { for e in ask(json!({ "do": "month", "month": m["month"] })).as_array().unwrap() { all.push(e["id"].as_str().unwrap().into()); } } all.sort(); all };
+        let shows = || {
+            let all: Vec<String> = ids().iter().map(|i| { let o = ask(json!({ "do": "details", "id": i })); format!("{} {} {}", o["name"].as_str().unwrap_or(""), o["favourite"], o["caption"]) }).collect();
+            let mut all = all; all.sort();
+            let a = ask(json!({ "do": "albums" }));
+            let mut a: Vec<String> = a.as_array().unwrap().iter().map(|a| format!("{} {}", a["name"].as_str().unwrap(), a["count"])).collect(); a.sort();
+            (all.join("; "), a.join("; "))
+        };
+        let of = |n: &str| ids().into_iter().find(|i| ask(json!({ "do": "details", "id": i }))["name"] == n).unwrap();
+        let want = |photos: &str, albums: &str| assert_eq!(shows(), (photos.to_string(), albums.to_string()), "stage {stage}");
+        if stage == 1 {
+            d.photos_add((0..3).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
+            ask(json!({ "do": "favourite", "id": of("0.png"), "on": true }));
+            ask(json!({ "do": "caption", "id": of("0.png"), "text": "lake" }));
+            ask(json!({ "do": "albumNew", "album": album, "name": "Trip" }));
+            ask(json!({ "do": "albumAdd", "album": album, "ids": [of("0.png")] }));
+        } else if stage == 2 {
+            want("0.png true \"lake\"; 1.png false null; 2.png false null", "Trip 1");
+            ask(json!({ "do": "favourite", "id": of("1.png"), "on": true }));
+            ask(json!({ "do": "caption", "id": of("0.png"), "text": "the lake" }));
+            ask(json!({ "do": "albumAdd", "album": album, "ids": [of("1.png")] }));
+            ask(json!({ "do": "albumNew", "album": "b".repeat(32), "name": "Later" }));
+            ask(json!({ "do": "trash", "id": of("2.png"), "on": true }));
+        } else if stage == 3 {
+            want("0.png true \"the lake\"; 1.png true null", "Later 0; Trip 2");
+            ask(json!({ "do": "caption", "id": of("1.png"), "text": "back" }));
+            ask(json!({ "do": "favourite", "id": of("0.png"), "on": false }));
+        } else {
+            want("0.png false \"the lake\"; 1.png true \"back\"", "Later 0; Trip 2");
+        }
+    }
+
+// app/movies/src/movies.rs
+    pub fn part(d: &Device, stage: u8) {
+        crate::register();
+        let s = Store(d);
+        let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        let _ = json!(Value::Null);
+        let all = || { let mut a: Vec<String> = s.list("movies/x/").unwrap().into_iter().map(|(n, _)| format!("{n} {}", String::from_utf8(s.get(&n).unwrap()).unwrap())).collect(); a.sort(); a.join("; ") };
+        let set = |n: &str, t: &str| { s.update(n, newest, &mut |_| Ok(Some(t.as_bytes().to_vec()))).unwrap(); };
+        if stage == 1 { s.put("movies/x/file", b"one").unwrap(); s.put("movies/x/gone", b"old").unwrap(); set("movies/x/record", "one"); }
+        else if stage == 2 {
+            assert_eq!(all(), "movies/x/file one; movies/x/gone old; movies/x/record one");
+            s.put("movies/x/file", b"two").unwrap(); s.delete("movies/x/gone").unwrap(); set("movies/x/record", "two"); set("movies/x/made", "made");
+        } else if stage == 3 {
+            assert_eq!(all(), "movies/x/file two; movies/x/made made; movies/x/record two");
+            set("movies/x/record", "three"); set("movies/x/made", "changed");
+        } else { assert_eq!(all(), "movies/x/file two; movies/x/made changed; movies/x/record three"); }
+    }
+
+// app/games/src/games.rs
+    pub fn part(d: &Device, stage: u8) {
+        crate::register();
+        let _ = json!(Value::Null);
+        let live = Live(d.this_sitting());
+        const LIST: &str = ".commonty/games/1/worlds.json";
+        let is = |t: &str| assert_eq!(live.store_read(LIST).unwrap().unwrap(), t.as_bytes(), "stage {stage}");
+        let set = |t: &str| live.store_write(LIST, t.as_bytes()).unwrap();
+        match stage { 1 => set("one"), 2 => { is("one"); set("two") } 3 => { is("two"); set("three") } _ => is("three") }
+    }
+
+// app/tauri/src/monty.rs
+    use commonty_monty::memory::Kind;
+    use commonty_monty::persist::{load_memory, save_memory};
+    pub fn part(d: &Device, stage: u8) {
+        super::register();
+        let _ = json!(Value::Null);
+        let s = DeviceStore(d);
+        let texts = || { let mut a: Vec<String> = load_memory(&s).unwrap().notes().iter().map(|n| n.text.clone()).collect(); a.sort(); a.join("; ") };
+        let add = |t: &str| { let mut m = load_memory(&s).unwrap(); m.add(t, Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap(); save_memory(&s, &m).unwrap(); };
+        match stage {
+            1 => add("Anna is my sister"),
+            2 => { assert_eq!(texts(), "Anna is my sister"); add("Bob is my brother"); }
+            3 => { assert_eq!(texts(), "Anna is my sister; Bob is my brother"); add("Cem is my cousin"); }
+            _ => assert_eq!(texts(), "Anna is my sister; Bob is my brother; Cem is my cousin"),
+        }
+    }
+
+// app/pages/src/lib.rs
+    pub fn part(d: &Device, stage: u8) {
+        crate::register();
+        let ask = |v: Value| d.pages(&v).unwrap_or_else(|e| panic!("stage {stage}: {v}: {e}"));
+        if stage == 1 { ask(json!({ "do": "add_page", "section": "private" })); }
+        let id = ask(json!({ "do": "open" }))["tree"][0]["id"].clone();
+        let blocks = ask(json!({ "do": "read", "page": id }))["blocks"].clone();
+        let block = blocks[0]["id"].clone();
+        let set = |t: &str| { ask(json!({ "do": "edit", "page": id, "edits": [{ "do": "set_text", "block": block, "text": t }] })); };
+        let is = |t: &str| assert_eq!(blocks[0]["text"], t, "stage {stage}");
+        match stage { 1 => set("one"), 2 => { is("one"); set("one two") } 3 => { is("one two"); set("one two three") } _ => is("one two three") }
+    }

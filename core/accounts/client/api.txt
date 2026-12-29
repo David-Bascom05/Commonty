@@ -1,5 +1,6 @@
 # commonty-accounts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod away
 crate: pub mod budget
 crate: pub mod codes
 crate: pub mod content
@@ -12,21 +13,39 @@ crate: pub mod users
 crate: pub mod ways
 crate: pub use commonty_accounts_worker as worker
 crate: pub use users::
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub kind: String
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub person: Key
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub record: Key
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub what: Invitation
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub whose: Key
 crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed
+crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub accepted: bool
 crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub kind: String
 crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub record: Key
 crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub whose: Key
 crate::access: impl Users
+crate::access: impl Users :: pub fn access_answer(&self, i: &Invited, say: Say, account: &Key, by: &dyn Speaker) -> Result<(), String>
 crate::access: impl Users :: pub fn access_change(&self, record: &Key, index: u64, account: &Key, by: &dyn Speaker, op: &Value) -> Result<(), String>
 crate::access: impl Users :: pub fn access_create(&self, account: &Key, by: &dyn Speaker, whose: &Key, kind: Kind) -> Result<Key, String>
 crate::access: impl Users :: pub fn access_held(&self) -> Vec<(Key, Vec<commonty_accounts_worker::orgs::Stored>)>
+crate::access: impl Users :: pub fn access_invite(&self, record: &Key, next: u64, person: &Key, op: &Value, account: &Key, by: &dyn Speaker) -> Result<(), String>
+crate::access: impl Users :: pub fn access_invited(&self, record: Option<&Key>, account: &Key, by: &dyn Speaker) -> Result<Vec<Invited>, String>
 crate::access: impl Users :: pub fn access_mine(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<Listed>, String>
 crate::access: impl Users :: pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String>
 crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)>
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
+crate::access: impl Users :: pub fn access_take_in(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<usize, String>
+crate::access: impl Users :: pub fn comes_in(&self, record: &Key, boss: (&Key, &dyn Speaker), who: (&Key, &dyn Speaker), op: &Value) -> Result<(), String>
 crate::access: impl Users :: pub fn everybody_knows(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> bool
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
+crate::access: impl Users :: pub fn invites(&self) -> Result<bool, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::away: pub const MARK: &str
+crate::away: pub fn asking(what: &str, e: &ureq::Error) -> String
+crate::away: pub fn is(e: &str) -> bool
+crate::away: pub fn no_answer(words: impl std::fmt::Display) -> String
+crate::away: pub fn words(e: &str) -> &str
 crate::budget: impl Drop for Before
 crate::budget: pub fn bounded() -> bool
 crate::budget: pub fn wait<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T>
@@ -59,11 +78,15 @@ crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt
 crate::ordered: impl Users
 crate::ordered: impl Users :: pub fn order_list(&self, account: &Key, by: &dyn Speaker, id: &Key, next: &Order) -> Result<(), String>
 crate::ordered: impl Users :: pub fn read_list(&self, account: &Key, id: &Key) -> Result<(Option<Order>, u64), String>
+crate::ownership: impl<'a> Judge<'a>
+crate::ownership: impl<'a> Judge<'a> :: pub fn new(users: &'a crate::users::Users, now: &'a commonty_accounts_worker::service::State, fleet: &Key) -> Judge<'a>
+crate::ownership: impl<'a> Judge<'a> :: pub fn owner(&mut self, record: &Record, box_key: &Key, accepted_at: u64) -> Result<Key, String>
 crate::ownership: pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String>
 crate::ownership: pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String>
 crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String>
 crate::ownership: pub fn sign_admin_key(fleet: &Key, account: &Key, by: &dyn Speaker, public: &Key, at: u64) -> AdminKey
 crate::ownership: pub fn sign_record(fleet: &Key, box_key: &Key, account: &Key, by: &dyn Speaker, names_count: u64) -> Record
+crate::ownership: pub struct Judge<'a>
 crate::ownership: pub use commonty_accounts_worker::ownership::*
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak :: Common
@@ -74,10 +97,11 @@ crate::strength: impl Weak :: pub fn say(&self) -> &'static str
 crate::strength: pub const MIN_CHARS: usize
 crate::strength: pub const MIN_GUESSES: u64
 crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak>
+crate::strength: pub fn easy(password: &str, about: &[&str]) -> bool
 crate::strength: pub fn leaked(password: &str) -> bool
 crate::tokens: impl Kept
 crate::tokens: impl Wallet
-crate::tokens: impl Wallet :: pub fn at(path: PathBuf) -> Result<Wallet, String>
+crate::tokens: impl Wallet :: pub fn at(path: PathBuf, kind: &'static Kind) -> Result<Wallet, String>
 crate::tokens: impl Wallet :: pub fn left(&self) -> usize
 crate::tokens: impl Wallet :: pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker, witness: &[u8; 32]) -> Result<usize, String>
 crate::tokens: impl Wallet :: pub fn refill_with(&self, t: u64, issue: &mut dyn FnMut(&Pending) -> Result<Vec<Token>, String>) -> Result<usize, String>
@@ -117,8 +141,6 @@ crate::users: impl Users :: pub fn add_way_proven_signed(&self, st: &State, acco
 crate::users: impl Users :: pub fn admin_bytes(&self, act: &Act) -> Vec<u8>
 crate::users: impl Users :: pub fn admin_signed(&self, act: &Act, armour: String) -> Signed
 crate::users: impl Users :: pub fn admins(&self) -> &[String]
-crate::users: impl Users :: pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String>
-crate::users: impl Users :: pub fn allowance_key(&self, month: u32) -> Result<[u8; 32], String>
 crate::users: impl Users :: pub fn answered(&self) -> u64
 crate::users: impl Users :: pub fn ask_root(&self, account: &Key, by: &dyn Speaker, new: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn ban_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
@@ -146,7 +168,7 @@ crate::users: impl Users :: pub fn info(&self) -> Result<Value, String>
 crate::users: impl Users :: pub fn invite(&self, account: &Key, by: &dyn Speaker, invite: &Key, email: Option<&str>, code: Option<&str>) -> Result<(), String>
 crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String>
 crate::users: impl Users :: pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String>
-crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)>
+crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64, Option<Key>)>
 crate::users: impl Users :: pub fn mailbox_delete(&self, id: &str) -> Result<(), String>
 crate::users: impl Users :: pub fn mailbox_get(&self, id: &str) -> Result<Option<Vec<u8>>, String>
 crate::users: impl Users :: pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String>
@@ -164,7 +186,7 @@ crate::users: impl Users :: pub fn publish_mail_key(&self, account: &Key, by: &d
 crate::users: impl Users :: pub fn purge_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn read_copy(&self, c: &dyn LogCopy) -> Result<State, String>
 crate::users: impl Users :: pub fn records(&self) -> Vec<Record>
-crate::users: impl Users :: pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)])
+crate::users: impl Users :: pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64, Option<Key>)])
 crate::users: impl Users :: pub fn remove_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn remove_way(&self, account: &Key, by: &dyn Speaker, key: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn restore_account(&self, account: &Key, by: &dyn Speaker) -> Result<(), String>
@@ -178,8 +200,11 @@ crate::users: impl Users :: pub fn sign_up(&self, invite: &dyn Speaker, name: &s
 crate::users: impl Users :: pub fn signed(&self, act: &Act, by: &dyn Speaker) -> Signed
 crate::users: impl Users :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::users: impl Users :: pub fn state(&self) -> Result<State, String>
+crate::users: impl Users :: pub fn state_now(&self) -> Result<State, String>
 crate::users: impl Users :: pub fn submit(&self, entries: Vec<Signed>, extra: Value) -> Result<Vec<Record>, String>
 crate::users: impl Users :: pub fn tmdb_token(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Option<String>, String>
+crate::users: impl Users :: pub fn token_issue(&self, kind: &Kind, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String>
+crate::users: impl Users :: pub fn token_key(&self, kind: &Kind, month: u32) -> Result<[u8; 32], String>
 crate::users: impl Users :: pub fn unreachable(e: &str) -> bool
 crate::users: impl Users :: pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String>
 crate::users: pub const ROTATION_GOOD_FOR: u64
