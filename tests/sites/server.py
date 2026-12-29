@@ -189,6 +189,24 @@ with subtest("one that is killed leaves nothing either"):
     begin("b", "second")
     t.assertEqual(json.loads(said("b", 1))[0], "up")
 
+with subtest("what somebody left under a server's id is cleared away, what somebody has is not"):
+    group = box.succeed("getent group commonty-site-starters | cut -d: -f3").strip()
+    make = lambda user, one: box.succeed(f"setpriv --reuid {user} --regid {user} --groups {group} -- sh -c 'mkdir {WITHIN}/{one * 64} && touch {WITHIN}/{one * 64}/x'")
+    make(65001, "f")
+    make(65002, "9")
+    box.succeed("systemd-run --unit=has --uid=65002 sleep 1000")
+    tell("b", "close")
+    nothing_left("b")
+    begin("f", "after")
+    t.assertEqual(json.loads(said("f", 1))[0], "up")
+    box.succeed(f"test -e {WITHIN}/{'9' * 64}/x", f"test -d {WITHIN}/{'a' * 64}")
+    tell("f", "close")
+    nothing_left("f")
+    box.succeed("systemctl stop has")
+    begin("b", "second")
+    t.assertEqual(json.loads(said("b", 1))[0], "up")
+    nothing_left("9")
+
 with subtest("it is gone with whoever asked, and with itself"):
     tell("b", "close")
     nothing_left("b")

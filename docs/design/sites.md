@@ -160,7 +160,9 @@ say so. The others need nothing.
   together get a quarter of the box's memory at most, and none is started where
   less than 1 GB beside its own would stay free. Of the box's `/run` it sees its
   VMs' folder alone. What
-  one leaves behind, also one that was killed, goes with its unit.
+  one leaves behind, also one that was killed, goes with its unit; and before
+  each start root clears every folder whose user runs nothing any more, so that
+  nobody who broke out of a VM can keep another site's server from starting.
 
 - **Inside** (`core/sites/image.nix`, `guest/`): one system for all servers,
   never written and started anew each time, with Node 24 as the workflow has. A

@@ -31,6 +31,28 @@ let
       boots_ms = 60000;
     }
   );
+  # What somebody who broke out of a VM left under another deployment's id: its
+  # starter could not take it away, and that server would not start. A folder
+  # whose user runs nothing is nobody's. One at a time, so that none is a new
+  # starter's by the time it goes
+  clear = pkgs.writeShellScript "site-servers-clear" ''
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.procps
+        pkgs.util-linux
+      ]
+    }
+    within=''${1:-${within}}
+    exec 9< "$within" && flock -w 5 9 || exit 0
+    find "$within" -mindepth 1 -maxdepth 1 -printf '%U %f\0' | while IFS=' ' read -r -d "" user name; do
+      pgrep -U "$user" > /dev/null
+      # 1: none; more: it could not be told
+      [ $? = 1 ] && find "$within/$name" -maxdepth 0 -user "$user" -exec rm -rf -- {} +
+    done
+    exit 0
+  '';
   numbers = map toString (lib.range 1 (2 * cfg.atOnce));
   eachPlace =
     make: lib.listToAttrs (map (n: lib.nameValuePair "commonty-site-server-${n}" (make n)) numbers);
@@ -110,6 +132,8 @@ in
       # nothing to look at later, and the next has its place
       unitConfig.CollectMode = "inactive-or-failed";
       serviceConfig = {
+        # as root, the only one who may
+        ExecStartPre = "+${clear}";
         ExecStart = "${config.commonty.sites.package}/bin/commonty-site-server ${file}";
         StandardInput = "socket";
         StandardOutput = "journal";
