@@ -139,9 +139,10 @@ export function comments({ ask, fail, flush, who: writers }) {
         } }))));
     };
     // all of them, the open ones, those that are done, or those a person wrote in
+    // (the thread that was pressed in the page is shown until one of them is chosen)
     const wrote = () => [...new Set(v.threads.flatMap((t) => t.replies).map(nameOf))].sort();
     const show = el("c-button", { className: "cwhich", variant: "quiet", size: "small", icon: "filter", hidden: true, onclick: () => import("../../kit/menu.js").then((m) => m.menu(show, [["all", "All"], ["open", "Open"], ["resolved", "Resolved"]]
-      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; draw(); } })).concat(wrote().length < 2 ? [] : ["-", { heading: "By" }, ...wrote().map((by) => ({ label: by, checked: which.by === by, onpick: () => { which = { by }; draw(); } }))]), { label: "Comments shown" })).catch(fail) });
+      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; thread = null; draw(); } })).concat(wrote().length < 2 ? [] : ["-", { heading: "By" }, ...wrote().map((by) => ({ label: by, checked: which.by === by, onpick: () => { which = { by }; thread = null; draw(); } }))]), { label: "Comments shown" })).catch(fail) });
     // what is being written stays when the threads are drawn anew
     const kept = new Map();
     const draw = () => {
