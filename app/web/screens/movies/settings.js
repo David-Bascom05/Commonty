@@ -6,7 +6,8 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, size, toast } from "../../app.js";
-import { currentSpace } from "../../space.js";
+import { currentSpace, inOrg } from "../../space.js";
+import * as kept from "../../here.js";
 import { appSettings, section, toggle, select } from "../appsettings.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });
@@ -44,11 +45,14 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
     autoRemove: Boolean(l.downloads?.autoRemove), ahead: l.downloads?.ahead || 2 };
   const save = (change) => { Object.assign(p, change); ask({ do: "prefs", ...change }).catch(fail); };
   const langs = LANGUAGES.includes(p.language) || ["", "off"].includes(p.language) ? LANGUAGES : [p.language, ...LANGUAGES];
-  const held = Object.values(l.downloads?.videos ?? {}).length;
-  const here = el("c-row", { icon: "laptop", title: "On this device", meta: held ? `${held} video${held === 1 ? "" : "s"}` : "Nothing downloaded" });
-  ask({ do: "downloads" }).then((d) => {
-    if (d.videos.length) here.update({ meta: `${d.videos.length} video${d.videos.length === 1 ? "" : "s"} · ${size(d.bytes)}` });
-  }).catch(() => {});
+  const said = (n, word, bytes) => (n ? `${n} ${word}${n === 1 ? "" : "s"}${bytes ? ` · ${size(bytes)}` : ""}` : "Nothing downloaded");
+  const here = el("c-row", { icon: "laptop", title: "On this device", meta: said(inOrg() ? Object.values(l.downloads?.videos ?? {}).length : 0, "video") });
+  // the person's own are kept as every app keeps things, each a film or a season
+  // (its files are not videos alone: subtitles too); a family's by Movies
+  const count = inOrg()
+    ? ask({ do: "downloads" }).then((d) => said(d.videos.length, "video", d.bytes))
+    : kept.read().then(() => { const mine = kept.kept().things.filter((t) => t.app === "movies"); return said(mine.length, "download", mine.reduce((n, t) => n + (t.have ?? 0), 0)); });
+  count.then((meta) => here.update({ meta })).catch(() => {}); // the row stands without its size
   return [
     section("Posters and details", el("c-row", { icon: "film", title: "Look up posters and details", meta: "Asks TMDB with a title and its year only",
       end: toggle("Look up posters and details", p.lookup, (on) => save({ lookup: on })) })),

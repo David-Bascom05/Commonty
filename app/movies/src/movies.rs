@@ -29,12 +29,12 @@ use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The person's own library's space.
-const ME: &str = "me";
+pub(crate) const ME: &str = "me";
 const RECENT: usize = 12;
 
 #[derive(Clone)]
-struct Opened {
-    lib: Arc<RwLock<Movies>>,
+pub(crate) struct Opened {
+    pub(crate) lib: Arc<RwLock<Movies>>,
     token: String,
     space: String,
 }
@@ -168,7 +168,7 @@ pub fn forget() {
     crate::movies_cast::locked();
 }
 
-struct Store<'a>(&'a Device);
+pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Store<'_> {
     fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("movies") }
     // one of its own names, about to be written
@@ -475,6 +475,7 @@ impl MoviesExt for Device {
                     let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).set_probed(b, found);
                     Ok(())
                 });
+                if space == ME { if let Err(e) = crate::movies_here::take_over(self) { eprintln!("movies: downloads not taken over yet: {e}"); } }
                 if let Err(e) = read { if space == ME { return Err(e); } eprintln!("movies: the family library not read: {e}"); }
                 // the boxes that convert are asked behind (commands.rs)
                 Ok(home_now(self.movies_converts(false), rights))
@@ -548,6 +549,8 @@ impl MoviesExt for Device {
                 };
                 // kept here at once; the person's own storage written with the library free
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).prefs_here(p.clone())?;
+                // what is kept follows how many are kept ahead
+                self.here_soon();
                 Movies::store_prefs(&mine, &p)?;
                 Ok(json!({ "ok": true }))
             }
@@ -564,7 +567,9 @@ impl MoviesExt for Device {
                 if store { send_unsent(&o, &mine)?; }
                 // watched to the end, with auto-remove: its download goes, and
                 // the window asks for the next episodes
-                let want = if store && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
+                // (a person's own is kept as every app's things are: movies_here.rs)
+                if store && space == ME { crate::movies_here::watched(self, v)?; }
+                let want = if store && space != ME && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
                     o.lib.write().unwrap_or_else(|e| e.into_inner()).download_rounds()?
                 } else { Vec::new() };
                 Ok(json!({ "ok": true, "download": want }))
@@ -1017,6 +1022,10 @@ impl MoviesExt for Device {
     /// on from its last part.
     fn movies_download(&self, action: &Value) {
         let Some(video) = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).map(str::to_string) else { return };
+        if !matches!(space_of(action), Ok(s) if s != ME) {
+            if let Err(e) = crate::movies_here::keep_one(self, &video) { eprintln!("movies: not kept on this device: {e}"); }
+            return;
+        }
         let Some(s) = self.this_sitting() else { return };
         if s.memory(|m: &mut Mem| m.downloading.insert(video.clone(), 0)) != Some(None) { return; }
         let res = (|| -> Result<(), String> {
@@ -1127,7 +1136,7 @@ fn keep_words(device: &Device, space: &str, o: &Opened, id: &str, words: commont
     if let Err(e) = kept { eprintln!("movies: a film's subtitles not kept: {e}"); }
 }
 
-fn opened(device: &Device, space: &str) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
     if let Some(o) = open()? { return Ok(o); }
@@ -1194,7 +1203,7 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
 // changed each time, what was read last is gone over once more where it
 // stands, with nothing asked of storage and the library never held while
 // storage is asked: what another device added is there, the change is kept
-fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+pub(crate) fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     let mut over = None;
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();

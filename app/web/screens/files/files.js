@@ -13,6 +13,7 @@ import { lineOf, together } from "../../shared/file/found.js";
 import { inOrder, kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
+import * as here from "../../here.js";
 import * as store from "./store.js";
 import { smallPictures } from "./small.js";
 import { base, parent, join, within } from "./store.js";
@@ -108,12 +109,18 @@ export const files = {
     // a shared space's files and the apps' own are looked at, not changed
     const mine = !key && view !== "apps";
     // made, renamed and moved only where the device stores it
-    const arranges = () => mine && Boolean(store.list()?.arranges);
+    // in a space names change, and a file moves within the shared folder it is
+    // in: what is at the top of a space is shared by itself
+    const names = () => Boolean(key && adds && store.list()?.renames);
+    const arranges = () => (mine ? Boolean(store.list()?.arranges) : names());
+    const top1 = (f) => f.split("/")[0];
+    const goesTo = (l, to) => mine || (to !== "" && l.every((t) => t.name.includes("/") && top1(t.name) === top1(to)));
+    const moves = (l) => arranges() && l.every((t) => !t.app && !t.up && !t.fresh) && goesTo(l, l[0].name);
     // files are added to what is open: one's own, or a space one may add to
     const adds = !key || currentSpace()?.adds === true;
     // two in Trash may have one name
-    // a photo may be called as one of the person's own files is
-    const idOf = (t) => (t.id ? t.id : view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
+    // a photo may be called as one of the person's own files is; two shared items may hold one name
+    const idOf = (t) => (t.id ? t.id : view === "trash" ? t.version : t.twin ? `${t.name}//` : t.namespace ? `${t.namespace}/${t.name}` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
     let history = null; // { of, list }: the versions of the one picked
@@ -250,14 +257,16 @@ export const files = {
       f(l);
       (rowOf(from) ?? body).focus({ preventScroll: true });
     };
-    const remove = () => { const l = pickedThings().filter((t) => !t.app); if (mine && l.length && view !== "trash") leaving(l, store.remove); };
-    const putBack = () => { const l = pickedThings(); if (l.length) leaving(l, store.putBack); };
+    // in a space it goes to that space's Trash, where whoever may write there finds it
+    const deletes = () => mine || Boolean(key && adds && store.list()?.bins);
+    const remove = () => { const l = pickedThings().filter((t) => !t.app && !(key && (t.up || t.fresh))); if (deletes() && l.length && view !== "trash") leaving(l, store.remove); };
+    const putBack = () => { const l = pickedThings(); if (l.length && adds) leaving(l, store.putBack); };
     const rename = (t) => { naming = { name: t.name, id: idOf(t) }; draw(); };
-    const move = () => { const l = pickedThings(); if (l.length) { moving = { list: l, at: parent(l[0].name) }; drawPane(); } };
+    const move = () => { const l = pickedThings(); if (l.length && moves(l)) { moving = { list: l, at: parent(l[0].name) }; drawPane(); } };
     const moveTo = (l, to) => {
       const going = l.filter((t) => !t.app && parent(t.name) !== to && !(t.folder && within(to, t.name)));
       moving = null; picked.clear();
-      if (going.length) store.move(going, to); else draw();
+      if (going.length && goesTo(going, to)) store.move(going, to); else draw();
     };
     const newFolder = () => {
       const l = store.list();
@@ -315,9 +324,18 @@ export const files = {
         el("div", { className: "fs-ways" }, w.now ? way(`Save to ${base(w.now)}`, "now", true) : null, way(`Save in ${spaceOf(w)} as ${base(w.name)}`, "again", !w.now), way("Save in My files", "mine"),
           el("button", { type: "button", className: "c-btn quiet", text: "Throw away", onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
     };
+    // the person's own files, by the names the device knows them by
+    const keeps = (l) => l.map((t) => ({ app: "files", id: t.folder ? `${t.name}/` : t.name, title: base(t.name) }));
+    // kept itself, or in a folder that is
+    const keptBy = (t) => {
+      if (!mine || view === "trash" || t.app) return null;
+      const [{ id }] = keeps([t]);
+      return here.kept()?.things.find((k) => k.app === "files" && (k.id === id || (k.id.endsWith("/") && id.startsWith(k.id)))) ?? null;
+    };
+    const keepItem = (l) => (l.some((t) => { const k = keptBy(t); return t.fresh || t.twin || (k && k.id !== keeps([t])[0].id); }) ? null : here.item(keeps(l)));
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
-      ...(mine && !l.some((t) => t.app) ? ["-",
+      ...(mine && !l.some((t) => t.app) ? ["-", keepItem(l),
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
@@ -326,13 +344,16 @@ export const files = {
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
-      ...(key && l.every((t) => !t.up && !t.fresh) ? [l.length === 1 ? { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } } : null,
-        ...(adds ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : [])] : []),
+      ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
+        moves(l) ? { label: "Move", icon: "folder", onpick: move } : null] : []),
+      ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),
+        ...(adds && store.list()?.takesBack ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : []),
+        ...(deletes() ? ["-", { label: "Delete", icon: "trash", danger: true, onpick: remove }] : [])] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {
       e.preventDefault();
       if (!picked.has(idOf(t))) pick(t, {});
-      const items = view === "trash" ? [{ label: "Put back", icon: "recovery", onpick: putBack }] : doing(pickedThings());
+      const items = view === "trash" ? !adds ? [] : [{ label: "Put back", icon: "recovery", onpick: putBack }] : doing(pickedThings());
       if (items.length) parts().then(([m]) => { if (page.isConnected) m.menu(rowOf(idOf(t)) ?? body, items[0] === "-" ? items.slice(1) : items, { label: base(t.name), at: { x: e.clientX, y: e.clientY } }); }).catch(fail);
     };
 
@@ -360,7 +381,7 @@ export const files = {
         const name = join(parent(t.name), to);
         if (save && to && (fresh || to !== was)) {
           from = name;
-          if (fresh) store.newFolder(name); else from = store.rename(t, name);
+          if (fresh) store.newFolder(name); else from = idOf({ ...t, twin: false, name: store.rename(t, name) });
           picked.clear(); picked.add(from); mark();
         } else draw();
         focusRow(from);
@@ -389,7 +410,7 @@ export const files = {
     };
     const attrs = (t, cls) => {
       const on = picked.has(idOf(t));
-      return { className: `${cls}${on ? " on" : ""}${t.fresh ? " fresh" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && mine && view !== "trash" ? { into: t.name } : {}) },
+      return { className: `${cls}${on ? " on" : ""}${t.fresh ? " fresh" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && (mine || names()) && view !== "trash" ? { into: t.name } : {}) },
         onclick: (e) => { if (!touch(e)) pick(t, e); else if (picked.size) pick(t, { ctrlKey: true }); else open(t); },
         ondblclick: () => open(t), oncontextmenu: (e) => contextMenu(e, t), onpointerdown: (e) => drag(e, t) };
     };
@@ -398,28 +419,29 @@ export const files = {
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom }, t); } }, icon("more", 18));
     const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
     const starOf = (t) => (mine && view !== "trash" && !t.app && store.starred(t) ? (() => { const i = icon("starred", 14); i.classList.add("star"); return i; })() : null);
+    const markOf = (t) => { const k = keptBy(t); return k ? here.mark(k) : null; };
     const row = (t) => {
       const where = ["recent", "starred", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name), title: parent(t.name) }) : null;
-      const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
+      const end = view === "trash" ? !adds ? el("span") : small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, t.found ? "fs-row said" : "fs-row"),
         el("span", { className: "face" }, face(t, false)),
-        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null),
+        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
         t.found ? lineOf(t.found) : null,
-        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time) : "" }),
+        t.up ? said(t.up) : el("span", { className: "when", text: t.unsent ? "Not sent yet" : t.time ? when(t.time) : "" }),
         el("span", { className: "sz", text: t.folder && !t.count ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+        nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), markOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
       t.found ? lineOf(t.found) : null,
-      t.up ? said(t.up) : null);
+      t.up ? said(t.up) : t.unsent ? el("span", { className: "when", text: "Not sent yet" }) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t), t.found]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k)), t.found]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));
@@ -443,12 +465,12 @@ export const files = {
       const title = { recent: "Recent", starred: "Starred", trash: "Trash", search: `“${p.query ?? ""}”` }[view];
       const parts = folder ? folder.split("/") : [], read = (x, i) => (i ? x : called(x, view));
       const to = (f) => go("files", { ...(view === "apps" ? { view } : {}), folder: f });
-      const up = (text, f) => el("button", { type: "button", className: "up", title: text, dataset: mine ? { into: f } : {}, onclick: () => to(f) }, el("span", { className: "t", text })); // a part of the heading, and a place to drop on
+      const up = (text, f) => el("button", { type: "button", className: "up", title: text, dataset: mine || (f && names()) ? { into: f } : {}, onclick: () => to(f) }, el("span", { className: "t", text })); // a part of the heading, and a place to drop on
       const path = title ? [el("h1", { text: title })] : [parts.length ? up(home, "") : el("h1", { text: home }),
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: read(x, i), title: read(x, i) }) : up(read(x, i), parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : []),
+        ...(view === "trash" ? (adds ? [act("Put back", "recovery", putBack)] : []) : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : key && !l.some((t) => t.up || t.fresh) ? [...(moves(l) ? [act("Move", "folder", move)] : []), ...(deletes() ? [act("Delete", "trash", remove)] : [])] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -537,7 +559,7 @@ export const files = {
     };
     // the last delete or move, and its Undo
     const drawFoot = () => {
-      const u = mine ? store.undoable() : null, unread = view === "search" && !u ? inFiles?.left ?? 0 : 0;
+      const u = mine || names() ? store.undoable() : null, unread = view === "search" && !u ? inFiles?.left ?? 0 : 0;
       foot.hidden = !u && !unread;
       if (unread) { foot.replaceChildren(icon("search", 16), el("span", { className: "t", text: `${unread} ${unread === 1 ? "file" : "files"} not read yet` })); return; }
       foot.replaceChildren(...(u ? [icon(u.did === "moved" ? "folder" : "trash", 16), el("span", { className: "t", text: `${u.count === 1 ? u.name : u.count} ${u.did}` }), small("Undo", store.undo)] : []));
@@ -604,7 +626,7 @@ export const files = {
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
           { key: "buckets", label: "Buckets", icon: "box", gap: true },
           ...(appsOn() && !key ? [{ key: "apps", label: "Apps' folders", icon: "all" }] : []),
-          ...(key ? [] : [{ key: "trash", label: "Trash", icon: "trash" }])] });
+          ...(key && !store.list()?.bins ? [] : [{ key: "trash", label: "Trash", icon: "trash" }])] });
     };
     const drawPane = () => {
       const l = pickedThings();
@@ -621,7 +643,7 @@ export const files = {
         const line = (label, ic, f) => el("button", { type: "button", className: "fs-dir", onclick: f }, // a whole line, as a row is
           icon(ic, 18), el("span", { className: "t", text: label, title: label }));
         pane.replaceChildren(head(going.length === 1 ? `Move ${base(going[0].name)}` : `Move ${going.length}`, () => { moving = null; }),
-          el("div", { className: "fs-dirs" }, at ? line(parent(at) ? base(parent(at)) : "My files", "back", () => go1(parent(at))) : null,
+          el("div", { className: "fs-dirs" }, at && (mine || parent(at)) ? line(parent(at) ? base(parent(at)) : "My files", "back", () => go1(parent(at))) : null,
             el("b", { className: "t", text: at ? base(at) : "My files" }), ...dirs.map((t) => line(base(t.name), "folder", () => go1(t.name)))), here);
         return;
       }
@@ -637,6 +659,8 @@ export const files = {
       const t = l.length === 1 ? l[0] : null;
       const close = () => { look.details = false; };
       if (!t) { pane.replaceChildren(head(l.length ? `${l.length} selected` : folder ? base(folder) : "My files", close)); return; }
+      // drawn anew meanwhile: the pane that is there now shows the answer
+      const answered = () => { if (page.isConnected) drawPane(); };
       // its earlier versions, read once for each picked and changed file
       const past = el("section", { className: "fs-past" });
       if (mine && view !== "trash" && !t.folder && !t.app && !t.fresh) {
@@ -648,7 +672,7 @@ export const files = {
             i ? small("Put back", () => store.restore(t, v)) : el("small", { text: "Now" }))));
         };
         if (history?.of === of) show();
-        else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (past.isConnected) show(); }, () => { if (history === asked) history = null; }); }
+        else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (history === asked) answered(); }, () => { if (history === asked) history = null; }); }
       }
       // who has what stands in a shared space, and what they may do
       const has = el("section", { className: "fs-past" });
@@ -656,7 +680,7 @@ export const files = {
         const of = `${key} ${t.namespace ?? [...(t.of ?? [])].join()} ${t.name} ${t.time} ${t.size}`;
         const show = () => { if (holders?.of === of && holders.list) has.replaceChildren(el("h3", { text: "Who has it" }), ...holders.list.map((p) => el("div", { className: "fact" }, el("span", { className: "grow", text: p.name }), el("small", { text: p.change ? "Can open and change" : "Can only open" }))), holders.all ? "" : el("small", { text: "Others in the space may have it too" })); };
         if (holders?.of === of) show();
-        else { const asked = holders = { of }; store.who([t], key).then((w) => { asked.list = w.people; asked.all = w.all; if (has.isConnected) show(); }, () => { if (holders === asked) holders = null; }); }
+        else { const asked = holders = { of }; store.who([t], key).then((w) => { asked.list = w.people; asked.all = w.all; if (holders === asked) answered(); }, () => { if (holders === asked) holders = null; }); }
       }
       const fact = (k, v) => (v ? el("div", { className: "fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       pane.replaceChildren(head(called(t.name, view), close),
@@ -700,7 +724,7 @@ export const files = {
         }
         ghost.style.transform = `translate(${m.clientX + 12}px, ${m.clientY + 8}px)`;
         const at = document.elementFromPoint(m.clientX, m.clientY)?.closest("[data-into]") ?? null;
-        const ok = at && page.contains(at) && !going.some((g) => (g.folder && within(at.dataset.into, g.name)) || parent(g.name) === at.dataset.into) ? at : null;
+        const ok = at && page.contains(at) && goesTo(going, at.dataset.into) && !going.some((g) => (g.folder && within(at.dataset.into, g.name)) || parent(g.name) === at.dataset.into) ? at : null;
         if (ok !== over) { over?.classList.remove("into"); ok?.classList.add("into"); over = ok; }
       };
       const onup = () => {
@@ -758,7 +782,7 @@ export const files = {
       } else if (e.key === "Enter" && !e.target.closest("button") && l[0]) open(l[0]);
       else if (e.key === "Backspace" && folder) this.backNow();
       else if (e.key === "Delete" && l.length) remove();
-      else if (e.key === "F2" && l.length === 1 && arranges() && view !== "trash" && !l[0].app) rename(l[0]);
+      else if (e.key === "F2" && l.length === 1 && arranges() && view !== "trash" && !l[0].app && !l[0].up && !l[0].fresh) rename(l[0]);
       else if (ctrl && e.key === "a") { for (const t of shown) picked.add(idOf(t)); mark(); }
       else if (ctrl && e.key === "c" && l.length && mine && view !== "trash" && !l.some((t) => t.app)) copied = l;
       else if (ctrl && e.key === "v" && mine && view === "mine" && copied.length) {
@@ -766,7 +790,7 @@ export const files = {
         const still = copied.filter((t) => !(t.folder && (folder === t.name || folder.startsWith(`${t.name}/`))) && (there.has(t.name) || (t.folder && (dirs.includes(t.name) || [...there, ...dirs].some((n) => n.startsWith(`${t.name}/`))))));
         if (still.length) copyTo(still, folder);
       }
-      else if (ctrl && e.key === "z" && mine && store.undoable()) store.undo();
+      else if (ctrl && e.key === "z" && (mine || names()) && store.undoable()) store.undo();
       else if (e.key === "Escape") { picked.clear(); moving = null; mark(); }
       else return;
       e.preventDefault();
@@ -774,6 +798,8 @@ export const files = {
 
     // a name being typed is not drawn over: what was read shows once it is done
     const unwatch = store.watch((sent) => { if (naming) return; if (sent === "list") behind = true; if (sent) drawSent(); else draw(); });
+    const unkept = here.watch(() => { if (!naming) draw(); });
+    here.read().catch(() => {}); // the marks alone wait for it
     // files dropped on the window go into the folder that is open
     const dropped = ({ detail }) => {
       page.classList.toggle("over", detail === true && adds);
@@ -784,13 +810,18 @@ export const files = {
     addEventListener("commonty-drop", dropped);
     // named otherwise by the device: what is picked is still the same
     const unnamed = store.onNamed((to) => {
-      const now = (id) => { const n = to(id ?? "", true); return n !== id ? n : to(id ?? ""); };
+      const now = (all) => {
+        // a space's file goes by its item's id and its name
+        const of = key ? store.list()?.things.find((t) => t.namespace && all?.startsWith(`${t.namespace}/`))?.namespace : null;
+        const id = of ? all.slice(of.length + 1) : all ?? "", n = to(id, true), name = n !== id ? n : to(id);
+        return of ? `${of}/${name}` : name;
+      };
       const l = [...picked].map(now);
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { this.first = null; clearTimeout(again); asks++; unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
-    this.changed = (services) => { if (services.includes("files")) { store.read(); lookInside(0); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
+    this.leave = () => { this.first = null; clearTimeout(again); asks++; unwatch(); unkept(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
+    this.changed = (services) => { if (services.includes("files")) { store.read(); store.look(); lookInside(0); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
       else if (view !== "mine") go("files");
@@ -824,7 +855,8 @@ export const files = {
       const k = e.detail;
       if (k === "buckets") go("buckets");
       else if (k.startsWith("space:")) pickSpace(k.slice(6)).then(() => go("files"));
-      else if (key) pickSpace(null).then(() => go("files", { view: k }));
+      // a space has a Trash of its own
+      else if (key && k !== "trash") pickSpace(null).then(() => go("files", { view: k }));
       else go("files", { view: k });
     });
     parts().catch(fail);

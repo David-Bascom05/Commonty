@@ -724,6 +724,7 @@ crate::client: pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32,
 crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
+crate::client: pub struct Client :: pub cached_apart: Vec<String>
 crate::client: pub struct Client :: pub cat: crate::catalog::Shared
 crate::client: pub struct Client :: pub changed_in: BTreeSet<String>
 crate::client: pub struct Client :: pub clock: Option<u64>
@@ -762,6 +763,7 @@ crate::client: pub use based::
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
 crate::client: pub use drive::Since
+crate::client: pub use here::
 crate::client: pub use missing::
 crate::client: pub use plan::
 crate::client: pub use recovery_client::
@@ -846,10 +848,10 @@ crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved
 crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved :: pub after: Option<VersionId>
 crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved :: pub at: u64
 crate::client::based: impl Client
-crate::client::based: impl Client :: pub fn became(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId>
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error>
+crate::client::based: impl Client :: pub fn saved_as(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId>
 crate::client::based: impl Saved
 crate::client::based: pub fn safe_name(path: &[u8]) -> bool
 crate::client::direct: impl Cached
@@ -895,6 +897,28 @@ crate::client::drive: impl Client :: pub fn restore_beside(&mut self, back: &[(S
 crate::client::drive: impl Client :: pub fn since(&self, path: &str, id: VersionId) -> Since
 crate::client::drive: impl Client :: pub fn this_device(&self) -> u64
 crate::client::drive: impl Client :: pub fn version(&self, id: VersionId) -> Option<&Version>
+crate::client::here: #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)] pub struct Piece
+crate::client::here: #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)] pub struct Piece :: pub id: Hash
+crate::client::here: #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)] pub struct Piece :: pub sealed: u64
+crate::client::here: impl Client
+crate::client::here: impl Client :: pub fn bring_here(&self, r: &ChunkRef) -> Result<(), Error>
+crate::client::here: impl Client :: pub fn forget_here(&self) -> std::io::Result<()>
+crate::client::here: impl Client :: pub fn get_opened(&self, name: &str) -> Result<Vec<u8>, Error>
+crate::client::here: impl Client :: pub fn here_bytes(&self) -> (u64, u64)
+crate::client::here: impl Client :: pub fn here_file(&self, name: &str) -> Result<Option<HereFile>, Error>
+crate::client::here: impl Client :: pub fn keep_only(&self, kept: HashSet<Hash>)
+crate::client::here: impl Client :: pub fn lately_most(&self, bytes: u64)
+crate::client::here: impl Client :: pub fn let_go_lately(&self, bytes: u64) -> u64
+crate::client::here: impl Client :: pub fn not_here(&self, name: &str) -> Result<Vec<ChunkRef>, Error>
+crate::client::here: impl Client :: pub fn pieces_of(&self, name: &str) -> Result<Vec<Piece>, Error>
+crate::client::here: impl Here
+crate::client::here: impl HereFile
+crate::client::here: impl HereFile :: pub fn is_empty(&self) -> bool
+crate::client::here: impl HereFile :: pub fn len(&self) -> u64
+crate::client::here: impl HereFile :: pub fn read_at(&self, at: u64, buf: &mut[u8]) -> Result<usize, Error>
+crate::client::here: impl State
+crate::client::here: pub fn forget_here(dir: &Path) -> std::io::Result<()>
+crate::client::here: pub struct HereFile
 crate::client::last_word: impl Client
 crate::client::memo: impl Client
 crate::client::memo: impl Client :: pub fn wanted_ratios(&self) -> std::sync::Arc<HashMap<Hash, (u64, u64)>>
