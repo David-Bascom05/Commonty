@@ -1280,7 +1280,8 @@ the Workers with buckets, Projects and the app's states; and all others, every n
 check among them. Cold, one machine took an hour, most of it our own crates, which
 each of these checks builds with features of its own. Friends whole takes its test
 program from `testPrograms` (`core/rust.nix`): our crates quickly made and once each,
-the outside ones as they ship. The AI engine's C++ is a build of its own (`engine`,
+the outside ones as they ship; the released storage beside today's, and the box's
+image scripts, take their programs from `quick` (the same file), made the same way. The AI engine's C++ is a build of its own (`engine`,
 the same file), which each build of its crate links, the shipped one too. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
 built itself as an artifact a part. After a merge `passed.yml` adds them to the
