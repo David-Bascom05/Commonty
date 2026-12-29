@@ -4,7 +4,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { menu } from "./menus.js";
 
 const FAR = 5;
 // where the pointer is: an engine says it moved too when the page did, under it
@@ -15,30 +14,38 @@ document.addEventListener("pointermove", (e) => { const now = `${e.clientX} ${e.
 const wide = matchMedia("(min-width: 721px)");
 
 // body: where the lines stand; rows(): each line's element, in the order of the page;
-// items(i): the menu of line i; drop(i, { gap, column }): line i goes before line `gap`,
-// into that column; or drop(i, { by }): into a column of its own, right of line `by`,
+// items(i): the menu of line i, opened by menu(at, items, { label }); drop(i, { gap, column }): line i goes before line `gap`,
+// into that column; add(i, above): the "+" was pressed (no "+" without it); `copies` (a third value of drop): Alt was held; or drop(i, { by }): into a column of its own, right of line `by`,
 // where `sides(i, by)` lets it
-export function handle({ body, rows, items, drop, sides }) {
+export function handle({ body, rows, items, drop, sides, menu, add }) {
   const button = el("c-iconbutton", { icon: "grip", size: "small", label: "Line", popup: "menu" });
   const grip = el("span", { className: "pgrip" }, button);
+  const plus = el("span", { className: "pplus" }, el("c-iconbutton", { icon: "plus", size: "small", label: "Add a line. With Alt above this one", onclick: (e) => { if (row?.isConnected) add(place(), e.altKey); } }));
+  plus.hidden = !add;
+  // (the cursor stays in its line)
+  plus.addEventListener("pointerdown", (e) => e.preventDefault());
   const mark = el("div", { className: "pdrop", hidden: true });
-  const holder = el("div", { className: "plines" }, body, grip, mark);
+  const holder = el("div", { className: "plines" }, body, plus, grip, mark);
   // `cursor`: the line that had it last
   let row = null, drag = null, cursor = null;
+  const off = () => { for (const x of [grip, plus]) x.classList.remove("on"); };
   const beside = (r) => {
     if (drag || !r || r === row && grip.classList.contains("on")) return;
     row = r;
     const first = r.querySelector(".txt, .pititle, .pinside") ?? r;
     const line = Math.min(first.getBoundingClientRect().height, parseFloat(getComputedStyle(first).lineHeight) || 24);
-    grip.style.top = `${first.getBoundingClientRect().top - holder.getBoundingClientRect().top + line / 2 - 16}px`;
+    const top = `${first.getBoundingClientRect().top - holder.getBoundingClientRect().top + line / 2 - 16}px`;
     const col = wide.matches && r.closest(".col");
-    grip.style.setProperty("--col", col ? `${col.getBoundingClientRect().left - holder.getBoundingClientRect().left}px` : "0px");
-    grip.classList.add("on");
+    for (const x of [grip, plus]) {
+      x.style.top = top;
+      x.style.setProperty("--col", col ? `${col.getBoundingClientRect().left - holder.getBoundingClientRect().left}px` : "0px");
+      x.classList.add("on");
+    }
   };
   const rowOf = (e) => (e.target.closest ? rows().find((r) => r.contains(e.target)) : null);
   holder.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !still) beside(rowOf(e)); });
-  holder.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag && !holder.contains(document.activeElement)) grip.classList.remove("on"); });
-  body.addEventListener("focusin", (e) => { cursor = rowOf(e)?.dataset.id ?? null; grip.classList.remove("on"); beside(rowOf(e)); });
+  holder.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag && !holder.contains(document.activeElement)) off(); });
+  body.addEventListener("focusin", (e) => { cursor = rowOf(e)?.dataset.id ?? null; off(); beside(rowOf(e)); });
   const place = () => rows().indexOf(row);
   const show = () => { if (row?.isConnected) menu(button, items(place()), { label: "Line" }); };
   // the place before the line whose upper half is under `y`, and where that is: among
@@ -81,13 +88,13 @@ export function handle({ body, rows, items, drop, sides }) {
     if (e.clientY < 90) scrollBy(0, -12); else if (e.clientY > innerHeight - 60) scrollBy(0, 12);
   });
   let dragged = false;
-  grip.addEventListener("pointerup", () => {
+  grip.addEventListener("pointerup", (e) => {
     if (!drag) return;
     const { to } = drag, i = place();
     stop();
     dragged = Boolean(to);
     // (the press that ends a drawing is none, the one after it is)
-    if (dragged) { setTimeout(() => { dragged = false; }, 100); drop(i, to); }
+    if (dragged) { setTimeout(() => { dragged = false; }, 100); drop(i, to, e.altKey); }
   });
   grip.addEventListener("pointercancel", stop);
   grip.addEventListener("click", () => { if (dragged) { dragged = false; return; } show(); });
@@ -96,7 +103,7 @@ export function handle({ body, rows, items, drop, sides }) {
   const drawn = () => {
     const id = grip.classList.contains("on") ? row?.dataset.id : null;
     stop();
-    grip.classList.remove("on");
+    off();
     row = null;
     const all = rows();
     const has = all.find((r) => r.contains(document.activeElement)), before = id && all.find((r) => r.dataset.id === id);
@@ -104,5 +111,5 @@ export function handle({ body, rows, items, drop, sides }) {
     cursor = has?.dataset.id ?? null;
     beside(other ? has : before || has);
   };
-  return { holder, drawn };
+  return { holder, drawn, show };
 }

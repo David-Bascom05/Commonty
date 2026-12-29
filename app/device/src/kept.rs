@@ -150,6 +150,20 @@ impl KeptFiles {
         at
     }
 
+    /// A file kept here, to be read piece by piece; None: it is not here
+    pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String> {
+        let Some(f) = self.at(path) else { return Ok(None) };
+        match Kept::open(&f, self.id, key) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            kept => kept.map(Some).map_err(say),
+        }
+    }
+
+    /// The name of the one whose random part this is
+    pub fn name_of(&self, id: &str, key: Arc<dyn DeviceKey>) -> Result<String, String> {
+        Ok(Kept::open(&self.dir.join(FOLDER).join(id), self.id, key).map_err(say)?.path)
+    }
+
     /// What the folder holds: nothing only where there is none, an unreadable one is an error
     pub fn list(&self) -> Result<Vec<PathBuf>, Error> {
         match std::fs::read_dir(self.dir.join(FOLDER)) {

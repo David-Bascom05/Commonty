@@ -704,6 +704,8 @@ crate::kept: impl KeptFiles :: pub fn give_now(&self, d: &Device)
 crate::kept: impl KeptFiles :: pub fn keep(&self, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String>
 crate::kept: impl KeptFiles :: pub fn leave(&self, d: &Device, (given, failed): Stored) -> Result<(), String>
 crate::kept: impl KeptFiles :: pub fn list(&self) -> Result<Vec<PathBuf>, Error>
+crate::kept: impl KeptFiles :: pub fn name_of(&self, id: &str, key: Arc<dyn DeviceKey>) -> Result<String, String>
+crate::kept: impl KeptFiles :: pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String>
 crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
 crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>

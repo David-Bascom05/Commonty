@@ -55,6 +55,7 @@ import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
 import { hold, holdsAny } from "./leaving.js";
+import { reminders } from "./reminders.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
@@ -613,7 +614,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
+  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: tone === "stays" ? 86_400_000 : ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -739,6 +740,19 @@ setInterval(async () => {
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
+
+// what the dates in Pages remind of
+const reminding = reminders({
+  ask: () => window.__TAURI__.core.invoke("pages", { action: { do: "reminders" } }),
+  async say({ page, block, row, text, title }) {
+    const close = await toast(`Reminder: ${text || title || "Untitled"}`, "stays", [["Open", () => { close(); go("pages", { page, ...(row ? { row } : { at: { block } }) }); }]]);
+  },
+});
+// (asked again at the next look: an error every quarter minute would be no help)
+setInterval(() => { if (isOpen()) reminding.look().catch(keep); }, reminding.every);
+window.addEventListener("commonty-changed", (e) => { if (e.detail?.services?.includes("pages")) reminding.changed(); });
+window.addEventListener("commonty-dates", reminding.changed);
+window.addEventListener("commonty-locked", reminding.changed);
 
 // the app opened by a signed-in device's code (a camera app read it): a new
 // device goes straight on with it

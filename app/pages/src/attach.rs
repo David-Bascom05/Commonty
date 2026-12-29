@@ -4,7 +4,7 @@
 //! that, as `.commonty/pages/<page>/f/<random>/<name>`. Only then does the
 //! window write the block that names it
 use crate::pages::{file_name, file_parts, file_path, ROOT};
-use crate::{Docs, PagesExt};
+use crate::{shared, Docs, PagesExt};
 use base64::Engine as _;
 use commonty_app_core::message::{mime_for, safe_file_name};
 use commonty_app_device::device::Device;
@@ -22,11 +22,11 @@ use std::path::{Path, PathBuf};
 pub const DROP_MOST: usize = 100_000_000;
 /// The largest picture shown in the page itself; a film or a sound goes through
 /// the window's memory as a drop does
-const SHOW_MOST: u64 = 20_000_000;
+pub(crate) const SHOW_MOST: u64 = 20_000_000;
 
 fn say(e: impl std::fmt::Display) -> String { e.to_string() }
 
-fn kept(dir: &Path) -> KeptFiles { KeptFiles { app: "pages", dir: dir.to_path_buf(), id: |path| file_parts(path).map(|p| p.1) } }
+pub(crate) fn kept(dir: &Path) -> KeptFiles { KeptFiles { app: "pages", dir: dir.to_path_buf(), id: |path| file_parts(path).map(|p| p.1) } }
 fn kept_at(dir: &Path, path: &str) -> Option<PathBuf> { kept(dir).at(path) }
 
 /// The app ended while one was written, a day ago or more: no block names it
@@ -56,12 +56,22 @@ pub trait PageFilesExt {
     /// Files dropped on the window, until the page takes them
     fn page_files_dropped(&self, paths: Vec<PathBuf>);
     fn page_files_take_dropped(&self) -> Vec<PathBuf>;
+    /// What stands in one's own page and in those inside it, and is not theirs: photos of
+    /// Photos and files of Files, each `{ page, block, photo | file }`. Nothing of a page
+    /// that is shared already, where others may have written names too
+    fn page_loose(&self, page: &str) -> Result<Vec<Value>, String>;
 }
 
 impl PageFilesExt for Device {
     fn page_file_add(&self, page: &str, name: &str, from: &mut dyn Read) -> Result<Value, String> {
         // opens Pages where nothing has yet
         self.pages(&json!({ "do": "behind" }))?;
+        if let Some(shared) = shared::takes(self, page) {
+            let (dir, seal) = shared?;
+            let path = file_path(page, &safe_file_name(name))?;
+            // it goes out behind the words that name it
+            return Ok(json!({ "size": kept(&dir).keep(&seal, &path, from)?, "name": path }));
+        }
         let s = self.this_sitting().ok_or("locked")?;
         let (dir, seal) = s.memory(|d: &mut Docs| {
             let o = d.0.as_mut().ok_or("locked")?;
@@ -74,9 +84,19 @@ impl PageFilesExt for Device {
         Ok(json!({ "name": path, "size": size }))
     }
 
-    fn page_file(&self, path: &str) -> Result<Vec<u8>, String> { kept(&dir_of(self)).read(self, path) }
+    fn page_file(&self, path: &str) -> Result<Vec<u8>, String> {
+        shared::file(self, path, u64::MAX).unwrap_or_else(|| kept(&dir_of(self)).read(self, path))
+    }
 
-    fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String> { kept(&dir_of(self)).read_to(self, path, to) }
+    fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String> {
+        shared::file_to(self, path, to).unwrap_or_else(|| kept(&dir_of(self)).read_to(self, path, to))
+    }
+
+    fn page_loose(&self, page: &str) -> Result<Vec<Value>, String> {
+        if shared::takes(self, page).is_some() { return Ok(vec![]); }
+        self.pages(&json!({ "do": "read", "page": page }))?; // opens Pages where nothing has yet
+        self.this_sitting().and_then(|s| s.memory(|d: &mut Docs| d.0.as_mut().map(|o| o.pages.loose(page)))).flatten().ok_or("locked")?
+    }
 
     fn page_files_dropped(&self, paths: Vec<PathBuf>) {
         if let Some(s) = self.this_sitting() { s.memory(|d: &mut Dropped| d.0 = Some((paths, std::time::Instant::now()))); }
@@ -112,6 +132,9 @@ fn shown(path: &str) -> Option<(&'static str, u64)> {
     }
 }
 
+/// Whether a page shows this file as a picture
+pub(crate) fn is_picture(path: &str) -> bool { shown(path).is_some_and(|(mime, _)| mime.starts_with("image/")) }
+
 /// The endings a choice of files is for, by what the "/" menu asks (`only`)
 pub fn endings(only: &str) -> Option<(&'static str, &'static [&'static str])> {
     Some(match only {
@@ -140,15 +163,26 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
             let (name, bytes) = d.emoji_picture(id)?;
             Ok(json!({ "name": name, "file": d.page_file_add(s("page")?, &format!("{id}.png"), &mut bytes.as_slice())?["name"] }))
         })(),
+        // what a web link leads to, asked for because the person said so: its picture is
+        // the page's own from here on
+        Some("web_preview") => (|| {
+            let page = s("page")?;
+            let p = crate::preview::read(&commonty_web::Web::within(crate::preview::WAIT), s("url")?)?;
+            let mut out = json!({ "title": p.title, "about": p.about });
+            if let Some(b) = p.picture { out["name"] = d.page_file_add(page, "preview.jpg", &mut b.as_slice())?["name"].clone(); }
+            Ok(out)
+        })(),
         Some("files") => s("page").map(String::from).and_then(|page| files(d, &page)),
         // a picture, a film or a sound for the page itself, by its name alone
         Some("file_show") => (|| {
             let path = s("name")?;
             let (mime, most) = shown(path).ok_or("not shown in a page")?;
+            let show = |bytes: Vec<u8>| json!({ "mime": mime, "base64": base64::engine::general_purpose::STANDARD.encode(bytes) });
+            if let Some(there) = shared::file(d, path, most) { return there.map(show); }
             if !kept_at(&dir_of(d), path).is_some_and(|f| f.metadata().is_ok_and(|m| m.len() <= most)) && d.read_copy()?.resolve(path).map_err(say)?.size > most {
                 return Err("too large to show here: save it to open it".into());
             }
-            Ok(json!({ "mime": mime, "base64": base64::engine::general_purpose::STANDARD.encode(d.page_file(path)?) }))
+            Ok(show(d.page_file(path)?))
         })(),
         _ => return None,
     })
@@ -159,16 +193,22 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
 fn files(d: &Device, page: &str) -> Result<Value, String> {
     let s = d.this_sitting().ok_or("locked")?;
     d.pages(&json!({ "do": "behind" }))?;
-    let of = s.memory(|o: &mut Docs| o.0.as_mut().ok_or("locked".to_string())?.pages.files_of(page)).ok_or("locked")??;
-    let of: Vec<(String, bool)> = of.into_iter().map(|name| { let kept = kept_at(&dir_of(d), &name).is_some(); (name, kept) }).collect();
+    let of = match shared::states(d, page) {
+        Some(there) => there?,
+        None => s.memory(|o: &mut Docs| o.0.as_mut().ok_or("locked".to_string())?.pages.files_of(page)).ok_or("locked")??.into_iter().map(|name| (name, None, false)).collect(),
+    };
+    let of: shared::States = of.into_iter().map(|(name, there, waits)| { let kept = there.or(kept_at(&dir_of(d), &name).map(|_| true)); (name, kept, waits) }).collect();
     // taken after the folder was looked in: what has left it is in this one
     let c = d.read_copy()?;
-    let out: Vec<Value> = of.into_iter().map(|(name, kept)| {
-        let state = if kept || c.is_here(&name) { "here" }
-            else if c.resolve(&name).is_ok() { "boxes" } else { "coming" };
-        json!({ "name": name, "state": state })
+    let out: Vec<Value> = of.into_iter().map(|(name, kept, waits)| {
+        let state = if kept == Some(true) || c.is_here(&name) { "here" }
+            else if kept.is_some() || c.resolve(&name).is_ok() { "boxes" } else { "coming" };
+        let mut one = json!({ "name": name, "state": state });
+        // the others do not have it yet
+        if waits { one["waits"] = json!(true); }
+        one
     }).collect();
-    Ok(json!({ "files": out }))
+    Ok(json!({ "files": out, "loose": shared::loose(d, page) }))
 }
 
 /// The name a file is saved under
