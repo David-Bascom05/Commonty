@@ -5368,3 +5368,118 @@ fn a_play_under_a_checkpoint_not_yet_readable_is_not_asked_about_for_good() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A log is closed in the very sync in the middle of which its writer, long
+/// silent, sends its notes, and that sync ends without an error. All have the
+/// same keys. The folder put back from between the notes, the later one is there
+/// again or is asked about
+#[test]
+fn what_was_sent_as_its_log_was_closed_outlasts_a_folder_put_back() {
+    let mut wrong = Vec::new();
+    for call in 0..60i64 {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let there: &[&dyn PieceStore] = &[&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut b, mut c) = (open(&home("b"), 12), open(&home("c"), 13));
+        sync(&mut c, there, days(0));
+        sync(&mut b, there, days(0));
+        add(&mut c, "early");
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        let mut c = open(&home("c"), 13);
+        add(&mut c, "late");
+        // a checkpoint has waited for it for long
+        add(&mut b, "of b");
+        b.checkpoint(there).unwrap();
+        sync(&mut b, there, days(50));
+        let sent = {
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(|| sync(&mut c, there, days(191))))) };
+            sync(&mut b, &[&between], days(191));
+            between.act.into_inner().unwrap().is_none()
+        };
+        drop(c);
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open(&home("c"), 13);
+        for _ in 0..4 {
+            sync(&mut c, there, days(192));
+            sync(&mut b, there, days(192));
+        }
+        for text in ["early", "late"] {
+            let shown = [&b, &c].map(|db| db.list(&T, 30).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some(text)));
+            let asked = c.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes()));
+            if sent && shown != [true; 2] && !asked {
+                wrong.push(format!("call {call}: {text} shown {shown:?}, not asked"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// One who has the new keys first is put back from a copy, plays once and syncs:
+/// the play is made again in a new log. Those without the keys then settle a
+/// checkpoint that knows of neither log. The play is counted once
+#[test]
+fn a_play_made_again_is_not_made_again_for_a_checkpoint_of_others() {
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("c"), 13, 0));
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        let old = add(&mut a, "of a");
+        if on(0) {
+            add(&mut b, "of b");
+        }
+        sync(&mut a, &boxes, days(0));
+        sync(&mut c, &boxes, days(0));
+        drop(b);
+        copy_dir(&home("b"), &home("copy"));
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        a.edit(&T, |e| e.delete(old)).unwrap();
+        a.checkpoint(&boxes).unwrap();
+        if on(1) {
+            sync(&mut b, &boxes, days(0));
+        }
+        sync(&mut c, &boxes, days(0));
+        if on(2) {
+            let _ = b.checkpoint(&boxes);
+        }
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(0));
+        drop(b);
+        std::fs::remove_dir_all(home("b")).unwrap();
+        copy_dir(&home("copy"), &home("b"));
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        b.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        if on(3) {
+            sync(&mut a, &boxes, days(0));
+        }
+        sync(&mut b, &boxes, days(0));
+        // a second checkpoint, of the two without the keys
+        for _ in 0..if on(4) { 2 } else { 1 } {
+            let _ = a.checkpoint(&boxes);
+            sync(&mut c, &boxes, days(0));
+        }
+        if on(5) {
+            sync(&mut b, &boxes, days(0));
+        }
+        drop((a, c));
+        let (mut a, mut c) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("c"), 13, 1));
+        for _ in 0..5 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        let total = [&a, &b, &c].map(|db| db.total(&T, [7; 16], PLAYS));
+        let asked = b.unsent().iter().filter(|u| u.field == "plays").count() as u64;
+        if total.iter().any(|t| t + asked != 1) {
+            wrong.push(format!("way {way:06b}: {total:?} of 1 play, asked about {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

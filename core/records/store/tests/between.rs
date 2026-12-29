@@ -670,7 +670,7 @@ thread_local! {
 
 /// One history found by the long search, as it was found
 fn found(seed: u64, set: &[(&'static str, u64)]) {
-    SET.with(|s| *s.borrow_mut() = [&[("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_STEPS", 40)], set].concat());
+    SET.with(|s| *s.borrow_mut() = [set, &[("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_STEPS", 40)]].concat());
     history(seed, false, &Less::default());
 }
 
@@ -695,6 +695,13 @@ fn notes_sent_while_another_syncs_under_new_keys_outlast_a_folder_put_back() {
 #[test]
 fn what_one_without_the_new_keys_wrote_shows_to_who_had_them_first() {
     found(704464, &[("BETWEEN_KINDS", 1), ("BETWEEN_BOXES", 1)]);
+}
+
+/// A folder is put back while others sync. After each sync the app's copy counts
+/// as many plays as the records do
+#[test]
+fn the_apps_copy_counts_as_the_records_do_after_a_folder_is_put_back() {
+    found(712182, &[("BETWEEN_DAYS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0)]);
 }
 
 fn env(name: &str, or: u64) -> u64 {
