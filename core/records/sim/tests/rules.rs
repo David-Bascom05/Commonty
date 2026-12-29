@@ -895,3 +895,36 @@ fn a_member_who_numbers_low_hides_no_ones_changes() {
     assert_eq!(value(&a, "honest"), value(&b, "honest"), "b's change never shows to a");
     assert_eq!(value(&a, "lie"), value(&b, "lie"), "the member's own differs");
 }
+
+/// Two selves of a folder wrote under the same numbers, and the list says which
+/// one counts. In whatever order their batches come, a device shows what it does
+/// once it is opened again: not the first of the other self's for good, because
+/// it stood alone for a while
+#[test]
+fn of_two_selves_the_same_counts_in_any_order() {
+    let (mut one, mut two) = (Liar::new(B), Liar::new(B));
+    let batch = |self_: &mut Liar, field: &str, num: u64| {
+        let plain = Batch { log: B, n: self_.n, num, prev: self_.prev, seen: Vec::new(), ack: None, ops: vec![op(field, field)] }.encode();
+        self_.prev = hash(&plain);
+        self_.n += 1;
+        (self_.n - 1, SimSeal.seal(&B, self_.n - 1, &plain))
+    };
+    let all = [batch(&mut one, "one", 1), batch(&mut one, "one after", 2), batch(&mut two, "two", 1), batch(&mut one, "one last", 3)];
+    let mut acc = access(&[A, B]);
+    acc.remove(B, one.n, one.prev);
+    let shows = |d: &Device| ["one", "one after", "one last", "two"].map(|f| value(d, f).is_some());
+    for order in 0..256usize {
+        let at: Vec<usize> = (0..4).map(|i| order >> (2 * i) & 3).collect();
+        let mut some = device(A, &acc);
+        for i in &at {
+            some.receive(B, all[*i].0, &all[*i].1);
+            // as on opening: all of it is here before any of it is folded
+            let mut now = device(A, &acc);
+            for (l, n, b) in some.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect::<Vec<_>>() {
+                now.receive(l, n, &b);
+            }
+            now.replace_access(acc.clone());
+            assert_eq!(shows(&some), shows(&now), "in the order {at:?}, after {i}");
+        }
+    }
+}

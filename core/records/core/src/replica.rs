@@ -778,7 +778,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         // a second batch under an applied number undoes it, and where
         // a log forked anything of it may say which one counts. One of its own
         // read back may stand on what is not here yet
-        if n < count(&self.fold.applied, &log) || log == self.log || self.lacking.contains_key(&log) || self.forks.contains_key(&log) {
+        if n < count(&self.fold.applied, &log) || log == self.log || self.lacking.contains_key(&log) || self.forks.contains_key(&log) || self.undone(&log) {
             self.refold();
         } else {
             self.note_shut(&log, n);
@@ -789,6 +789,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.settle();
         self.shed();
         true
+    }
+
+    /// Whether the last batch applied of a closed log is not the one that counts,
+    /// now that more is here: alone under its number it stood for a while, and
+    /// what came since goes on from another
+    fn undone(&self, log: &LogId) -> bool {
+        let Some(head) = self.fold.applied.get(log).filter(|_| self.access.cut(log).is_some()) else { return false };
+        let at = head.count.checked_sub(1).filter(|at| self.held.contains_key(&(*log, *at)));
+        at.is_some_and(|at| self.chosen(log, at).is_none_or(|h| h.hash != head.last))
     }
 
     /// Where a log is two from its next number on: the end of the longest run of
