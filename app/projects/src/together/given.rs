@@ -281,7 +281,8 @@ fn people(s: &Sitting, record: &str, project: &str, shared: &mut Shared) -> Resu
 pub fn guests(s: &Sitting, project: &str, make: bool) -> Result<serde_json::Value, String> {
     let device = s.device();
     let team = s.memory(|o: &mut crate::Open| Some(o.ws.as_ref()?.teams.iter().find(|e| e.team.projects().iter().any(|p| p.id == project))?.team.id.clone())).flatten().ok_or("no such project")?;
-    let mut known = Known::read(device);
+    let began = Known::read(device);
+    let mut known = began.clone();
     let shared = known.0.get(&team).ok_or("A guest is added to a project of a team in a family or an organisation")?.clone();
     if make && !shared.projects.contains_key(project) {
         if !shared.writes() {
@@ -289,7 +290,7 @@ pub fn guests(s: &Sitting, project: &str, make: bool) -> Result<serde_json::Valu
         }
         known.0.get_mut(&team).ok_or("no such team")?.projects.insert(project.into(), Given::default());
         round(s, &shared.space, project, &mut known, true, false)?;
-        known.keep(device)?;
+        known.clone().keep_since(device, &began)?;
     }
     let given = known.0.get(&team).and_then(|s| s.projects.get(project));
     let all: Vec<_> = given.into_iter().flat_map(|g| &g.people).filter(|(_, p)| p.guest && p.level() >= WRITE).map(|(k, p)| serde_json::json!({ "key": k, "name": p.name })).collect();
