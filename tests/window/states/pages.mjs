@@ -58,6 +58,9 @@ await look({
     await press(".pstar button", "star");
     await see("document.querySelector('.pstar button').ariaPressed === 'false'", "the star does not let the page go");
     await shot("corner");
+    // an icon is added, and is offered no longer
+    await press(".ptop c-button button", "Add icon");
+    await see("document.querySelector('.pages-screen .picon:not(.none)') && !document.querySelector('.ptop c-button').checkVisibility()", "Add icon adds none, or stays");
     // a file is chosen by its name, typed at once
     await press(".filecard c-button button", "Choose file");
     if (await see("document.querySelector('.pages-pop c-search input')", "no list of files")) {
