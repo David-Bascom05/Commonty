@@ -273,7 +273,7 @@ MAY = {
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
         "a copy of it was set aside": "whole_or_aside",
-        OWN: "shut_since",
+        OWN: "shut_since laid_out remake_other",
     },
     "core/records/store/src/store.rs": {
         "a link left over where the box lost one before it: what it says is on this disk first, and said again after": "clear_left_over follow_first",
