@@ -42,7 +42,7 @@ export function synced(p) {
   }
   async function copy(name, lines) {
     copied = { name, text: words(lines) || "Synced block" };
-    await navigator.clipboard.writeText(copied.text);
+    try { await navigator.clipboard.writeText(copied.text); } catch { p.fail("Could not copy"); return; }
     p.toast("Copied. Paste it where it should stand too");
   }
 

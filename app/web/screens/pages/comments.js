@@ -44,6 +44,13 @@ export function comments({ ask, fail, flush }) {
     if (t) panel(v, null, t.id);
   }
 
+  // a line painted anew has other letters in the page than those that were marked
+  function painted(v) {
+    let soon = 0;
+    new MutationObserver(() => { if (soon || !(v.threads ?? []).some((t) => t.at && !t.resolved)) return; soon = requestAnimationFrame(() => { soon = 0; if (v.title.isConnected) light(v); }); })
+      .observe(v.ed.body, { childList: true, characterData: true, subtree: true });
+  }
+
   function mark(v) {
     light(v);
     for (const m of v.ed.body.querySelectorAll(".cmark")) m.remove();
@@ -59,7 +66,7 @@ export function comments({ ask, fail, flush }) {
   async function read(v) {
     v.threads = (await ask({ do: "comment_list", page: v.mirror.id })).threads;
     for (const t of v.threads) if (t.at) t.stood = textOf(v, t.block)?.textContent.slice(...t.at) ?? "";
-    if (!v.presses) { v.presses = true; v.ed.body.addEventListener("click", () => pressed(v)); v.ed.body.addEventListener("input", () => again(v)); }
+    if (!v.presses) { v.presses = true; v.ed.body.addEventListener("click", () => pressed(v)); v.ed.body.addEventListener("input", () => again(v)); painted(v); }
     mark(v);
     if (shown?.v === v && shown.el.isConnected) shown.draw();
   }

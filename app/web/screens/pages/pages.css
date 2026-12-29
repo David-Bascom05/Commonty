@@ -132,7 +132,7 @@
 .pages-screen .pinset { display: block; padding: 10px 0; }
 /* lines that stand in several places: what is synced has a line beside it */
 .pages-screen .psynced { display: block; margin-top: 6px; }
-.pages-screen .psynced .syhead { display: flex; margin-left: -8px; }
+.pages-screen .psynced .syhead { display: flex; }
 .pages-screen .psynced .syname { color: var(--ink-4); }
 .pages-screen .sybox { padding-left: 26px; }
 .pages-screen .psynced.shows { border-left: 2px solid var(--edge); padding-left: 10px; }
@@ -303,7 +303,8 @@
 .pages-screen .cquote button { max-width: 100%; border-left: 3px solid var(--edge); border-radius: 0; font-weight: 400; }
 .pages-screen .cquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* words somebody commented on, as they stand in the page */
-.pages-screen .blk .txt::highlight(commented) { background: var(--mark); }
+/* (words in bold or in a colour are in elements of their own, which do not take it from the line) */
+.pages-screen .blk .txt::highlight(commented), .pages-screen .blk .txt *::highlight(commented) { background: var(--mark); }
 .pages-screen .cdo { display: flex; justify-content: space-between; width: 100%; }
 .pages-screen .blk > .cmark { align-self: center; margin: -4px 0; }
 .pages-screen .cnew,
