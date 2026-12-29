@@ -13,6 +13,12 @@ import { el } from "../../kit/dom.js";
 // one that did not come in, told as "its name: why"
 const missed = (f) => { const at = f.indexOf(": "); return el("c-row", { icon: "warn", title: at < 0 ? f : f.slice(0, at), meta: at < 0 ? "" : f.slice(at + 2) }); };
 
+// The page is drawn afresh when a look ends, maybe while a folder is stopped on
+// the one before: the changes begun and answered are counted for both, and the
+// one that shows looks again after each
+let changes = 0;
+const shown = new Set();
+
 export function watched({ title, ask, when, fail, stopping, words = { going: "Backing up", missed: "not sent", now: "Back up now", act: "Back up" }, note, which = false }) {
   const button = (label, onclick, more) => el("c-button", { label, variant: "secondary", size: "small", onclick, ...more });
   const folders = el("div", { className: "card rows" });
@@ -31,18 +37,22 @@ export function watched({ title, ask, when, fail, stopping, words = { going: "Ba
   };
   // One that answers without the folders (a pass begun, a picker closed) is
   // asked for; so is one while something was changed, which may be from before
-  let changes = 0; // begun, and answered
   const get = async (what, more = {}) => {
     const change = what !== "view", at = change ? ++changes : changes;
     try {
-      const b = await ask(what, more).finally(() => { if (change) changes++; });
+      const b = await ask(what, more).finally(() => {
+        if (!change) return;
+        changes++;
+        for (const other of shown) if (other !== look) other();
+      });
       if (b.folders && changes === at + change) show(b); else await get("view");
     } catch (e) { fail(e); }
   };
+  const look = () => get("view");
   return {
     section: el("section", { className: "sect" }, el("div", { className: "sect-head" }, el("h2", { text: title }),
       button("Add a folder", () => get("add"), { icon: "plus" })), folders),
-    start: () => get("view"),
-    leave() { left = true; clearTimeout(again); },
+    start() { shown.add(look); return look(); },
+    leave() { left = true; shown.delete(look); clearTimeout(again); },
   };
 }

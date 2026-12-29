@@ -85,3 +85,28 @@ test("a stopped folder does not come back with an older answer", async () => {
   while (waits.length) { const [what, d] = waits.shift(); assert.equal(what, "view"); d(real); await settle(); }
   assert.ok(!drawn(), "it is drawn again");
 });
+
+// a look that ends draws the settings afresh, maybe just as Stop is pressed:
+// the page drawn then hears of it, whichever answer comes first
+test("a folder stopped on the page before does not stay on the one drawn after", async () => {
+  const line = { folders: [{ at: 0, name: "Scans" }], last: 5, lastSent: 0, running: false, failed: [] }, none = { ...line, folders: [] };
+  const settle = () => new Promise((d) => setImmediate(d));
+  for (const order of ["drawn, then stopped", "stopped, then drawn"]) {
+    for (const first of ["view", "remove"]) {
+      const waits = [];
+      let real = line;
+      const page = () => watched({ title: "Folders", when: String, fail: assert.fail, stopping: (n) => `Stop ${n}`, ask: (what) => new Promise((d) => waits.push([what, d])) });
+      const answer = async (which, b) => { const i = waits.findIndex(([what]) => what === which); waits.splice(i, 1)[0][1](b); await settle(); };
+      const before = page(), after = page();
+      before.start(); await answer("view", line);
+      const stop = () => all(before.section).find((e) => e.says === "Stop Scans").onclick(), draw = () => { before.leave(); after.start(); };
+      for (const f of order.startsWith("drawn") ? [draw, stop] : [stop, draw]) f();
+      // the look was read before the folder was gone
+      for (const which of first === "view" ? ["view", "remove"] : ["remove", "view"]) { if (which === "remove") real = none; await answer(which, which === "remove" ? none : line); }
+      for (let i = 0; waits.length && i < 20; i++) await answer(waits[0][0], real);
+      assert.ok(!waits.length, "it asks on and on");
+      assert.ok(!all(after.section).some((e) => e.title === "Scans"), `it is still there: ${order}, ${first} answered first`);
+      after.leave();
+    }
+  }
+});
