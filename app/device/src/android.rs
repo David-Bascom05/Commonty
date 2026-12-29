@@ -328,6 +328,16 @@ pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
 /// The translator's microphone service: "off", "on", or "echo" (on, taking
 /// the phone's own voice out of what it hears). Turning it on asks for the
 /// permission the first time, and only with the app in front
+/// Whether the microphone may be used, asking the person the first time
+pub fn translate_ask() -> Result<(), String> {
+    call("translateAsk", "").map(|_| ())
+}
+
+/// This app's own page in the phone's settings, with its permissions
+pub fn app_settings() -> Result<(), String> {
+    call("appSettings", "").map(|_| ())
+}
+
 pub fn translate_mic(mode: &str) -> Result<(), String> {
     call("translateMic", mode).map(|_| ())
 }
@@ -337,8 +347,10 @@ pub fn translate_mic(mode: &str) -> Result<(), String> {
 pub trait Told: Send + Sync {
     /// the next of the microphone's sound, 16 kHz, one channel; wiped after
     fn heard(&self, sound: &[i16]);
-    /// Stop in the notification, or the microphone lost
-    fn ended(self: Arc<Self>);
+    /// Stop in the notification, or the microphone `lost`
+    fn ended(self: Arc<Self>, lost: bool);
+    /// the microphone's sound goes to a call or another app, or is back
+    fn held(self: Arc<Self>, on: bool);
     /// the voice starts or stops being heard, on the speaker or the earbuds
     fn playing(&self, speaker: bool, on: bool);
     /// utterance `id` is over, said or not
@@ -369,9 +381,16 @@ pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNI
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>) {
+pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, lost: jboolean) {
     if let Some(to) = told() {
-        to.ended();
+        to.ended(lost != 0);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateService_held<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, on: jboolean) {
+    if let Some(to) = told() {
+        to.held(on != 0);
     }
 }
 

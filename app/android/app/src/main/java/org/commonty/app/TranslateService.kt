@@ -16,6 +16,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
@@ -35,7 +36,7 @@ class TranslateService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             // the person's Stop, in the notification: the app is told
-            ended()
+            ended(false)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -62,7 +63,7 @@ class TranslateService : Service() {
             ServiceCompat.startForeground(this, NOTE, note, type)
         } catch (e: Exception) {
             // refused from the background, or the permission taken back
-            ended()
+            ended(true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -73,7 +74,7 @@ class TranslateService : Service() {
         return START_NOT_STICKY
     }
 
-    // the permission is asked before the service is started (Phone.translateMic)
+    // the permission is asked before the service is started (Phone.translateAsk)
     @SuppressLint("MissingPermission")
     private fun listen() {
         val format = AudioFormat.CHANNEL_IN_MONO
@@ -86,7 +87,7 @@ class TranslateService : Service() {
         }
         if (r == null || r.state != AudioRecord.STATE_INITIALIZED) {
             r?.release()
-            ended()
+            ended(true)
             stopSelf()
             return
         }
@@ -98,6 +99,22 @@ class TranslateService : Service() {
             ?.let { r.preferredDevice = it }
         val canceller = if (echo && AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId) else null
         canceller?.enabled = true
+        // a call or another app may take the sound: Android then hands silence
+        // here, and says so
+        val watch = if (Build.VERSION.SDK_INT >= 29) {
+            object : AudioManager.AudioRecordingCallback() {
+                private var was = false
+
+                override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                    val now = configs.any { it.clientAudioSessionId == r.audioSessionId && it.isClientSilenced }
+                    if (recorder !== r || now == was) return
+                    was = now
+                    held(now)
+                }
+            }.also { r.registerAudioRecordingCallback(mainExecutor, it) }
+        } else {
+            null
+        }
         r.startRecording()
         thread = Thread {
             // a tenth of a second at a time, one buffer, wiped after use
@@ -109,6 +126,12 @@ class TranslateService : Service() {
                 if (n > 0 && recorder === r) heard(sound, n)
                 sound.fill(0)
             }
+            // the read failed, and nobody asked it to end
+            if (recorder === r) {
+                ended(true)
+                stopSelf()
+            }
+            if (Build.VERSION.SDK_INT >= 29 && watch != null) r.unregisterAudioRecordingCallback(watch)
             canceller?.release()
             r.release()
         }.also { it.start() }
@@ -130,7 +153,10 @@ class TranslateService : Service() {
 
     private external fun heard(sound: ShortArray, length: Int)
 
-    private external fun ended()
+    // `lost`: not the person's Stop
+    private external fun ended(lost: Boolean)
+
+    private external fun held(on: Boolean)
 
     companion object {
         const val ECHO = "echo"

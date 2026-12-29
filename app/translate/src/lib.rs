@@ -42,8 +42,11 @@ pub trait Host: Send + Sync {
     /// The person picks a folder, and the listed files it holds are copied
     /// into `into` as `<name>.picked`. False: they picked none
     fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>;
-    /// The microphone opened, asking for it the first time; its sound then
-    /// goes to `Translate::hear`. `echo`: the phone will speak, so its own
+    /// Whether the microphone may be used, asking the person the first time
+    fn mic_ask(&self) -> Result<(), String>;
+    /// The phone's page where a person allows what they refused
+    fn mic_settings(&self);
+    /// The microphone opened; its sound then goes to `Translate::hear`. `echo`: the phone will speak, so its own
     /// voice is to be taken out of what it hears. Opened already, it is only
     /// set to that
     fn mic_start(&self, echo: bool) -> Result<(), String>;
@@ -97,8 +100,27 @@ struct Download {
     adding: AtomicBool,
     cancel: AtomicBool,
     got: AtomicU64,
+    /// what was here when it began to wait for the network
+    stuck: AtomicU64,
     problem: Mutex<Option<String>>,
 }
+
+impl Download {
+    // a while later the network is tried again; false once it was cancelled
+    fn again(&self) -> bool {
+        let end = Instant::now() + AGAIN;
+        while Instant::now() < end {
+            if self.cancel.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        !self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+/// How long a download waits before it looks for the network again
+const AGAIN: Duration = Duration::from_secs(3);
 
 /// The engine with its models read. Work behind the window holds it too, until
 /// `_wanted` goes: that gives the memory back, and whoever lets go of the
@@ -132,6 +154,10 @@ pub struct Translate {
     epoch: AtomicU64,
     /// its sitting is over: nothing starts any more
     over: AtomicBool,
+    /// the microphone was refused at the last start
+    refused: AtomicBool,
+    /// the phone gives the microphone's sound to a call or another app
+    held: AtomicBool,
     download: Arc<Download>,
     /// when the running talk last counted as use
     used: Mutex<Option<std::time::Instant>>,
@@ -163,6 +189,8 @@ impl Translate {
             used: Mutex::new(None),
             epoch: AtomicU64::new(0),
             over: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
+            held: AtomicBool::new(false),
             download: Arc::default(),
         }
     }
@@ -344,6 +372,10 @@ impl Translate {
             return Ok(());
         }
         let mine = self.epoch.load(Ordering::SeqCst);
+        // before the models are read: that takes seconds
+        let asked = self.host.mic_ask();
+        self.refused.store(asked.is_err(), Ordering::SeqCst);
+        asked?;
         let c = self.choices();
         let engine = self.loaded()?;
         let talk = Talk { theirs: other(c.yours), mine: c.yours, listen_only: c.listen_only };
@@ -377,6 +409,7 @@ impl Translate {
                 speech.clear();
                 speech.pace(c.faster);
             }
+            self.held.store(false, Ordering::SeqCst);
             self.running.store(true, Ordering::SeqCst);
             talk.id
         };
@@ -432,7 +465,7 @@ impl Translate {
         // nothing back
         let Some(mut text) = speech.piece(line, solid) else { return };
         let c = self.choices();
-        if let Some(out) = self.out(&c, lang).filter(|_| c.speak && self.running()) {
+        if let Some(out) = self.out(&c, lang).filter(|_| c.speak && self.running() && !self.held.load(Ordering::SeqCst)) {
             speech.add(out, text, lang, Instant::now(), after_ms);
         } else {
             text.zeroize();
@@ -494,6 +527,20 @@ impl Translate {
     /// the speaker
     pub fn earbuds_gone(&self) {
         lock(&self.speech).hush(Out::Earbuds);
+    }
+
+    /// The phone gives the microphone's sound to a call or another app, or
+    /// gives it back. Nothing is said aloud meanwhile; the talk goes on after
+    pub fn held(&self, on: bool) {
+        if self.held.swap(on, Ordering::SeqCst) != on && on {
+            self.hush();
+        }
+    }
+
+    /// The microphone failed: the talk stops, and the screen says why
+    pub fn mic_lost(&self) {
+        self.stop();
+        lock(&self.talk).error = Some("The microphone stopped. Press Start to go on.".into());
     }
 
     // one more stop, and whether it was running: under the talk's lock, so a
@@ -586,8 +633,17 @@ impl Translate {
             let metered = || !me.choices().mobile_data && me.host.metered();
             let dir = me.models();
             let fetch = Fetch { manifest: &me.manifest, dir: &dir, cancel: &me.download.cancel, got: &me.download.got, metered: &metered };
-            let ended = fetch.run();
-            *lock(&me.download.problem) = ended.err().as_ref().and_then(Stopped::words);
+            loop {
+                let ended = fetch.run().err();
+                me.download.stuck.store(me.download.got.load(Ordering::SeqCst), Ordering::SeqCst);
+                *lock(&me.download.problem) = ended.as_ref().and_then(Stopped::words);
+                if !ended.is_some_and(|e| e.waits()) || !me.download.again() {
+                    break;
+                }
+            }
+            if me.download.cancel.load(Ordering::SeqCst) {
+                *lock(&me.download.problem) = None;
+            }
             if !me.over.load(Ordering::SeqCst) {
                 let _ = std::fs::remove_file(me.unfinished());
             }
@@ -646,6 +702,8 @@ impl Translate {
         let dir = self.models();
         let downloading = self.download.running.load(Ordering::SeqCst);
         let here = if downloading { self.download.got.load(Ordering::SeqCst) } else { self.manifest.here(&dir) };
+        // more came since: it waits no longer
+        let moves = downloading && here != self.download.stuck.load(Ordering::SeqCst);
         let models = json!({
             "published": self.manifest.published(),
             "listed": self.manifest.listed(),
@@ -654,7 +712,7 @@ impl Translate {
             "here": here,
             "ready": self.manifest.ready(&dir),
             "downloading": downloading,
-            "problem": *lock(&self.download.problem),
+            "problem": lock(&self.download.problem).as_ref().filter(|_| !moves),
             "enoughMemory": self.enough_memory(),
         });
         // a voice whose answers were late is looked at again while the screen asks
@@ -680,6 +738,8 @@ impl Translate {
             "behind": talk.behind,
             "lost": talk.lost,
             "error": talk.error,
+            "refused": self.refused.load(Ordering::SeqCst),
+            "held": self.running() && self.held.load(Ordering::SeqCst),
             "voice": { "can": voice.can(), "missing": missing, "behind": c.speak && self.running() && late, "earbuds": c.speak && voice.earbuds() },
         })
     }
@@ -758,6 +818,7 @@ impl Translate {
                     self.rest();
                 }
             }
+            "micSettings" => self.host.mic_settings(),
             "voiceSettings" => self.host.voice().settings(),
             "download" => self.download()?,
             "add" => self.add()?,
