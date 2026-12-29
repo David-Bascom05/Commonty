@@ -52,12 +52,22 @@ MAY = {
     "app/core/src/files.rs": {OWN: "replace_file"},
     "app/device/src/account.rs": {
         "the step was taken, can never be, or waited a day": "send_root_step",
-        "a new try of the person's, which starts clean": "sign_in_again",
-        "signed in, and everything saved while locked moved out": "again_taken",
     },
     "app/device/src/account/add.rs": {ASKED: "stop_joining"},
+    "app/device/src/again.rs": {
+        "storage a sign-in made that did not go through; one that did was put in place first": "begin",
+        "a replaced storage once each folder to carry was listed and is empty; not listed keeps it": "emptied",
+        "the same bytes, or a later one an app keeps here, are in place; what does not read is set aside, a write never finished goes": "move_all",
+        SPENT: "not_taken taken",
+    },
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
+    "app/device/src/devkey.rs": {
+        "Passwords' keys for this device's apps, made again when gone: only once this PIN opened the device key and not them, and no unfinished entry or password made lately is sealed with them": "passwords_out",
+        "the second copy of Passwords' keys, while a new PIN is put in place: the one in place was read back the same, or is the one the device's PIN opens": "change_pin next_in_place",
+        "a spare of the device key: the device's own opened with this PIN, and no sign-in still needs the spare": "spares_out",
+        SPENT: "not_one_pin",
+    },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
@@ -65,6 +75,7 @@ MAY = {
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
+        "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
@@ -81,6 +92,9 @@ MAY = {
         "a finished job's sealed files, after its run is stored or it failed": "clear_spent",
     },
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
+    "app/keystore/src/file.rs": {CARRIES: "delete_key"},
+    "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
+    "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
         ASKED: "remove",
         SPENT: "keep_open not_sent",
