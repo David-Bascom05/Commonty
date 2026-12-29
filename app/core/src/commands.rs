@@ -48,6 +48,7 @@ pub const COMMANDS: &[&str] = &[
     "guests",
     "network",
     "computers",
+    "computer_open",
     "ai",
     "crash",
     "buckets",

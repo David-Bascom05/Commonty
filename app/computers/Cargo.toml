@@ -12,6 +12,7 @@ commonty-app-device = { path = "../device" }
 commonty-agent = { path = "../agent" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-storage = { path = "../../core/storage/store" }
+commonty-storage-core = { path = "../../core/storage/core" }
 commonty-storage-net = { path = "../../core/storage/net" }
 base64 = "0.22"
 ed25519-dalek = "2"
@@ -33,3 +34,8 @@ commonty-app-device = { path = "../device", features = ["testing"] }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ed25519-dalek = "2"
+
+# a computer's saves against the box's own side, on real disks
+# (examples/saves.rs); boxes are Linux
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+commonty-compute-box = { path = "../../core/compute/box" }

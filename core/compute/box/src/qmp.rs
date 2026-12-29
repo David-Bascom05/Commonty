@@ -115,6 +115,11 @@ impl Line {
         Ok(buf)
     }
 
+    /// The line's two ends, for a protocol that is not lines (nbd.rs)
+    pub fn ends(&mut self) -> (&mut ChildStdin, &mut BufReader<ChildStdout>) {
+        (&mut self.out, &mut self.lines)
+    }
+
     /// One line to the VM
     pub fn send_line(&mut self, msg: &[u8]) -> Result<(), String> {
         self.send(msg)
@@ -152,6 +157,38 @@ pub fn b64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Base64 as `b64` writes it, or None
+pub fn unb64(text: &str) -> Option<Vec<u8>> {
+    let t = text.as_bytes();
+    if t.len() % 4 != 0 {
+        return None;
+    }
+    let pad = t.iter().rev().take_while(|b| **b == b'=').count();
+    if pad > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(t.len() / 4 * 3);
+    let (mut n, mut bits) = (0u32, 0);
+    for b in &t[..t.len() - pad] {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        n = (n << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((n >> bits) as u8);
+            n &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 /// A file written in the guest through its agent: opened, written whole,

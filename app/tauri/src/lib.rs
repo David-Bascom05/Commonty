@@ -138,6 +138,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::computer_open,
         commands::ai,
         commands::crash,
         commands::buckets,
@@ -686,6 +687,12 @@ pub fn run() {
                     if g.load_for(&src).is_ok() && g.worlds_due(&*src) {
                         device.behind("games", move |_| g.worlds_pass(&src, None));
                     }
+                }
+                // computers' daily saves (kept.rs), by a computer: a phone
+                // would take gigabytes over its own connection. One left off
+                // when going back was cut short is mended by either
+                if !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on() {
+                    commonty_app_computers::kept::tick(&device, cfg!(desktop));
                 }
                 if synced {
                     new_mail(&handle, &device);

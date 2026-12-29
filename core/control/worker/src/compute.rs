@@ -412,8 +412,10 @@ pub fn past_any_box(b: &Candidate, cap: Res) -> String {
 
 /// The library's images boxes build for computers now, and the OS word a
 /// box's order names (images.md, Migration: the fleet's NixOS is
-/// commonty/nixos); a member's own images follow once boxes build them
-pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos")];
+/// commonty/nixos), NixOS first: the library's fleet images for computers and
+/// no others (.github/tests/test_computer_images.py); a member's own images
+/// follow once boxes build them
+pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos"), ("commonty/ubuntu", "ubuntu"), ("commonty/debian", "debian"), ("commonty/fedora", "fedora")];
 
 pub fn image_os(id: &str) -> Option<&'static str> {
     IMAGES.iter().find(|(i, _)| *i == id).map(|(_, o)| *o)
@@ -617,6 +619,13 @@ impl Computers {
         })
     }
 
+    /// The OS words of the images some box that may run the member's
+    /// computers has ready: what the app offers for a new one
+    pub fn ready(boxes: &[Candidate]) -> Vec<&'static str> {
+        let on = |b: &Candidate, os: &str| b.capacity().is_some() && b.active && (b.ours || b.genuine) && b.kvm && b.images.iter().any(|i| i == os);
+        IMAGES.iter().map(|(_, os)| *os).filter(|os| boxes.iter().any(|b| on(b, os))).collect()
+    }
+
     /// The largest computer the member could make now by their choice, on
     /// one box: the cores and memory free there under the same rules as
     /// `choose` (room on the box, the half rule for My
@@ -649,6 +658,19 @@ impl Computers {
             }
         }
         best
+    }
+
+    /// `room` as the app reads it, for each OS that has a box ready (`ready`):
+    /// only boxes that hold its image count
+    pub fn rooms(&self, owner: &str, boxes: &[Candidate], policy: &Policy) -> std::collections::BTreeMap<&'static str, serde_json::Value> {
+        Self::ready(boxes).into_iter().map(|os| (os, self.room_shown(owner, os, boxes, policy))).collect()
+    }
+
+    /// `room` for either choice: `{"any", "mine"}`
+    pub fn room_shown(&self, owner: &str, os: &str, boxes: &[Candidate], policy: &Policy) -> serde_json::Value {
+        let one = |mine_only| self.room(owner, mine_only, os, boxes, policy)
+            .map(|(r, b)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory, "box": b.name }));
+        serde_json::json!({ "any": one(false), "mine": one(true) })
     }
 
     pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
@@ -1696,6 +1718,17 @@ pub(crate) mod tests {
         c.allowances.insert(owner.clone(), Counted { all: tight.always_on, own, ..Default::default() });
         assert_eq!(c.room(&owner, false, "nixos", &boxes, &tight).unwrap().1.id, 5);
         assert!(c.room(&owner, false, "ubuntu", &boxes, &p).is_none(), "no box has that image");
+        // each system by the boxes that hold it: only the member's own small one has Ubuntu
+        c.allowances.insert(owner.clone(), Counted { all: p.always_on, own, ..Default::default() });
+        let mut boxes = boxes;
+        boxes[1].images.push("ubuntu".into());
+        let rooms = c.rooms(&owner, &boxes, &p);
+        assert_eq!(rooms.keys().copied().collect::<Vec<_>>(), ["nixos", "ubuntu"]);
+        assert_eq!(rooms["nixos"], c.room_shown(&owner, "nixos", &boxes, &p));
+        assert_eq!((&rooms["nixos"]["any"]["box"], &rooms["ubuntu"]["any"]["box"]), (&boxes[0].name.clone().into(), &boxes[1].name.clone().into()));
+        assert_eq!(rooms["ubuntu"]["any"]["memory"], 8 * GIB - OVERHEAD);
+        let a = Ask { cpu_millis: 4000, memory: 8 * GIB - OVERHEAD + (1 << 20), os: "ubuntu".into(), ..ask("1123456789abcdef", "two") };
+        assert!(c.choose(&owner, &a, &boxes, &p).is_err());
     }
 
     #[test]
@@ -1751,5 +1784,8 @@ pub(crate) mod tests {
         let by_id = Ask { image: Some("commonty/nixos".into()), os: String::new(), ..ask("0123456789abcdef", "dev") };
         assert!(by_id.check().is_ok());
         assert_eq!(by_id.os_word(), "nixos");
+        let ubuntu = Ask { image: Some("commonty/ubuntu".into()), os: String::new(), ..ask("0123456789abcdef", "dev") };
+        assert!(ubuntu.check().is_ok());
+        assert_eq!(ubuntu.os_word(), "ubuntu");
     }
 }

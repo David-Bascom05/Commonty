@@ -206,8 +206,11 @@ crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: 
 crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
 crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize
 crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn ready(boxes: &[Candidate]) -> Vec<&'static str>
 crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
 crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
+crate::compute: impl Computers :: pub fn room_shown(&self, owner: &str, os: &str, boxes: &[Candidate], policy: &Policy) -> serde_json::Value
+crate::compute: impl Computers :: pub fn rooms(&self, owner: &str, boxes: &[Candidate], policy: &Policy) -> std::collections::BTreeMap<&'static str, serde_json::Value>
 crate::compute: impl Default for Policy
 crate::compute: impl Kept
 crate::compute: impl Kept :: pub fn held(&self) -> Res

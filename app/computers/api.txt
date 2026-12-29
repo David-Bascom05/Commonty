@@ -1,12 +1,18 @@
 # commonty-app-computers: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod reach
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod terminal
 crate: impl Service for Computers
 crate: pub fn register()
 crate: pub mod computers
 crate: pub mod images
+crate: pub mod kept
+crate: pub mod keys
 crate: pub mod prelude
+crate: pub mod saves
+crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] impl Door<'_>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn command_here(name: &str) -> Result<std::process::Command, String>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::terminal::Terminals))) -> Result<Value, String>
+crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Door<'a>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos", windows))] pub fn started(mut child: std::process::Child, within: std::time::Duration) -> Result<(), String>
 crate::computers: #[cfg(target_os = "linux")] pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::computers: #[cfg(target_os = "linux")] pub fn on_path_in(name: &str, path: &str) -> Option<std::path::PathBuf>
@@ -14,6 +20,8 @@ crate::computers: #[cfg(target_os = "linux")] pub fn open_terminal_linux(cmd: &s
 crate::computers: #[cfg(target_os = "linux")] pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)>
 crate::computers: #[derive(Default)] pub struct Paced
 crate::computers: impl ComputersExt for Device
+crate::computers: impl Door<'_> :: pub fn by<'a>(&'a self, keys: &'a[ed25519_dalek::SigningKey]) -> crate::keys::Login<'a>
+crate::computers: impl Door<'_> :: pub fn login(&self) -> crate::keys::Login<'_>
 crate::computers: impl KeptNows
 crate::computers: impl OfSitting for KeptKey
 crate::computers: impl OfSitting for KeptNows
@@ -37,22 +45,32 @@ crate::computers: pub fn login(username: &str) -> String
 crate::computers: pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String>
 crate::computers: pub fn login_signed(data: &str, key: &ed25519_dalek::SigningKey) -> Result<Value, String>
 crate::computers: pub fn now_shown(v: &Value, connects: &[u64]) -> Value
+crate::computers: pub fn offered(list: &Value) -> Value
 crate::computers: pub fn open_terminal(name: &str) -> Result<bool, String>
 crate::computers: pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String>
 crate::computers: pub fn room(list: &Value) -> Value
 crate::computers: pub fn shown(c: &Value, username: &str) -> Value
 crate::computers: pub fn system_disk(disk: u64) -> u64
 crate::computers: pub trait ComputersExt
+crate::computers: pub trait ComputersExt :: #[cfg(any(target_os = "linux", target_os = "macos"))] fn computer_door(&self, id: &str, name: &str) -> Result<Door<'_>, String>
 crate::computers: pub trait ComputersExt :: fn computer_address(&self, name: &str) -> Result<(String, Value), String>
+crate::computers: pub trait ComputersExt :: fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String>
 crate::computers: pub trait ComputersExt :: fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>
+crate::computers: pub trait ComputersExt :: fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String>
+crate::computers: pub trait ComputersExt :: fn computer_id(&self, name: &str) -> Result<String, String>
+crate::computers: pub trait ComputersExt :: fn computer_key_add(&self, key: &crate::keys::Kept) -> Result<(), String>
+crate::computers: pub trait ComputersExt :: fn computer_keys(&self) -> Result<(Vec<crate::keys::Kept>, Option<String>), String>
+crate::computers: pub trait ComputersExt :: fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>
+crate::computers: pub trait ComputersExt :: fn computer_offers(&self, id: &str) -> Result<Vec<ed25519_dalek::SigningKey>, String>
 crate::computers: pub trait ComputersExt :: fn computers(&self, action: &Value) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>
 crate::computers: pub trait ComputersExt :: fn computers_in(&self, sitting: &Sitting, action: &Value) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computers_kept(&self, username: &str) -> Option<Value>
 crate::computers: pub trait ComputersExt :: fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>
 crate::computers: pub trait ComputersExt :: fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>
+crate::computers: pub trait ComputersExt :: fn devices_gone(&self) -> Result<std::collections::BTreeSet<u64>, String>
 crate::computers: pub trait ComputersExt :: fn keep_computers(&self, username: &str, all: &Value)
 crate::computers: pub trait ComputersExt :: fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value)
 crate::computers: pub trait ComputersExt :: fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value
@@ -64,8 +82,143 @@ crate::images: pub fn attach(answer: &mut Value, builds: &Value)
 crate::images: pub trait ImagesExt
 crate::images: pub trait ImagesExt :: fn image_builds(&self) -> Result<Value, String>
 crate::images: pub trait ImagesExt :: fn with_builds(&self, answer: Value) -> Value
+crate::kept: #[cfg(any(target_os = "linux", target_os = "macos"))] impl OfSitting for Closed
+crate::kept: #[cfg(any(target_os = "linux", target_os = "macos"))] impl crate::keys::Door for Live<'_>
+crate::kept: impl Live<'_>
+crate::kept: impl OfSitting for Board
+crate::kept: impl Source for Live<'_>
+crate::kept: pub fn shown(all: &[(u64, String)], what: Option<&str>, step: &Step, error: Option<(&str, &str)>) -> Value
+crate::kept: pub fn tick(d: &Device, daily: bool)
+crate::kept: pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<Value, String>
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] impl Drop for Whole
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] impl Login<'_>
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] impl std::io::Write for Whole
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn between(s: std::net::TcpStream, address: &str)
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn end(child: &mut std::process::Child)
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn why(child: &mut std::process::Child) -> No
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a>
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a> :: pub carry: &'a dyn Fn(std::net::TcpStream)
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a> :: pub keys: &'a[SigningKey]
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a> :: pub ssh: std::process::Command
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Login<'a> :: pub user: &'a str
+crate::keys: #[cfg(any(target_os = "linux", target_os = "macos"))] pub struct Whole(pub std::net::TcpStream)
+crate::keys: #[derive(Clone)] pub struct Kept
+crate::keys: #[derive(Clone)] pub struct Kept :: pub at: u64
+crate::keys: #[derive(Clone)] pub struct Kept :: pub gone: BTreeSet<u64>
+crate::keys: #[derive(Clone)] pub struct Kept :: pub key: SigningKey
+crate::keys: #[derive(Clone)] pub struct Kept :: pub of: String
+crate::keys: #[derive(Clone, Debug, PartialEq)] pub enum No
+crate::keys: #[derive(Clone, Debug, PartialEq)] pub enum No :: Else(String)
+crate::keys: #[derive(Clone, Debug, PartialEq)] pub enum No :: NotLetIn
+crate::keys: #[derive(Debug, PartialEq)] pub enum Look
+crate::keys: #[derive(Debug, PartialEq)] pub enum Look :: Closed
+crate::keys: #[derive(Debug, PartialEq)] pub enum Look :: Fine
+crate::keys: #[derive(Debug, PartialEq)] pub enum Look :: Later
+crate::keys: impl Login<'_> :: pub fn run(self, script: &str) -> Result<(), No>
+crate::keys: impl Login<'_> :: pub fn start(mut self, more: &[String], script: Option<&str>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No>
+crate::keys: pub const FOLDER: &str
+crate::keys: pub const OFFERED: usize
+crate::keys: pub fn line(k: &SigningKey) -> String
+crate::keys: pub fn look(w: &dyn Door, id: &str) -> Result<Look, String>
+crate::keys: pub fn made(of: &str, at: u64, gone: BTreeSet<u64>) -> Result<Kept, String>
+crate::keys: pub fn offered(all: &[Kept], id: &str, own: Option<&SigningKey>) -> Vec<SigningKey>
+crate::keys: pub fn path(k: &Kept) -> String
+crate::keys: pub fn read(path: &str, bytes: &[u8]) -> Option<Kept>
+crate::keys: pub fn written(k: &Kept) -> Zeroizing<Vec<u8>>
+crate::keys: pub trait Door
+crate::keys: pub trait Door :: fn gone(&self) -> Result<BTreeSet<u64>, String>
+crate::keys: pub trait Door :: fn login(&self, id: &str, key: &SigningKey, script: &str) -> Result<(), No>
+crate::keys: pub trait Door :: fn now(&self) -> u64
+crate::keys: pub trait Door :: fn own(&self) -> Result<SigningKey, String>
+crate::keys: pub trait Door :: fn sent(&self) -> bool
+crate::keys: pub trait Door :: fn store(&self, key: &Kept) -> Result<(), String>
+crate::keys: pub trait Door :: fn stored(&self) -> Result<Vec<Kept>, String>
 crate::prelude: pub use crate::computers::ComputersExt
 crate::prelude: pub use crate::images::ImagesExt
+crate::reach: #[derive(Clone, Debug, PartialEq)] pub struct Port
+crate::reach: #[derive(Clone, Debug, PartialEq)] pub struct Port :: pub name: Option<String>
+crate::reach: #[derive(Clone, Debug, PartialEq)] pub struct Port :: pub port: u16
+crate::reach: #[derive(Default)] pub struct Ways(BTreeMap<String, Arc<Way>>)
+crate::reach: impl Drop for Way
+crate::reach: impl Drop for Ways
+crate::reach: impl Said
+crate::reach: impl Way
+crate::reach: impl Way :: pub fn end(&self)
+crate::reach: impl Way :: pub fn look(&self) -> Result<Value, String>
+crate::reach: impl Way :: pub fn open<'a>(&self, login: &dyn Fn() -> Login<'a>, port: u16) -> Result<u16, String>
+crate::reach: impl Way :: pub fn start(login: Login) -> Result<Way, String>
+crate::reach: impl Ways
+crate::reach: impl Ways :: pub fn add(&mut self, id: &str, way: Way) -> Arc<Way>
+crate::reach: impl Ways :: pub fn end(&mut self, id: &str)
+crate::reach: impl Ways :: pub fn of(&self, id: &str) -> Option<Arc<Way>>
+crate::reach: impl commonty_app_device::sitting::OfSitting for Ways
+crate::reach: pub const MOST_PORTS: usize
+crate::reach: pub fn listening(said: &str) -> Vec<Port>
+crate::reach: pub struct Way
+crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left
+crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left :: Busy
+crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left :: Mended
+crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left :: Nothing
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub cores: f64
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub failed: Option<String>
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub id: String
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub memory: f64
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub name: String
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub os: String
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub pending: bool
+crate::saves: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mine :: pub running: bool
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Step
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Step :: pub done: u64
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Step :: pub of: u64
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Step :: pub what: &'static str
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Disk
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Disk :: pub bytes: u64
+crate::saves: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Disk :: pub pieces: Vec<Piece>
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Piece(pub u64, pub String, pub u32, pub u32)
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub at: u64
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub cores: f64
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub disks: BTreeMap<String, Disk>
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub frozen: bool
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub memory: f64
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub name: String
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub os: String
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub packs: Vec<String>
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub save: String
+crate::saves: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Save :: pub v: u32
+crate::saves: pub const EVERY: u64
+crate::saves: pub const FOLDER: &str
+crate::saves: pub const PACK: usize
+crate::saves: pub const PIECE: u64
+crate::saves: pub fn bytes(src: &dyn Source, id: &str) -> Result<u64, String>
+crate::saves: pub fn computers(src: &dyn Source) -> Result<Vec<String>, String>
+crate::saves: pub fn delete(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<Vec<String>, String>
+crate::saves: pub fn deleted(src: &dyn Source, id: &str, packs: &[String]) -> Result<(), String>
+crate::saves: pub fn pass(src: &dyn Source, id: &str) -> Result<Option<(u64, String)>, String>
+crate::saves: pub fn put_back(src: &dyn Source, from: &str, at: u64, save: &str, to: &str, keep: bool) -> Result<(), String>
+crate::saves: pub fn read(src: &dyn Source, id: &str, at: u64, save: &str) -> Result<Save, String>
+crate::saves: pub fn resume(src: &dyn Source, id: &str) -> Result<Left, String>
+crate::saves: pub fn saves(src: &dyn Source, id: &str) -> Result<Vec<(u64, String)>, String>
+crate::saves: pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), String>
+crate::saves: pub fn taking(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<u64, String>
+crate::saves: pub fn to_let_go(all: &[Save], packs: &BTreeSet<String>, now: u64) -> (Vec<String>, Vec<String>)
+crate::saves: pub trait Source
+crate::saves: pub trait Source :: fn ask(&self, id: &str, ask: &Value, wait: Duration) -> Result<Value, String>
+crate::saves: pub trait Source :: fn back(&self, paths: &[String]) -> Result<(), String>
+crate::saves: pub trait Source :: fn change(&self, id: &str, what: &str) -> Result<(), String>
+crate::saves: pub trait Source :: fn hear(&self) -> Result<bool, String>
+crate::saves: pub trait Source :: fn here(&self) -> bool
+crate::saves: pub trait Source :: fn list(&self, prefix: &str) -> Result<BTreeMap<String, u64>, String>
+crate::saves: pub trait Source :: fn mine(&self, id: &str) -> Result<Mine, String>
+crate::saves: pub trait Source :: fn now(&self) -> u64
+crate::saves: pub trait Source :: fn read(&self, path: &str) -> Result<Vec<u8>, String>
+crate::saves: pub trait Source :: fn remove(&self, paths: &[String]) -> Result<(), String>
+crate::saves: pub trait Source :: fn room(&self) -> Result<(u64, u64), String>
+crate::saves: pub trait Source :: fn sleep(&self, d: Duration)
+crate::saves: pub trait Source :: fn tell(&self, id: &str, step: Step)
+crate::saves: pub trait Source :: fn waiting(&self) -> usize
+crate::saves: pub trait Source :: fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken
 crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub data: Vec<u8>
 crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub ended: Option<i32>

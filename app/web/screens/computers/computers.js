@@ -11,7 +11,8 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
-import { computerSettings, computersSettings } from "./settings.js";
+import { afterPurge, backupLine } from "./backups.js";
+import { computerSettings, computersSettings, terminals } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
 let sitting = 0;
@@ -57,7 +58,7 @@ export const busy = (c) => ["starting", "stopping", "purging"].includes(c.state)
 export const gone = (c) => ["trash", "purging"].includes(c.state);
 export const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
 export const fmt = (n) => String(Math.round(n * 100) / 100);
-export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "nixos" ? "NixOS" : c.os);
+export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? { nixos: "NixOS", ubuntu: "Ubuntu", debian: "Debian", fedora: "Fedora" }[c.os] ?? c.os;
 const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
 export const sshLine = (c) => `commonty computer ssh ${c.name}`;
 
@@ -268,9 +269,9 @@ function card(c) {
 
 function trashRow(c, again) {
   const row = el("c-row", { icon: "terminal", title: c.name, meta: c.state === "purging" ? "Purging" : `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`,
-    action: c.state === "purging" ? "" : "Purge", danger: true, confirm: "Purge? Its disks are erased.",
+    action: c.state === "purging" ? "" : "Purge", danger: true, confirm: "Purge? Its disks are erased. Its backups stay.",
     action2: c.state === "purging" ? "" : "Restore" });
-  row.onaction = () => ask({ do: "purge", id: c.id }).then(() => toast(`${c.name} purged`)).then(again, fail);
+  row.onaction = () => ask({ do: "purge", id: c.id }).then(() => { toast(`${c.name} purged`); return again(); }).then(() => afterPurge(c)).catch(fail);
   row.onaction2 = () => ask({ do: "restore", id: c.id }).then(again, fail);
   return row;
 }
@@ -317,7 +318,7 @@ export function newComputer(like = null) {
   const from = startsWith();
   if (like) Object.assign(from, { cores: like.cores, memory: like.memory, disk: Math.max(16, Math.round(disk(like))) });
   const name = el("c-field", { className: "cp-newname", label: "Name", mono: true, maxlength: 40, placeholder: "dev", oninput: () => { if (name.error) name.error = null; } });
-  const image = imagePicker(images, images.some((i) => i.id === from.image) ? from.image : images[0]?.id, () => sum());
+  const image = imagePicker(images, images.some((i) => i.id === from.image) ? from.image : images[0]?.id, () => fit());
   const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: from.cores }, () => sum());
   const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: from.memory }, () => sum());
   const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: from.disk }, () => sum());
@@ -330,7 +331,7 @@ export function newComputer(like = null) {
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
   let making = false;
   function fit() {
-    const r = room?.[where.value];
+    const r = room?.[image.value]?.[where.value];
     warn.hidden = where.value !== "any";
     half.hidden = where.value !== "mine";
     if (r) {
@@ -563,6 +564,7 @@ export const computer = {
         ], { align: "end" }),
       ];
       parts.pill = pill(c, now);
+      parts.backup ??= el("button", { type: "button", className: "cp-backup", hidden: true, onclick: () => go("computerSettings", { id: p.id, tab: "backups" }) });
       parts.now = nowPanel(c, now);
       parts.activity = activityPanel(now);
       root.replaceChildren(el("div", { className: "cp-one" },
@@ -572,6 +574,7 @@ export const computer = {
           el("div", { className: "cp-hero-body" },
             el("div", { className: "cp-hero-title" }, el("h1", { text: c.name }), parts.pill),
             el("p", { className: "cp-spec mono", text: `${osName(c)} · ${plural(c.cores, "core")} · ${fmt(c.memory)} GB${c.box ? ` · on ${c.box}` : ""}` }),
+            parts.backup,
             c.ours === false ? el("p", { className: "cp-warn", text: LESS_SECURE }) : null,
             failed.has(c.id) ? el("p", { className: "cp-why", role: "alert", text: failed.get(c.id) })
               : c.failed ? el("p", { className: "cp-why", text: c.failed }) : null),
@@ -581,7 +584,9 @@ export const computer = {
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              Object.assign(terminalButton(c), { disabled: c.state !== "running" })),
+              Object.assign(terminalButton(c), { disabled: c.state !== "running" }),
+              terminals() ? el("c-button", { label: "Open website or program", variant: "secondary", disabled: c.state !== "running",
+                onclick: () => import("./reach.js").then((m) => m.reachPopup(c)).catch(fail) }) : null),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
           parts.activity)));
@@ -596,6 +601,15 @@ export const computer = {
       }
     };
     const find = (l) => l.find((x) => x.id === p.id);
+    // from this device's storage: what does not come leaves the line out
+    const backups = () => {
+      if (!last || gone(last)) return;
+      ask({ do: "saves", id: p.id }).then((v) => {
+        parts.backup.hidden = false;
+        parts.backup.textContent = backupLine(v);
+        parts.backup.classList.toggle("bad", Boolean(v.error));
+      }, () => {}); // the Backups page itself says why
+    };
     // with nothing kept to show, the page itself says what went wrong
     const refresh = () => load().then((l) => draw(find(l))).catch((e) => {
       if (last) { fail(e); return; }
@@ -605,7 +619,7 @@ export const computer = {
     const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
     if (c) { draw(c); lookNow(); } else root.append(back());
-    refresh().then(lookNow);
+    refresh().then(lookNow).then(backups);
     clearInterval(ticker);
     let n = 0;
     let told = false;
@@ -615,6 +629,7 @@ export const computer = {
       // while it does not come it is asked for again, and told of once
       if (last && busy(last)) load().then((l) => { told = false; draw(find(l)); }).catch((e) => { if (!told) fail(e); told = true; });
       lookNow();
+      if (n % 4 === 0) backups();
     }, 4000);
     return root;
   },

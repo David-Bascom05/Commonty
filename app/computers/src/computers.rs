@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use commonty_storage::keys::DeviceKey;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
+use crate::kept;
 
 const GIB: u64 = 1 << 30;
 
@@ -43,10 +44,23 @@ pub fn system_disk(disk: u64) -> u64 {
 /// the one disk at least: the smallest system disk and 8 GiB of /home
 pub const MIN_DISK: u64 = 16;
 
-/// The OS images a computer may start from, as the page lists them: until
-/// the shared image library offers more (docs/design/compute.md), NixOS
+/// The library's images for computers (docs/design/images.md), as the page
+/// lists them: NixOS first
 pub fn images() -> Value {
-    json!([{ "id": "nixos", "name": "NixOS", "base": "nixos" }])
+    let name = |os: &str| match os {
+        "nixos" => "NixOS".to_string(),
+        _ => os[..1].to_ascii_uppercase() + &os[1..],
+    };
+    commonty_control_worker::compute::IMAGES.iter().map(|(_, os)| json!({ "id": os, "name": name(os), "base": os })).collect()
+}
+
+/// Those a box has ready for this member, by the controller's list; NixOS
+/// alone when it names none (no box yet, or a controller from before it did)
+pub fn offered(list: &Value) -> Value {
+    let all = images();
+    let ready = |i: &&Value| list["images"].as_array().is_some_and(|r| r.contains(&i["base"]));
+    let some: Vec<Value> = all.as_array().into_iter().flatten().filter(ready).cloned().collect();
+    if some.is_empty() { json!([all[0]]) } else { Value::Array(some) }
 }
 
 /// What the page sends to make one: cores in quarters, memory in MiB as GB
@@ -125,11 +139,12 @@ pub fn computers_only(list: &Value, username: &str) -> Vec<Value> {
 
 /// The list as the page takes it, from the controller's answer
 pub fn list_shown(all: &Value, username: &str) -> Value {
-    json!({ "computers": computers_only(all, username), "room": room(all), "images": images() })
+    json!({ "computers": computers_only(all, username), "room": room(all), "images": offered(all) })
 }
 
-/// The largest computer each choice allows now, as the page shows it: cores,
-/// GB and the box
+/// The largest computer each choice allows now with each system offered, as
+/// the page shows it: cores, GB and the box. A controller from before `rooms`
+/// says NixOS's alone, which then stands for all.
 pub fn room(list: &Value) -> Value {
     let one = |r: &Value| {
         if r.is_null() {
@@ -138,7 +153,14 @@ pub fn room(list: &Value) -> Value {
         json!({ "cores": r["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
             "memory": ((r["memory"].as_u64().unwrap_or(0) >> 20) as f64 / 1024.0 * 10.0).floor() / 10.0, "box": r["box"] })
     };
-    json!({ "any": one(&list["room"]["any"]), "mine": one(&list["room"]["mine"]) })
+    let of = |os: &Value| match list.get("rooms") {
+        Some(rooms) => rooms[os.as_str().unwrap_or("")].clone(),
+        None => list["room"].clone(),
+    };
+    offered(list).as_array().into_iter().flatten().map(|i| {
+        let r = of(&i["base"]);
+        (i["id"].as_str().unwrap_or("").to_string(), json!({ "any": one(&r["any"]), "mine": one(&r["mine"]) }))
+    }).collect::<serde_json::Map<_, _>>().into()
 }
 
 /// What of the member's allowance on other people's boxes is free, and what
@@ -341,15 +363,71 @@ fn commonty_command(name: &str) -> Result<std::path::PathBuf, String> {
 /// The same command as a terminal of the app's own runs it (terminal.rs)
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn command_here(name: &str) -> Result<std::process::Command, String> {
-    let mut c = std::process::Command::new(commonty_command(name)?);
+    let mut c = program_here(commonty_command(name)?);
+    c.args(["computer", "ssh", name]);
+    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
+    Ok(c)
+}
+
+// a program of the system's, with the person's environment and not the app's
+// own; what the app was started from says nothing of a terminal of its own
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn program_here(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut c = std::process::Command::new(program);
     let vars: Vec<(String, String)> = std::env::vars().collect();
     #[cfg(target_os = "linux")]
     let vars = desktop_env(vars).0;
-    c.args(["computer", "ssh", name]);
-    // what the app was started from says nothing of this terminal
     c.env_clear().envs(vars.into_iter().filter(|(k, _)| !["TERMINFO", "COLUMNS", "LINES"].contains(&k.as_str())));
-    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
-    Ok(c)
+    c
+}
+
+/// What runs on a computer (reach.rs): `reach` makes the way there and says
+/// what listens; `reachOpen` puts one port on this device; `reachEnd` lets go
+/// of all of it
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn reached(sitting: &Sitting, action: &Value, id: &str, name: &str) -> Result<Value, String> {
+    use crate::reach::{Way, Ways};
+    if action["do"] == "reachEnd" {
+        sitting.memory(|w: &mut Ways| w.end(id));
+        return Ok(json!({ "ended": true }));
+    }
+    let d = sitting.device();
+    let way = sitting.memory(|w: &mut Ways| w.of(id)).ok_or("locked")?;
+    if action["do"] == "reachOpen" {
+        let port = action["port"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|p| *p > 0).ok_or("a port is a number up to 65535")?;
+        let way = way.ok_or("not connected to it")?;
+        let door = d.computer_door(id, name)?;
+        return Ok(json!({ "here": way.open(&|| door.login(), port)? }));
+    }
+    let way = match way {
+        Some(w) => w,
+        // a lock meanwhile drops it, which ends it
+        None => {
+            let new = Way::start(d.computer_door(id, name)?.login())?;
+            connected(&d.dir, &d.username()?, name, commonty_app_device::device::now());
+            sitting.memory(|w: &mut Ways| w.add(id, new)).ok_or("locked")?
+        }
+    };
+    // the next ask starts again
+    way.look().inspect_err(|_| { sitting.memory(|w: &mut Ways| w.end(id)); })
+}
+
+/// What a login to one computer from here takes
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub struct Door<'a> {
+    user: String,
+    keys: Vec<ed25519_dalek::SigningKey>,
+    carry: Box<dyn Fn(std::net::TcpStream) + 'a>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Door<'_> {
+    pub fn login(&self) -> crate::keys::Login<'_> {
+        self.by(&self.keys)
+    }
+    pub fn by<'a>(&'a self, keys: &'a [ed25519_dalek::SigningKey]) -> crate::keys::Login<'a> {
+        crate::keys::Login { ssh: program_here("ssh"), user: &self.user, keys, carry: &*self.carry }
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -480,8 +558,18 @@ pub trait ComputersExt {
     fn unsealed(&self, file: &str, username: &str) -> Option<Value>;
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
+    fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String>;
+    fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String>;
+    fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
+    fn devices_gone(&self) -> Result<std::collections::BTreeSet<u64>, String>;
+    fn computer_id(&self, name: &str) -> Result<String, String>;
+    fn computer_keys(&self) -> Result<(Vec<crate::keys::Kept>, Option<String>), String>;
+    fn computer_key_add(&self, key: &crate::keys::Kept) -> Result<(), String>;
+    fn computer_offers(&self, id: &str) -> Result<Vec<ed25519_dalek::SigningKey>, String>;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn computer_door(&self, id: &str, name: &str) -> Result<Door<'_>, String>;
 }
 
 impl ComputersExt for Device {
@@ -541,16 +629,7 @@ impl ComputersExt for Device {
                     v
                 }).unwrap_or(Value::Null))
             }
-            "create" => {
-                let mut id = [0u8; 8];
-                getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
-                let public = openssh_public(&self.ssh_key()?.verifying_key().to_bytes());
-                let ask = ask(&hex::encode(id), &username, &public, action)?;
-                let c = self.computer_call("computer-create", ask.to_string())?;
-                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
-                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
-                Ok(shown(&c, &username))
-            }
+            "create" => Ok(shown(&self.computer_made(sitting, &username, action, None)?, &username)),
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let now = self.computer_now(sitting, &username, id);
@@ -577,6 +656,11 @@ impl ComputersExt for Device {
                 let list = self.computers_listed(sitting, &username)?.0;
                 let opened: serde_json::Map<String, Value> = computers_only(&list, &username).iter()
                     .filter_map(|c| Some((c["id"].as_str()?.to_string(), json!(all.get(&format!("{username}/{}", c["name"].as_str()?))?.last()?)))).collect();
+                // of one computer: the key of its own, once the account has one
+                if let Some(id) = action["id"].as_str() {
+                    let (all, _) = self.computer_keys()?;
+                    v["its"] = all.iter().any(|k| k.of == id).then(|| crate::keys::offered(&all, id, None).first().map(key_shown)).flatten().unwrap_or(Value::Null);
+                }
                 v["opened"] = json!(opened);
                 Ok(v)
             }
@@ -603,6 +687,16 @@ impl ComputersExt for Device {
                 let n = terminal_here(c["name"].as_str().unwrap_or_default(), size("cols", 80), size("rows", 24), sitting)?;
                 Ok(json!({ "terminal": n }))
             }
+            "reach" | "reachOpen" | "reachEnd" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    let c = self.computer_by_id(sitting, &username, id)?;
+                    reached(sitting, action, id, c["name"].as_str().unwrap_or_default())
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                Err(format!("{id}: not on this system yet"))
+            }
             "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" => {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 return terminal_told(action, |f| { sitting.memory(|t: &mut crate::terminal::Terminals| f(t)); });
@@ -611,17 +705,43 @@ impl ComputersExt for Device {
             }
             what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
-                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
-                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                let c = self.computer_changed(sitting, &username, id, what)?;
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
                 Ok(shown(&c, &username))
             }
+            "saves" | "savesKept" | "saveNow" | "saveSize" | "deleteSaves" | "goBack" | "createFrom" => kept::told(self, sitting, &username, action),
             other => Err(format!("{other:?}: not a computers action")),
         }
     }
+
+    // a new one, through the controller; `disks`: those of the save it is for
+    fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String> {
+        let mut id = [0u8; 8];
+        getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        // a key of its own, in the account's storage before there is a computer
+        let key = crate::keys::made(&hex::encode(id), commonty_app_device::device::now(), self.devices_gone()?)?;
+        let mut ask = ask(&hex::encode(id), username, &crate::keys::line(&key.key), action)?;
+        if let Some((root, home)) = disks {
+            ask["rootBytes"] = json!(root);
+            ask["homeBytes"] = json!(home);
+        }
+        self.computer_key_add(&key)?;
+        let c = self.computer_call("computer-create", ask.to_string())?;
+        LIST.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        GAMES.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        Ok(c)
+    }
+
+    // an order for one of them, through the controller
+    fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String> {
+        let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
+        LIST.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        GAMES.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        Ok(c)
+    }
+
     // the controller's list as paced (paced_list), kept on the device when new
     fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String> {
         paced_list(&LIST, || sitting.stands(), username, commonty_app_device::device::now(), || {
@@ -696,27 +816,40 @@ impl ComputersExt for Device {
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
         // the list this device has names its box: a look never waits for the
         // controller, which the page asks beside it
+        let (name, v) = self.computer_box_ask(sitting, username, id, None, NOW_WAIT)?;
+        let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
+        Ok(now_shown(&v, &mine))
+    }
+
+    // one ask of the box a computer is on: what it does now, or `save`, one
+    // of its saves' asks (saves.rs). The computer's name, and the answer
+    fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String> {
         let have = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten().and_then(|l| one_computer(&l, id));
         let c = match have {
             Some(c) => c,
             None => self.computer_by_id(sitting, username, id)?,
         };
         let name = c["name"].as_str().unwrap_or_default().to_string();
-        let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
-        let ask = json!({ "node": node }).to_string();
+        let most = if save.is_some() { 8 << 20 } else { 64 << 10 };
+        let mut ask = json!({ "node": node });
+        if let Some(s) = save {
+            ask["save"] = s.clone();
+            ask["id"] = json!(id);
+        }
+        let ask = ask.to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            tokio::time::timeout(NOW_WAIT, async {
+            tokio::time::timeout(wait, async {
                 let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
                 let mut s = conn.open().await.map_err(|e| e.to_string())?;
                 s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
                 s.send.shutdown().await.map_err(|e| e.to_string())?;
                 let mut out = Vec::new();
-                (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
+                (&mut s.recv).take(most).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
                 Ok::<_, String>(out)
             }).await.map_err(|_| "its box did not answer".to_string())?
         }))?;
@@ -724,7 +857,73 @@ impl ComputersExt for Device {
         if let Some(e) = v.get("error") {
             return Err(e.as_str().unwrap_or("its box refused").to_string());
         }
-        Ok(now_shown(&v, &mine))
+        Ok((name, v))
+    }
+
+    /// Every key to the account's computers in its storage, and why one of
+    /// them did not come
+    fn computer_keys(&self) -> Result<(Vec<crate::keys::Kept>, Option<String>), String> {
+        self.with_client(|c| {
+            let (mut out, mut wrong) = (vec![], None);
+            for l in c.list_under(crate::keys::FOLDER) {
+                match c.get(&l.name).map(Zeroizing::new) {
+                    Ok(b) => out.extend(crate::keys::read(&l.name, &b)),
+                    Err(e) => wrong = Some(format!("a key in your storage did not come: {e}")),
+                }
+            }
+            Ok((out, wrong))
+        })
+    }
+
+    fn computer_key_add(&self, key: &crate::keys::Kept) -> Result<(), String> {
+        self.by("computers").with_client_lent(|c| {
+            c.put(&crate::keys::path(key), &crate::keys::written(key)).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })
+    }
+
+    fn devices_gone(&self) -> Result<std::collections::BTreeSet<u64>, String> {
+        self.with_client(|c| Ok(c.devices().into_iter().filter(|d| d.2).map(|d| d.0).collect()))
+    }
+
+    fn computer_offers(&self, id: &str) -> Result<Vec<ed25519_dalek::SigningKey>, String> {
+        let (all, wrong) = self.computer_keys()?;
+        if let Some(e) = wrong {
+            eprintln!("computers: {e}");
+        }
+        Ok(crate::keys::offered(&all, id, Some(&self.ssh_key()?)))
+    }
+
+    fn computer_id(&self, name: &str) -> Result<String, String> {
+        let list = self.computers(&json!({ "do": "list" }))?;
+        list["computers"].as_array().and_then(|l| l.iter().find(|c| c["name"] == name)).and_then(|c| c["id"].as_str()).map(String::from)
+            .ok_or_else(|| format!("{name}: no computer of yours by that name"))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn computer_door(&self, id: &str, name: &str) -> Result<Door<'_>, String> {
+        let (address, user) = self.computer_address(name)?;
+        let user = user.as_str().filter(|u| !u.is_empty() && !u.starts_with('-')).ok_or("the controller named no login")?.to_string();
+        let keys = self.computer_offers(id)?;
+        // in the app where it is on the network there, else through the system
+        let carry: Box<dyn Fn(std::net::TcpStream) + '_> = match self.privnet.reach(&address).zip(self.net.router()) {
+            Some(((stack, ip), (_, rt, _))) => Box::new(move |s| {
+                let (rt, stack) = (rt.clone(), stack.clone());
+                let Ok(into) = s.try_clone() else { return };
+                self.behind("computers", move |_| commonty_app_device::privnet::carry(&rt, &stack, (ip, 22).into(), Box::new(s), Box::new(crate::keys::Whole(into))));
+            }),
+            None => {
+                let st = self.privnet.status(self.net.router().map(|r| r.0).as_ref());
+                if !st["networks"].as_array().into_iter().flatten().any(|n| n["kind"] == "member" && n["joined"].get("system").is_some()) {
+                    return Err(format!("{name} is not on a network this device is on"));
+                }
+                Box::new(move |s| {
+                    let address = address.clone();
+                    self.behind("computers", move |_| crate::keys::between(s, &address));
+                })
+            }
+        };
+        Ok(Door { user, keys, carry })
     }
 
     // one of the member's computers by name: its `.internal` address and login
@@ -748,7 +947,15 @@ impl ComputersExt for Device {
                 let v = self.computers(&json!({ "do": "list" }))?;
                 Ok(Reply::Json(v["computers"].clone()))
             }
-            Request::ComputersKey => Ok(Reply::Json(key_shown(&self.ssh_key()?))),
+            // every key to try at one, this device's own by itself
+            Request::ComputersKey { name } => {
+                let mut v = key_shown(&self.ssh_key()?);
+                if let Some(name) = name {
+                    let id = self.computer_id(&name)?;
+                    v["keys"] = self.computer_offers(&id)?.iter().map(|k| json!(hex::encode(k.verifying_key().to_bytes()))).collect();
+                }
+                Ok(Reply::Json(v))
+            }
             Request::ComputersReach { name } => {
                 let (address, user) = self.computer_address(&name)?;
                 // on the member's network through the system: by name;
@@ -769,7 +976,12 @@ impl ComputersExt for Device {
                 })))
             }
             Request::ComputersSign { data } => {
-                Ok(Reply::Json(login_signed(&data, &self.ssh_key()?)?))
+                let own = self.ssh_key()?;
+                if let Ok(v) = login_signed(&data, &own) {
+                    return Ok(Reply::Json(v));
+                }
+                self.computer_keys()?.0.iter().find_map(|k| login_signed(&data, &k.key).ok()).map(Reply::Json)
+                    .ok_or_else(|| "not a public-key login for a key to your computers".into())
             }
             _ => Err("not a computers request".into()),
         }
@@ -1385,7 +1597,12 @@ mod tests {
         ], "room": { "any": { "cpuMillis": 28000, "memory": (120u64 << 30) + (300 << 20), "box": "home2" }, "mine": null } });
         let l = computers_only(&list, "dana");
         assert_eq!(l.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["dev", "old"]);
-        assert_eq!(room(&list), json!({ "any": { "cores": 28.0, "memory": 120.2, "box": "home2" }, "mine": null }));
+        let nixos = json!({ "any": { "cores": 28.0, "memory": 120.2, "box": "home2" }, "mine": null });
+        assert_eq!(room(&list), json!({ "nixos": nixos }), "a controller from before `rooms`");
+        let mut list = list;
+        list["images"] = json!(["nixos", "ubuntu"]);
+        list["rooms"] = json!({ "nixos": list["room"], "ubuntu": { "any": { "cpuMillis": 4000, "memory": 8u64 << 30, "box": "home1" }, "mine": null } });
+        assert_eq!(room(&list), json!({ "nixos": nixos, "ubuntu": { "any": { "cores": 4.0, "memory": 8.0, "box": "home1" }, "mine": null } }));
     }
 
     #[test]

@@ -8,9 +8,10 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
 import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
+import { afterPurge, allBackupsTab, backupsTab } from "./backups.js";
 
 // a terminal of the app's own is on Linux and Mac (docs/design/terminal.md)
-const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
+export const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
 
 const section = (title, ...kids) => el("section", { className: "sect" }, el("h2", { text: title }), ...kids);
 const rows = (...kids) => el("div", { className: "card rows" }, ...kids);
@@ -67,7 +68,7 @@ function newTab() {
   const line = el("p", { className: "cp-start mono" });
   const fits = el("p", { className: "cp-quiet" });
   const draw = () => {
-    const most = room?.[where.value];
+    const most = room?.[system.value]?.[where.value];
     if (most) { cores.limit(Math.max(most.cores, now.cores)); memory.limit(Math.max(most.memory, now.memory)); }
     line.textContent = `${images.find((i) => i.id === system.value)?.name ?? system.value} · ${plural(cores.value, "core")} · ${fmt(memory.value)} GB · ${disk.value} GB disk`;
     fits.textContent = !known ? "" : most ? `Room now for up to ${plural(most.cores, "core")} · ${fmt(most.memory)} GB, on ${most.box}`
@@ -102,7 +103,7 @@ function accessTab() {
     const mine = known.filter((c) => !gone(c));
     return [terminal,
       section("Access key", rows(keyRow(v))),
-      mine.length ? el("section", { className: "sect cp-wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "A computer lets in the key of the device it was made on." }),
+      mine.length ? el("section", { className: "sect cp-wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "Each has a key of its own, and every device of your account opens it." }),
         rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: opened(v.opened[c.id]), action2: "Settings",
           onaction2: () => go("computerSettings", { id: c.id, tab: "access" }) })))) : null];
   });
@@ -147,6 +148,7 @@ export const computersSettings = {
   render(p) {
     return shell({ screen: "computersSettings", params: p, title: "Computers settings", up: () => go("computers"), upLabel: "Computers", tabs: [
       { key: "new", label: "New computers", icon: "plus", body: newTab },
+      { key: "backups", label: "Backups", icon: "clock", body: () => allBackupsTab(p.of, (of) => go("computersSettings", { tab: "backups", of })) },
       { key: "access", label: "Access", icon: "key", body: accessTab },
       { key: "allowance", label: "Allowance", icon: "box", body: allowanceTab }] });
   },
@@ -171,7 +173,8 @@ function endings(c) {
   if (gone(c)) {
     return section("Trash", rows(
       el("c-row", { icon: "undo", title: "Restore", meta: "It comes back stopped, with everything on it.", action2: "Restore", onaction2: did("restore", "restored") }),
-      el("c-row", { icon: "trash", title: "Purge", meta: "Its disks are erased, and it cannot come back.", action: "Purge", danger: true, confirm: "Purge? Its disks are erased.", onaction: did("purge", "purged") })));
+      el("c-row", { icon: "trash", title: "Purge", meta: "Its disks are erased. Its backups stay.", action: "Purge", danger: true, confirm: "Purge? Its disks are erased. Its backups stay.",
+        onaction: () => ask({ do: "purge", id: c.id }).then(() => { toast(`${c.name} purged`); go("computers"); return afterPurge(c); }).catch(fail) })));
   }
   return section("Reset and delete", rows(
     el("c-row", { icon: "redo", title: "Reset system", meta: "A new system disk from its image. Everything in /home stays.",
@@ -197,12 +200,12 @@ function generalTab(c) {
 
 function oneAccessTab(c) {
   const key = el("div", { className: "card rows" }, el("div", { className: "empty", text: "Loading…" }));
-  const run = () => ask({ do: "access" }).then((v) => key.replaceChildren(keyRow(v), value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet")))
+  const run = () => ask({ do: "access", id: c.id }).then((v) => key.replaceChildren(v.its ? copied("key", "This computer's SSH key", v.its.fingerprint, v.its.key) : keyRow(v), value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet")))
     .catch((e) => key.replaceChildren(says(el("div", { className: "empty" }), String(e))));
   run();
   return sections(
     section("Address", rows(copied("terminal", "SSH", sshLine(c)), copied("globe", "On your network", c.address), copied("person", "Login", c.user))),
-    section("Access key", key, el("p", { className: "cp-quiet cp-after", text: "It lets in the key of the device it was made on." })));
+    section("Access key", key, el("p", { className: "cp-quiet cp-after", text: "Every device of your account opens it. A computer made with an earlier version opens on your other devices once the one it was made on has been on." })));
 }
 
 export const computerSettings = {
@@ -215,9 +218,11 @@ export const computerSettings = {
     const params = { id: p.id, ...(p.tab ? { tab: p.tab } : {}) };
     const draw = () => {
       const c = known.find((x) => x.id === p.id);
-      if (!c) { go("computers"); return; }
+      // after this page is in its place, so the list is not put behind it
+      if (!c) { setTimeout(() => go("computers")); return; }
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, of: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
+        { key: "backups", label: "Backups", icon: "clock", body: () => backupsTab(c) },
         { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }] }));
     };
     // its state and numbers as its box says them, while the page shows
@@ -236,7 +241,10 @@ export const computerSettings = {
       lookNow();
     }, 4000);
     if (known) { draw(); lookNow(); }
-    else load().then(draw).catch((e) => root.replaceChildren(says(el("div", { className: "empty" }), String(e))));
+    else {
+      root.append(el("div", { className: "empty", text: "Loading…" }));
+      load().then(draw).catch((e) => root.replaceChildren(says(el("div", { className: "empty" }), String(e))));
+    }
     this.id = p.id;
     return root;
   },

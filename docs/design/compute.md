@@ -634,11 +634,12 @@ Built:
   (no password, sudo) with only the type and key of each SSH key, public
   DNS (Cloudflare's and Quad9's: QEMU's relay would ask the box's
   resolvers, which are refused), /home on the second disk, made once and
-  kept by rebuilds, the guest agent, and a static NIC on each private
+  kept by rebuilds, and a static NIC on each private
   network the computer is on, its internet NIC by DHCP. Written as
   JSON, so nothing a member names can change its shape.
 - The NixOS image (`core/compute/images`), with the guest agent, sshd and
-  /home built in; its NICs from the seed.
+  /home built in; its NICs from the seed. The Ubuntu, Debian and Fedora images beside
+  it ([images.md](images.md), Other systems for computers).
 - A computer's private networks (`attach.rs`, `qmp::start`): its saved
   settings name each network and its node there (`name.owner`, at most 4,
   one NIC each). At start the box asks its network service's attach socket
@@ -653,7 +654,7 @@ Built:
 - Proved in Lean (`proofs/model/Compute/Box.lean`): orders are taken in
   strictly increasing sequence, so never twice; no two computers on a box
   share a user, and each user is the range's; disks only grow.
-- The `compute-boot` VM test: the controller's orders make and start a real
+- The `compute-boot` VM test (`compute-boot-ubuntu`, `-debian` and `-fedora` the same on theirs): the controller's orders make and start a real
   NixOS guest on its owner's private network; SSH from her laptop to
   `craft.alice.internal` over it, and from inside, the internet answers while
   10.0.2.2, the box's LAN and WAN addresses, its home's LAN, port 25 and a
@@ -845,7 +846,8 @@ Built:
   and Delete or, from Trash, Restore and Purge. The controller takes no
   change of a computer's name, size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
-  `computers` list's `room`): for Any box and for My hardware only, the
+  `computers` list's `rooms`, by OS, from only the boxes that hold its
+  image; `room` is NixOS's alone, for apps up to 0.14): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
   (its room, the pin share on the member's own boxes, the always-on
   allowance on others'), and that box. A computer of exactly that size is
@@ -917,10 +919,177 @@ Built:
   (`compute_game`, `commonty.storage.computeGame`). Two asks at once a
   connection, 300 a minute, an ask at most 8 MiB.
 
-Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
-streamed into storage with the scoped save key, always-on's restart on
-another box, a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
+Backups of a computer (`app/computers/src/saves.rs` and `kept.rs`, the
+box's side `core/compute/box/src/saves.rs`):
+
+- Every computer's two disks are saved once a day, and on Back up now, into
+  its owner's own storage. The owner's app does it, as it does game worlds:
+  it takes the copy from the box over the private connection and saves it.
+  The box never has a key to the storage, and no new key or reader exists.
+  So a day passes without a save when none of the owner's desktops and
+  laptops is on and unlocked; a phone saves only when asked, for a first save
+  is gigabytes.
+- The asks go with `commonty/compute-now/1`, as `{"node", "id", "save": {...}}`
+  (the id, as a namesake may lie in Trash), answered only for the owner's own devices (`compute_now::may_ask`).
+- One moment: the guest's filesystems are frozen through its agent, QEMU
+  begins a copy of what changed since the last save beside the disks
+  (`blockdev-backup` by a persistent dirty bitmap of 4 MiB), the guest is
+  thawed. A stopped computer's disks are copied by a QEMU with no machine. A
+  guest without an agent is saved as after a power cut. Where the bitmap is
+  gone (a power cut, a reset system) the whole disk is listed, each piece with
+  its hash, and only the pieces storage has not are taken.
+- In storage, `.commonty/computers/<id>/`: `packs/<name>`, up to eight pieces
+  of 4 MiB in one file, named by what is in it, written once and never
+  changed; `saves/<time>-<save>.json`, which names each disk's pieces by hash
+  and where each is (a piece not named is zeroes). The list is written last, so
+  a save cut short is not there, and the next one goes on from its packs. Its
+  time is the device's: a box's clock may be wrong. A pack is always more than
+  4 MiB, for every device fetches the apps' smaller files by itself.
+- Pieces of the save before are used again only where their pack is in
+  storage; one missing makes the next save whole.
+- A copy or a restore is not begun where it would leave the box less than a
+  tenth of its disk free (20 GB at least), and nothing is saved
+  that would leave the member less than a tenth of their storage free.
+- Going back stops the computer, saves it as it is, writes new disks beside
+  the old, reads every piece back, and only then changes them over; the old
+  disks stay until the next save is in storage. The device's PIN is asked
+  first. No new disk is made before the save of what is there has left the
+  device, nor when the computer was used since that save; a start gives a
+  restore up. A finished one is remembered, for an app that did not hear so. A new computer from a save is
+  made the same way, also when the first one's box is lost.
+- The box keeps why the app stopped a computer until its next start. Should
+  the app lock or go away, the next look of any of the owner's devices, a
+  phone too, starts it again as it was and says so, or puts the save on a
+  computer that was made for one.
+- An order never waits long for a save: a save holds the computer for
+  seconds at a time, and a stop, a start or a resize ends the copy, which is
+  made again.
+- Which old saves would go is worked out by storage's own rule
+  (`saves::to_let_go`: all of 30 days, one a day for a year, then one a month),
+  and nothing removes them (David, 2026-12-26: all are kept for now). The page
+  says what they take, and its owner deletes one or all after being asked: the
+  list first, then the packs no other list names, none while a list that stays
+  does not read. They are deleted as any file is: storage's cleanup, which
+  nothing starts yet, gives the space back. A purge keeps the backups and
+  offers them for deletion.
+- One device may delete while another saves. The one that saves looks before
+  its list is written and again once it has heard the other devices, and only
+  then lets the box drop its copy; the one that deleted looks once it has
+  heard them. Each brings back, from storage's history, the packs a save that
+  is there needs; the daily look does so for the newest too. A storage box
+  that is away holds nobody up.
+- Packs without a list, left by a first save cut short or by a delete cut
+  short, are shown with what they take and go with **Delete all**. Nothing
+  removes them by itself: another device may be writing the save they are of.
+- Tried in `app/computers/examples/saves.rs`, which its test runs (both sides on real encrypted disks
+  under QEMU, the box then lost) and in compute-boot (a real guest).
+
+Opening what runs on a computer (`app/computers/src/reach.rs`, the page's
+`reach.js`), on Linux and macOS:
+
+- The app logs in itself, with the system's ssh, the account's key to the
+  computer and the way over the private network (`keys.rs`, `Login`); no port
+  of the computer or of a box is opened to anyone, and the box sees SSH.
+- One login says every three seconds what listens there (`ss -Hltnp`): ports,
+  and the names of the owner's own programs. What a computer says is read as a
+  stranger's.
+- Each port the person opens has a login of its own that carries that port and
+  can run nothing (`ssh -N -L`). No connection is shared (`ControlMaster=no`,
+  none of the person's ssh settings), the key signs only for the ssh the app
+  started, by its process number, and its socket is gone once that is let in:
+  another program of the same user can run nothing on the computer this way.
+- A port is put on this device's 127.0.0.1 only when the person opens it, at
+  the same number where that is free, and the browser is sent to 127.0.0.1,
+  not to `localhost`, whose other address another program may hold. Any
+  program of this device's user can meet the open port there, as with `ssh -L`.
+- Disconnect, a lock or the app's end closes all of it.
+
+The key to a computer (`app/computers/src/keys.rs`):
+
+- Every device of the account opens every computer of it. A computer's SSH key
+  is in its owner's storage, `.commonty/computer-keys/<id>/<key>`: `{v, seed,
+  at, gone}`, sealed as every file of the account, written once and never
+  changed or removed. `<key>` is the start of the public half's SHA-256;
+  `gone` lists the devices that had left the account when it was made.
+- A new computer gets a key of its own, stored before the controller is asked
+  for the computer. One from before lets in the key of the device that made
+  it: that device, on Linux or macOS, tries its key at each running computer
+  that has none stored, once while it is unlocked, and stores it where it
+  opens. One made on Windows or a phone, which have no SSH in the app, waits
+  for "Let this device in".
+- `commonty computer ssh` and Open terminal offer the newest three, the first
+  (the one Reset puts back) and the device's own key, and the app signs a login
+  by any of them, after the person's Allow as before.
+- A key is stale once a device left the account after it was made: that device
+  could read it. It has also left the owner's private network, and reaches no
+  computer over it; the key is changed so that it is of no use by another way.
+  The apps of the devices that stay, on Linux or macOS, unlocked, do it over
+  SSH at their look every half hour:
+  1. a new key is made and stored, unless a newer one is there already;
+  2. with a key that opens the computer the new one is added to
+     `~/.ssh/authorized_keys`;
+  3. a login with the new key alone is tried, and once it is known to be in
+     storage's boxes,
+  4. in a session that key opened, the stale ones are taken out, in one
+     rename, and only if the new one is in what is written.
+  Cut anywhere, a key that works is in storage and on the computer, and the
+  next look goes on. Lines the owner wrote are left alone. Two devices at it
+  each add their own, and neither takes out the other's.
+- What the app alone does not close, until "Let this device in" is there:
+  - **Reset** puts the key the computer was made with back, from the box's
+    record, and so does a stopped computer's first start after it.
+  - **Going back to an old backup**, or a new computer from one, brings the
+    keys that were in `/home` then.
+  - A stopped computer keeps its keys until it runs.
+  In each the next look takes the stale key out again; until then only the
+  private network keeps a removed device out. Stored keys are therefore
+  never removed: the one Reset puts back must still open the computer.
+- A computer whose first device is gone before it stored its key opens for
+  nobody: see the next part.
+
+"Let this device in" (designed, not built; it needs a box release after 0.49):
+
+- For a computer no stored key opens, and to close the three gaps above. The
+  person types the device's PIN, checked in the app as for going back; the
+  box is told nothing of it. The app makes and stores a key as above.
+- The app asks the computer's box, on the connection backups use
+  (`computer_box_ask`): `{"keys": {"id", "set": ["ssh-ed25519 …"]}}`, one to
+  five Ed25519 keys, no options and no comments. The box answers as it does
+  for backups: only where the caller's device is the owner's in the signed
+  network record it holds, never a guest's, an organisation's or another
+  member's, and never on the controller's word. The controller is not asked
+  and cannot ask.
+- The box writes them to its record in place of `ssh_keys` first, so Reset
+  and the next start use them. In a running computer the guest agent then
+  sets them (`guest-ssh-add-authorized-keys`, `reset: true` never: it would
+  take the owner's own lines; the keys the record had are removed with
+  `guest-ssh-remove-authorized-keys`). Without a guest agent the answer says
+  that they count from the next start with a new system.
+- The app then proves a login with the new key before it says it is done.
+  Activity shows "A device was let in" with the time, from the box's record.
+- What it cannot promise: our box software does nothing here without one of
+  the owner's devices, but whoever controls a box can change any computer that
+  runs on it, its keys included, as its disk is opened there to run it. Who
+  must rule that out keeps the computer on hardware of their own.
+- Tests before the code: another member's device, a guest, an organisation's
+  member, a removed device and the controller are each refused; a cut between
+  record and guest; Reset after it lets in the new key and not the old; more
+  than five keys, options, another key type and a newline are refused.
+
+Not yet, in the order they are built (David, 2026-12-26):
+
+1. Boxes building Ubuntu, Debian and Fedora from the shared library
+   ([images.md](images.md), Other systems for computers).
+2. A desktop: a switch when a computer is made, and its screen, keyboard,
+   mouse and clipboard in the app over the same private network.
+3. One-click apps: a library of recipes that run in Docker on a computer,
+   each pinned by hash, its data in the computer's backup.
+
+How 2 carries the picture and the recipe format of 3 are
+designed here before they are built.
+
+Also not yet: always-on's restart on another box by itself (a save is in its owner's storage, which only their devices read: they make it again from there), a computer that stops on its own (a crash, the guest's own
+shutdown) told to the controller, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the
 order above.

@@ -93,6 +93,7 @@ crate::commands: pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, act
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
+crate::commands: pub fn computer_open(app: tauri::AppHandle, device: State<'_, Device>, id: String, port: u16) -> Result<serde_json::Value, String>
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>

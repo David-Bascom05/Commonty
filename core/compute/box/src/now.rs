@@ -8,12 +8,13 @@
 
 use crate::host::{self, Host, Record};
 use crate::qmp;
+use crate::saves::{self, Saves};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// events kept per computer, newest last
@@ -122,10 +123,7 @@ impl Now {
         let (config, record, busy) = {
             let h = host.lock().unwrap_or_else(|p| p.into_inner());
             let r = h
-                .state
-                .computers
-                .values()
-                .find(|r| r.settings.networks.iter().any(|n| n.node == node))
+                .named(node, None)
                 .cloned()
                 .ok_or("no such computer on this box")?;
             let busy = h.is_busy(&r.settings.id);
@@ -198,18 +196,26 @@ impl Now {
     }
 }
 
-/// One ask on `now.sock`: `{"node":"name.owner"}`
-pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
+/// One ask on `now.sock`: `{"node":"name.owner"}`, or with `save` and the
+/// computer's `id`, one about its saves (saves.rs)
+pub fn ask(now: &Now, saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, line: &str) -> Value {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Ask {
         node: String,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        save: Option<saves::Ask>,
     }
     let r = serde_json::from_str::<Ask>(line).map_err(|e| format!("not an ask: {e}")).and_then(|a| {
         if a.node.len() > 253 || a.node.is_empty() {
             return Err("a node is name.owner".to_string());
         }
-        now.answer(host, &a.node)
+        match a.save {
+            Some(s) => saves::answer(saves, host, (&a.node, a.id.as_deref()), s),
+            None => now.answer(host, &a.node),
+        }
     });
     match r {
         Ok(v) => json!({ "ok": v }),

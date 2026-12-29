@@ -71,6 +71,20 @@ pub struct Config {
     /// `now.sock` without one
     #[serde(default)]
     pub now_gid: Option<u32>,
+    /// bytes a second a save's copy reads, so the computer and its
+    /// neighbours go on meanwhile (saves.rs)
+    #[serde(default = "save_speed")]
+    pub save_speed: u64,
+    /// bytes kept free beside a copy, and seconds after which an app is taken
+    /// to have gone away: the rules in saves.rs without them (tests set them)
+    #[serde(default)]
+    pub save_spare: Option<u64>,
+    #[serde(default)]
+    pub save_left: Option<u64>,
+}
+
+fn save_speed() -> u64 {
+    200 << 20
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -235,6 +249,34 @@ pub struct Job {
     /// a stop that puts a game server to sleep, not its owner's
     pub sleep: bool,
     pub time: TimeFn,
+    gate: Gate,
+}
+
+/// Who talks to a computer now, an order or a save (saves.rs): a save holds
+/// it for seconds, an order waits for that
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(std::sync::Mutex<std::collections::BTreeSet<String>>, std::sync::Condvar)>);
+
+pub struct Pass(Gate, String);
+
+impl Drop for Pass {
+    fn drop(&mut self) {
+        (self.0 .0).0.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.1);
+        (self.0 .0).1.notify_all();
+    }
+}
+
+impl Gate {
+    pub fn enter(&self, id: &str, wait: Duration) -> Option<Pass> {
+        let until = Instant::now() + wait;
+        let mut in_it = self.0 .0.lock().unwrap_or_else(|p| p.into_inner());
+        while in_it.contains(id) {
+            let left = until.checked_duration_since(Instant::now()).filter(|l| !l.is_zero())?;
+            in_it = self.0 .1.wait_timeout(in_it, left).unwrap_or_else(|p| p.into_inner()).0;
+        }
+        in_it.insert(id.to_string());
+        Some(Pass(self.clone(), id.to_string()))
+    }
 }
 
 /// What a finished job does to the record
@@ -251,6 +293,7 @@ pub struct Host {
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
     time: TimeFn,
+    pub(crate) gate: Gate,
 }
 
 impl Host {
@@ -275,7 +318,7 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime(), gate: Gate::default() })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
@@ -321,6 +364,13 @@ impl Host {
         self.state.epoch == pins.controller_epoch
             && envelope.sequence <= self.state.sequence
             && order::verify(pins, envelope, 0, now()).is_ok()
+    }
+
+    /// The computer whose node on its owner's network is `node`, the one `id`
+    /// says where a namesake is in Trash
+    pub fn named(&self, node: &str, id: Option<&str>) -> Option<&Record> {
+        let of = |r: &&Record| r.settings.networks.iter().any(|n| n.node == node) && id.is_none_or(|i| r.settings.id == i);
+        self.state.computers.values().filter(of).min_by_key(|r| r.trashed.is_some())
     }
 
     /// Check an order against the record and reserve what it needs
@@ -374,7 +424,14 @@ impl Host {
             _ => {}
         }
         self.busy.insert(id, (uid, room.0, room.1));
-        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone() })
+        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone(), gate: self.gate.clone() })
+    }
+
+    /// What a save works with (saves.rs): the computer as it is now, with no
+    /// order for it
+    pub(crate) fn aside(&self, r: Record) -> Job {
+        let order = Order::SaveNow { id: r.settings.id.clone() };
+        Job { config: self.config.clone(), order, record: Some(r), uid: None, sleep: false, time: self.time.clone(), gate: self.gate.clone() }
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -545,16 +602,16 @@ fn wait_for(path: &Path, secs: u64) -> Result<(), String> {
 }
 
 impl Job {
-    fn installed(&self) -> Installed {
+    pub(crate) fn installed(&self) -> Installed {
         let c = &self.config;
         Installed { qemu: c.qemu.clone(), qemu_img: c.qemu_img.clone(), images: c.images.clone(), nested: c.nested }
     }
 
-    fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         self.order.id()
     }
 
-    fn dirs(&self) -> Dirs {
+    pub(crate) fn dirs(&self) -> Dirs {
         dirs(&self.config, self.id())
     }
 
@@ -562,7 +619,7 @@ impl Job {
         self.config.state.join("keys").join(self.id())
     }
 
-    fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         running(&self.config, self.id())
     }
 
@@ -581,11 +638,18 @@ impl Job {
     /// The work, outside the record's lock; `keep` writes the record down
     /// midway (`Host::keep`)
     pub fn run(&self, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String> {
+        // a save in the middle of talking to it is let finish that
+        let _pass = self.gate.enter(self.id(), Duration::from_secs(150)).ok_or("a save of that computer hangs: ask again")?;
+        self.work(keep)
+    }
+
+    fn work(&self, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String> {
         match &self.order {
             Order::Create { settings, user, ssh_keys } => self.create(settings, user, ssh_keys),
             Order::Start { .. } => self.start(self.known()?),
             Order::Stop { .. } => {
                 let mut r = self.known()?;
+                crate::saves::stopped(&self.dirs(), self.running())?;
                 self.shut_down(&r, 90);
                 // asleep, it still counts as running for the box's room
                 r.running = self.sleep;
@@ -603,6 +667,7 @@ impl Job {
                     r.closing_start = Some(self.signed()?.upper);
                 }
                 if r.trashed.is_none() {
+                    crate::saves::not_left(&self.dirs())?;
                     self.shut_down(&r, 90);
                     moved(&self.dirs().disks, &self.config.state.join("trash").join(self.id()))?;
                     r.running = false;
@@ -671,9 +736,9 @@ impl Job {
 
     /// Every unit of the computer stopped (QEMU, any
     /// qemu-img), then its key and sockets wiped
-    fn halt(&self) {
+    pub(crate) fn halt(&self) {
         let u = unit(self.id());
-        for name in [format!("{u}.service"), format!("{u}-img.service")] {
+        for name in [format!("{u}.service"), format!("{u}-img.service"), format!("{u}-save.service")] {
             let _ = Command::new(&self.config.systemctl).args(["stop", &name]).status();
         }
         // std's remove_dir_all never follows a link it finds inside
@@ -684,7 +749,7 @@ impl Job {
     /// asked: nothing of it may be removed
     fn still(&self) -> Result<(), String> {
         let u = unit(self.id());
-        for name in [format!("{u}.service"), format!("{u}-img.service")] {
+        for name in [format!("{u}.service"), format!("{u}-img.service"), format!("{u}-save.service")] {
             let active = Command::new(&self.config.systemctl).args(["is-active", "--quiet", &name]).status().map_err(|e| format!("asking whether {name} runs: {e}"))?;
             if active.success() {
                 return Err(format!("{name} still runs: nothing removed"));
@@ -697,7 +762,7 @@ impl Job {
     /// first: root's, with the disk key readable by the computer's user
     /// only, and `vm`, the one directory that user owns. `generation`: the
     /// record's, which says which system disk is the computer's
-    fn stage(&self, uid: u32, generation: u64) -> Result<Dirs, String> {
+    pub(crate) fn stage(&self, uid: u32, generation: u64) -> Result<Dirs, String> {
         self.halt();
         let d = self.dirs();
         // still set aside: a rebuild that never ended. Before its record was
@@ -715,6 +780,8 @@ impl Job {
                 fs::rename(&old, d.root()).map_err(|e| e.to_string())?;
             }
         }
+        // and a save put back whose disks were changing places
+        crate::saves::swap(&d)?;
         root_dir(&d.run, 0o711)?;
         let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
         create_file(&d.key(), &key, uid, 0o400)?;
@@ -725,12 +792,48 @@ impl Job {
         Ok(d)
     }
 
+    fn save_unit(&self) -> String {
+        format!("{}-save", unit(self.id()))
+    }
+
+    /// The QEMU with a save's disks open (saves.rs), as the computer's user,
+    /// confined like the computer's own
+    pub(crate) fn save_run(&self, uid: u32, d: &Dirs, cmd: &Command) -> Result<(), String> {
+        let mut c = self.record.as_ref().ok_or("no such computer")?.settings.clone();
+        // it runs beside the computer, whose memory the box counts already
+        c.memory = 256 << 20;
+        c.cpu_millis = 1000;
+        gone(fs::remove_file(d.save_qmp()))?;
+        run(Installed::unit(&self.config.systemd_run, &self.save_unit(), uid, &c, d, cmd, false)?)?;
+        wait_for(&d.save_qmp(), 60)
+    }
+
+    pub(crate) fn save_runs(&self) -> bool {
+        Command::new(&self.config.systemctl).args(["is-active", "--quiet", &format!("{}.service", self.save_unit())]).status().is_ok_and(|s| s.success())
+    }
+
+    pub(crate) fn save_stop(&self) {
+        let _ = Command::new(&self.config.systemctl).args(["stop", &format!("{}.service", self.save_unit())]).status();
+    }
+
+    /// Ended as QEMU ends itself, its disks closed whole
+    pub(crate) fn save_quit(&self, uid: u32, d: &Dirs) {
+        if let Ok(mut q) = qmp::qmp(&d.save_qmp(), uid, Duration::from_secs(30)) {
+            let _ = q.ask(r#"{"execute":"quit"}"#);
+        }
+        let until = Instant::now() + Duration::from_secs(60);
+        while self.save_runs() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.save_stop();
+    }
+
     /// qemu-img, as the computer's user, confined like its QEMU
-    fn img(&self, uid: u32, c: &Computer, d: &Dirs, cmd: Command) -> Result<String, String> {
+    pub(crate) fn img(&self, uid: u32, c: &Computer, d: &Dirs, cmd: Command) -> Result<String, String> {
         run(Installed::unit(&self.config.systemd_run, &format!("{}-img", unit(self.id())), uid, c, d, &cmd, true)?)
     }
 
-    fn check(&self, uid: u32, r: &Record, d: &Dirs) -> Result<(), String> {
+    pub(crate) fn check(&self, uid: u32, r: &Record, d: &Dirs) -> Result<(), String> {
         for (disk, backing) in [(d.root(), Some(r.backing.as_path())), (d.home(), None)] {
             regular(&disk)?;
             disk_ok(&self.img(uid, &r.settings, d, self.installed().info(&disk, d)?)?, backing)?;
@@ -818,6 +921,8 @@ impl Job {
         }
         let started = (|| {
             let d = self.stage(r.uid, r.generation)?;
+            // its owner uses it from here on
+            crate::saves::used(self, &d)?;
             self.check(r.uid, &r, &d)?;
             // its place on each private network, from the box's network
             // service: the settings go in the seed, the links into QEMU
@@ -887,6 +992,7 @@ impl Job {
         if self.running() {
             // disks grow at once; cores and memory at the next start
             let mut q = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(30))?;
+            crate::saves::give_way(&mut q)?;
             for (node, from, size) in [("root", r.settings.root_bytes, to.root_bytes), ("home", r.settings.home_bytes, to.home_bytes)] {
                 if size != from {
                     q.ask(&json!({"execute": "block_resize", "arguments": {"node-name": node, "size": size}}).to_string())?;
@@ -894,6 +1000,7 @@ impl Job {
             }
         } else {
             let d = self.stage(r.uid, r.generation)?;
+            crate::saves::resized(self, &d)?;
             let grown = self.check(r.uid, &r, &d).and_then(|_| {
                 self.installed().grow(&r.settings, to, &d)?.into_iter().try_for_each(|c| self.img(r.uid, to, &d, c).map(|_| ()))
             });
@@ -932,6 +1039,7 @@ impl Job {
                 crate::games::forget(&self.dirs().disks)?;
             }
             let d = self.stage(before.uid, before.generation)?;
+            crate::saves::used(self, &d)?;
             let old = set_aside(&d, Some(before.generation));
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
             let kept = self.make_root(&r.settings, &r.backing, &d, r.uid).and_then(|_| synced(&d.root())).and_then(|_| synced(&d.disks)).and_then(|_| keep(r.clone()));
@@ -1133,7 +1241,7 @@ mod tests {
         })).unwrap();
         r.settings.id = id.into();
         fs::create_dir_all(d.join("state/trash").join(id)).unwrap();
-        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone() };
+        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone(), gate: Gate::default() };
         // no signed time: the close is not noted, and the controller asks again
         assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run(&|_| Ok(())).is_err());
         signed.store(1_000_000, Ordering::SeqCst);

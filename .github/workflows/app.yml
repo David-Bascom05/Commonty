@@ -170,7 +170,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin qemu-system-x86 qemu-utils
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -300,6 +300,8 @@ jobs:
           COMMONTY_CLI_TEST: "1"
           # a redacted PDF read by qpdf and poppler, not by our own reader alone: required here
           COMMONTY_PDF_TOOLS: "1"
+          # a computer's saves on real disks under QEMU, its box then lost: required here
+          COMMONTY_QEMU_TEST: "1"
           # each filesystem a backup reads, made and read by its own tools: required here
           COMMONTY_BACKUP_TOOLS: require
         run: |

@@ -57,7 +57,7 @@ impl Backend for App {
     }
     fn serve(&self, req: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         match req {
-            Request::ComputersKey => Ok(Reply::Json(key_shown(&self.key))),
+            Request::ComputersKey { .. } => Ok(Reply::Json(key_shown(&self.key))),
             Request::ComputersReach { .. } => Ok(Reply::Json(json!({ "host": HOST, "user": self.user, "proxy": true }))),
             Request::ComputersConnect { .. } => {
                 let (rt, stack) = (self.rt.handle().clone(), self.stack.clone());

@@ -43,6 +43,8 @@ MAY = {
         CARRIES: "purge",
         "a person deleted that chat, and the deletion is kept; one not read clears nothing": "clear_chats",
     },
+    "app/computers/src/kept.rs": {ASKED: "told"},
+    "app/computers/src/keys.rs": {OWN: "start"},
     "app/core/src/crash.rs": {
         ASKED: "drop_all remove",
         SPENT: "adopt_native",
@@ -164,9 +166,13 @@ MAY = {
     "core/cli/src/shared/rollout.rs": {SPENT: "save"},
     "core/compute/box/src/games.rs": {OWN: "forget"},
     "core/compute/box/src/host.rs": {
-        OWN: "backing create halt replace_file seed",
+        OWN: "backing create halt replace_file save_run seed",
         ASKED: "rebuild",
-        "in Trash and asked for by its owner, or 90 days of signed time after a close": "run",
+        "in Trash and asked for by its owner, or 90 days of signed time after a close": "work",
+    },
+    "core/compute/box/src/saves.rs": {
+        OWN: "serve",
+        "its own copies and new disks; the disks from before a restore, saved before it, once a later save is in storage or at the next restore": "gone",
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
     "core/control/agent/src/feed.rs": {"a note under /run of whose AI it is, said again each look; the controller answered just now, and without an answer it stays": "say_owner"},

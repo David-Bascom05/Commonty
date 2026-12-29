@@ -17,4 +17,5 @@ A computer in Commonty is a Linux system that runs on a box. You make one in a m
 
 - [Make a computer](create.md)
 - [Connect](connect.md)
+- [Back up and go back](backups.md)
 - [Stop, reset and delete](manage.md)

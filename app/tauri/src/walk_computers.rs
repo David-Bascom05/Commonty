@@ -61,6 +61,8 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
+/// the way to the one computer it reaches: since when, and what is open here
+static REACHED: Mutex<Option<std::collections::BTreeMap<u64, u64>>> = Mutex::new(None);
 /// this computer has no terminal program
 pub(crate) static NO_TERMINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -74,6 +76,14 @@ pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
 /// how long, in ms, a box takes to say what its computers do
 pub(crate) static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// the computer being saved, since when
+static SAVING: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// how many of a computer's backups were deleted
+static SAVES_GONE: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::new(std::collections::BTreeMap::new());
+fn saves_of(id: &str) -> usize {
+    let had = if id == "0123456789abcdef" { 40 } else { 2 };
+    had - SAVES_GONE.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0).min(had)
+}
 /// until when the app has no connection to the boxes: a look fails at once
 pub(crate) static CONNECTS: Mutex<Option<Instant>> = Mutex::new(None);
 /// dev's numbers as kept on the device from three minutes ago
@@ -169,9 +179,68 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
             commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
+        // a way there that takes a second, two programs, and any port but 1
+        "reach" => {
+            // the first login takes its time
+            if REACHED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
+            let open = w.get_or_insert_with(Default::default);
+            let mut ports = vec![(3000, Some("node")), (5432, None)];
+            ports.extend(open.keys().filter(|p| ![3000, 5432].contains(*p)).map(|p| (*p, None)));
+            Ok(json!({ "ports": ports.iter().map(|(p, n)| json!({ "port": p, "name": n, "here": open.get(p) })).collect::<Vec<_>>() }))
+        }
+        "reachOpen" => {
+            let port = action["port"].as_u64().unwrap_or(0);
+            if port == 1 {
+                return Err("nothing answers there".into());
+            }
+            let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
+            let open = &mut w.as_mut().ok_or("not connected to it")?;
+            Ok(json!({ "here": *open.entry(port).or_insert(if port == 5432 { 40_123 } else { port }) }))
+        }
+        "reachEnd" => {
+            *REACHED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            Ok(json!({ "ended": true }))
+        }
+        // dev is saved each day; build's last did not work, old is long gone
+        "saves" => {
+            let day = |n: u64| json!({ "at": 1_797_050_000u64 - n * 86_400, "save": format!("{n:016x}") });
+            let dev = id == "0123456789abcdef";
+            let step = commonty_app_computers::saves::Step { what: "saving", done: 12, of: 40 };
+            let doing = SAVING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(i, at)| *i == id && at.elapsed().as_secs() < 3);
+            Ok(json!({ "saves": ((if dev { 40 } else { 2 }) - saves_of(&id) as u64..if dev { 40 } else { 2 }).map(day).collect::<Vec<_>>(), "doing": if doing { json!("save") } else { Value::Null }, "step": step, "bytes": saves_of(&id) as u64 * (300 << 20), "failed": "save",
+                "error": if dev || doing { Value::Null } else { json!("your storage has no room for its save: it takes 12.4 GB") } }))
+        }
+        "savesKept" => Ok(json!({ "computers": [
+            { "id": "0123456789abcdef", "name": "dev", "here": true, "at": 1_797_050_000u64, "count": 40, "bytes": 12u64 << 30, "os": "nixos", "cores": 4.0, "memory": 8.0, "disk": 64 },
+            { "id": "f123456789abcdef", "name": "attic", "here": false, "at": 1_795_000_000u64, "count": 2, "bytes": 3u64 << 30, "os": "debian", "cores": 1.0, "memory": 2.0, "disk": 32 },
+        ] })),
+        "saveSize" => Ok(json!({ "bytes": 180 << 20 })),
+        "deleteSaves" => {
+            let n = if action["save"].is_null() { saves_of(&id) } else { 1 };
+            *SAVES_GONE.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default() += n;
+            Ok(json!({ "deleted": n }))
+        }
+        "goBack" if action["pin"] != "123456" => Err("wrong PIN".into()),
+        "saveNow" | "goBack" => {
+            *SAVING.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, Instant::now()));
+            Ok(json!({ "doing": true }))
+        }
+        "createFrom" => {
+            let mut a = action.clone();
+            a["do"] = json!("create");
+            a["image"] = json!("nixos");
+            drop(w);
+            computers(&a)
+        }
         "access" => {
             let mut v = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
             v["opened"] = json!({ "0123456789abcdef": 1_797_092_800u64 });
+            if action["id"].is_string() {
+                v["its"] = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[8; 32]));
+            }
             Ok(v)
         }
         "allowance" => {

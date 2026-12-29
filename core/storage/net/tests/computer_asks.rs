@@ -38,6 +38,13 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
             let mut conn = tokio::io::BufReader::new(conn);
             let mut line = String::new();
             if conn.read_line(&mut line).await.is_ok() {
+                // one about a save: what of it came
+                let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+                if v["save"].is_object() {
+                    let back = "x".repeat(v["save"]["bytes_b64"].as_str().unwrap().len());
+                    let _ = conn.get_mut().write_all(format!("{}\n", serde_json::json!({ "ok": { "got": back } })).as_bytes()).await;
+                    continue;
+                }
                 let _ = conn.get_mut().write_all(b"{\"ok\":{\"running\":true,\"cpu\":0.5}}\n").await;
             }
         }
@@ -82,13 +89,17 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
 }
 
 async fn ask(device: &Arc<mem::MemTransport>, alpn: &[u8], node: &str) -> Result<serde_json::Value, String> {
+    ask_all(device, alpn, serde_json::json!({ "node": node })).await
+}
+
+async fn ask_all(device: &Arc<mem::MemTransport>, alpn: &[u8], what: serde_json::Value) -> Result<serde_json::Value, String> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let conn = device.dial(&NodeAddr::new(BOX), alpn).await.map_err(|e| e.to_string())?;
         let mut s = conn.open().await.map_err(|e| e.to_string())?;
-        s.send.write_all(serde_json::json!({ "node": node }).to_string().as_bytes()).await.map_err(|e| e.to_string())?;
+        s.send.write_all(what.to_string().as_bytes()).await.map_err(|e| e.to_string())?;
         s.send.shutdown().await.map_err(|e| e.to_string())?;
         let mut out = Vec::new();
-        (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
+        (&mut s.recv).take(9 << 20).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
         serde_json::from_slice(&out).map_err(|_| format!("no answer: {:?}", String::from_utf8_lossy(&out)))
     })
     .await
@@ -103,6 +114,18 @@ async fn the_owner_hears_of_their_computer_on_a_box_that_holds_nothing_of_theirs
     assert_eq!(got.as_ref().map(|v| v["cpu"].clone()), Ok(serde_json::json!(0.5)), "{got:?}");
     // another member's device is let in as far, and hears nothing of hers
     let got = ask(&his, compute_now::ALPN, "dev.alice").await.unwrap();
+    assert_eq!(got["error"], "no computer of yours on this box");
+}
+
+// a piece of a disk, 4 MiB as base64, each way: hers alone
+#[tokio::test]
+async fn the_owner_takes_a_save_out_and_puts_it_back_and_nobody_else() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hers, his) = fleet(tmp.path());
+    let piece = serde_json::json!({ "node": "dev.alice", "save": { "do": "put", "bytes_b64": "A".repeat((4usize << 20).div_ceil(3) * 4) } });
+    let got = ask_all(&hers, compute_now::ALPN, piece.clone()).await.unwrap();
+    assert_eq!(got["got"].as_str().map(str::len), piece["save"]["bytes_b64"].as_str().map(str::len));
+    let got = ask_all(&his, compute_now::ALPN, piece).await.unwrap();
     assert_eq!(got["error"], "no computer of yours on this box");
 }
 

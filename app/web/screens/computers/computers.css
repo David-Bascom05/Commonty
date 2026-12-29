@@ -92,6 +92,9 @@
 .cp-hero-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .cp-hero h1 { font-size: 30px; overflow-wrap: anywhere; }
 .cp-hero .cp-spec { font-size: 13.5px; white-space: normal; }
+.cp-backup { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--ink-3); font: 600 var(--t-sm) var(--sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.cp-backup:hover { color: var(--ink); }
+.cp-backup.bad { color: var(--danger); }
 .cp-why { margin: 0; color: var(--danger); font-size: 13.5px; overflow-wrap: anywhere; }
 .cp-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cp-acts > .c-btn { height: 40px; font-size: var(--t-sm); font-weight: 600; }
@@ -111,6 +114,10 @@
 .cp-connect .cp-copy:hover { background: rgba(255, 255, 255, .1); color: #fff; }
 .cp-connect .cp-copy.done { color: #9fd8bd; }
 .cp-connect-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.cp-reach { min-height: 64px; }
+.cp-reach-by { display: flex; align-items: end; gap: var(--s2); margin-top: var(--s4); }
+.cp-reach-by[hidden] { display: none; }
+.cp-reach-by c-field { flex: 1; }
 .cp-addr { margin: auto 0 0; font-size: 12.5px; color: var(--head-ink); opacity: .8; }
 .cp-now { display: flex; flex-direction: column; gap: 14px; }
 .cp-now h2 { margin: 0; }

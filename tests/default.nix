@@ -1399,6 +1399,10 @@ in
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
   compute-boot = vm "compute" "compute-boot" { timeout = 2400; };
+  # the same on each distribution's image
+  compute-boot-ubuntu = vm "compute" "compute-boot-ubuntu" { timeout = 2400; script = "compute-boot"; };
+  compute-boot-debian = vm "compute" "compute-boot-debian" { timeout = 2400; script = "compute-boot"; };
+  compute-boot-fedora = vm "compute" "compute-boot-fedora" { timeout = 2400; script = "compute-boot"; };
   # computers beside the real storage service, its router and attach socket
   compute-storage = vm "compute" "compute-storage" { timeout = 1800; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
@@ -1417,6 +1421,10 @@ in
   # the remote computers' NixOS image, as a box that hosts computers builds
   # it (os/services/compute/images.nix, from core/compute/images/pin.json)
   compute-image-nixos = pkgs.callPackage ../core/compute/images { inherit inputs; };
+  # Ubuntu's, Debian's and Fedora's: their own images with the computer's layer
+  compute-image-ubuntu = pkgs.callPackage ../core/compute/images { inherit inputs; os = "ubuntu"; };
+  compute-image-debian = pkgs.callPackage ../core/compute/images { inherit inputs; os = "debian"; };
+  compute-image-fedora = pkgs.callPackage ../core/compute/images { inherit inputs; os = "fedora"; };
   # a game server's: the game guest on a computer's image
   compute-image-games = pkgs.callPackage ../core/compute/images { inherit inputs; os = "games"; };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {

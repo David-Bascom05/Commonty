@@ -360,6 +360,40 @@ Decided by David 2026-12-15:
 - A game server is a computer whose image is the game's (games.md): game
   images are library entries too.
 
+### Other systems for computers
+
+The library has CI's Ubuntu images, which are runners: they end in CI's
+layer, and a computer cannot start from one. A computer's Ubuntu, Debian and
+Fedora are library images of their own, never a second list: the library's definitions that say `computers` are what the controller takes,
+what a box builds and what the app offers.
+
+- The base is the distribution's own cloud image, pinned by hash. Ubuntu's
+  pin, and the package snapshot's date, are the ones CI's full image has
+  (`core/ci/images/ubuntu-full/source.json`), so the two move together.
+  Debian 13 comes with the packages of its snapshot of the same day, Fedora
+  45 as it was released.
+- The computer's layer (`core/compute/images/cloud.nix`, one for all three):
+  the guest agent, from pinned packages (Fedora has it), and the line
+  at login that names a newer image. sshd and cloud-init are the cloud
+  image's; the first-boot seed (`core/compute/box/src/seed.rs`) sets the
+  login, DNS, the NICs and /home on the second disk.
+- What differs by system is in its own file there. Debian's GRUB is set to
+  the serial port, as a computer has no screen for it to draw on. Fedora
+  sets its NICs with networkd, since through NetworkManager the internet's
+  DNS and a private network's NIC came out wrong, and its SELinux stays on.
+- It is built offline, in a build VM, into one file.
+- The app offers an image once a box that may run the member's computers has
+  it ready.
+- What each costs a box, measured 2026-12-26: Ubuntu and Fedora 0.6 GB for
+  the image, Debian 0.35 GB; as much again for its base, and as much again
+  for the copy computers start from once one is made. Ubuntu was built in two
+  and a half minutes on 4 cores without KVM, the downloads included. A box
+  builds them at idle priority.
+- A box builds them once the pinned revision (`core/compute/images/pin.json`)
+  has them and `imageBuild.images` names them, both in one change.
+- `debian-13` and `fedora-45` are bases of the fleet's own images alone. A
+  member's image names neither until boxes build members' images on them.
+
 ## The UI
 
 Git, a repository's Images tab (beside Packages and Actions):
@@ -473,7 +507,11 @@ Built:
   and the controller's computer list says `newerImage` for each; the NixOS image's login message reads it (in the image
   once its pin moves).
 
-Not yet: Public and organisation entries (written in the clear by Git's
+- Ubuntu, Debian and Fedora for computers (`core/compute/images`), in the
+  library, taken by the controller and offered by the app once a box has
+  them.
+
+Not yet: boxes building Ubuntu, Debian and Fedora (the pin), Public and organisation entries (written in the clear by Git's
 ordered rule; an organisation's space), boxes building members' images
 (the build VM, the lock's recording and replay, delivery sealed to the
 box), the Computers pages' Update available (they read `newerImage`),

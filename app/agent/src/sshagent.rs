@@ -1,6 +1,6 @@
 //! A one-off ssh-agent for `commonty computer ssh` (docs/design/compute.md,
-//! Remote computers): it offers ssh the device's key and has the app sign
-//! each login, so the key never leaves the app. Only the identity list and
+//! Remote computers): it offers ssh the keys that may open the computer and has the app sign
+//! each login, so no key ever leaves the app. Only the identity list and
 //! sign requests are answered; everything else is a failure.
 
 /// ssh-agent's message numbers (draft-miller-ssh-agent)
@@ -24,7 +24,7 @@ fn take<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(s)
 }
 
-/// Signs one login's bytes with the device's key in the app, or says why not
+/// Signs one login's bytes with one of them in the app, or says why not
 pub type Sign<'a> = dyn FnMut(&[u8]) -> Result<[u8; 64], String> + 'a;
 
 /// The key's blob as SSH has it
@@ -37,20 +37,21 @@ pub fn blob(key: &[u8; 32]) -> Vec<u8> {
 
 /// The answer to one message (its type byte first, no length): `sign`
 /// signs a login's bytes, or says why not
-pub fn answer(msg: &[u8], key: &[u8; 32], sign: &mut Sign) -> Vec<u8> {
-    let ours = blob(key);
+pub fn answer(msg: &[u8], keys: &[[u8; 32]], sign: &mut Sign) -> Vec<u8> {
     match msg.first() {
         Some(&REQUEST_IDENTITIES) if msg.len() == 1 => {
             let mut out = vec![IDENTITIES_ANSWER];
-            out.extend_from_slice(&1u32.to_be_bytes());
-            put(&mut out, &ours);
-            put(&mut out, b"commonty");
+            out.extend_from_slice(&(keys.len() as u32).to_be_bytes());
+            for key in keys {
+                put(&mut out, &blob(key));
+                put(&mut out, b"commonty");
+            }
             out
         }
         Some(&SIGN_REQUEST) => {
             let mut b = &msg[1..];
             let (Some(k), Some(data)) = (take(&mut b), take(&mut b)) else { return vec![FAILURE] };
-            if k != ours.as_slice() || b.len() != 4 {
+            if !keys.iter().any(|key| k == blob(key)) || b.len() != 4 {
                 return vec![FAILURE];
             }
             match sign(data) {
@@ -73,7 +74,7 @@ pub fn answer(msg: &[u8], key: &[u8; 32], sign: &mut Sign) -> Vec<u8> {
 }
 
 /// One connection from ssh: length-prefixed messages until it closes
-pub fn serve(conn: &mut (impl std::io::Read + std::io::Write), key: &[u8; 32], sign: &mut Sign) {
+pub fn serve(conn: &mut (impl std::io::Read + std::io::Write), keys: &[[u8; 32]], sign: &mut Sign) {
     loop {
         let mut len = [0u8; 4];
         if conn.read_exact(&mut len).is_err() {
@@ -87,7 +88,7 @@ pub fn serve(conn: &mut (impl std::io::Read + std::io::Write), key: &[u8; 32], s
         if conn.read_exact(&mut msg).is_err() {
             return;
         }
-        let a = answer(&msg, key, sign);
+        let a = answer(&msg, keys, sign);
         let mut out = (a.len() as u32).to_be_bytes().to_vec();
         out.extend_from_slice(&a);
         if conn.write_all(&out).is_err() {
@@ -108,14 +109,14 @@ mod tests {
             signed.push(d.to_vec());
             Ok([7u8; 64])
         };
-        let ids = answer(&[REQUEST_IDENTITIES], &key, &mut sign);
+        let ids = answer(&[REQUEST_IDENTITIES], &[key], &mut sign);
         assert_eq!(ids[0], IDENTITIES_ANSWER);
         assert_eq!(&ids[1..5], &1u32.to_be_bytes());
         let mut req = vec![SIGN_REQUEST];
         put(&mut req, &blob(&key));
         put(&mut req, b"a login");
         req.extend_from_slice(&0u32.to_be_bytes());
-        let r = answer(&req, &key, &mut sign);
+        let r = answer(&req, &[key], &mut sign);
         assert_eq!(r[0], SIGN_RESPONSE);
         let mut b = &r[1..];
         let mut sig = take(&mut b).unwrap();
@@ -126,10 +127,10 @@ mod tests {
         put(&mut other, &blob(&[4; 32]));
         put(&mut other, b"a login");
         other.extend_from_slice(&0u32.to_be_bytes());
-        assert_eq!(answer(&other, &key, &mut sign), vec![FAILURE]);
-        assert_eq!(answer(&[SIGN_REQUEST, 0, 0], &key, &mut sign), vec![FAILURE]);
-        assert_eq!(answer(&[17], &key, &mut sign), vec![FAILURE], "adding identities");
-        assert_eq!(answer(&[], &key, &mut sign), vec![FAILURE]);
+        assert_eq!(answer(&other, &[key], &mut sign), vec![FAILURE]);
+        assert_eq!(answer(&[SIGN_REQUEST, 0, 0], &[key], &mut sign), vec![FAILURE]);
+        assert_eq!(answer(&[17], &[key], &mut sign), vec![FAILURE], "adding identities");
+        assert_eq!(answer(&[], &[key], &mut sign), vec![FAILURE]);
         assert_eq!(signed, vec![b"a login".to_vec()]);
     }
 
@@ -140,6 +141,6 @@ mod tests {
         put(&mut req, &blob(&key));
         put(&mut req, b"x");
         req.extend_from_slice(&0u32.to_be_bytes());
-        assert_eq!(answer(&req, &key, &mut |_| Err("no".into())), vec![FAILURE]);
+        assert_eq!(answer(&req, &[key], &mut |_| Err("no".into())), vec![FAILURE]);
     }
 }

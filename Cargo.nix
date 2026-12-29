@@ -6881,6 +6881,10 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
           }
@@ -6930,6 +6934,11 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-compute-box";
+            packageId = "commonty-compute-box";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "ed25519-dalek";

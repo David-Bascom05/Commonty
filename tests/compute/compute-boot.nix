@@ -4,8 +4,9 @@
 # from her laptop, over that network, by its .internal name. From
 # inside it: the internet answers; the box (10.0.2.2 and its own addresses),
 # its home's LAN, port 25 and a mining port do not. Then save now, resize,
-# rebuild keeping /home, Trash and back, and a replayed or forged order.
-{ inputs, self }:
+# rebuild keeping /home, Trash and back, a replayed or forged order, and a
+# save taken out, the computer lost with all its box had of it, and made again.
+{ inputs, self, os ? "nixos" }:
 { lib, pkgs, ... }:
 let
   egress = import ./compute-egress.nix { inherit inputs self; } { inherit lib pkgs; };
@@ -42,9 +43,73 @@ let
     env["signature"] = Ed25519PrivateKey.from_private_bytes(seed).sign(out).hex()
     print(json.dumps(env))
   '';
+  # a save taken off the box piece by piece and put back, as the owner's app
+  # does it (app/computers/src/saves.rs), kept in a folder:
+  # save-tool out|back NODE FOLDER
+  save = pkgs.writers.writePython3Bin "save-tool" { doCheck = false; } ''
+    import base64
+    import hashlib
+    import json
+    import os
+    import socket
+    import sys
+    import time
+    what, node, at = sys.argv[1:]
+    piece = 4 << 20
+
+
+    def ask(**save):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect("/run/commonty-compute/now.sock")
+        s.sendall(json.dumps(dict(node=node, save=save)).encode() + b"\n")
+        v = json.loads(s.makefile().readline())
+        assert "ok" in v, v
+        return v["ok"]
+
+
+    def pieces(disk, **more):
+        n = 0
+        while n is not None:
+            v = ask(do="pieces", disk=disk, **{"from": n}, **more)
+            yield from v["pieces"]
+            n = v["next"]
+
+
+    if what == "out":
+        ask(do="begin", base=None)
+        while True:
+            st = ask(do="status")
+            if not st["making"]:
+                break
+            time.sleep(1)
+        assert st["error"] is None, st
+        os.makedirs(at)
+        disks = {}
+        for disk, d in st["ready"]["disks"].items():
+            disks[disk] = dict(bytes=d["bytes"], pieces=[p for p in pieces(disk) if p[1]])
+            for n, h in disks[disk]["pieces"]:
+                b = base64.b64decode(ask(do="read", disk=disk, piece=n)["bytes_b64"])
+                assert hashlib.sha256(b).hexdigest() == h
+                open(f"{at}/{h}", "wb").write(b)
+        json.dump(dict(os=st["os"], frozen=st["ready"]["frozen"], disks=disks), open(f"{at}/list", "w"))
+        ask(do="taken", save=st["ready"]["save"])
+    else:
+        s = json.load(open(f"{at}/list"))
+        assert s["frozen"]
+        size = sum(len(d["pieces"]) for d in s["disks"].values()) * piece
+        restore = ask(do="put-begin", root=s["disks"]["root"]["bytes"], home=s["disks"]["home"]["bytes"], os=s["os"], bytes=size)["putting"]
+        for disk, d in s["disks"].items():
+            for n, h in d["pieces"]:
+                ask(do="put", restore=restore, disk=disk, piece=n, bytes_b64=base64.b64encode(open(f"{at}/{h}", "rb").read()).decode())
+            assert [p for p in pieces(disk, restored=True) if p[1]] == d["pieces"]
+        ask(do="put-end", restore=restore)
+        # said again to an app that did not hear it
+        ask(do="put-end", restore=restore)
+  '';
 in
 egress
 // {
+  passthru.scriptEnv = { inherit os; };
   # the box is a container on the test's host, so the computer runs on the
   # host's KVM beside it (tests/lib/box-container.nix)
   containers.box = lib.mkMerge [
@@ -55,10 +120,10 @@ egress
         inherit pins;
         attach = "/run/privnet.sock";
         # what a box builds itself (os/services/compute/images.nix)
-        images = "${pkgs.callPackage ../../core/compute/images { inherit inputs; }}";
+        images = "${pkgs.callPackage ../../core/compute/images { inherit inputs os; }}";
         capacity = { cpuMillis = 2000; memory = 1610612736; };
       };
-      environment.systemPackages = [ sign pkgs.openssh pkgs.qemu_kvm pkgs.socat privnet ];
+      environment.systemPackages = [ sign save pkgs.openssh pkgs.qemu_kvm pkgs.socat privnet ];
     }
   ];
   nodes = removeAttrs egress.nodes [ "box" ] // {

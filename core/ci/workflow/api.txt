@@ -353,6 +353,8 @@ crate::images: pub fn scratch_bytes(image: &Image, default: u64) -> u64
 crate::images: pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size
 crate::images: pub fn uses_emulator(source: &[u8], job: &str) -> bool
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Debian
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Fedora
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Nixos
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Ubuntu
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Windows
@@ -438,6 +440,7 @@ crate::library: impl Os
 crate::library: impl Os :: pub fn word(self) -> &'static str
 crate::library: pub const BASES: &[(&str, Os)]
 crate::library: pub const FLEET: &[(&str, &str)]
+crate::library: pub const FLEET_BASES: &[(&str, Os)]
 crate::library: pub const FLEET_DIR: &str
 crate::library: pub const FLEET_NIXOS: &str
 crate::library: pub const FLEET_OWNER: &str

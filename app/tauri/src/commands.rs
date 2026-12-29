@@ -634,6 +634,17 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
     device.computers(&action)
 })}
 
+/// What listens at `port` of a computer, in the system's browser: put on this
+/// device's own address first (app/computers/src/reach.rs)
+#[tauri::command(async)]
+pub fn computer_open(app: tauri::AppHandle, device: State<'_, Device>, id: String, port: u16) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    let open = device.computers(&serde_json::json!({ "do": "reachOpen", "id": id, "port": port }))?;
+    let here = open["here"].as_u64().ok_or("it is not open here")?;
+    let how = if [443, 8443].contains(&port) { "https" } else { "http" };
+    open_site(&app, &serde_json::json!({ "url": format!("{how}://127.0.0.1:{here}") }))?;
+    Ok(open)
+})}
+
 /// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
 /// its settings. No key ever comes back to the window
 #[tauri::command(async)]

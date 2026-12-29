@@ -26,7 +26,7 @@ def ssh(cmd):
 addr = [None]
 
 def settings(**kw):
-    s = dict(id=ID, name="Dev box", os="nixos", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
+    s = dict(id=ID, name="Dev box", os=nix["os"], cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
              homeBytes=GIB, where="any", nested=False, networks=NETS)
     s.update(kw)
     return s
@@ -150,7 +150,7 @@ with subtest("stop wipes its key and sockets; disks only grow"):
     box.fail(f"test -e /run/commonty-compute/{ID}")
     order(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB)))
     refused(dict(do="resize", settings=settings(homeBytes=GIB, rootBytes=10 * GIB)))
-    refused(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB, os="debian")))
+    refused(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB, os="ubuntu" if nix["os"] == "debian" else "debian")))
     order(dict(do="start", id=ID))
     booted()
     internet.succeed(ssh("test \"$(lsblk -bndo SIZE /dev/vdb)\" = %d" % (2 * GIB)))
@@ -174,6 +174,31 @@ with subtest("a second computer gets its own user"):
     status = json.loads(box.succeed(f"echo '{{\"ask\":\"status\"}}' | commonty-compute-box order {CONF}"))
     assert sorted(c["uid"] for c in status["computers"]) == [62500, 62501], status
     refused(dict(do="start", id=two))  # the box has no room for both
+
+with subtest("a save, everything the box has of the computer lost, and a new one from the save"):
+    # a save goes by now.sock, which a box has beside a storage service: this
+    # one has none, so its service is told here
+    conf = json.loads(box.succeed(f"cat {CONF}"))
+    conf["now_gid"] = conf["orders_gid"] - 1
+    # the test's disk is smaller than what a box keeps free
+    conf["save_spare"] = GIB
+    box.succeed(f"rm {CONF} && echo {shlex.quote(json.dumps(conf))} > {CONF} && systemctl restart commonty-compute.service")
+    box.wait_until_succeeds("test -S /run/commonty-compute/now.sock", timeout=60)
+    internet.succeed(ssh("echo saved > /home/dana/saved && sudo sh -c 'echo system > /etc/saved-marker' && sync"))
+    machine_id = internet.succeed(ssh("cat /etc/machine-id"))
+    box.succeed("save-tool out craft.alice /var/tmp/save", timeout=600)
+    internet.succeed(ssh("echo later > /home/dana/saved && sync"))
+    order(dict(do="delete", id=ID))
+    order(dict(do="purge", id=ID))
+    box.fail(f"test -e /var/lib/commonty-compute/computers/{ID} -o -e /var/lib/commonty-compute/keys/{ID}")
+    order(dict(do="create", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB), user="dana", ssh_keys=[key]))
+    box.succeed("save-tool back craft.alice /var/tmp/save", timeout=600)
+    order(dict(do="start", id=ID))
+    booted()
+    internet.succeed(ssh("test \"$(cat /home/dana/saved)\" = saved && test \"$(cat /home/dana/keep)\" = kept"))
+    internet.succeed(ssh("test \"$(cat /etc/saved-marker)\" = system"))
+    assert internet.succeed(ssh("cat /etc/machine-id")) == machine_id
+    box.succeed("rm -r /var/tmp/save")
 
 with subtest("delete goes to Trash, and back"):
     order(dict(do="delete", id=ID))

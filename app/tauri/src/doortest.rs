@@ -180,6 +180,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("buckets", json!({ "action": { "do": "answer", "id": 1, "yes": true } })),
         ("buckets", json!({ "action": { "do": "publish", "name": "my-backups", "host": "files.example", "listing": false } })),
         ("buckets", json!({ "action": { "do": "unpublish", "name": "my-backups" } })),
+        ("computer_open", json!({ "id": id, "port": 3000 })),
         ("git_keys", json!({ "action": { "do": "list" } })),
         ("git_keys", json!({ "action": { "do": "key", "name": "x", "repos": ["x"], "write": false, "force": false, "delete": false } })),
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
@@ -372,7 +373,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
-        ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
+        ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "reach", "reachOpen", "reachEnd", "start", "stop", "restart", "rebuild", "restore", "delete", "purge", "saves", "savesKept", "saveNow", "saveSize", "deleteSaves", "goBack", "createFrom"]),
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
