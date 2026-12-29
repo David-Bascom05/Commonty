@@ -32,6 +32,7 @@ crate: pub use linked::
 crate: pub use lock::
 crate: pub use made::
 crate: pub use marks::
+crate: pub use mended::
 crate: pub use parted::
 crate: pub use photo::
 crate: pub use redact::
@@ -70,6 +71,7 @@ crate::anew: pub struct Anew<'a> :: pub refused: Option<&'static str>
 crate::append: impl<'a> Clean<'a>
 crate::append: impl<'a> Clean<'a> :: pub fn is(&mut self, num: u32) -> bool
 crate::append: impl<'a> Clean<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Clean<'a>
+crate::append: impl<'a> Clean<'a> :: pub fn whole(&mut self, num: u32) -> bool
 crate::append: pub const MOST_NUMBER: u32
 crate::append: pub const OF_ITS_SECTION: [&str; 14]
 crate::append: pub fn alike(doc: &Document, a: &Dict, b: &Dict) -> bool
@@ -293,6 +295,19 @@ crate::marks: pub fn tall(lines: usize, size: f64) -> f64
 crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub contents: bool
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub files: bool
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub form: bool
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub pages: usize
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub partly: Vec<usize>
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub perhaps_details: bool
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub perhaps_more: bool
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub perhaps_these: bool
+crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost :: pub placed: usize
+crate::mended: impl Torn<'_>
+crate::mended: pub fn is_damaged(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
+crate::mended: pub fn mended(doc: &Document, cancel: &Cancel) -> Result<(Document, Lost), Refused>
 crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part
 crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part :: pub bytes: usize
 crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part :: pub from: usize
@@ -332,6 +347,7 @@ crate::rewrite: #[derive(Clone, Copy)] pub enum Lock<'a> :: Same
 crate::rewrite: impl Numbers
 crate::rewrite: impl<'a> Rewrite<'a>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn catalog(&self) -> (u32, Dict)
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn collect(self, pages: Vec<u32>) -> Result<Plan, Refused>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn follow(&self, o: &Object) -> (Option<u32>, Arc<Object>)
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn get(&self, num: u32) -> Arc<Object>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn name_tree(&self, names: &Dict, which: &str) -> Vec<(Vec<u8>, Object)>
@@ -350,6 +366,7 @@ crate::rewrite: pub struct Plan :: pub pages: Vec<u32>
 crate::rewrite: pub struct Plan :: pub tight: bool
 crate::rewrite: pub struct Plan :: pub trailer: Dict
 crate::rewrite: pub struct Rewrite<'a>
+crate::rewrite: pub struct Rewrite<'a> :: pub damaged: bool
 crate::rewrite: pub struct Rewrite<'a> :: pub over: HashMap<u32, Object>
 crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs
 crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Numbers
