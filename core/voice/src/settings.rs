@@ -42,6 +42,9 @@ pub struct Account {
     pub line_breaks: BTreeMap<String, bool>,
     /// Seconds since the epoch of the last change; the later file wins.
     pub edited: u64,
+    /// For one dictation, in no file: nobody can say which app it goes to, so no model touches it
+    #[serde(skip)]
+    pub as_heard: bool,
 }
 
 /// Terminals: as heard, never a line break, never the clean-up model, so
@@ -137,6 +140,7 @@ impl Default for Account {
                 .collect(),
             line_breaks: BTreeMap::new(),
             edited: 0,
+            as_heard: false,
         }
     }
 }
@@ -144,7 +148,7 @@ impl Default for Account {
 impl Account {
     /// The mode for an app, and whether to dictate there at all.
     pub fn mode_for(&self, app: Option<&str>) -> Option<Mode> {
-        let default = if self.clean_up { Mode::Clean } else { Mode::Raw };
+        let default = if self.clean_up && !self.as_heard { Mode::Clean } else { Mode::Raw };
         let Some(app) = app else { return Some(default) };
         match self.modes.iter().find(|m| m.app.eq_ignore_ascii_case(app)) {
             Some(m) if m.never => None,
@@ -153,6 +157,12 @@ impl Account {
             Some(m) => Some(m.mode),
             None => Some(default),
         }
+    }
+
+    /// Whether what the person takes back while they speak is left out (`amend`): where the text is cleaned up, and where it is not only
+    /// because nobody can say which app it goes to. Not in a terminal, and not where the person chose the text as heard.
+    pub fn amends(&self, app: Option<&str>, mode: Mode) -> bool {
+        mode == Mode::Clean || (self.clean_up && self.as_heard && app.is_none() && mode == Mode::Raw)
     }
 
     /// Whether a spoken line break goes into this app as one: into the few known to be safe, and where the person allowed it. In any

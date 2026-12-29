@@ -176,9 +176,12 @@ fn dictation(
     // Chinese is typed as heard unless the account asked for it cleaned: no wait, and nothing for the model to translate
     let skip = !account.clean_up_chinese && crate::text::is_chinese(lang.as_deref(), &raw);
     let cleaning = mode == Mode::Clean && brain.is_some() && !skip;
-    let outcome = pipeline::process(&raw, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
+    // what the person took back is not typed; history has it, as it was heard
+    let said = if account.amends(app, mode) { crate::amend::amend(&raw) } else { raw.clone() };
+    let mut outcome = pipeline::process(&said, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
+    outcome.raw = raw;
     // what is left for the model to do once the text has gone out
-    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: raw.clone(), vocab: vocab.clone(), room });
+    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: said, vocab: vocab.clone(), room });
     let record = history::keep(account.history, false).then(|| Record {
         id: id.to_string(),
         text: outcome.text.clone(),
@@ -266,6 +269,28 @@ mod tests {
         let d = run(&ears, Some(&brain), Some("Firefox"), &Account::default()).unwrap();
         assert_eq!(d.outcome.text, "Please remember to buy milk, eggs, and bread.");
         assert!(brain.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_is_taken_back_is_not_typed_and_history_has_it_as_it_was_heard() {
+        let said = "Let's meet on Wednesday, no wait, Thursday.";
+        let now = |app: Option<&str>, account: &Account| {
+            let ears = Scripted::answering(vec![heard(&[(0.0, 2.0, said)])]);
+            dictate_now(&ears, Some(&Scripted::text(&["x"])), &[0.1; 1600], app, account, &Device::default(), &Vocabulary::default(), "laptop", "d1", 1000).unwrap()
+        };
+        let d = now(Some("Firefox"), &Account::default());
+        assert_eq!((d.outcome.text.as_str(), d.outcome.raw.as_str()), ("Let's meet on Thursday.", said));
+        let kept = d.record.unwrap();
+        assert_eq!((kept.text.as_str(), kept.raw.as_str()), ("Let's meet on Thursday.", said));
+        assert!(d.tidy.is_none(), "nothing is left for the model");
+        // Wayland does not say which app it is: no model, and still what the person meant
+        let nobody = Account { as_heard: true, ..Account::default() };
+        assert_eq!(now(None, &nobody).outcome.text, "Let's meet on Thursday.");
+        // a terminal, and a person who wants it as heard
+        let off = Account { clean_up: false, ..Account::default() };
+        for (app, account) in [(Some("kitty"), &Account::default()), (Some("Firefox"), &off), (None, &Account { as_heard: true, ..off.clone() })] {
+            assert_eq!(now(app, account).outcome.text, said, "{app:?}");
+        }
     }
 
     #[test]

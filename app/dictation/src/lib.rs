@@ -687,9 +687,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     // what is being said is not lost for settings that cannot be read now: those it began with
     let began = || sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.with.clone())).flatten();
     let (mut account, settings, vocab) = api.current().or_else(|e| began().ok_or(e))?;
-    if as_heard {
-        account.clean_up = false;
-    }
+    account.as_heard = as_heard;
     // a date to go by later
     let at = dated(told(device), now());
     let title = meeting_title(at);
