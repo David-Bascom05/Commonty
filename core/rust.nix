@@ -46,14 +46,29 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # the ggml engine's C and C++, as core/ai/engine/build.rs builds it, once: the
+  # crate itself is built several times over (as shipped, for its own tests, for
+  # the tests of what stands on it), and each took these ten minutes again
+  engine = pkgs.stdenv.mkDerivation {
+    name = "commonty-ai-engine-native";
+    src = lib.fileset.toSource {
+      root = ./ai/engine;
+      fileset = lib.fileset.unions [
+        ./ai/engine/native
+        ./ai/engine/vendor
+      ];
+    };
+    nativeBuildInputs = [ pkgs.cmake ];
+    dontUseCmakeConfigure = true;
+    buildPhase = ''
+      cmake -S native -B out -DCMAKE_BUILD_TYPE=Release -DCOMMONTY_VULKAN=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      cmake --build out --config Release --target commonty_engine -j "$NIX_BUILD_CORES"
+    '';
+    installPhase = "find out -name '*.a' -exec install -Dm644 -t $out {} +";
+  };
   # what a member's build needs beside its source: crate name -> attributes
   needs = {
-    # the ggml engine builds its vendored source with CMake, which configures
-    # nothing by itself (core/ai/engine/build.rs)
-    commonty-ai-engine = {
-      nativeBuildInputs = [ pkgs.cmake ];
-      dontUseCmakeConfigure = true;
-    };
+    commonty-ai-engine.COMMONTY_ENGINE_BUILT = "${engine}";
     # the app's version, and the fleet it is built for
     commonty-app-device = {
       src = lib.fileset.toSource {
@@ -219,6 +234,7 @@ in
     in
     cargo
     // {
+      inherit overrides;
       workspaceMembers = lib.mapAttrs (
         name: member:
         member
@@ -273,6 +289,41 @@ in
           };
       };
     });
+
+  # a member's test programs alone, made quickly, for a long test of many of our
+  # crates: ours at opt-level 1 on every core instead of as shipped on one, and
+  # none built a second time for the library that `tested` puts beside them. The
+  # outside crates are the shipped ones, which main keeps (.github/nix-crates.py)
+  testPrograms =
+    made: name:
+    let
+      member = made.workspaceMembers.${name};
+      overrides = made.overrides // {
+        # a test may pause tokio's clock (test-util): the features as asked
+        tokio = _: { };
+        ${member.packageId} =
+          attrs: (made.overrides.${member.packageId} or (_: { })) attrs // { src = member.testSource; };
+      };
+    in
+    (made.internal.builtRustCratesWithFeatures {
+      inherit (member) packageId;
+      features = rootFeatures;
+      runTests = true;
+      buildRustCrateForPkgsFunc =
+        pkgs: attrs:
+        pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; } (
+          attrs
+          // lib.optionalAttrs (made.workspaceMembers ? ${attrs.crateName}) {
+            codegenUnits = 16;
+            extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [
+              "-C opt-level=1"
+              "-C lto=off"
+              "-C overflow-checks=on"
+            ];
+          }
+        );
+    }).crates.${member.packageId}.override
+      { buildTests = true; };
 
   # the workspace as Cargo itself needs it, for the builds that go through
   # Cargo (the wasm Worker, the app's window): the manifests, the lock, every

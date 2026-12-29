@@ -15,6 +15,7 @@
   tpm2-tss,
   # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
   libx11,
+  libxi,
   libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
@@ -227,7 +228,7 @@ let
     # and git after the system's own, for Git
     preFixup = ''
       # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst vulkan-loader ]})
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxi libxtst vulkan-loader ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";

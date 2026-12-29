@@ -2,8 +2,9 @@
 //! and its place in the column. Kept in a synced file of its own beside the
 //! list; the messages have a label's name and nothing else, so an older app
 //! shows the labels as before.
-use crate::{folders, lists, records};
+use crate::{arrived, folders, lists, records};
 use commonty_app_device::device::Device;
+use commonty_mail::index::{Entry, STARRED};
 use commonty_storage::merged::Mergeable;
 use serde::{Deserialize, Serialize};
 use std::cmp::max_by_key;
@@ -70,8 +71,10 @@ impl Labels {
         self.labels.get(name).and_then(|l| l.place.is)
     }
 
-    /// As the person put them, and those never moved after them, by name
+    /// As the person put them, and those never moved after them, by name. A
+    /// star is no label to pick
     pub(crate) fn ordered(&self, mut names: Vec<String>) -> Vec<String> {
+        names.retain(|n| n != STARRED);
         names.sort_by_cached_key(|n| (self.place(n).is_none(), self.place(n), n.clone()));
         names
     }
@@ -113,10 +116,10 @@ impl Labels {
     }
 }
 
-fn update(d: &Device, change: impl FnOnce(&mut Labels)) -> Result<(), String> {
-    records::update(d, LABELS, |was: Option<&Labels>| {
+fn update(d: &Device, change: impl FnOnce(&mut Labels, bool) -> Result<(), String>) -> Result<(), String> {
+    records::update_seen(d, LABELS, |was: Option<&Labels>, read| {
         let mut now = was.cloned().unwrap_or_default();
-        change(&mut now);
+        change(&mut now, read)?;
         if now.labels.len() > MOST {
             return Err(format!("at most {MOST} labels have a colour or a place"));
         }
@@ -132,7 +135,15 @@ pub(crate) fn colour(d: &Device, label: &str, colour: Option<&str>) -> Result<()
     if !there.iter().any(|l| l == label) {
         return Err("no such label".into());
     }
-    update(d, |l| l.labels.entry(label.into()).or_default().colour = Set { is: colour.map(Into::into), at: records::now() })
+    update(d, |l, read| {
+        let now = &mut l.labels.entry(label.into()).or_default().colour;
+        // where both sides are not known, none gives way to a colour (`joined`)
+        if !read && colour.is_none() && now.is.is_none() {
+            return Err(records::UNREAD.into());
+        }
+        *now = Set { is: colour.map(Into::into), at: records::now() };
+        Ok(())
+    })
 }
 
 pub(crate) fn put(d: &Device, label: &str, before: Option<&str>) -> Result<(), String> {
@@ -143,14 +154,39 @@ pub(crate) fn put(d: &Device, label: &str, before: Option<&str>) -> Result<(), S
     if before == Some(label) {
         return Ok(());
     }
-    update(d, |l| l.put(there, label, before, records::now()))
+    update(d, |l, _| {
+        l.put(there, label, before, records::now());
+        Ok(())
+    })
+}
+
+/// Whether a message shows a star: it has one, or another of its conversation
+pub(crate) fn starred(e: &Entry, whole: &[&Entry]) -> bool {
+    e.starred() || whole.iter().any(|m| m.starred())
+}
+
+/// A star on each of these, or off them; one of several that is gone meanwhile
+/// is passed over
+pub(crate) fn star(d: &Device, ids: &[String], on: bool) -> Result<(), String> {
+    arrived::settled(d, ids);
+    lists::change(d, |index| {
+        let mut any = false;
+        for e in lists::those(index, ids) {
+            any = true;
+            e.labels.retain(|l| l != STARRED);
+            if on {
+                e.labels.push(STARRED.into());
+            }
+        }
+        any.then_some(()).ok_or_else(|| "no such message".into())
+    })
 }
 
 fn in_use(d: &Device) -> Result<Vec<String>, String> {
     let folders = folders::settled(d).names();
     let (index, _) = lists::here(d, &crate::mail::last_list(d, &d.account_key()?))?;
     let all = index.all();
-    Ok(d.with_client(|c| Ok(lists::labels(c, &all)))?.into_iter().filter(|l| !folders.contains(l)).collect())
+    Ok(d.with_client(|c| Ok(lists::labels(c, &all)))?.into_iter().filter(|l| !folders.contains(l) && l != STARRED).collect())
 }
 
 #[cfg(test)]

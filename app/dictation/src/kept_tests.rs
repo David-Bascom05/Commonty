@@ -233,7 +233,7 @@ fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Re
     let run = rec.start(Kind::Dictation, None).unwrap();
     drop(rec);
     let s = sitting(d).unwrap();
-    host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere }.finish(run, None)
+    host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere, typist: None, spoken: None }.finish(run, None)
 }
 
 #[test]
@@ -254,8 +254,9 @@ fn what_was_said_is_typed_and_told_to_the_page_and_never_typed_after_a_lock_or_w
     assert!(given_to_type(&d, move || locks.lock(commonty_app_core::lock::Why::Asked)).is_err(), "locked meanwhile");
 }
 
-// a microphone that gives so many seconds at once, a second of speech and then quiet, and says whether it is open
-struct Gives(usize, Arc<std::sync::atomic::AtomicBool>);
+// a microphone that gives so many seconds at once, a second of speech and then quiet, and says whether it is open.
+// Each time it opens the speech is louder by as much again, which tells the recordings apart (`Slow`)
+struct Gives(usize, Arc<std::sync::atomic::AtomicBool>, AtomicU64);
 struct Closes(Arc<std::sync::atomic::AtomicBool>);
 impl commonty_voice_run::Capture for Closes {
     fn level(&self) -> f32 {
@@ -270,7 +271,7 @@ impl Drop for Closes {
 impl commonty_voice_run::Source for Gives {
     fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
         let mut pcm = vec![0.0; self.0 * 16_000];
-        pcm[..16_000].fill(0.1);
+        pcm[..16_000].fill(0.1 * (self.2.fetch_add(1, Ordering::SeqCst) + 1) as f32);
         sink(&pcm);
         self.1.store(true, Ordering::SeqCst);
         Ok(Box::new(Closes(self.1.clone())))
@@ -288,7 +289,7 @@ fn hearing(dir: &std::path::Path, seconds: usize, ears: Arc<dyn commonty_ai_runt
 
 fn hears(d: &Device, seconds: usize, ears: Arc<dyn commonty_ai_runtime::backend::Backend>) -> Arc<std::sync::atomic::AtomicBool> {
     let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None, anew: None });
+    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone(), Default::default())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None, anew: None });
     sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
     open
 }
@@ -334,7 +335,7 @@ fn the_shortcut_neither_ends_nor_types_a_meeting() {
     let (mut types, mut chord) = (Types(vec![]), Dictator::default());
     let s = std::time::Duration::from_secs;
     for (edge, at) in [(Edge::Down, s(1)), (Edge::Up, s(3)), (Edge::Down, s(5)), (Edge::Up, s(5)), (Edge::Down, s(7)), (Edge::Up, s(9))] {
-        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types }, edge, at);
+        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types, typist: None, spoken: None }, edge, at);
     }
     assert!(types.0.is_empty(), "{:?}", types.0);
     assert_eq!(recorder(&d).unwrap().recording().map(|r| r.0), Some(Kind::Meeting), "it goes on");
@@ -397,7 +398,7 @@ fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
         // as the shortcut begins one
         let run = begin_as(&d, Kind::Dictation);
         let (mut p, mut chord) = (Waits(&d, what, false, vec![]), Dictator::holding(run, Some("Firefox".into())));
-        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p }, Edge::Up, std::time::Duration::from_secs(3));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p, typist: None, spoken: None }, Edge::Up, std::time::Duration::from_secs(3));
         assert!(p.2, "it waited");
         assert_eq!(p.3.len(), typed, "{what}: {:?}", p.3);
         if !s.now() && d.this_sitting().is_none() {
@@ -405,6 +406,29 @@ fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
         }
         assert_eq!(Own::new(&d).list(commonty_voice::api::HISTORY).names.len(), 1, "{what}: it is in history");
     }
+}
+
+#[test]
+fn the_shortcuts_thread_of_a_sitting_that_is_over_leaves_the_next_ones_recording_alone() {
+    use commonty_voice::dictator::{Dictator, Edge};
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let (id, before) = (device_id(&d).unwrap(), sitting(&d).unwrap());
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    hears(&d, 1, Arc::new(Hears(|| {})));
+    let run = begin_as(&d, Kind::Meeting);
+    // it comes to its end only now: it slept, or waited for a key
+    #[cfg(target_os = "linux")]
+    x11::run(&before);
+    #[cfg(target_os = "macos")]
+    mac::run(&before);
+    #[cfg(windows)]
+    windows::run(&before);
+    // nor does a key let go that late end it, though both are the first of their sitting
+    let mut chord = Dictator::holding(run, None);
+    chord.edge_at(&mut host::Hosted { sitting: &before, id: &id, platform: &mut Nowhere, typist: None, spoken: None }, Edge::Up, std::time::Duration::from_secs(2));
+    assert_eq!(ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().map(|t| t.contains("Good morning.")), Some(true));
 }
 
 #[test]
@@ -465,7 +489,7 @@ fn a_recording_the_engine_fails_is_kept_with_its_notes_and_the_person_is_told() 
     let tmp = tempfile::tempdir().unwrap();
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
     // no model and no engine: as where it cannot be loaded
-    let rec = Recorder::new(Arc::new(Gives(1, Default::default())));
+    let rec = Recorder::new(Arc::new(Gives(1, Default::default(), Default::default())));
     sitting(&d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
     begin_as(&d, Kind::Meeting);
     ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
@@ -474,6 +498,64 @@ fn a_recording_the_engine_fails_is_kept_with_its_notes_and_the_person_is_told() 
         assert!(e.contains("Try again"), "{e}");
         assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["kept"], true);
         assert_eq!(meetings(&d)["left"], json!([]), "its notes wait with it");
+    }
+}
+
+#[test]
+fn a_recording_that_failed_outlives_the_next_ones_and_its_notes_come_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let fails = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let kept = |d: &Device| ask(d, json!({ "do": "status" })).unwrap()["kept"] == true;
+    let meet = |d: &Device, note: &str| {
+        fails.store(true, Ordering::SeqCst);
+        begin_as(d, Kind::Meeting);
+        ask(d, json!({ "do": "note", "text": note })).unwrap();
+        assert!(ask(d, json!({ "do": "stop" })).is_err());
+        fails.store(false, Ordering::SeqCst);
+    };
+    hears(&d, 1, Arc::new(Fails(fails.clone())));
+    meet(&d, "ask Sam");
+    meet(&d, "ask Kim");
+    // a dictation, and a meeting that is saved: neither takes the notes of those that wait
+    begin_as(&d, Kind::Dictation);
+    assert_eq!(ask(&d, json!({ "do": "stop" })).unwrap()["text"], "Good morning.");
+    begin_as(&d, Kind::Meeting);
+    assert!(!ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().unwrap().contains("ask "));
+    assert_eq!(meetings(&d)["left"], json!([]));
+    assert!(kept(&d));
+    let text = ask(&d, json!({ "do": "retry" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(text.contains("ask Sam") && text.contains("Good morning."), "{text}");
+    // the other is thrown away: what the person wrote is offered
+    assert!(kept(&d));
+    ask(&d, json!({ "do": "dropKept" })).unwrap();
+    assert!(!kept(&d) && ask(&d, json!({ "do": "dropKept" })).is_err());
+    assert_eq!(meetings(&d)["left"].as_array().unwrap().len(), 1);
+    // and a lock leaves none
+    meet(&d, "ask Lee");
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert!(!kept(&d));
+}
+
+// `Hears`, which fails while this says so
+struct Fails(Arc<std::sync::atomic::AtomicBool>);
+impl commonty_ai_runtime::backend::Backend for Fails {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        Hears(|| {}).describe()
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        if self.0.load(Ordering::SeqCst) {
+            return Err(commonty_ai_runtime::backend::Error::Engine("no".into()));
+        }
+        Hears(|| {}).run(job, out)
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
     }
 }
 
@@ -763,4 +845,179 @@ fn a_dictation_that_cannot_be_read_now_is_not_said_to_be_deleted() {
     api.run(&json!({ "do": "deleteHistory", "id": "d1" })).unwrap();
     assert_eq!(api.run(&json!({ "do": "state" })).unwrap()["counts"]["history"], 0);
     d.lock(commonty_app_core::lock::Why::Asked);
+}
+
+// Answers once `free` says so, with the number of the recording: not in what order it was asked, as the words shown of one may be
+// asked for before the end of the one before
+struct Slow(Arc<std::sync::atomic::AtomicBool>);
+impl commonty_ai_runtime::backend::Backend for Slow {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "slow".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish, Job};
+        let Job::Transcribe { pcm, .. } = job else { panic!("not a recording") };
+        let n = (pcm.iter().copied().fold(0.0, f32::max) * 10.0).round();
+        let began = std::time::Instant::now();
+        while !self.0.load(Ordering::SeqCst) && began.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("Number {n}."), lang: Some("en".into()) });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+// types into a list; the keys count as held while `held` says so
+struct Lists(Arc<std::sync::Mutex<Vec<String>>>, Arc<std::sync::atomic::AtomicBool>);
+impl host::Platform for Lists {
+    fn active_app(&mut self) -> Option<String> {
+        Some("Firefox".into())
+    }
+    fn keys_held(&mut self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+    fn type_text(&mut self, text: &str, _: commonty_voice::pipeline::Mode) -> Result<(), commonty_voice::dictator::TypeError> {
+        self.0.lock().unwrap().push(text.into());
+        Ok(())
+    }
+    fn paste_text(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn what_is_said_while_the_last_text_is_still_worked_out_is_heard_from_its_first_word_and_typed_after_it() {
+    use commonty_voice::dictator::{Dictator, Edge};
+    let tmp = tempfile::tempdir().unwrap();
+    let (free, typed, held) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::Mutex::new(vec![])), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let open = hears(&d, 1, Arc::new(Slow(free.clone())));
+    let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
+    let (to, keys) = (typed.clone(), held.clone());
+    let typist = host::Typist::new(&s, &id, move |sitting, work| work.type_all(sitting, &mut Lists(to, keys)));
+    let mut platform = Lists(typed.clone(), held.clone());
+    for n in 0..3 {
+        // as the shortcut begins one
+        held.store(true, Ordering::SeqCst);
+        let began = std::time::Instant::now();
+        let mut chord = Dictator::holding(begin_as(&d, Kind::Dictation), Some("Firefox".into()));
+        assert!(open.load(Ordering::SeqCst), "the microphone is open at once: {n}");
+        if n == 1 {
+            // the first is worked out while the keys of the second are held, longer than a text waits for keys let go of
+            free.store(true, Ordering::SeqCst);
+            std::thread::sleep(commonty_voice::dictator::LET_GO + std::time::Duration::from_millis(500));
+            assert!(typed.lock().unwrap().is_empty(), "nothing is typed while they are held");
+            free.store(false, Ordering::SeqCst);
+        }
+        held.store(false, Ordering::SeqCst);
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, Edge::Up, std::time::Duration::from_secs(2));
+        assert!(began.elapsed().as_secs() < 10, "the shortcut waits for nothing");
+        assert!(!open.load(Ordering::SeqCst), "and closed when they are let go");
+    }
+    free.store(true, Ordering::SeqCst);
+    until("all three", || typed.lock().unwrap().len() == 3);
+    let heard = |r: &Value| r["text"].as_str().unwrap().to_string();
+    let history = ask(&d, json!({ "do": "history" })).unwrap();
+    let kept: BTreeSet<String> = history["records"].as_array().unwrap().iter().map(heard).collect();
+    let typed = typed.lock().unwrap().clone();
+    assert_eq!(kept, typed.iter().cloned().collect(), "each is in the history");
+    let mut order = typed.clone();
+    order.sort();
+    assert_eq!(typed, order, "in the order they were said");
+}
+
+// A watch that never came to run, as at a lock that comes at once, ends as one that did: its own recording is closed and nothing of
+// it is kept. A later recording goes on
+#[test]
+fn a_watch_that_goes_closes_its_own_recording_and_no_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let open = hears(&d, 1, Arc::new(Hears(|| {})));
+    let r = recorder(&d).unwrap();
+    let watch = |run| Watched(Arc::downgrade(&r), run);
+    let first = r.start(Kind::Dictation, None).unwrap();
+    let old = watch(first);
+    r.end_run(first).unwrap();
+    let second = r.start(Kind::Dictation, None).unwrap();
+    drop(old);
+    assert!(r.goes_on(second) && open.load(Ordering::SeqCst));
+    drop(watch(second));
+    assert!(!r.goes_on(second) && !open.load(Ordering::SeqCst) && !r.has_kept());
+    drop(watch(second));
+    let third = r.start(Kind::Dictation, None).unwrap();
+    assert!(r.goes_on(third));
+}
+
+#[test]
+fn a_lock_closes_the_microphone_while_an_earlier_recording_is_still_worked_out() {
+    use commonty_voice::dictator::{Dictator, Edge};
+    let tmp = tempfile::tempdir().unwrap();
+    let (free, typed) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::Mutex::new(vec![])));
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let open = hears(&d, 1, Arc::new(Slow(free.clone())));
+    let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
+    let to = typed.clone();
+    let typist = host::Typist::new(&s, &id, move |sitting, work| work.type_all(sitting, &mut Lists(to, Default::default())));
+    let mut platform = Lists(typed.clone(), Default::default());
+    let mut chord = Dictator::holding(begin_as(&d, Kind::Dictation), Some("Firefox".into()));
+    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, Edge::Up, std::time::Duration::from_secs(2));
+    begin_as(&d, Kind::Dictation);
+    assert!(open.load(Ordering::SeqCst));
+    d.lock(commonty_app_core::lock::Why::Asked);
+    until("the microphone is closed", || !open.load(Ordering::SeqCst));
+    assert!(!free.load(Ordering::SeqCst));
+    free.store(true, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(typed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_dictation_begun_while_a_meeting_is_worked_out_takes_neither_its_notes_nor_its_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let free = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    hears(&d, 1, Arc::new(Slow(free.clone())));
+    begin_as(&d, Kind::Meeting);
+    ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
+    std::thread::scope(|t| {
+        let stop = t.spawn(|| ask(&d, json!({ "do": "stop" })).unwrap());
+        until("the meeting is over", || recorder(&d).unwrap().recording().is_none());
+        begin_as(&d, Kind::Dictation);
+        assert_eq!(meetings(&d)["left"], json!([]), "its notes are not left over");
+        free.store(true, Ordering::SeqCst);
+        let said = ask(&d, json!({ "do": "stop" })).unwrap();
+        assert!(!said["text"].as_str().unwrap().contains("ask Sam"), "{said}");
+        let m = stop.join().unwrap();
+        assert!(m["text"].as_str().unwrap().contains("ask Sam"), "{m}");
+    });
+    let all = meetings(&d);
+    assert_eq!((all["entries"].as_array().unwrap().len(), &all["left"]), (1, &json!([])));
+}
+
+#[test]
+fn a_no_to_a_correction_holds_until_a_lock_and_teaches_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    begin_as(&d, Kind::Dictation);
+    ask(&d, json!({ "do": "stop" })).unwrap();
+    let id = ask(&d, json!({ "do": "history" })).unwrap()["records"][0]["id"].clone();
+    let right = |text: &str| ask(&d, json!({ "do": "correct", "id": id, "text": text })).unwrap()["ask"].clone();
+    let asks = || {
+        right("Call Jon now.");
+        right("Call John now.").as_array().unwrap().len()
+    };
+    assert_eq!(asks(), 1);
+    ask(&d, json!({ "do": "dontLearn", "heard": "Jon", "written": "John" })).unwrap();
+    assert_eq!(asks(), 0);
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(asks(), 1);
+    assert_eq!(ask(&d, json!({ "do": "state" })).unwrap()["vocabulary"], json!({ "words": [], "corrections": [] }));
 }

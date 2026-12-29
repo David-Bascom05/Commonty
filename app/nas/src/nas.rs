@@ -137,7 +137,7 @@ impl Here<'_> {
 
     fn keep(&self, key: &Key, k: &Kept, on: Option<commonty_app_device::saves::Stamp>) -> Result<(), String> {
         let b = serde_json::to_vec(k).map_err(|e| e.to_string())?;
-        self.device().saves(APP).save_now(&at(key), &b, on).map(|_| ()).map_err(|e| e.to_string())
+        self.device().saves(APP).save(&at(key), &b, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn dial(&self, key: &Key, alpn: &'static [u8]) -> Result<(Conn, tokio::runtime::Handle, Relays), String> {

@@ -426,6 +426,18 @@ fn links_are_put_on_changed_and_taken_off_as_the_window_says() {
 }
 
 #[test]
+fn a_page_says_what_it_makes_of_its_points() {
+    let size = |unit: &str| {
+        let text = String::from_utf8_lossy(&file()).replacen("/Type /Page ", &format!("/Type /Page {unit} "), 1);
+        Viewer::open(text.into_bytes(), &Cancel::new()).unwrap().info().sizes()[0]["unit"].clone()
+    };
+    assert_eq!(size("/UserUnit 10"), json!(10.0));
+    for none in ["", "/UserUnit 1", "/UserUnit 0", "/UserUnit -2", "/UserUnit (a)", "/UserUnit 1000000"] {
+        assert_eq!(size(none), Value::Null, "{none}");
+    }
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
@@ -461,6 +473,15 @@ fn a_form_is_made_and_adds_up() {
     for bad in [json!({ "face": "comic", "size": 14, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 1e9, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 14, "color": "blue" }), json!(7)] {
         assert!(dressed(bad.clone()).is_err(), "{bad}");
     }
+    // and of a field that is there
+    let again = |of: Value, l: Value| save(&new, json!({ "make": [], "off": [], "letters": [[of, l]] }));
+    let b = again(of(1), json!({ "face": "serif", "size": 9, "color": "#c81e1e" })).unwrap().fields().unwrap()["pages"][0].clone();
+    assert_eq!([&b[1]["face"], &b[1]["size"], &b[1]["color"]], [&json!("serif"), &json!(9.0), &json!("#c81e1e")]);
+    assert_eq!((&b[0], &b[2]), (&list[0], &list[2]));
+    for (at, l) in [(json!(999_999), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!(null)), (json!("x"), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!({ "face": "comic", "size": 9, "color": "#000000" }))] {
+        assert!(again(at.clone(), l.clone()).is_err(), "{at} {l}");
+    }
+    assert!(save(&new, json!({ "make": [], "off": [], "letters": 5 })).is_err());
     let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
     assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
     for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),
@@ -492,6 +513,8 @@ fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
     assert_eq!((asked("/3/2/mark5"), asked("/3/photo/1")), (Some((3, Which::Mark(2, 5))), Some((3, Which::Photo(1)))));
     assert_eq!(asked("/3/0/1.5/whole"), Some((3, Which::Whole(0, 1.5))));
+    assert_eq!(asked("/3/0/1.5/bare/4-7"), Some((3, Which::Bare(0, 1.5, vec![4, 7]))));
+    assert_eq!((asked("/3/0/1.5/bare/"), asked("/3/0/1.5/bare/4-x")), (None, None));
     for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole", "/3/0/mark", "/3/0/mark-1", "/3/photo/x", "/3/photo"] {
         assert_eq!(asked(bad), None, "{bad}");
     }

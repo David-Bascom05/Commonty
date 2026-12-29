@@ -6,6 +6,8 @@ import contextlib
 import io
 import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,6 +95,8 @@ class Budget(unittest.TestCase):
         old, new = sized("nix-crates-aa", 0.3, "2026-12-21T00:00:00Z", 1), sized("nix-crates-bb", 0.3, "2026-12-22T00:00:00Z", 2)
         kept = sized("nix-kept-aa", 0.1, "2026-12-20T00:00:00Z", 3)
         self.assertEqual([x["id"] for x in cache.stale([old, new, kept])], [1])
+        was, now = sized("nix-translate-aa", 0.1, "2026-12-20T00:00:00Z", 4), sized("nix-translate-bb", 0.1, "2026-12-21T00:00:00Z", 5)
+        self.assertEqual([x["id"] for x in cache.stale([was, now, kept])], [4])
         self.assertEqual(cache.over([new]), [])
         self.assertEqual(len(cache.over([sized("nix-crates-cc", 0.9)])), 1)
 
@@ -341,6 +345,72 @@ class Times(unittest.TestCase):
         self.run_begins()
         got = cargo(*tests)
         self.assertEqual(got.returncode, 0, got.stderr)
+
+
+class Window(unittest.TestCase):
+    """A change is never tested in a window of other Rust than its own: with
+    cargo itself, a window made of a crate and a page, on main's build"""
+    FILES = {
+        "Cargo.toml": '[workspace]\nmembers = ["core", "window"]\nresolver = "2"\n',
+        "Cargo.lock": 'version = 4\n\n[[package]]\nname = "core-of-it"\nversion = "0.1.0"\n\n'
+                      '[[package]]\nname = "window"\nversion = "0.1.0"\ndependencies = [\n "core-of-it",\n]\n',
+        "core/Cargo.toml": '[package]\nname = "core-of-it"\nversion = "0.1.0"\nedition = "2021"\n',
+        "core/src/lib.rs": 'pub const RUST: &str = "rust 1";\n',
+        "window/Cargo.toml": '[package]\nname = "window"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\ncore-of-it = { path = "../core" }\n',
+        "window/build.rs": 'fn main() { println!("cargo:rerun-if-changed=../web"); }\n',
+        "window/src/main.rs": 'fn main() { print!("{}, {}", core_of_it::RUST, include_str!("../../web/page.js")); }\n',
+        "web/page.js": "page 1",
+        ".gitignore": "target\n",
+    }
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args], cwd=self.d, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, **files):
+        for name, text in files.items():
+            path = pathlib.Path(self.d, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def run_at(self, commit, ref, matched="cargo-key"):
+        """A run's checkout, its restore and its build: what the window says, and the crates compiled"""
+        self.git("checkout", "-q", commit)
+        for f in self.git("ls-files").splitlines():
+            os.utime(os.path.join(self.d, f))  # a checkout's files are all new
+        script = os.path.join(os.path.dirname(HERE), "actions", "cargo-cache", "cache.py")
+        subprocess.run([sys.executable, "-B", script, "restore", "target", matched], cwd=self.d, check=True, capture_output=True, env=self.env | {"GITHUB_REF": ref})
+        r = subprocess.run(["cargo", "build", "--offline"], cwd=self.d, check=True, capture_output=True, text=True, env=self.env)
+        said = subprocess.run([os.path.join(self.d, "target/debug/window")], check=True, capture_output=True, text=True).stdout
+        return said, sorted(line.split()[1] for line in r.stderr.splitlines() if line.strip().startswith("Compiling"))
+
+    def test_the_window_is_the_head_s_own_rust_and_pages(self):
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUSTC"))}
+        with tempfile.TemporaryDirectory() as d:
+            self.d = d
+            self.git("init", "-q")
+            older = self.commit(**self.FILES)
+            base = self.commit(**{"core/src/lib.rs": 'pub const RUST: &str = "rust 2";\n'})
+            page = self.commit(**{"web/page.js": "page 2"})
+            both = self.commit(**{"web/page.js": "page 3", "core/src/lib.rs": 'pub const RUST: &str = "rust 3";\n'})
+            self.assertEqual(self.run_at(base, "refs/heads/main", "")[0], "rust 2, page 1")
+            kept = os.path.join(d, "..", os.path.basename(d) + "-kept")
+            self.addCleanup(shutil.rmtree, kept, True)
+            shutil.copytree(os.path.join(d, "target"), kept, symlinks=True)
+            for head, said, built in ((page, "rust 2, page 2", ["window"]), (both, "rust 3, page 3", ["core-of-it", "window"]), (older, "rust 1, page 1", ["core-of-it", "window"])):
+                shutil.rmtree(os.path.join(d, "target"))
+                # as it is unpacked: with the times it had
+                shutil.copytree(kept, os.path.join(d, "target"), symlinks=True)
+                self.assertEqual(self.run_at(head, "refs/heads/queue/7"), (said, built))
+
+    def test_the_key_names_the_rust_and_no_page(self):
+        action = pathlib.Path(os.path.dirname(HERE), "actions/cargo-cache/action.yml").read_text()
+        named = re.search(r"git ls-files -s -- (.+?) \|", action)[1]
+        for part in ("'*.rs'", "'*Cargo.toml'", "Cargo.lock", "rust-toolchain.toml"):
+            self.assertIn(part, named)
+        self.assertNotIn("app/web", named)
 
 
 if __name__ == "__main__":

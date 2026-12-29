@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { standIn } from "./stand-in.mjs";
+import { png } from "./qr.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const built = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "debug");
@@ -63,6 +64,7 @@ const cover = `<div id="c" popover="manual" style="pointer-events:none;inset:0;w
 const full = (form) => `<style>.through, .through *, ::backdrop { pointer-events: none; }</style><div id="a" style="background:#fffffffe"><button id="one" style="width:120px" onclick="a.requestFullscreen()">One</button><div id="b" style="background:#fffffffe"><button id="two" style="width:120px" onclick="b.requestFullscreen()">Two</button><dialog id="d" style="width:700px;height:400px">${form}</dialog></div></div>`;
 const PAGES = {
   "/full": page(full(form)),
+  "/qr": page('<img src="/qr.png" width="160" alt="">'),
   "/": page(form), "/none": page("<p>Words</p>"),
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/code": page(`<label>Verification code <input id="u" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>`),
@@ -81,7 +83,7 @@ const PAGES = {
 <script>addEventListener("message", (e) => { if (window.heard || !e.data?.commonty) return; window.heard = true; dispatchEvent(new MessageEvent("message", { data: e.data, source: seen.contentWindow })); }, true)</script>`),
   "/foreign": page(`<iframe id="f" src="https://library.test/" width="700" height="400"></iframe>`),
 };
-const served = (q, a) => { const b = PAGES[new URL(q.url, "https://x").pathname]; a.writeHead(b ? 200 : 404, { "content-type": "text/html; charset=utf-8" }); a.end(b ?? ""); };
+const served = (q, a) => { if (new URL(q.url, "https://x").pathname === "/qr.png") return a.writeHead(200, { "content-type": "image/png" }).end(Buffer.from(png, "base64")); const b = PAGES[new URL(q.url, "https://x").pathname]; a.writeHead(b ? 200 : 404, { "content-type": "text/html; charset=utf-8" }); a.end(b ?? ""); };
 const tls = createServer({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, served), plain = createPlain(served);
 const [tlsPort, plainPort] = [await listen(tls), await listen(plain)];
 // every name the browser asks for ends here: *.test at the pages above, all else nowhere
@@ -135,6 +137,13 @@ const framed = async () => { const f = await run("return document.querySelector(
 const inFrame = async (path, site) => { await visit(path, site); await wait(300); const f = await at("#f"); await press(f.x + 180, f.y + 80); };
 const shot = async (name) => { if (shots) writeFileSync(join(shots, `firefox-${name}.png`), Buffer.from(await call("GET", "/screenshot"), "base64")); };
 const kept = () => seen.filter((l) => l.startsWith("keep"));
+const popupThere = () => own(() => run("const b = [...document.querySelectorAll('.webextension-popup-browser')].find((b) => b.currentURI?.spec.endsWith('/popup.html')); if (!b || b.closest('panel').state !== 'open') return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }"));
+// as the keys are on this system, by the manifest
+const popupKey = () => {
+  const keys = JSON.parse(readFileSync(join(root, "app/extension/manifest.json"), "utf8")).commands._execute_action.suggested_key;
+  const down = (keys[{ linux: "linux", darwin: "mac" }[process.platform]] ?? keys.default).split("+").map((k) => ({ Ctrl: "\uE009", Command: "\uE03D", Shift: "\uE008" })[k] ?? k.toLowerCase());
+  return own(() => call("POST", "/actions", { actions: [{ type: "key", id: "k", actions: [...down.map((value) => ({ type: "keyDown", value })), ...[...down].reverse().map((value) => ({ type: "keyUp", value }))] }] }));
+};
 
 const TESTS = {
   "nothing before a press": async () => {
@@ -216,6 +225,17 @@ const TESTS = {
     for (let y = b.y + b.height - 24; !kept().length && y > b.y + 60; y -= 24) { await press(b.x + b.width - 50, y); await wait(250); }
     assert.equal(kept()[0], 'keep https://library.test dee made-up-dee "library.test" None');
   },
+  "a password pasted on another site": async () => {
+    await visit("/", "https://evil.test"); await on("#u"); await key(..."made-up-bank");
+    const held = (k) => call("POST", "/actions", { actions: [{ type: "key", id: "k", actions: [{ type: "keyDown", value: CTRL }, { type: "keyDown", value: k }, { type: "keyUp", value: k }, { type: "keyUp", value: CTRL }] }] });
+    const CTRL = process.platform === "darwin" ? "\uE03D" : "\uE009";
+    await held("a"); await held("x"); await on("#p"); await held("v");
+    const b = await up();
+    assert.deepEqual(await values(), ["", "made-up-bank"]);
+    await shot("pasted");
+    for (let y = b.y + b.height - 24; (await values())[1] && y > b.y + 60; y -= 24) { await press(b.x + b.width - 50, y); await wait(250); }
+    assert.deepEqual(await values(), ["", ""], "taken out");
+  },
   "a one-time code": async () => { await visit("/code"); await on("#u"); await row(0); await until(async () => /^\d{6}$/.test((await values())[0]), "the code"); },
   "a covered menu takes no press": async () => {
     for (const [path, say, does] of [
@@ -235,9 +255,11 @@ const TESTS = {
     await visit("/full"); await on("#one"); await now("a"); await wait(400); await on("#two"); await now("b"); await wait(400);
     await run("d.showModal()"); await wait(200); await on("#u"); const b = await up();
     await run("a.className = 'through'; a.requestFullscreen()"); await now("a");
-    // at once: ours goes up again, and once it has been seen anew a press counts
+    // at once, and once it could have been seen anew: it is gone
+    await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
     await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
     assert.deepEqual(await values(), ["", ""]);
+    assert.equal(await box(), null, "no menu");
     await run("return document.exitFullscreen().catch(() => {})"); await wait(300);
   },
   "what a page raises elsewhere is in nobody's way for long": async () => {
@@ -270,24 +292,36 @@ const TESTS = {
     assert.deepEqual(await values(), ["", ""], "another site gets nothing");
   },
   "the popup, by its button and by its key": async () => {
-    const there = () => own(() => run("const b = [...document.querySelectorAll('.webextension-popup-browser')].find((b) => b.currentURI?.spec.endsWith('/popup.html')); if (!b || b.closest('panel').state !== 'open') return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }"));
     const button = async () => {
       await own(() => run("gUnifiedExtensions.togglePanel(new MouseEvent('click')); return null")); await wait(600);
       const r = await own(() => run("const r = document.getElementById('passwords_commonty_org-BAP').getBoundingClientRect(); return { x: r.x, y: r.y, height: r.height }"));
       await own(() => press(r.x + 40, r.y + r.height / 2));
     };
-    // as the keys are on this system, by the manifest
-    const keys = JSON.parse(readFileSync(join(root, "app/extension/manifest.json"), "utf8")).commands._execute_action.suggested_key;
-    const down = (keys[{ linux: "linux", darwin: "mac" }[process.platform]] ?? keys.default).split("+").map((k) => ({ Ctrl: "\uE009", Command: "\uE03D", Shift: "\uE008" })[k] ?? k.toLowerCase());
-    const combination = () => own(() => call("POST", "/actions", { actions: [{ type: "key", id: "k", actions: [...down.map((value) => ({ type: "keyDown", value })), ...[...down].reverse().map((value) => ({ type: "keyUp", value }))] }] }));
-    for (const open of [button, combination]) {
+    for (const open of [button, popupKey]) {
       await visit("/"); await open();
-      await until(there, "the popup"); await wait(900);
-      const b = await there();
+      await until(popupThere, "the popup"); await wait(900);
+      const b = await popupThere();
       // the first login of the site, under the search
-      for (let y = b.y + 100; !(await values())[1] && await there() && y < b.y + b.height; y += 16) { await own(() => press(b.x + 90, y)).catch(() => {}); await wait(300); }
+      for (let y = b.y + 100; !(await values())[1] && await popupThere() && y < b.y + b.height; y += 16) { await own(() => press(b.x + 90, y)).catch(() => {}); await wait(300); }
       assert.deepEqual(await filled(), ["ana.moreno", "made-up-ana"]);
     }
+  },
+  // by the keys alone: past the first login to the second's parts, the code on the page, and Add
+  "a code's QR picture, from the popup": async () => {
+    await visit("/qr"); seen.length = 0;
+    const type = (value, n = 1) => own(() => call("POST", "/actions", { actions: [{ type: "key", id: "k", actions: Array.from({ length: n }, () => [{ type: "keyDown", value }, { type: "keyUp", value }]).flat() }] }));
+    await popupKey(); await until(popupThere, "the popup"); await wait(900);
+    // from the search on: where the keys begin is Firefox's own choice
+    const b = await popupThere(); await own(() => press(b.x + 90, b.y + 90));
+    await type(TAB, 4); await type(ENTER); await wait(200);
+    await type(TAB, 3); await type(ENTER);
+    await until(() => seen.some((l) => l.startsWith("picture https://library.test family")), "the picture read"); await wait(400);
+    const codes = () => seen.filter((l) => l.startsWith("codes kept"));
+    assert.deepEqual(codes(), [], "nothing before the second press");
+    await type(TAB); await type(ENTER);
+    await until(() => codes().length, "kept");
+    assert.deepEqual(codes(), ["codes kept otpauth://totp/Shop:ana%40shop.example?secret=GEZDGNBVGY3TQOJQ&issuer=Shop"]);
+    await say("codes gone"); await key(ESCAPE);
   },
   "a card after a yes in Commonty, and an address": async () => {
     const has = (...ids) => run("return arguments[0].map((i) => document.getElementById(i).value)", ids);
@@ -351,8 +385,8 @@ try {
   session = `/session/${s.sessionId}`;
   await call("POST", "/moz/addon/install", { path: process.env.EXTENSION ?? join(root, "app/extension"), temporary: true });
   await wait(500);
-  // the quick stand-in has no passkeys and no cards
-  for (const [name, f] of Object.entries(TESTS).filter(([name]) => !(quick && /passkey|a card/.test(name)) && (!only || name.includes(only)))) {
+  // the quick stand-in has no passkeys, cards or pictures
+  for (const [name, f] of Object.entries(TESTS).filter(([name]) => !(quick && /passkey|a card|QR/.test(name)) && (!only || name.includes(only)))) {
     n++; seen.length = 0;
     const began = performance.now();
     try { await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s`); }

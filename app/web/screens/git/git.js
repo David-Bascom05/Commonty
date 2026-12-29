@@ -22,7 +22,6 @@ import "../../kit/field.js";
 import "../../kit/tabs.js";
 import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
-import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
 import { releasesPage } from "./releases.js";
@@ -43,6 +42,7 @@ export const to = {
   newRepo: () => "/new",
   notifications: () => "/notifications",
   // `settings` is nobody's username
+  // the account's, in the app's own Settings (inapp.js)
   keys: () => "/settings/keys",
   account: (section) => `/settings/${section}`,
   profile: (o) => `/${enc(o)}`,
@@ -86,7 +86,7 @@ export function parse(href) {
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
-  if (segs[0] === "settings") return segs.length <= 2 && ACCOUNT.some(([key]) => key === (segs[1] ?? "keys")) ? { view: "keys", section: segs[1] ?? "keys" } : { view: "missing" };
+  if (segs[0] === "settings") return segs.length <= 2 && (segs[1] ?? "notifications") === "notifications" ? { view: "account", section: "notifications" } : { view: "missing" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -132,7 +132,7 @@ export function up(href) {
   const p = parse(href);
   switch (p.view) {
     case "home": case "missing": return null;
-    case "search": case "new": case "profile": case "notifications": case "keys": return to.home();
+    case "search": case "new": case "profile": case "notifications": case "account": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
       const cut = p.path.lastIndexOf("/");
@@ -158,7 +158,7 @@ export function title(href) {
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
     case "notifications": return "Notifications";
-    case "keys": return p.section === "keys" ? "Keys" : "Git settings";
+    case "account": return "Git settings";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -251,7 +251,7 @@ function copyButton(text, label) {
 }
 
 function btn(label, iconName, onclick, cls = "") {
-  return el("button", { type: "button", className: `gbtn ${cls}`, onclick }, iconName ? icon(iconName, 16) : null, label ? el("span", { text: label }) : null);
+  return el("c-button", { variant: cls === "primary" ? "primary" : "secondary", size: "tiny", label, icon: iconName || undefined, onclick, className: cls === "more" ? "more" : "" });
 }
 
 function linkBtn(href, label, iconName, cls = "") {
@@ -313,13 +313,13 @@ export function render(href, outer) {
   const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
   const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, account };
   // the site brings screens of its own (site/public.js)
   const view = host.screens?.[p.view] ?? views[p.view];
   // the site's front page leads on by itself
   if (!(host.web && p.view === "home")) root.append(frameRow(p, host, to, up(href)));
   const appOnly = ["newIssue", "newPull", "notifications"].includes(p.view) && !host.screens?.[p.view];
-  if (!view || ((host.web || host.readOnly) && (["new", "settings", "keys"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
+  if (!view || ((host.web || host.readOnly) && (["new", "settings"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -591,7 +591,7 @@ function newRepo(p, host, root) {
     choice(false, "Private", "Only you. Opens in the Commonty app.", "lock"),
     choice(true, "Public", "Anyone on the internet can browse and clone it.", "globe"));
   drawChoices();
-  const create = el("button", { type: "submit", className: "gbtn primary big", text: "Create repository" });
+  const create = el("c-button", { type: "submit", size: "small", label: "Create repository" });
   const form = el("form", { className: "new-form", onsubmit: async (e) => {
     e.preventDefault();
     const n = name.value.trim();
@@ -758,7 +758,7 @@ function starsShown(host, mine) {
 function starBox(p, host, repo) {
   if (host.web) return host.star?.(p, repo) ?? null;
   if (host.readOnly) return null;
-  const button = btn("Star", "star", () => flip(), "star");
+  const button = el("button", { type: "button", className: "gbtn star", onclick: () => flip() }, icon("star", 16), el("span", { text: "Star" })); // the kit has no button with a count that stays pressed
   const words = button.lastChild;
   const n = el("span", { className: "n" });
   button.append(n);
@@ -836,7 +836,7 @@ function forkBox(p, host, repo) {
   const button = el("button", { type: "button", className: "gbtn", ariaHasPopup: "dialog" }, icon("fork", 16), el("span", { text: "Fork" }));
   const name = el("input", { className: "fork-name", ariaLabel: "Name", value: repo.name, autocomplete: "off", spellcheck: false });
   const said = el("span", { className: "said", role: "alert" });
-  const go = el("button", { type: "submit", className: "gbtn primary", text: "Fork" });
+  const go = el("c-button", { type: "submit", size: "tiny", label: "Fork" });
   const panel = el("form", { className: "pop fork-pop", role: "dialog", ariaLabel: "Fork", onsubmit: async (e) => {
     e.preventDefault();
     const n = name.value.trim();
@@ -1376,14 +1376,14 @@ function branches(p, host, root) {
         if (mine && !isDefault) {
           if (asking === b.name) {
             end.append(el("span", { className: "ask", text: `Delete ${b.name}?` }),
-              el("button", { type: "button", className: "gbtn", text: "Keep", onclick: () => { asking = null; draw(); } }),
-              el("button", { type: "button", className: "gbtn danger", text: "Delete", onclick: async () => {
+              el("c-button", { variant: "secondary", size: "tiny", label: "Keep", onclick: () => { asking = null; draw(); } }),
+              el("c-button", { variant: "danger", size: "tiny", label: "Delete", onclick: async () => {
                 try { await host.data.deleteBranch(p.repo, b.name); all = all.filter((x) => x !== b); host.toast(`Deleted ${b.name}`); }
                 catch (e) { host.fail(e); }
                 asking = null; draw();
               } }));
           } else {
-            end.append(el("button", { type: "button", className: "del", ariaLabel: `Delete branch ${b.name}`, title: "Delete branch", onclick: () => { asking = b.name; draw(); } }, icon("trash", 16)));
+            end.append(el("c-iconbutton", { className: "del", icon: "trash", label: `Delete branch ${b.name}`, size: "small", onclick: () => { asking = b.name; draw(); } }));
           }
         }
         return el("div", { className: `brow${asking === b.name ? " asking" : ""}` },
@@ -1401,8 +1401,8 @@ function branches(p, host, root) {
       const said = el("span", { className: "said", role: "alert" });
       form.append(el("label", {}, el("span", { className: "label", text: "Name" }), name),
         from,
-        el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Create branch" }),
-          el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
+        el("div", { className: "buttons" }, el("c-button", { type: "submit", size: "tiny", label: "Create branch" }),
+          el("c-button", { variant: "secondary", size: "tiny", label: "Cancel", onclick: () => { form.hidden = true; } })), said);
       form.onsubmit = async (e) => {
         e.preventDefault();
         const n = name.value.trim();
@@ -1471,10 +1471,10 @@ function mergedBranch(p, host, t) {
 // Two steps for anything that deletes: the button, then "Delete?" with Keep
 function askDelete(label, what, act) {
   const end = el("span", { className: "end" });
-  const idle = () => end.replaceChildren(el("button", { type: "button", className: "del", ariaLabel: `${label} ${what}`, title: label, onclick: asking }, icon("trash", 16)));
+  const idle = () => end.replaceChildren(el("c-iconbutton", { className: "del", icon: "trash", label: `${label} ${what}`, size: "small", onclick: asking }));
   const asking = () => end.replaceChildren(el("span", { className: "ask", text: `${label} ${what}?` }),
-    el("button", { type: "button", className: "gbtn", text: "Keep", onclick: idle }),
-    el("button", { type: "button", className: "gbtn danger", text: label, onclick: act }));
+    el("c-button", { variant: "secondary", size: "tiny", label: "Keep", onclick: idle }),
+    el("c-button", { variant: "danger", size: "tiny", label, onclick: act }));
   idle();
   return end;
 }
@@ -1580,8 +1580,8 @@ function pinnedActions(p, host, main) {
   const uses = el("input", { ariaLabel: "Action", placeholder: "owner/repo@ref", autocomplete: "off", spellcheck: false, className: "mono" });
   const said = el("span", { className: "said", role: "alert" });
   form.append(el("label", {}, el("span", { className: "label", text: "Action" }), uses),
-    el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Pin" }),
-      el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
+    el("div", { className: "buttons" }, el("c-button", { type: "submit", size: "tiny", label: "Pin" }),
+      el("c-button", { variant: "secondary", size: "tiny", label: "Cancel", onclick: () => { form.hidden = true; } })), said);
   form.onsubmit = async (e) => {
     e.preventDefault();
     said.textContent = "";
@@ -1684,7 +1684,7 @@ function images(p, host, root) {
     };
     const adding = (img) => {
       const follow = el("input", { type: "checkbox", checked: true });
-      const btn = el("button", { type: "button", className: "gbtn", text: "Add to library" });
+      const btn = el("c-button", { variant: "secondary", size: "tiny", label: "Add to library" });
       btn.onclick = () => add(img, follow.checked, "me", btn);
       return el("div", { className: "img-add" }, el("label", { className: "check" }, follow, `Follow ${ref}`), btn);
     };
@@ -1718,7 +1718,7 @@ function images(p, host, root) {
           inLib.length ? el("div", { className: "assets" }, ...inLib.map((e) => {
             const pinned = e.versions[0];
             const moved = pinned?.commit && pinned.commit !== found.commit;
-            const btn = el("button", { type: "button", className: "gbtn", text: "Update" });
+            const btn = el("c-button", { variant: "secondary", size: "tiny", label: "Update" });
             btn.onclick = () => update(e, btn);
             return el("div", { className: "asset version" },
               el("b", { text: `In your library · v${pinned?.n ?? 1}` }),
@@ -1735,18 +1735,17 @@ function images(p, host, root) {
   });
 }
 
-// the account's Git settings: its keys first
-const ACCOUNT = [["keys", "Keys"], ["notifications", "Notifications"]];
+// the account's Git settings. Its API keys are in the app's own Settings, and lead there
+const ACCOUNT = [["keys", "API keys"], ["notifications", "Notifications"]];
 
-function keys(p, host, root) {
+function account(p, host, root) {
   const main = el("main", { className: "git-page settings-main" });
   root.append(main);
   main.append(sideNav(ACCOUNT, p.section, to.account));
-  if (p.section === "keys") keysPage(host, main);
-  else main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
+  main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
 }
 
-const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings" }, sections.map(([key, label]) =>
+const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings", dataset: { sideways: "" } }, sections.map(([key, label]) =>
   link(at(key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: on === key ? "page" : null })));
 
 // what is heard from a repository, saved as it is chosen
@@ -1771,7 +1770,7 @@ function heard(host) {
 
 // a repository's settings: a section each, listed beside it. A change is
 // saved where it is made, and says so there
-const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["notifications", "Notifications"], ["danger", "Danger zone"]];
+const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "API keys"], ["notifications", "Notifications"], ["danger", "Danger zone"]];
 
 // one setting: what it is, what saves it, and "Saved" beside it for a while
 // A setting on its own row, saved where it is changed. Saves go one after
@@ -1946,7 +1945,7 @@ function settings(p, host, root) {
       access: () => access(p, host, repo),
       rules: () => [rulesPage(host, p.repo)],
       actions: () => ciSettings(p, host),
-      keys: () => [deployKeys(host, p.repo, to.keys())],
+      keys: () => [host.keysOf(p.repo)],
       notifications: () => [el("div", { className: "card" }, hearing("What you hear of", host, p.owner, p.repo))],
       danger: () => danger(p, host, repo),
     };
@@ -2027,7 +2026,7 @@ function newIssue(p, host, root) {
     const title = el("input", { id: "issue-title", ariaLabel: "Title", placeholder: "Title", autocomplete: "off", maxLength: 256 });
     const body = el("textarea", { id: "issue-body", ariaLabel: "Description", placeholder: "Description (Markdown)", rows: 10 });
     const said = el("span", { className: "said", role: "alert" });
-    const go = el("button", { type: "submit", className: "gbtn primary big", text: "Open issue" });
+    const go = el("c-button", { type: "submit", size: "small", label: "Open issue" });
     main.append(el("form", { className: "card talk-form", onsubmit: async (e) => {
       e.preventDefault();
       if (!title.value.trim()) { said.textContent = "Give it a title"; title.focus(); return; }
@@ -2066,7 +2065,7 @@ function newPull(p, host, root) {
     const body = el("textarea", { id: "pull-body", ariaLabel: "Description", placeholder: "Description (Markdown)", rows: 10 });
     const draft = el("input", { type: "checkbox" });
     const said = el("span", { className: "said", role: "alert" });
-    const go = el("button", { type: "submit", className: "gbtn primary big", text: "Open pull request" });
+    const go = el("c-button", { type: "submit", size: "small", label: "Open pull request" });
     // a fork's pull request goes into its original by default (git.md, Forks)
     const [fo, fr] = (repo.forkOf ?? "").split("/");
     const target = repo.forkOf ? el("c-select", { id: "pull-target", label: "Repository", value: "original",
@@ -2148,7 +2147,7 @@ function thread(p, host, root) {
         canEdit ? btn("Edit", "", () => {
           const input = el("input", { className: "retitle", value: t.title, ariaLabel: "Title", maxLength: 256 });
           heading.replaceWith(el("form", { className: "retitle-form", onsubmit: (e) => { e.preventDefault(); if (input.value.trim() && input.value.trim() !== t.title) set("title", input.value.trim()); else draw(t); } },
-            input, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
+            input, el("c-button", { type: "submit", size: "tiny", label: "Save" }), el("c-button", { variant: "secondary", size: "tiny", label: "Cancel", onclick: () => draw(t) })));
           input.focus();
         }, "edit-title") : null,
         pull || t.verified === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
@@ -2200,7 +2199,7 @@ function thread(p, host, root) {
         if (mine && c.hidden !== 1) top.append(btn("Edit", "", () => {
           const area = el("textarea", { ariaLabel: "Edit", rows: 6, value: c.text });
           text.replaceChildren(el("form", { className: "edit-form", onsubmit: (e) => { e.preventDefault(); if (first) set("body", area.value); else set("edit", area.value, c.id); } },
-            area, el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) }))));
+            area, el("div", { className: "buttons" }, el("c-button", { type: "submit", size: "tiny", label: "Save" }), el("c-button", { variant: "secondary", size: "tiny", label: "Cancel", onclick: () => draw(t) }))));
           area.focus();
         }, "small"));
         if (!first && t.canManage && c.hidden === 0) {
@@ -2254,7 +2253,7 @@ function thread(p, host, root) {
           const method = el("c-select", { label: "How to merge", bare: true, size: "small", options: [
             { value: "merge", label: "Merge commit" }, { value: "squash", label: "Squash and merge" }, { value: "rebase", label: "Rebase and merge" }] });
           const said = el("span", { className: "said", role: "alert" });
-          const go = el("button", { type: "button", className: "gbtn primary", text: "Merge", disabled: !t.merge.ready || Boolean(t.below) || t.draft, onclick: async () => {
+          const go = el("c-button", { size: "tiny", label: "Merge", disabled: !t.merge.ready || Boolean(t.below) || t.draft, onclick: async () => {
             go.disabled = true;
             try { await host.data.merge(p.repo, p.number, method.value); host.toast(`Merged #${p.number}`); await load(); }
             catch (e) { says(said, e); go.disabled = false; }
@@ -2278,7 +2277,7 @@ function thread(p, host, root) {
         const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
-        if (canTalk) buttons.append(el("button", { type: "submit", className: "gbtn primary", text: "Comment" }));
+        if (canTalk) buttons.append(el("c-button", { type: "submit", size: "tiny", label: "Comment" }));
         if (canEdit) {
           if (t.state === "open") {
             if (pull) buttons.append(btn("Close", "", () => set("state", "done", "", "Closed")));
@@ -2302,7 +2301,7 @@ function thread(p, host, root) {
           e.preventDefault();
           act(() => host.data.review(p.owner, p.repo, p.number, verdict, text.value), "Review sent");
         } }, el("h2", { text: `Review revision ${t.revisions.length}` }), text, choices,
-          el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Send review" }))));
+          el("div", { className: "buttons" }, el("c-button", { type: "submit", size: "tiny", label: "Send review" }))));
       }
 
       if (host.threadSide) side.push(...host.threadSide(p, t));

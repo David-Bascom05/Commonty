@@ -8,6 +8,7 @@ rust-version = "1.92"
 
 [dependencies]
 commonty-nas = { path = "../../core/nas" }
+commonty-shared-take = { path = "../shared/take" }
 commonty-app-core = { path = "../core" }
 commonty-shared-notify = { path = "../shared/notify" }
 commonty-app-keystore = { path = "../keystore" }

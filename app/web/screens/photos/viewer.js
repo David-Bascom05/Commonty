@@ -4,6 +4,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
@@ -28,7 +29,7 @@ export function fitTurned(stage, v, deg) {
     v.style.width = `${w * s}px`;
     v.style.height = `${h * s}px`;
   };
-  const seen = new ResizeObserver(fit);
+  const seen = watchSizes(fit);
   v.style.width = v.style.height = "0";
   v.style.maxWidth = v.style.maxHeight = "none";
   fit();
@@ -52,7 +53,7 @@ export function playIn(stage, url, id, opened, download) {
   stage.replaceChildren(v);
   const cannot = (why) => {
     if (stage.firstChild !== v) return;
-    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
+    const save = el("c-button", { variant: "secondary", size: "small", label: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
     stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
     URL.revokeObjectURL(address);
   };
@@ -220,8 +221,9 @@ export const photo = {
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
-    // added) stays what is shown, alone, never replaced by another
-    ready().then(() => p.among ?? month(view, p.month)).catch((e) => { fail(e); return []; }).then((entries) => {
+    // added) stays what is shown, alone, never replaced by another; so does one
+    // opened from another app, which knows no month
+    ready().then(() => p.among ?? (p.month === undefined ? [] : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));

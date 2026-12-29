@@ -28,9 +28,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: 1.100.1
+      - uses: ./.github/actions/rust
       # new histories each night: the range starts at the run's number
       - name: Long histories
         env:
@@ -48,9 +46,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: 1.100.1
+      - uses: ./.github/actions/rust
       - name: Histories of the store over a box
         env:
           RUN: ${{ github.run_number }}

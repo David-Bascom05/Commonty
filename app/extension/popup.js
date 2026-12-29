@@ -1,6 +1,6 @@
 // The popup from the browser's bar: drawn by the browser, over no page. The
 // logins of the site open; words typed look through all of them
-import { draw, el, note } from "./list.js";
+import { draw, drawMore, drawPicture, el, note, STATES } from "./list.js";
 const { settings, signIn, notOn, offer } = globalThis.chosen;
 const list = document.getElementById("list"), find = document.getElementById("find");
 const port = chrome.runtime.connect({ name: "popup" });
@@ -17,7 +17,7 @@ const show = (v) => {
 let told;
 const say = (words) => { clearTimeout(told); $("told").textContent = words; told = setTimeout(() => { $("told").textContent = ""; }, 4000); };
 const FRONT = "This desktop lets only the window in front copy. Copy it in Commonty";
-const PARTS = { user: "User name", password: "Password", code: "One-time code" };
+const PARTS = { user: "User name", password: "Password", code: "One-time code", field: "Field" };
 const onto = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${PARTS[what]} copied`), () => say("It could not be copied"));
 function copy(e, m) {
   if (m.do !== "copy") return press(e, m);
@@ -26,18 +26,22 @@ function copy(e, m) {
 }
 port.onMessage.addListener((v) => {
   if (v.copy) {
-    const words = v.did ? (v.copy === "made" ? "Copied" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
+    const words = v.did ? (v.copy === "made" ? "Copied" : v.copy === "added" ? "One-time codes added" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
     return v.copy === "made" ? void ($("said").textContent = words) : say(words);
   }
+  if (v.more) return drawMore(list, v.more, v.is, press);
+  if (v.picture) return drawPicture(list, v.picture, v.is, press);
   if (v.filled || v.put) return window.close();
   if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
+  if (v.add) return added(v);
   if (v.made !== undefined) return made(v);
   if (v.filled === false) return list.replaceChildren(note("There is no login form on this page"));
   // an answer to words that have changed since
   if (v.found !== undefined && v.found !== words()) return;
   if (v.found === undefined) {
     first = v;
-    if (!v.ok) { find.value = asked = ""; making(false); setting(false); }
+    if (!v.ok) { find.value = asked = ""; making(false); setting(false); adding(false); }
+    $("login").hidden = !v.host;
     $("foot").hidden = !v.ok;
     // nothing to look through until the app is open
     if (find.hidden && v.ok) { find.hidden = false; find.focus(); } else find.hidden = !v.ok;
@@ -52,7 +56,7 @@ find.addEventListener("input", () => {
   else { asked = ""; if (first) show(first); }
 });
 addEventListener("keydown", (e) => {
-  if (!e.isTrusted || !gen.hidden || !$("set").hidden) return;
+  if (!e.isTrusted || !gen.hidden || !$("set").hidden || !$("add").hidden) return;
   const rows = [...list.querySelectorAll(".row, .go")], i = rows.indexOf(document.activeElement);
   if (e.key === "Enter" && e.target === find && !e.isComposing) {
     // the words as they are now, not an answer to those before
@@ -67,9 +71,23 @@ $("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); 
 
 // ---- a new password: made by the app, shown here, kept in the app once it is taken ----
 let turn = 0, soon;
-const make = () => port.postMessage({ do: "make", n: ++turn, length: Number($("length").value), digits: $("digits").checked, symbols: $("symbols").checked });
+const make = () => { const n = Number($("length").value), easy = $("words").checked;
+  port.postMessage({ do: "make", n: ++turn, length: easy ? 20 : n, digits: $("digits").checked, symbols: $("symbols").checked, words: easy ? n : null }); };
+// of characters or of words, each with its own length
+let longs = { false: 20, true: 5 };
+$("words").onchange = () => {
+  const easy = $("words").checked, l = $("length");
+  longs[!easy] = l.value;
+  [l.min, l.max] = easy ? [3, 8] : [8, 64];
+  $("long").textContent = l.value = longs[easy];
+  $("of").textContent = easy ? "Words" : "Length";
+  $("mixed").textContent = easy ? "Capital and digit" : "Digits";
+  $("others").hidden = easy;
+  $("said").textContent = "";
+  make();
+};
 function making(on) {
-  if (on) setting(false);
+  if (on) { setting(false); adding(false); }
   gen.hidden = !on;
   list.hidden = on;
   find.hidden = on || !first?.ok;
@@ -81,6 +99,8 @@ function made(v) {
   if (gen.hidden || v.made !== turn) return; // closed, or asked for another since
   if (!v.ok) { making(false); $("foot").hidden = find.hidden = true; return draw(list, v, press); }
   $("pw").textContent = v.ok.password;
+  // an app from before makes none
+  $("easy").hidden = v.ok.words !== true;
   $("put").hidden = !v.field;
 }
 $("new").onclick = () => making(gen.hidden);
@@ -90,9 +110,44 @@ $("copy").onclick = (e) => {
   const password = $("pw").textContent;
   if (e.isTrusted && password) port.postMessage({ do: "copied", password });
 };
+// ---- a new login for the site open now, typed here ----
+function adding(on) {
+  if ($("add").hidden === !on) return;
+  if (on) { making(false); setting(false); }
+  $("add").hidden = !on;
+  list.hidden = on;
+  find.hidden = on || !first?.ok;
+  $("login").textContent = on ? "Back to logins" : "New login";
+  $("user").value = $("secret").value = $("why").textContent = "";
+  hide(true);
+  if (!on) return;
+  $("site").textContent = first.host;
+  $("name").value = first.host.replace(/^www\./, "");
+  $("user").focus();
+}
+const hide = (yes) => { $("secret").type = yes ? "password" : "text"; $("show").textContent = yes ? "Show" : "Hide"; };
+function added(v) {
+  if ($("add").hidden) return;
+  if (v.add === "strong" && v.ok) { $("secret").value = v.ok.password; $("why").textContent = ""; hide(false); return; }
+  $("save").disabled = false;
+  if (v.did) { adding(false); return say("Login saved"); }
+  $("why").textContent = STATES[v.why]?.[0] ?? v.error ?? "It could not be saved";
+}
+$("login").onclick = () => adding($("add").hidden);
+$("show").onclick = () => hide($("secret").type === "text");
+$("strong").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "strong" }); };
+const save = (e) => {
+  if (!e.isTrusted || $("save").disabled) return;
+  if (!$("secret").value) { $("why").textContent = "Type a password, or press Make one"; return $("secret").focus(); }
+  $("save").disabled = true;
+  port.postMessage({ do: "add", name: $("name").value, user: $("user").value, password: $("secret").value });
+};
+$("save").onclick = save;
+$("add").addEventListener("input", () => { $("why").textContent = ""; });
+$("add").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.localName === "input" && !e.isComposing) save(e); });
 // ---- settings ----
 function setting(on) {
-  if (on) making(false);
+  if (on) { making(false); adding(false); }
   $("set").hidden = !on;
   list.hidden = on;
   find.hidden = on || !first?.ok;

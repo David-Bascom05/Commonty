@@ -119,14 +119,17 @@ function issueNamed(key, written) {
 // account: { query, hits } as the editor takes them, or null
 const AT = /(?:^|[^\p{L}\p{N}_.])@([\p{L}\p{N}._-]*(?: [\p{L}\p{N}._-]+)?)$/u;
 const plain = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// the word that names someone: their username, which in a shared team is their
+// name there and their account a key
+const handle = (p) => (/^[0-9a-f]{64}$/u.test(p.account) ? p.name : p.account);
 export function whom(people, text, at) {
   const said = AT.exec(text.slice(0, at))?.[1];
   if (said === undefined) return null;
   const q = plain(said);
   // one that is named already, and the next word
-  if (q.includes(" ") && people.some((p) => plain(p.account) === q.split(" ")[0])) return null;
-  const hits = people.filter((p) => plain(p.account).startsWith(q) || plain(p.name).startsWith(q) || plain(p.name).split(/\s+/u).some((w) => w.startsWith(q)));
-  return { query: said, hits: hits.slice(0, 8).map((p) => ({ link: p.account, label: p.name, hint: `@${p.account}`, from: at - said.length - 1, to: at })) };
+  if (q.includes(" ") && people.some((p) => plain(handle(p)) === q.split(" ")[0])) return null;
+  const hits = people.filter((p) => plain(handle(p)).startsWith(q) || plain(p.name).startsWith(q) || plain(p.name).split(/\s+/u).some((w) => w.startsWith(q)));
+  return { query: said, hits: hits.slice(0, 8).map((p) => ({ link: handle(p), label: p.name, hint: `@${handle(p)}`, from: at - said.length - 1, to: at })) };
 }
 
 // Every long text of Projects is written in this: a new issue's and an issue's
@@ -154,7 +157,7 @@ export function longText({ cls, small = true, onleave, people, team, ...o }) {
 export function written(text, { open, people = [] }) {
   const box = textView(text, { open, image });
   box.classList.add("pj-written");
-  if (people.length && text.includes("@")) named(box, new Map(people.map((p) => [p.account.toLowerCase(), p])));
+  if (people.length && text.includes("@")) named(box, new Map(people.map((p) => [handle(p).toLowerCase(), p])));
   shownAsIs(box);
   return box;
 }
@@ -167,7 +170,7 @@ function named(box, by) {
     const parts = n.data.split(/(?<![A-Za-z0-9_.])(@[A-Za-z0-9._-]+)/u);
     if (parts.length > 1) n.replaceWith(...parts.flatMap((w) => {
       const said = w.startsWith("@") ? w.slice(1).replace(/[.-]+$/u, "") : "", p = by.get(said.toLowerCase());
-      return p ? [el("span", { className: "pj-at", text: `@${p.name}`, title: p.account }), w.slice(said.length + 1)] : [w];
+      return p ? [el("span", { className: "pj-at", text: `@${p.name}`, title: handle(p) }), w.slice(said.length + 1)] : [w];
     }));
   }
 }

@@ -219,9 +219,9 @@ fn listen(
         if lost > 0 {
             lock(phrases).lost += lost;
         }
-        let phrase = follower.hear(&mut pcm, end);
+        let heard = follower.hear(&mut pcm, end);
         pcm.zeroize();
-        if let Some(phrase) = phrase? {
+        for phrase in heard? {
             let mut w = lock(phrases);
             if w.phrases.back().is_some_and(|(p, _)| p.line == phrase.line) {
                 w.phrases.pop_back();

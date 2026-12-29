@@ -586,7 +586,7 @@ impl Source for Stand {
     fn sleep(&self, _: Duration) {}
 }
 
-/// The walk's covers, made here so the walk never reaches Steam: a picture
+/// The walk's and the other UI tests' covers, made here so none reaches Steam: a picture
 /// for every store id, so the covers fade in over the games' name tiles.
 pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let id = crate::games_covers::store_id(path).ok_or("no such cover")?;
@@ -672,11 +672,17 @@ pub fn network(action: &Value) -> Result<Value, String> {
         _ => {}
     }
     let (stays, waits) = (STAYS.load(Ordering::SeqCst), WAITS.load(Ordering::SeqCst));
-    let forwards = if stays && !waits { vec![json!({ "name": "db.david.internal", "port": 5432, "local": 40001, "stays": true })] } else { vec![] };
-    let on = |label: &str, kind: &str, stays: bool| json!({ "id": label, "label": label, "kind": kind, "me": format!("phone.{label}"), "v6": "fd00::1", "v4": null, "nodes": [],
-        "joined": if stays { json!({ "system": "vpn" }) } else { json!("app") }, "stays": stays.then_some(true) });
+    let forwards = if stays && !waits { json!([{ "name": "db.david.internal", "port": 5432, "local": 40001, "state": "up", "stays": true }]) } else { json!([{ "local": 41001, "name": "dev.david.internal", "port": 5432, "state": "up" }]) };
+    let node = |name: &str, n: u8, hosted: bool, connected: bool| {
+        json!({ "name": format!("{name}.internal"), "hosted": hosted, "connected": connected, "v4": format!("100.64.0.{n}"), "v6": format!("fd7a:115c:a1e0::{n}") })
+    };
     let phone = PHONE.load(Ordering::SeqCst);
-    let networks = if phone { vec![on("david", "member", true), on("acme", "org", false)] } else { vec![] };
+    let me = if phone { "phone.david" } else { "laptop.david" };
+    let networks = json!([
+            { "label": "david", "kind": "member", "me": me, "v4": "100.64.0.1", "v6": "fd7a:115c:a1e0::1", "joined": if phone { json!({ "system": "vpn" }) } else { json!("app") }, "stays": phone.then_some(true),
+              "nodes": [node("dev.david", 2, true, true), node("desktop.david", 3, false, false)] },
+            { "label": "Acme", "kind": "org", "me": me, "v4": "100.64.0.1", "v6": "fd7a:115c:a1e0::a1", "joined": "app",
+              "nodes": [node("staging.acme", 4, true, false)] }]);
     Ok(json!({ "networks": networks, "appOnly": phone && stays, "forwards": forwards, "system": ON.load(Ordering::SeqCst), "systemOffered": true,
         "locked": { "offered": true, "on": stays, "started": stays && !waits, "waits": if waits { vec!["attic"] } else { vec![] }, "why": null, "untilRestart": false } }))
 }

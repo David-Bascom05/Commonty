@@ -185,7 +185,7 @@ fn job(r: &GenerateRequest) -> Job {
         messages.insert(0, Message::text(Role::System, start.trim_end()));
     }
     let shape = (!r.grammar.is_empty()).then(|| Shape { grammar: r.grammar.clone(), choice: r.open.into() });
-    let limits = Limits { max_output: r.max_tokens as u32, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None };
+    let limits = Limits { max_output: r.max_tokens as u32, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None, search: false };
     Job::Generate { messages, tools: vec![], limits, slot: None, shape, start: !start.is_empty() }
 }
 

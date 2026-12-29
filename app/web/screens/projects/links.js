@@ -6,6 +6,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
+import { currentSpace, pickSpace } from "../../space.js";
 import { to as gitTo } from "../git/git.js";
 import { act, addLine, field } from "./parts.js";
 import { PROJECT_ICONS } from "./symbols.js";
@@ -32,13 +33,17 @@ const manages = (r) => ["manage", "owner"].includes(r);
 
 // where a web page is, in short: what one with no title is called
 const host = (url) => { try { const u = new URL(url); return u.host.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch { return url; } };
-const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); ctx.go("git", { to: path(owner, repo.join("/")) }); };
+const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); own("git", { to: path(owner, repo.join("/")) })(); };
+// a place of the person's own, whichever space is picked
+const own = (...to) => async () => { if (currentSpace()?.id) await pickSpace(null); ctx.go(...to); };
 
 // what a press on a link opens, where the app has a place for it
 function opener(l) {
   if (!l.open || l.id === "new") return null;
   if (l.kind === "web") return () => ctx.openSite(l.url);
-  if (l.kind === "page") return () => ctx.go("pages", { page: l.ref });
+  if (l.kind === "page") return own("pages", { page: l.ref });
+  if (l.kind === "file" && l.ref) return own("file", { name: l.title });
+  if (l.kind === "photo" && l.ref) return own("photo", { id: l.ref, view: "timeline" });
   if (l.kind === "repo") return () => inGit(l.title, gitTo.repo);
   if (l.kind === "pull") return () => inGit(l.repo, (o, r) => gitTo.pull(o, r, l.number));
   if (l.kind === "gitIssue") return () => inGit(l.repo, (o, r) => gitTo.issue(o, r, l.number));
@@ -64,7 +69,7 @@ function tools(l, title, project) {
 }
 
 function chip(l, canEdit, project) {
-  const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.title || host(l.url);
+  const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.kind === "file" && l.open ? l.title.split("/").pop() : l.title || host(l.url);
   const open = opener(l);
   return el("span", { className: `pj-linkchip${l.open ? "" : " shut"}`, dataset: { kind: l.kind, id: l.id }, title: l.url ?? (l.branch ? `${title} (${l.branch})` : title) },
     icon(PROJECT_ICONS.includes(l.icon) ? l.icon : ICON[l.kind] ?? "clip", 14),
@@ -113,9 +118,9 @@ function linkGitIssue(issue) {
 }
 
 function linkLibrary(from) {
-  ctx.picker("Link a page or file", ctx.ask({ do: "library" }).then((ans) => ans.items.map((x) => ({ value: x, label: x.title, mark: icon(ICON[x.kind] ?? "clip", 14) }))), {
+  ctx.picker("Link a page or file", (text) => ctx.ask({ do: "library", text }).then((ans) => ans.items.map((x) => ({ value: x, label: x.title, mark: icon(ICON[x.kind] ?? "clip", 14) }))), {
     none: "Nothing in Pages, Files or Photos to link",
-    onpick: (x) => add({ from, to: x.kind === "page" ? { kind: "page", page: x.id } : { kind: "file", file: x.id, photo: x.kind === "photo" } }, { title: x.title }),
+    onpick: (x) => add({ from, to: x.kind === "page" ? { kind: "page", page: x.id } : { kind: "file", file: x.id, photo: x.kind === "photo" } }, { kind: x.kind, title: x.title, ref: x.id }),
   });
 }
 

@@ -17,7 +17,7 @@ pub(super) fn text(to: &str, cc: &str, bcc: &str, body: &str) -> DraftText {
 
 pub(super) fn keep(d: &Device, t: &DraftText) -> DraftRef {
     let on = d.mail(&Mail::DraftOpen { id: ID.into() }).unwrap()["stamp"].as_str().map(String::from);
-    let saved = d.mail(&Mail::DraftSave { id: ID.into(), text: t.clone(), on, now: true }).unwrap();
+    let saved = d.mail(&Mail::DraftSave { id: ID.into(), text: t.clone(), on }).unwrap();
     DraftRef { id: ID.into(), stamp: saved["stamp"].as_str().unwrap_or_else(|| panic!("{saved}")).into() }
 }
 
@@ -82,7 +82,7 @@ pub(super) fn second_of(w: &World, name: &str, ann: &Device) -> Device {
     // into storage, as the app's uploader does
     ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
     w.sync(ann);
-    let desk = w.device("desk");
+    let desk = w.device("desk", vec![]);
     let code = desk.sign_in(&SignIn::Join { name: name.into(), pin: pin() }).unwrap().joining.unwrap().code;
     ann.manage(&Manage::Approve { code }).unwrap();
     assert!(desk.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);

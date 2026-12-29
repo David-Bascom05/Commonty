@@ -18,6 +18,16 @@ mod placed;
 mod waiting;
 pub use names::Rename;
 pub use placed::To;
+/// Music's kind in an access record: the first four have names there, a later one its number
+pub const MUSIC: commonty_accounts_core::access::Service = commonty_accounts_core::access::Service::Later(5);
+
+/// The services `k` reaches anything in that this app has a screen for
+pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service> {
+    use commonty_accounts_core::access;
+    let mut out = access::sections(a, k);
+    if access::reaches_service(a, k, MUSIC) { out.push(MUSIC); }
+    out
+}
 
 // Session metadata is durable when it changes, not on every read/open.
 fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
@@ -535,6 +545,29 @@ impl Device {
         }
         result
     }
+    /// Who said yes to an organisation comes in, by whoever of its people is
+    /// here first and may take them in: the service says so with the records
+    /// (`Listed::accepted`)
+    pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker) {
+        use commonty_accounts_core::access::{allows, Kind, Rung, Where};
+        let held = || users.access_held().iter().map(|(_, c)| c.len()).sum::<usize>();
+        let before = held();
+        for r in records.iter().filter(|r| r.accepted) {
+            let one = || -> Result<(), String> {
+                let a = users.access_read(&r.record, account, way)?.access;
+                if a.kind == Kind::Personal || !allows(&a, account, &Where::Everything, Rung::Manage) { return Ok(()); }
+                let came = users.access_take_in(&r.record, account, way);
+                // the record as it is with them in it, for the box: also where
+                // it stopped halfway, those before are in
+                users.access_read(&r.record, account, way)?;
+                came.map(|_| ())
+            };
+            // one that cannot be read never stops the others, nor the upkeep
+            if let Err(e) = one() { eprintln!("organisations: who said yes is not in yet: {e}"); }
+        }
+        // the network goes by what the box has
+        if held() > before { self.hand_over(); }
+    }
     fn shared_maintenance_pass(&self) -> Result<(), String> {
         use commonty_accounts_core::access::{self, Rung, Where, Service};
         let schedule_path=self.dir.join("shared/maintenance-cycle.json");
@@ -551,6 +584,13 @@ impl Device {
             Err(e)=>return Err(e.to_string()),
         }
         let account = self.account_key()?;
+        // before the client is held, and whether or not a box is there
+        let records = {
+            let way = Way(self.with_client_lent(|c| Ok(c.device_key()))?);
+            let records = users.access_mine(&account, &way, now())?;
+            self.take_in(&users, &records, &account, &way);
+            records
+        };
         let (listed, readers, failed) = self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
@@ -576,7 +616,6 @@ impl Device {
             };
             ring.set_persist(persist.clone());
             ring.publish(self.cfg.transport.as_ref())?;
-            let records = users.access_mine(&account, way.as_ref(), now())?;
             // a record that cannot be read or synced stops its own upkeep, never the
             // other spaces'; without the users service at all, everything waits
             let mut failed: std::collections::BTreeMap<Key, String> = std::collections::BTreeMap::new();
@@ -600,8 +639,10 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
-                    if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS, MUSIC] {
+                    // a later kind has items only where its key set was made (`Op::Open`)
+                    let made = chain.access.keys.iter().any(|set| matches!(set.at, Where::Service(s) | Where::Thing(s, _) if access::same_service(s, service)));
+                    if !made || !access::reaches_service(&chain.access, &account, service) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
                         let namespace=receipt.request.namespace;

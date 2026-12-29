@@ -10,9 +10,36 @@ pub(super) enum Base {
     /// the same, for a change to join later: one saved before is the answer
     /// only while nothing was made from it
     Beside(Option<VersionId>),
+    /// a change made in the folder (seen.rs): always a version of its own, also
+    /// of bytes that are there already, and it has the name from the others
+    /// there, also where this device's clock is behind
+    Seen(Option<VersionId>),
+    /// the same, a save from before the program stopped: it may be that
+    /// version already, and is where the bytes are the same
+    Again(Option<VersionId>, VersionId),
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
     Late(u64),
+    /// `On`, for a save that was kept elsewhere until now
+    Saved(Option<VersionId>, Saved),
+}
+
+/// A save kept outside storage until storage has it, and given again when
+/// nobody knows whether it was: what tells its own version from another with
+/// the same bytes
+#[derive(Clone, Copy, Debug)]
+pub struct Saved {
+    /// when it was made, in seconds: its version's time
+    pub at: u64,
+    /// the version an earlier save of the name became: its own came after
+    pub after: Option<VersionId>,
+}
+
+impl Saved {
+    // whether `v`, made by `device`, can be what this save became
+    fn may_be(&self, v: &Version, device: u64) -> bool {
+        v.id.device == device && v.time >= self.at && self.after.is_none_or(|a| a.device != device || v.id.seq > a.seq)
+    }
 }
 
 /// A name with parts between single slashes, none empty, `.` or `..`, and no
@@ -38,11 +65,31 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) | Base::Beside(Some(b)) => self.cat.index.versions.of_path(path.as_bytes())
+            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Seen(Some(b)) | Base::Again(Some(b), _) | Base::Saved(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) | Base::Beside(None) | Base::Late(_) => None,
+            Base::On(None) | Base::Beside(None) | Base::Seen(None) | Base::Again(None, _) | Base::Saved(None, _) | Base::Late(_) => None,
+        }
+    }
+
+    // when a new version of `path` is made: now, but
+    // - a save that waited, when it was typed, not when storage took it, or it
+    //   would stand before what another device changed since. No earlier than
+    //   what it was made from or takes the place of (`over`), and never ahead
+    //   of now
+    // - a change made in the folder, just after every other file of its name
+    //   here, so the last one made has the name whatever this device's clock says
+    pub(super) fn time_for(&self, path: &str, parent: Option<VersionId>, base: Base, over: &[VersionId]) -> u64 {
+        match base {
+            Base::Late(made) => made,
+            Base::Seen(_) | Base::Again(..) => self.heads_of(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time.saturating_add(1)).fold(self.now(), u64::max),
+            Base::Saved(on, s) => {
+                let of = self.cat.index.versions.of_path(path.as_bytes());
+                let before = of.iter().filter(|v| Some(v.id) == on || Some(v.id) == s.after || over.contains(&v.id)).map(|v| v.time).max();
+                s.at.max(before.unwrap_or(0)).min(self.now())
+            }
+            _ => self.now(),
         }
     }
 
@@ -50,9 +97,15 @@ impl Client {
     // one that still stands, itself or in what was made from it, its content
     // kept. One deleted since is no answer to a new save, and a save given
     // again after a deletion it did not hear of brings the file back: seen
-    // again rather than lost
+    // again rather than lost. For a `Saved`, only a version that can be its
+    // own: another's with the same bytes is no answer to it
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
-        if matches!(base, Base::Head) {
+        // saved, or renamed or deleted since: that version all the same
+        if let Base::Again(_, made) = base {
+            return self.version(made).filter(|v| !v.deleted && v.content == content).map(|v| v.id);
+        }
+        // (in the folder two files of the same bytes are two)
+        if matches!(base, Base::Head | Base::Seen(_)) {
             return None;
         }
         let all = self.cat.index.versions.of_path(path.as_bytes());
@@ -60,6 +113,7 @@ impl Client {
         let mut like = all
             .iter()
             .filter(|v| !v.deleted && v.content == content && v.parent == parent && !contains_id(gone, &v.id))
+            .filter(|v| if let Base::Saved(_, s) = base { s.may_be(v, self.cat.device) } else { true })
             .peekable();
         like.peek()?;
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
@@ -83,6 +137,56 @@ impl Client {
     /// overwritten unseen.
     pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
         self.put_at(usable_name(path)?, data, Base::On(base))
+    }
+
+    /// `put_on` for a save kept elsewhere until now: given twice it is one
+    /// version, and never taken for another save with the same bytes
+    pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error> {
+        self.put_at(usable_name(path)?, data, Base::Saved(base, saved))
+    }
+
+    /// `put_saved`, taking the place of the versions in `over` that still stand:
+    /// all in one commit, by which it is known later that the save was made from
+    /// them too (`merged`). In two, what the save had let go of came back
+    pub fn put_saved_for(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved, over: &[VersionId]) -> Result<VersionId, Error> {
+        let (path, on) = (usable_name(path)?, Base::Saved(base, saved));
+        let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
+        let over: Vec<VersionId> = over.iter().copied().filter(|v| live.contains(v)).collect();
+        if over.is_empty() {
+            return self.put_at(path, data, on);
+        }
+        let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+        self.pin(&ids);
+        let done = self.put_for(&path, data, (&cuts, &ids), on, &over);
+        self.unpin(&ids);
+        done
+    }
+
+    fn put_for(&mut self, path: &str, data: &[u8], (cuts, ids): (&[(usize, usize)], &[Hash]), on: Base, over: &[VersionId]) -> Result<VersionId, Error> {
+        let known = |id: &Hash| self.has_chunk(id);
+        let prepared = pipeline::prepare(data, cuts, ids, &known)?;
+        let refs = self.append_chunks(prepared)?;
+        let parent = self.parent_for(path, on);
+        // given before, and cut off: only what it replaced is left to go
+        if let Some(there) = self.same_save(path, self.manifest_hash(&refs), parent, on) {
+            for v in over.iter().filter(|v| **v != there) {
+                self.delete_version(path, *v)?;
+            }
+            return Ok(there);
+        }
+        // what the save is made on goes by being its parent
+        let over: Vec<VersionId> = over.iter().copied().filter(|v| Some(*v) != parent).collect();
+        let time = self.time_for(path, parent, on, &over);
+        self.commit_over(path, refs, data.len() as u64, parent, time, &over)
+    }
+
+    /// The versions of `path` that stand and can be what a save became of which
+    /// nobody knows whether storage had it: made by this device on one of
+    /// `on`, and no older than the save
+    pub fn saved_as(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId> {
+        let own = self.heads_of(path).into_iter().filter(|v| on.contains(&v.parent) && saved.may_be(v, self.cat.device));
+        own.map(|v| v.id).collect()
     }
 
     // a change made on `base`, for the next join to find: what was made from

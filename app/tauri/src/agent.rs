@@ -524,12 +524,18 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
         Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
         Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
-        Request::PasswordsMake { length, symbols, digits } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits }),
+        Request::PasswordsMake { length, symbols, digits, words } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits, "words": words }),
         Request::PasswordsCopy { origin, id, what } => {
             let what = what.word();
             copied = Some(what);
             // the site the app itself named for it, and nothing is put on a page
             json!({ "do": what.0, "origin": origin, "id": id, "near": true })
+        }
+        Request::PasswordsPicture { origin, id, wide, high, dots, keep } => json!({ "do": "picture", "origin": origin, "id": id, "wide": wide, "high": high, "dots": dots, "keep": keep }),
+        Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
+        Request::PasswordsCopyField { origin, id, at } => {
+            copied = Some(("", "value"));
+            json!({ "do": "field", "origin": origin, "id": id, "at": at })
         }
         Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
         Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
@@ -544,8 +550,9 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             }
             json!({ "do": "madeUsed", "password": password })
         }
+        Request::PasswordsElsewhere { origin, password } => json!({ "do": "elsewhere", "origin": origin, "password": password }),
         Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
-        Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+        Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
         _ => return Err("not a passwords request".into()),
     };
     if device.passwords(&json!({ "do": "status" }))?["open"] != true {

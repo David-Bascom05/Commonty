@@ -428,8 +428,15 @@ crate::page: #[derive(Clone, Debug)] pub struct Page :: pub dict: Dict
 crate::page: #[derive(Clone, Debug)] pub struct Page :: pub id: ObjId
 crate::page: #[derive(Clone, Debug)] pub struct Page :: pub media_box: [f64; 4]
 crate::page: #[derive(Clone, Debug)] pub struct Page :: pub rotate: i32
+crate::page: #[derive(Clone, Debug)] pub struct PageTree
+crate::page: #[derive(Clone, Debug)] pub struct PageTree :: pub holes: usize
+crate::page: #[derive(Clone, Debug)] pub struct PageTree :: pub pages: Vec<Page>
+crate::page: #[derive(Clone, Debug)] pub struct PageTree :: pub placed: usize
+crate::page: #[derive(Clone, Debug)] pub struct PageTree :: pub root: Option<ObjId>
+crate::page: #[derive(Clone, Debug)] pub struct PageTree :: pub said: Option<usize>
 crate::page: impl Document
 crate::page: impl Document :: pub fn catalog(&self) -> Result<Arc<Object>>
+crate::page: impl Document :: pub fn page_tree(&self, cancel: &Cancel) -> Result<PageTree>
 crate::page: impl Document :: pub fn pages(&self, cancel: &Cancel) -> Result<Vec<Page>>
 crate::page: impl Document :: pub fn title(&self) -> Option<String>
 crate::page: impl Page
@@ -538,6 +545,7 @@ crate::raster: pub type Poly = Vec<Point>
 crate::render: impl Cs
 crate::render: impl Document
 crate::render: impl Document :: pub fn picture_sizes(&self, page: &Page, cancel: &Cancel) -> Result<Sizes>
+crate::render: impl Document :: pub fn render_clear(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl Document :: pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl R<'_>
 crate::render: impl Shading

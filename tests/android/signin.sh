@@ -2,7 +2,7 @@
 # The phone's sign-in in its real window: no walk, no made-up device. Each
 # way in is taken by tapping what the screen shows, and the answer on screen
 # must be the real device's. The test machine has no network, so the answer
-# for a way that reaches the accounts service is that it cannot be reached:
+# for a way that reaches the accounts service is No connection:
 # the buttons, the page's scripts, the calls into the app, the phone's
 # keystore and the camera's screen are what this proves, not an account.
 # Sourced by walk.sh with the app just installed and showing its first screen
@@ -37,16 +37,16 @@ $adb shell input text nobodyhere
 field 2
 $adb shell input text not-a-real-password
 button 'Sign in'
-expect "cannot be reached" "a password sign-in reached for the service" 25
+expect "No connection" "a password sign-in reached for the service" 25
 
 # this phone showing its own code: its key is made in the phone's keystore
 # before the service is asked. From a fresh screen, so what it says is its own
 button 'Back to scanning'
 button 'I have a username and password'
-gone_quiet() { ! says "cannot be reached"; }
+gone_quiet() { ! says "No connection"; }
 most=30 until_ok "a fresh sign-in screen" gone_quiet
 button 'Show a code for a signed-in device'
-expect "cannot be reached" "showing a code reached for the service" 25
+expect "No connection" "showing a code reached for the service" 25
 
 # the camera: the first screen's own button opens it, and closing it is not
 # an error

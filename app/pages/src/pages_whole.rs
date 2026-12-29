@@ -3,7 +3,8 @@
 // So links to it, comments on it and its history stay
 use super::*;
 use commonty_pages_core::update::DeviceKey;
-use std::collections::HashSet;
+use super::sync_::parse_path;
+use std::collections::{HashMap, HashSet};
 
 /// A page and what stands in it, as `whole` read them
 pub struct Whole {
@@ -19,7 +20,58 @@ pub struct Late {
     by: HashSet<DeviceKey>,
 }
 
+/// What this device has not read yet of a page and the pages in it
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ToCome {
+    /// the first such page's title
+    pub title: String,
+    pub pages: usize,
+    /// the objects to read
+    pub names: Vec<String>,
+}
+
 impl Pages {
+    /// Of the objects storage `lists`, those of the page and what stands in it that are not
+    /// here; None: all of it is. One that was refused holds nothing up where the page has
+    /// words, and does where it would be blank
+    pub(crate) fn to_come(&self, page: &str, lists: &[String]) -> Option<ToCome> {
+        let (_, top) = self.find(page)?;
+        let side = sidebar_id(PRIVATE);
+        let here = |p: &String, id: &DocId| self.sync.seen.contains(p) || self.sync.foreign.contains(p) || self.sync.refused_at.contains_key(p) && (*id == side || self.pages.contains_key(id));
+        let mut of: HashMap<DocId, Vec<&String>> = HashMap::new();
+        for (p, f) in lists.iter().filter_map(|p| Some((p, parse_path(p)?))) {
+            if !here(p, &f.0) { of.entry(f.0).or_default().push(p); }
+        }
+        let mut out = ToCome::default();
+        let mut all = vec![&top];
+        let mut i = 0;
+        while let Some(n) = all.get(i).copied() { all.extend(&n.children); i += 1; }
+        // the list of pages itself: a page may stand in it that is not known here
+        let list = of.remove(&side).unwrap_or_default();
+        for (i, n) in all.into_iter().enumerate() {
+            let Some(id) = unhex(&n.page) else { continue };
+            let mut names: Vec<&String> = if i == 0 { list.clone() } else { vec![] };
+            let mut waits = false;
+            for id in [id, comments::comments_id(&id)] {
+                names.extend(of.remove(&id).unwrap_or_default());
+                waits |= self.pages.get(&id).is_some_and(|d| d.waiting());
+            }
+            if names.is_empty() && !waits { continue; }
+            if out.pages == 0 { out.title = n.title.clone(); }
+            out.pages += 1;
+            out.names.extend(names.into_iter().cloned());
+        }
+        (out.pages > 0).then_some(out)
+    }
+
+    /// As on a device that knows of the page and has not read it
+    #[cfg(all(test, unix))]
+    pub(crate) fn not_read(&mut self, page: &str) {
+        let id = unhex(page).unwrap();
+        self.pages.remove(&id);
+        self.sync.seen.retain(|p| parse_path(p).is_none_or(|f| f.0 != id));
+    }
+
     fn wrote_in(&self, id: &DocId) -> HashSet<DeviceKey> {
         self.sync.writers.get(id).into_iter().chain(self.sync.snap_writers.get(id)).flatten().copied().chain([self.device]).collect()
     }

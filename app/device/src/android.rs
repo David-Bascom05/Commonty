@@ -3,10 +3,11 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString, JValue};
+use jni::objects::{JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use commonty_app_network::Phone;
 use jni::{JNIEnv, JavaVM};
+use commonty_shared_take::picked::Picked;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
@@ -168,6 +169,11 @@ pub fn opened_link() -> Option<String> {
 /// Bytes saved where the person picks in the system's dialog (no path: the
 /// dialog gives the app a place to write to, once)
 pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+    call_with("save", name, mime, bytes).map(|_| ())
+}
+
+/// `Phone.<method>(Context, String, String, ByteArray): String`
+fn call_with(method: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<Value, String> {
     let json = with_phone(|env, class, context| {
         let name = env.new_string(name)?;
         let mime = env.new_string(mime)?;
@@ -175,50 +181,95 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
         let out = env
             .call_static_method(
                 class,
-                "save",
+                method,
                 "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[B)Ljava/lang/String;",
                 &[JValue::Object(context), JValue::Object(&name), JValue::Object(&mime), JValue::Object(&bytes)],
             )?
             .l()?;
         string(env, out)
     })?;
-    answer(json).map(|_| ())
+    answer(json)
 }
 
 /// The file `save` wrote last, in the app the person opens such files with
 pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
 
-/// Files the person picks in the system's dialog, read only while all of
-/// them together stay within `most` bytes: (name, bytes)
-pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let picked = call("pickFiles", "")?;
+/// Files the person picks in the system's dialog; each is opened when it is
+/// read
+pub fn pick_files() -> Result<Vec<Picked>, String> { picked_by("pickFiles") }
+
+/// Every file in a folder the person picks, and in the folders in it
+pub fn pick_folder() -> Result<Vec<Picked>, String> { picked_by("pickFolder") }
+
+fn picked_by(ask: &str) -> Result<Vec<Picked>, String> {
+    let picked = call(ask, "")?;
     let list = picked["files"].as_array().cloned().unwrap_or_default();
-    // too large together, by the sizes the providers give: nothing is read
-    let said = list.iter().filter_map(|f| f["size"].as_u64()).fold(0u64, u64::saturating_add);
-    if said > most as u64 {
-        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+    Ok(list.iter().filter_map(|f| {
+        let (name, uri) = (f["name"].as_str()?, f["uri"].as_str()?.to_string());
+        Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || {
+            let fd = call("openFile", &uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
+            // the phone let go of it (Phone.kt): this file's alone, closed with it
+            Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+        }))
+    }).collect())
+}
+
+/// What the phone's media controls ask of the player (Media.kt), on a thread
+/// of the media service's own
+pub trait MediaKeys {
+    /// What plays: {id, playing, ms, length}, empty for nothing
+    fn now() -> String;
+    /// play, pause, next, previous, or seek to `ms`
+    fn press(op: &str, ms: u64);
+}
+
+extern "system" fn media_now<'a, K: MediaKeys>(env: JNIEnv<'a>, _: JClass<'a>) -> jni::sys::jstring {
+    env.new_string(K::now()).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+extern "system" fn media_press<'a, K: MediaKeys>(mut env: JNIEnv<'a>, _: JClass<'a>, op: JString<'a>, ms: jni::sys::jlong) {
+    let op: String = match env.get_string(&op) {
+        Ok(s) => s.into(),
+        Err(_) => return,
+    };
+    K::press(&op, u64::try_from(ms).unwrap_or(0));
+}
+
+/// The queue's songs for the phone's media controls, [{id, title, artist,
+/// album, art}], in place of the last ones; `K` answers them from now on.
+/// The covers the phone has of them already
+pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String> {
+    with_phone(|env, phone, _| {
+        let loader = env.call_method(phone, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("org.commonty.app.Media")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.register_native_methods(
+            JClass::from(class),
+            &[
+                jni::NativeMethod { name: "now".into(), sig: "()Ljava/lang/String;".into(), fn_ptr: media_now::<K> as *mut std::ffi::c_void },
+                jni::NativeMethod { name: "press".into(), sig: "(Ljava/lang/String;J)V".into(), fn_ptr: media_press::<K> as *mut std::ffi::c_void },
+            ],
+        )
+    })?;
+    let v = call("mediaQueue", songs)?;
+    Ok(v["have"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).collect())
+}
+
+/// A cover of the queue's, by the name its songs give it
+pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String> {
+    call_with("mediaCover", art, "", bytes).map(|_| ())
+}
+
+/// The media controls look at the player again; whether they have a queue's
+/// songs still, which go with the queue
+pub fn media_look() -> bool {
+    match call("mediaLook", "") {
+        Ok(v) => v["told"] == true,
+        Err(e) => {
+            eprintln!("the phone's media controls: {e}");
+            false
+        }
     }
-    let mut files = Vec::new();
-    let mut left = most;
-    for f in &list {
-        let (Some(name), Some(index)) = (f["name"].as_str(), f["index"].as_u64()) else {
-            continue;
-        };
-        let bytes = with_phone(|env, class, context| {
-            let out: JByteArray = env
-                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(left as i64)])?
-                .l()?
-                .into();
-            if out.is_null() {
-                return Ok(None);
-            }
-            env.convert_byte_array(out).map(Some)
-        })?
-        .ok_or("too large: a message is at most 25 MB, files included, once encoded")?;
-        left = left.saturating_sub(bytes.len());
-        files.push((name.to_string(), bytes));
-    }
-    Ok(files)
 }
 
 /// The app's activity is on the screen
@@ -264,15 +315,23 @@ pub fn unlocked(now: bool) {
     }
 }
 
-/// What a mail's notice was pressed for (Notify.kt): the message, and to open
-/// it, archive it or answer it. Once
-pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
-    commonty_app_core::commands::noted(&call("openedNote", "").ok()?)
-}
-
-/// The message whose notice said Archive while the app was unlocked, once
-pub fn archive_noted() -> Option<String> {
-    commonty_app_core::commands::noted(&call("archiveNoted", "").ok()?).map(|n| n.id)
+/// What mails' notices were pressed for since the last look (Notify.kt), to
+/// wait in `presses` until each is done
+pub fn gather_presses() {
+    for (method, to) in [("openedNotes", &crate::presses::OPENED), ("archivedNotes", &crate::presses::ARCHIVED)] {
+        let said = match call(method, "") {
+            Ok(said) => said,
+            Err(e) => {
+                eprintln!("the notices pressed: {e}");
+                continue;
+            }
+        };
+        for n in said["notes"].as_array().into_iter().flatten() {
+            if let Some(note) = commonty_app_core::commands::noted(n) {
+                to.add(note, std::time::Duration::from_millis(n["ago"].as_u64().unwrap_or(0)));
+            }
+        }
+    }
 }
 
 /// Mail taken in after a sync (`take_in`, how many), said in a notification
@@ -370,8 +429,19 @@ pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
 /// The translator's microphone service: "off", "on", or "echo" (on, taking
 /// the phone's own voice out of what it hears). Turning it on asks for the
 /// permission the first time, and only with the app in front
-pub fn translate_mic(mode: &str) -> Result<(), String> {
-    call("translateMic", mode).map(|_| ())
+/// Whether the microphone may be used, asking the person the first time
+pub fn translate_ask() -> Result<(), String> {
+    call("translateAsk", "").map(|_| ())
+}
+
+/// This app's own page in the phone's settings, with its permissions
+pub fn app_settings() -> Result<(), String> {
+    call("appSettings", "").map(|_| ())
+}
+
+pub fn translate_mic(open: Option<(bool, u64)>) -> Result<(), String> {
+    let mode = open.map_or("off".into(), |(echo, talk)| serde_json::json!({ "echo": echo, "talk": talk }).to_string());
+    call("translateMic", &mode).map(|_| ())
 }
 
 /// Told what the translator's microphone service and voice say. The words
@@ -379,8 +449,12 @@ pub fn translate_mic(mode: &str) -> Result<(), String> {
 pub trait Told: Send + Sync {
     /// the next of the microphone's sound, 16 kHz, one channel; wiped after
     fn heard(&self, sound: &[i16]);
-    /// Stop in the notification, or the microphone lost
+    /// Stop in the notification
     fn ended(self: Arc<Self>);
+    /// the microphone opened for talk `of` failed
+    fn lost(self: Arc<Self>, of: u64);
+    /// its sound goes to a call or another app, or is back
+    fn held(self: Arc<Self>, of: u64, on: bool);
     /// the voice starts or stops being heard, on the speaker or the earbuds
     fn playing(&self, speaker: bool, on: bool);
     /// utterance `id` is over, said or not
@@ -411,9 +485,19 @@ pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNI
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>) {
-    if let Some(to) = told() {
+pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, lost: jboolean, of: jlong) {
+    let Some(to) = told() else { return };
+    if lost != 0 {
+        to.lost(u64::try_from(of).unwrap_or(0));
+    } else {
         to.ended();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateService_held<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, of: jlong, on: jboolean) {
+    if let Some(to) = told() {
+        to.held(u64::try_from(of).unwrap_or(0), on != 0);
     }
 }
 
@@ -455,6 +539,11 @@ pub fn voice_say(utterance: &Value) -> Result<(), String> {
     call("voiceSay", &utterance.to_string()).map(|_| ())
 }
 
+/// Utterance `id`, being said now, goes on at `speed`, in hundredths
+pub fn voice_pace(id: u64, speed: u32) {
+    let _ = call("voicePace", &serde_json::json!({ "id": id, "speed": speed }).to_string());
+}
+
 pub fn voice_hush() {
     let _ = call("voiceHush", "");
 }
@@ -467,6 +556,11 @@ pub fn voice_settings() -> Result<(), String> {
 /// All the phone's memory, in bytes
 pub fn memory() -> Option<u64> {
     call("memory", "").ok()?["total"].as_u64()
+}
+
+/// The phone says its memory is short
+pub fn memory_short() -> bool {
+    call("memory", "").ok().is_some_and(|v| v["short"] == true)
 }
 
 /// On a network that counts what it carries

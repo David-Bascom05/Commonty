@@ -65,7 +65,7 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
 }
 
 pub(super) struct Away {
-    lines: [Arc<AtomicU8>; 2],
+    pub(super) lines: [Arc<AtomicU8>; 2],
     pub(super) ann_box: PathBuf,
 }
 
@@ -209,6 +209,7 @@ fn a_mail_waits_when_only_the_key_is_not_answered() {
     away.lines[0].store(NO_KEYS, Ordering::SeqCst);
     let t = text("bob", "", "", "at ten");
     assert_eq!(go(ann, &t, keep(ann, &t)).unwrap(), json!({ "ok": true, "waits": true }));
+    assert!(!crate::drafts::older::opens(ann, ID), "an older version shows it as a draft that stays");
     assert_eq!(tries(ann), json!({ "sent": 0, "waiting": 1, "problems": [] }));
     away.lines[0].store(ANSWERS, Ordering::SeqCst);
     assert_eq!(tries(ann), json!({ "sent": 1, "waiting": 0, "problems": [] }));
@@ -251,7 +252,7 @@ const OTHER: &str = "0123456789abcdef0123456789abcdee";
 
 fn keep_as(d: &Device, id: &str, t: &DraftText) -> DraftRef {
     let on = d.mail(&Mail::DraftOpen { id: id.into() }).unwrap()["stamp"].as_str().map(String::from);
-    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on, now: true }).unwrap();
+    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on }).unwrap();
     DraftRef { id: id.into(), stamp: saved["stamp"].as_str().unwrap().into() }
 }
 
@@ -359,4 +360,69 @@ fn only_what_send_was_pressed_for_goes_later() {
     away.back();
     assert_eq!(tries(ann)["sent"], 1);
     assert_eq!(bodies(bob).len(), 1);
+}
+
+// Send was pressed, and the app ended before its Undo had passed: it goes once
+// the app is open again, to whom the person confirmed, and once
+#[test]
+fn a_press_on_send_outlives_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    bob.0.mail(&Mail::MakeAlias { name: "shop.x7f2".into() }).unwrap();
+    let press = |whom: Option<&str>| {
+        let confirm = whom.map(|w| [("shop.x7f2".to_string(), w.to_string())].into());
+        ann.mail(&Mail::SendSoon { id: ID.into(), confirm }).unwrap();
+    };
+    let ends = || {
+        ann.lock(Why::Asked);
+        ann.unlock(Some("654321")).unwrap();
+    };
+    let passes = || crate::drafts::undo_passed(ann, ID);
+    // taken back: it stays a draft
+    keep(ann, &text("shop.x7f2", "", "", "seeds"));
+    press(Some("bob"));
+    press(None);
+    ends();
+    assert_eq!((tries(ann)["sent"].as_u64(), ann.mail(&Mail::Drafts).unwrap()[0]["waits"].as_bool()), (Some(0), Some(false)));
+    // an alias that reaches another than was confirmed: said, and not sent
+    press(Some("carol"));
+    ends();
+    passes();
+    let r = tries(ann);
+    assert_eq!((r["sent"].as_u64(), r["problems"][0]["why"].as_str()), (Some(0), Some("Not sent: shop.x7f2 reaches bob")), "{r}");
+    // not while its Undo stands, nor with no line; then it goes
+    press(Some("bob"));
+    assert_eq!((tries(ann)["sent"].as_u64(), tries(ann)["waiting"].as_u64()), (Some(0), Some(1)));
+    let note = std::fs::read_to_string(ann.dir.join(crate::drafts::waits_file(ID).unwrap())).unwrap();
+    assert!(!note.contains("bob") && !note.contains("shop"), "{note}");
+    ends();
+    passes();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], true);
+    away.go(REFUSES);
+    assert_eq!(tries(ann)["sent"], 0);
+    ends();
+    away.back();
+    assert_eq!(tries(ann)["sent"], 1);
+    assert_eq!(tries(ann)["sent"], 0);
+    assert_eq!(bodies(bob).len(), 1);
+}
+
+// what cannot be said to wait is not promised to go
+#[test]
+fn a_mail_that_cannot_be_kept_waiting_is_said_not_to_be_sent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let _bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    away.go(REFUSES);
+    // no folder can be made where a file is
+    std::fs::write(ann.dir.join("mail-waiting"), b"x").unwrap();
+    let t = text("bob", "", "", "seeds");
+    let why = go(ann, &t, keep(ann, &t)).unwrap_err();
+    assert!(why.starts_with("The mail service did not answer: not sent. That it waits could not be saved here"), "{why}");
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], false);
 }

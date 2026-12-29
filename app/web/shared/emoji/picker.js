@@ -77,11 +77,11 @@ export function iconButton({ current, used, choose, own = null, sign = null, wha
 // the picker beside `anchor`, an element, and with it when the window changes (a
 // phone's keyboard comes up); Esc or a press elsewhere closes it
 // `own(e)`: one of the person's own, { id, name }, was chosen; without it only
-// letters are offered
-export async function pickEmoji({ anchor, used, choose, own = null, what = "Emoji" }) {
-  const [{ open }, { GROUPS, more }] = await Promise.all([import("../../kit/layer.js"), offered(own, () => shut(), () => pickEmoji({ anchor, used, choose, own, what }), anchor)]);
+// letters are offered. `find()`: the anchor on a page that was drawn anew
+export async function pickEmoji({ anchor, find = null, used, choose, own = null, what = "Emoji" }) {
+  const [{ open }, { GROUPS, more }] = await Promise.all([import("../../kit/layer.js"), offered(own, () => shut(), () => pickEmoji({ anchor, find, used, choose, own, what }), anchor)]);
   const panel = picker(what, GROUPS, used(), (v) => { shut(); choose(v); }, false, more);
-  const shut = open(panel, { anchor });
+  const shut = open(panel, { anchor: find?.() ?? anchor, find });
   if (matchMedia("(pointer: fine)").matches) panel.querySelector("input").focus(); else panel.focus();
 }
 

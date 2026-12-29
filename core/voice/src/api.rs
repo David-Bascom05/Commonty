@@ -7,10 +7,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::history::{self, Record};
+use crate::learn::LONGEST;
 use crate::library::{Entry, Kind, Library, Sort};
 use crate::history::Retention;
 use crate::settings::{Account, DIR, Device, app_key};
-use crate::vocab::Vocabulary;
+use crate::vocab::{Correction, Vocabulary, norm};
 
 pub trait Files {
     /// None: nothing is there. What is there and cannot be read now is an error, never "nothing"
@@ -74,6 +75,7 @@ fn chosen<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T
 
 /// Said when a deletion went through all it could name, and something may be left.
 pub const LEFT: &str = "Some dictations can't be opened right now, so they may still be on this device";
+const GONE: &str = "That dictation is not here any more";
 const UNCLEAR: &str = "Dictation's settings are there and can't be read";
 
 impl Api<'_> {
@@ -198,6 +200,17 @@ impl Api<'_> {
         (gone, whole)
     }
 
+    // puts this rule in the place of the one for the same words. It is the later one, also after a clock that ran ahead
+    fn rule(&self, heard: &str, new: impl FnOnce(u64) -> Correction) -> Result<(), String> {
+        let mut v = self.vocabulary()?;
+        let was = v.corrections.iter().position(|c| norm(&c.heard) == norm(heard)).map(|i| v.corrections.remove(i));
+        v.corrections.push(new(was.map_or(0, |c| c.edited + 1).max(self.now)));
+        if v.words.len() + v.corrections.len() > MOST_VOCAB {
+            return Err("too many words".into());
+        }
+        self.put(&format!("{DIR}/vocabulary"), &v)
+    }
+
     /// Saves a finished meeting as an entry of the library: its notes document.
     pub fn keep_meeting(&self, m: &crate::meeting::Meeting) -> Result<Entry, String> {
         if !id_ok(&m.id) {
@@ -206,6 +219,24 @@ impl Api<'_> {
         let e = Entry { id: m.id.clone(), kind: Kind::Meeting, folder: String::new(), title: m.title.chars().take(MOST_TITLE).collect(), text: m.document(), created: self.now, edited: self.now };
         self.put(&format!("{LIBRARY}{}.json", e.id), &e)?;
         Ok(e)
+    }
+
+    // where a dictation is kept, and as what
+    fn kept(&self, id: &Value) -> Result<(String, Vec<u8>, Record), String> {
+        let name = format!("/{}.json", id.as_str().filter(|i| id_ok(i)).ok_or("which dictation")?);
+        let path = self.files.list(HISTORY).names.into_iter().find(|p| p.ends_with(&name)).ok_or(GONE)?;
+        let bytes = self.files.get(&path)?.ok_or(GONE)?;
+        let r: Record = serde_json::from_slice(&bytes).map_err(|_| GONE)?;
+        if self.keeping().is_some_and(|k| self.over(&r, k)) {
+            return Err(GONE.into());
+        }
+        Ok((path, bytes, r))
+    }
+
+    /// Whether something may be learnt from it: not where the person has Dictation stay out of the app it went into, also since. (Of a field
+    /// that Android's keyboard is told is a password, or not to be learnt from, there is no record.)
+    fn learns(&self, r: &Record) -> Result<bool, String> {
+        Ok(self.account()?.mode_for(r.app.as_deref()).is_some())
     }
 
     pub fn run(&self, action: &Value) -> Result<Value, String> {
@@ -272,6 +303,37 @@ impl Api<'_> {
                 rows.sort_by_key(|r| std::cmp::Reverse(r.at));
                 rows.truncate(action["limit"].as_u64().unwrap_or(200).min(1000) as usize);
                 Ok(json!({ "records": rows }))
+            }
+            // the person put a dictation right: its new text, and what to ask them to learn from it. Nothing is learnt here
+            Some("correct") => {
+                let text = action["text"].as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= MOST_TEXT).ok_or("A dictation needs some words")?;
+                let (path, bytes, was) = self.kept(&action["id"])?;
+                let r = Record { text: text.into(), ..was.clone() };
+                if !self.files.replace(&path, &bytes, &serde_json::to_vec(&r).map_err(|e| e.to_string())?)? {
+                    return Err("That dictation was changed or deleted meanwhile, so your text is not saved".into());
+                }
+                // the text is saved whatever comes of the question
+                let ask = match self.learns(&was) {
+                    Ok(true) => self.vocabulary().map(|v| v.to_ask(&was.text, text)).unwrap_or_default(),
+                    _ => vec![],
+                };
+                Ok(json!({ "record": r, "ask": ask }))
+            }
+            // their yes
+            Some("learn") => {
+                let word = |k: &str| action[k].as_str().map(str::trim).filter(|t| !t.is_empty() && t.chars().count() <= LONGEST && !t.chars().any(char::is_control)).ok_or("which words");
+                let (heard, written) = (word("heard")?, word("written")?);
+                if !self.learns(&self.kept(&action["id"])?.2)? {
+                    return Err("Dictation is off in that app, so nothing is learnt from it".into());
+                }
+                self.rule(heard, |edited| Correction { heard: heard.into(), written: written.into(), edited, deleted: false, learnt: true })?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("unlearn") => {
+                let heard = action["heard"].as_str().ok_or("which words")?;
+                let was = self.vocabulary()?.corrections.into_iter().find(|c| norm(&c.heard) == norm(heard)).ok_or("which words")?;
+                self.rule(heard, |edited| Correction { edited, deleted: true, ..was })?;
+                Ok(json!({ "ok": true }))
             }
             Some("deleteHistory") => {
                 let id = action["id"].as_str().filter(|i| id_ok(i)).ok_or("which dictation")?;
@@ -471,6 +533,63 @@ pub mod tests {
         let other = Api { device: "cd34", ..api(&m, 100) };
         assert_eq!(other.run(&json!({ "do": "state" })).unwrap()["device"]["languages"], json!([]));
         assert!(a.run(&json!({ "do": "nonsense" })).is_err());
+    }
+
+    #[test]
+    fn a_correction_teaches_only_after_a_yes_and_what_is_taken_away_stays_away() {
+        let m = Mem::default();
+        let a = api(&m, 100);
+        let said = |id: &str, app: Option<&str>| {
+            let text = "Send it to common tea.".to_string();
+            a.keep_dictation(&Record { raw: text.clone(), text, app: app.map(String::from), ..record(id, 90) }).unwrap();
+        };
+        let right = |id: &str| a.run(&json!({ "do": "correct", "id": id, "text": "Send it to Commonty.\n" }));
+        let write = || a.current().unwrap().2.apply("I use common tea.");
+        said("d1", Some("Firefox"));
+        let r = right("d1").unwrap();
+        assert_eq!(r["ask"], json!([{ "heard": "common tea", "written": "Commonty", "everyday": false }]));
+        let kept = a.run(&json!({ "do": "history" })).unwrap()["records"][0].clone();
+        assert_eq!((kept["text"].as_str(), kept["raw"].as_str()), (Some("Send it to Commonty."), Some("Send it to common tea.")));
+        assert_eq!(write(), "I use common tea.", "no yes yet");
+        assert!(m.list(DIR).names.is_empty(), "and nothing is written of it");
+
+        let yes = json!({ "do": "learn", "id": "d1", "heard": "common tea", "written": "Commonty" });
+        a.run(&yes).unwrap();
+        assert_eq!(write(), "I use Commonty.");
+        // the pair and the time, and no more
+        assert_eq!(a.run(&json!({ "do": "state" })).unwrap()["vocabulary"], json!({ "words": [], "corrections": [{ "heard": "common tea", "written": "Commonty", "edited": 100, "deleted": false, "learnt": true }] }));
+
+        // taken away in the same second: gone here, also after another device's older copy came, and not asked about again
+        let older = a.current().unwrap().2;
+        a.run(&json!({ "do": "unlearn", "heard": "Common tea" })).unwrap();
+        a.run(&json!({ "do": "setVocabulary", "vocabulary": older })).unwrap();
+        assert_eq!(write(), "I use common tea.");
+        said("d2", None);
+        assert_eq!(right("d2").unwrap()["ask"], json!([]));
+
+        for wrong in [json!({ "do": "correct", "id": "d1", "text": " " }), json!({ "do": "correct", "id": "none", "text": "x" }), json!({ "do": "correct", "id": "../x", "text": "x" }),
+            json!({ "do": "learn", "id": "d1", "heard": "a\nb", "written": "c" }), json!({ "do": "learn", "id": "none", "heard": "a", "written": "c" }), json!({ "do": "unlearn", "heard": "x" })] {
+            assert!(a.run(&wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_learnt_from_an_app_the_person_refused() {
+        let m = Mem::default();
+        let a = api(&m, 100);
+        let said = |id: &str| a.keep_dictation(&Record { text: "Send it to common tea.".into(), app: Some("Diary".into()), ..record(id, 90) }).unwrap();
+        said("d1");
+        said("d2");
+        let right = |id: &str| a.run(&json!({ "do": "correct", "id": id, "text": "Send it to Commonty." })).unwrap()["ask"].as_array().unwrap().len();
+        assert_eq!(right("d1"), 1);
+        // refused since
+        let mut acct = a.run(&json!({ "do": "state" })).unwrap()["account"].clone();
+        acct["modes"].as_array_mut().unwrap().push(json!({ "app": "Diary", "mode": "clean", "never": true }));
+        a.run(&json!({ "do": "setAccount", "account": acct })).unwrap();
+        assert_eq!(right("d2"), 0);
+        assert_eq!(a.run(&json!({ "do": "history", "query": "Commonty" })).unwrap()["records"].as_array().unwrap().len(), 2, "the text is saved all the same");
+        assert!(a.run(&json!({ "do": "learn", "id": "d1", "heard": "common tea", "written": "Commonty" })).is_err());
+        assert_eq!(a.current().unwrap().2, Vocabulary::default());
     }
 
     #[test]

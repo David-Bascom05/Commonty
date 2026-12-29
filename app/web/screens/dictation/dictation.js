@@ -1,5 +1,5 @@
 // Dictation (docs/design/dictation.md, The app): an app of its own with a
-// left sidebar: Record, Meetings and Notes. Record is the main page (record
+// left sidebar: Record, Meetings, Notes and Selected text (rewrite.js). Record is the main page (record
 // first, then what was said); Meetings and Notes are the library, a small file
 // system of saved texts, sorted and searched at once. Its settings are its own
 // page (settings.js), opened from the person menu. Everything is text: no audio
@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { rewritePage } from "./rewrite.js";
 
 const ask = (action) => invoke("dictation", { action });
 
@@ -27,6 +28,7 @@ const SIDE = [
   ["dictation", "Record", "mic"],
   ["dictationMeetings", "Meetings", "film"],
   ["dictationNotes", "Notes", "note"],
+  ["dictationSelected", "Selected text", "pen"],
 ];
 const newId = () => crypto.randomUUID();
 
@@ -110,13 +112,18 @@ function recordBar(redraw, more) {
     paint();
   };
   const problem = el("c-notice", { tone: "warn", hidden: true });
-  // the engine could not recognise the recording, which is kept in memory: one more try
-  const again = el("c-button", { label: "Try again", size: "small", variant: "secondary", hidden: true, onclick: async () => {
+  // the engine could not recognise a recording, which is kept in memory until it is tried again, thrown away, or Commonty locks
+  const again = el("c-button", { label: "Try again", size: "small", variant: "secondary", onclick: async () => {
     again.disabled = true;
     try { const r = await ask({ do: "retry" }); if (r?.text) toast("Saved"); redraw(); } catch (e) { fail(e); }
     again.disabled = false;
     told();
   } });
+  const drop = el("c-button", { label: "Throw away", size: "small", variant: "quiet", onclick: async () => {
+    try { await ask({ do: "dropKept" }); } catch (e) { fail(e); }
+    told();
+  } });
+  const failed = el("div", { className: "dic-tools", hidden: true }, again, drop);
   const live = el("p", { className: "dic-heard", role: "status", ariaLive: "polite", hidden: true });
   const hear = async () => {
     if (recording?.mode !== "dictate") { live.hidden = true; return; }
@@ -130,15 +137,15 @@ function recordBar(redraw, more) {
     try {
       const s = await ask({ do: "status" });
       // the shortcut's own state, or what last went wrong with a recording it started
-      const text = s.notice ?? (s.hotkey && s.hotkey !== "on" ? s.hotkey : "");
+      const text = s.notice ?? (s.kept ? "A recording could not be written down. It is kept until Commonty locks" : s.hotkey && s.hotkey !== "on" ? s.hotkey : "");
       put(problem, "text", text);
       problem.hidden = !text;
-      again.hidden = !s.kept;
+      failed.hidden = !s.kept;
       if (kept !== undefined && s.said !== kept) more();
       kept = s.said;
     } catch { /* locked meanwhile: the page goes */ }
   };
-  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, problem, again, note);
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, problem, failed, note);
   watchers.add(paint);
   every(bar, 500, paint, () => watchers.delete(paint));
   every(bar, 2000, told);
@@ -252,13 +259,62 @@ function modelsCard() {
   return card;
 }
 
+// the dictations being put right, each by its id: a list loaded again keeps their rows, with what is typed there
+const righting = new Map();
+
+// Always write this for that? Asked once a dictation was put right (core/voice/src/learn.rs says what is worth it); only a yes teaches
+function learning(id, p, gone) {
+  const line = el("div", { className: "dic-tools dic-learn" });
+  const said = (text, ...buttons) => line.replaceChildren(el("span", { className: "dic-meta", role: "status", text }), ...buttons);
+  const button = (label, variant, action, then) => {
+    const b = el("c-button", { label, size: "small", variant, onclick: async () => {
+      b.disabled = true;
+      try { await ask(action); then(); } catch (e) { fail(e); b.disabled = false; }
+    } });
+    return b;
+  };
+  const done = () => { line.remove(); gone(); };
+  const pair = { heard: p.heard, written: p.written };
+  said(`Always write “${p.written}” for “${p.heard}”?${p.everyday ? " It will change every time you say it" : ""}`,
+    button("Always", "secondary", { do: "learn", id, ...pair }, () => said(`“${p.written}” is learnt`,
+      button("Undo", "quiet", { do: "unlearn", heard: p.heard }, done), el("c-button", { label: "Done", size: "small", variant: "quiet", onclick: done }))),
+    button("No", "quiet", { do: "dontLearn", ...pair }, done));
+  return line;
+}
+
 function historyRow(r) {
-  const row = el("div", { className: "dic-row" },
-    el("div", { className: "dic-text" }, el("span", { className: "dic-say", text: r.text }),
-      el("span", { className: "dic-meta", text: [when(r.at), r.app, r.lang].filter(Boolean).join(" · ") })),
+  const say = el("span", { className: "dic-say", text: r.text });
+  const words = el("div", { className: "dic-text" }, say,
+    el("span", { className: "dic-meta", text: [when(r.at), r.app, r.lang].filter(Boolean).join(" · ") }));
+  const correct = () => {
+    const text = el("textarea", { className: "dic-edit dic-right", value: r.text, ariaLabel: "Text", spellcheck: true }); // its spelling is checked: c-field's is not
+    const close = () => { righting.delete(r.id); form.replaceWith(say); pen.disabled = false; };
+    const save = el("c-button", { label: "Save", size: "small", onclick: async () => {
+      if (text.value.trim() === r.text.trim()) return close();
+      save.disabled = true;
+      try {
+        const now = await ask({ do: "correct", id: r.id, text: text.value });
+        say.textContent = r.text = now.record.text;
+        close();
+        const lines = now.ask.map((p) => learning(r.id, p, () => { if (!words.querySelector(".dic-learn")) righting.delete(r.id); }));
+        words.append(...lines);
+        if (lines.length) righting.set(r.id, row);
+      } catch (e) { fail(e); }
+      save.disabled = false;
+    } });
+    const form = el("div", { className: "dic-righting" }, text,
+      el("div", { className: "dic-tools" }, save, el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: close })));
+    for (const l of words.querySelectorAll(".dic-learn")) l.remove();
+    say.replaceWith(form);
+    pen.disabled = true;
+    righting.set(r.id, row);
+    text.focus();
+  };
+  const pen = el("c-iconbutton", { icon: "pen", label: "Correct", size: "small", onclick: correct });
+  const row = el("div", { className: "dic-row" }, words, pen,
     el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: () => copy(r.text) }),
     el("c-iconbutton", { icon: "note", label: "Save as a note", size: "small", onclick: () => saveNote(r) }),
-    el("c-iconbutton", { icon: "trash", label: "Delete", size: "small", onclick: async () => { try { await ask({ do: "deleteHistory", id: r.id }); row.remove(); } catch (e) { fail(e); } } }));
+    el("c-iconbutton", { icon: "trash", label: "Delete", size: "small", onclick: async () => { try { await ask({ do: "deleteHistory", id: r.id }); righting.delete(r.id); row.remove(); } catch (e) { fail(e); } } }));
   return row;
 }
 
@@ -277,6 +333,7 @@ export const dictation = {
   settings: "dictationSettings",
   search: false,
   render() {
+    righting.clear();
     const list = el("div", { className: "dic-list" });
     let asked = 0;
     const query = el("c-search", { label: "Search what you said", wait: 120, oninput: () => load() });
@@ -286,7 +343,9 @@ export const dictation = {
         const { records } = await ask({ do: "history", query: query.value.trim() });
         // an earlier question's answer that came late is not this one's
         if (mine !== asked) return;
-        list.replaceChildren(...(records.length ? records.map(historyRow) : [nothing(query.value ? "Nothing found" : "What you dictate shows up here")]));
+        const at = document.activeElement;
+        list.replaceChildren(...(records.length ? records.map((r) => righting.get(r.id) ?? historyRow(r)) : [nothing(query.value ? "Nothing found" : "What you dictate shows up here")]));
+        if (list.contains(at)) at.focus();
       } catch (e) { fail(e); }
     };
     const recorder = el("div", {});
@@ -388,4 +447,12 @@ function library(here, title, kinds, empty) {
 export const dictationMeetings = library("dictationMeetings", "Meetings", ["meeting"], "Meetings you record show up here");
 export const dictationNotes = library("dictationNotes", "Notes", ["dictation", "transcript"], "Texts you save show up here");
 
-export const screens = { dictation, dictationMeetings, dictationNotes };
+export const dictationSelected = {
+  frame: "app",
+  service: "Dictation",
+  settings: "dictationSettings",
+  search: false,
+  render: () => el("div", { className: "dic-page" }, sidebar("dictationSelected"), el("main", { className: "dic-main" }, rewritePage())),
+};
+
+export const screens = { dictation, dictationMeetings, dictationNotes, dictationSelected };

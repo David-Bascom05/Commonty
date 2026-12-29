@@ -50,6 +50,7 @@ fn old_mail_comes_once_and_its_labels_are_folders() {
     assert!(inbox.contains(&"old 1".into()) && inbox.contains(&"old 3".into()) && inbox.len() == 3, "{inbox:?}");
     assert_eq!((folder(d, "work/Acme"), folder(d, "a/b/c - d"), folder(d, "Trips").len()), (vec!["old 2".to_string()], vec!["old 6".to_string()], 0));
     assert_eq!(at(d, MailFilter { archived: true, ..MailFilter::default() }), ["old 7", "old 8"]);
+    assert_eq!(at(d, MailFilter { label: Some(" starred".into()), ..MailFilter::default() }), ["old 6"], "a star there is a star here");
     assert_eq!(at(d, MailFilter { label: Some("Todo".into()), ..MailFilter::default() }).len(), 2, "a label the person has stays one");
     assert_eq!(at(d, MailFilter { sent: true, ..MailFilter::default() }), ["old 9"]);
     // found by its words, opened, and vouched for by nobody
@@ -103,7 +104,30 @@ fn stopped_and_chosen_again_all_of_it_is_there_once() {
     assert_eq!(folder(d, "Trips").len(), 3000);
 }
 
-// how long a large one takes, and what else is asked meanwhile: by hand
+// a bill is found by what its file is called, also behind a text longer than is
+// kept; the first words in the list are the text's
+#[test]
+fn an_attachment_is_found_by_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (d, _) = &w.member("ann");
+    let mbox = tmp.path().join("Bills.mbox");
+    let mail = |n: u32, text: &str| format!("From - Mon Apr 30 16:24:43 2018\nMessage-ID: <{n}@x>\nFrom: a@x.example\nSubject: s {n}\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\n\n{text}\n--b\nContent-Type: application/pdf; name=\"Stadtwerke-{n}.pdf\"\n\nx\n--b--\n\n");
+    std::fs::write(&mbox, mail(1, "see the file") + &mail(2, &"many words ".repeat(9000))).unwrap();
+    assert_eq!(bring(d, &[&mbox])["new"], 2);
+    let found = |text: &str| at(d, MailFilter { text: Some(text.into()), ..MailFilter::default() });
+    assert_eq!((found("stadtwerke pdf"), found("Stadtwerke-2 has:attachment")), (vec!["s 1".to_string(), "s 2".into()], vec!["s 2".to_string()]));
+    let start = || list(d, MailFilter { folder: Some("Bills".into()), ..MailFilter::default() })["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "s 1").unwrap()["start"].as_str().unwrap().to_string();
+    for _ in 0..100 {
+        if !start().is_empty() { break }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(start(), "see the file");
+}
+
+// how long a large one takes, and what else is asked meanwhile: by hand, with
+// COMMONTY_MAIL_SCALE messages (20,000), each with an attachment of
+// COMMONTY_MAIL_OLD_KB (none)
 #[test]
 #[ignore = "a measurement"]
 fn twenty_thousand_old_messages() {
@@ -113,18 +137,46 @@ fn twenty_thousand_old_messages() {
     let mbox = tmp.path().join("Inbox.mbox");
     let words = "the quick brown fox and a lazy dog went over the hill to see the sea ".repeat(60);
     let mut f = std::io::BufWriter::new(std::fs::File::create(&mbox).unwrap());
-    for n in 0..20_000 {
-        write!(f, "From - Mon Apr 30 16:24:43 2018\nMessage-ID: <{n}@x>\nFrom: a{}@x.example\nSubject: s {n}\n\n{n} {words}\n\n", n % 500).unwrap();
+    let set = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (many, kb) = (set("COMMONTY_MAIL_SCALE", 20_000), set("COMMONTY_MAIL_OLD_KB", 0));
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut line = || -> String {
+        (0..76).map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            char::from(b'a' + (x % 26) as u8)
+        }).collect()
+    };
+    for n in 0..many {
+        write!(f, "From - Mon Apr 30 16:24:43 2018\nMessage-ID: <{n}@x>\nFrom: a{}@x.example\nSubject: s {n}\n", n % 500).unwrap();
+        if kb == 0 {
+            write!(f, "\n{n} {words}\n\n").unwrap();
+            continue;
+        }
+        write!(f, "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\n\n{n} {words}\n--b\nContent-Type: application/pdf; name=bill.pdf\nContent-Transfer-Encoding: base64\n\n").unwrap();
+        for _ in 0..kb * 1024 / 77 {
+            writeln!(f, "{}", line()).unwrap();
+        }
+        write!(f, "--b--\n\n").unwrap();
     }
     f.flush().unwrap();
+    println!("{} MB in the file", std::fs::metadata(&mbox).unwrap().len() >> 20);
     let t = std::time::Instant::now();
     d.bring_old(vec![mbox]).unwrap();
-    let mut slowest = std::time::Duration::ZERO;
+    let (mut slowest, mut quarter) = (std::time::Duration::ZERO, 25);
     while d.mail(&Mail::OldState).unwrap()["running"] == true {
+        let s = d.mail(&Mail::OldState).unwrap();
+        if s["percent"].as_u64().unwrap() >= quarter {
+            println!("{quarter}% after {:?}, {} in the list", t.elapsed(), s["new"]);
+            quarter += 25;
+        }
         let asked = std::time::Instant::now();
         d.mail(&Mail::List { filter: MailFilter { limit: Some(100), ..MailFilter::default() } }).unwrap();
         slowest = slowest.max(asked.elapsed());
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    println!("20,000 in {:?}; the list took at most {slowest:?}; {}", t.elapsed(), d.mail(&Mail::OldState).unwrap());
+    let memory = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    println!("{}", memory.lines().find(|l| l.starts_with("VmHWM")).unwrap_or_default());
+    println!("{many} in {:?}; the list took at most {slowest:?}; {}", t.elapsed(), d.mail(&Mail::OldState).unwrap());
 }

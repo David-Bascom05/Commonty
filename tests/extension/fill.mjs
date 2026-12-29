@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { real, realPage, site as siteOf } from "./real.mjs";
 import { standIn } from "./stand-in.mjs";
+import { link, png, svg } from "./qr.mjs";
 // PLAYWRIGHT: where it is; CHROMIUM: another browser than its own
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright");
 
@@ -106,6 +107,14 @@ const PAGES = {
   "/shop-nested": page(`<iframe id="one" src="https://ads.test/shop-one" width="760" height="260"></iframe>`),
   "/card-lists": page(`<form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Month <select id="m" autocomplete="cc-exp-month"><option value="">-</option><option value="7">July</option><option value="8">August</option></select></label><label>Year <select id="y" autocomplete="cc-exp-year"><option>29</option><option>30</option></select></label><label>CVC <input id="s" autocomplete="cc-csc" maxlength="4"></label><button>Pay</button></form>`),
   "/address": page(`<form onsubmit="return false"><label>First name <input id="g" autocomplete="given-name"></label><label>Last name <input id="f" autocomplete="family-name"></label><label>Address <input id="a" autocomplete="address-line1"></label><label>Postcode <input id="z" autocomplete="postal-code"></label><label>City <input id="t" autocomplete="address-level2"></label><label>Country <select id="k" autocomplete="country"><option value="">-</option><option value="FR">France</option><option value="ES">Spain</option></select></label><input type="hidden" name="ssn" id="h"><input autocomplete="tel" id="hid" style="position:absolute;left:-900px"><button>Next</button></form>`),
+  // a QR code: a picture from the page's own site, a drawing in the page's light
+  // colour on dark (on a page that allows no pictures but its own), one drawn by a script; then what is not to be read
+  "/qr": page('<p>Scan this</p><img src="/qr.png" width="160" alt="">'),
+  "/qr-svg": page(`<style>body{background:#111;color:#eee}</style><div id="w"></div><script>w.attachShadow({ mode: "closed" }).innerHTML = ${JSON.stringify(svg.replaceAll("</", "<\\/"))}</script>`),
+  "/qr-canvas": page(`<canvas id="c"></canvas><script>const i = new Image(); i.onload = () => { c.width = c.height = i.width; c.getContext("2d").drawImage(i, 0, 0); }; i.src = "/qr.png"</script>`),
+  "/qr-other": page('<img src="https://evil.test/qr.png" width="160" alt="">'),
+  "/qr-link": page('<img src="/link.png" width="160" alt="">'),
+  "/qr-unseen": page('<img src="/qr.png" width="160" alt="" style="opacity:0">'),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
@@ -114,8 +123,10 @@ const served = (q, a) => {
   if (q.url === "/away") return void a.writeHead(302, { location: "https://evil.test/" }).end();
   const { pathname } = new URL(q.url, "https://x");
   if (pathname === "/filled") told++;
+  const picture = { "/qr.png": png, "/link.png": link }[pathname];
+  if (picture) return void a.writeHead(200, { "content-type": "image/png" }).end(Buffer.from(picture, "base64"));
   const body = realPage(q.headers.host ?? "", pathname) ?? PAGES[pathname];
-  a.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
+  a.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8", ...pathname === "/qr-svg" && { "content-security-policy": "img-src 'self'" } });
   a.end((body ?? "").replaceAll(":PORT", ""));
 };
 const server = createServer({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, served);
@@ -143,6 +154,20 @@ const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
 const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(host.includes("//") ? host + path : `https://${host}${path}`); await wait(300); return p; }; // its scripts there
+// A press in the extension's own frame closes that frame, and on a busy machine the driver then
+// waits for good for the answer of a frame that is gone. The press counts as made once such a frame
+// went after it; what it did is for the test to look at, as after any other
+let unanswered = 0;
+const answered = (locator) => {
+  const { click } = locator;
+  locator.click = async function (...how) {
+    let went; const p = this.page(), gone = new Promise((r) => { went = (f) => { if (f.url().startsWith("chrome-extension:")) setTimeout(r, 1500, true); }; });
+    p.on("framedetached", went);
+    const made = click.apply(this, how);
+    made.catch(() => {}); // late, of the frame that is gone
+    try { if (await Promise.race([made, gone]) === true) unanswered++; } finally { p.off("framedetached", went); }
+  };
+};
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
 const noMenu = async (p) => { await wait(500); assert.ok(!menuOf(p), "no menu"); };
@@ -383,8 +408,11 @@ test("a new login is saved, after a press", async () => {
   assert.deepEqual(kept(), [], "nothing is saved before the press");
   await shot(p, "save", 200);
   await m.locator("input").first().fill("Library, Dee");
+  assert.deepEqual(await m.locator("select option").allTextContents(), ["None", "Family", "House"]);
+  await m.locator("select").selectOption({ label: "House" });
   await m.locator(".go").click();
-  await until(() => kept().length);
+  await until(() => kept().length && seen.some((l) => l.startsWith("in folder")));
+  assert.ok(seen.includes('in folder "f2"'), "in the folder picked");
   assert.equal(kept()[0], 'keep https://library.test dee made-up-dee "Library, Dee" None');
   await until(() => !barOf(p), "the question gone");
   // known now: not asked about again
@@ -407,6 +435,7 @@ test("a changed password, in two steps, and Not now", async () => {
   await p.goto("https://library.test/script"); await wait(300);
   await type(p, "eve", "made-up-eve"); await p.click("#b");
   const n = await barUp(p);
+  assert.equal(await n.locator("select").inputValue(), "", "in none unless one is picked");
   await n.locator(".quiet", { hasText: "Not now" }).click();
   await until(() => !barOf(p));
   await p.reload(); await noBar(p);
@@ -585,6 +614,7 @@ test("a menu under what went back to full screen takes no press", async () => {
   await p.click("#u");
   const box = await (await (await menuUp(p)).frameElement()).boundingBox(); await wait(400);
   await p.evaluate(() => { a.className = "through"; return a.requestFullscreen(); }); await now("a"); await wait(300);
+  assert.ok(!menuOf(p), "the menu is gone");
   for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 60, box.y + 30); await wait(120); }
   assert.deepEqual(await values(p), ["", ""]);
 });
@@ -733,6 +763,136 @@ test("opened_and_filled_only_where_it_is_saved", async () => {
   assert.deepEqual([await values(hand), seen], [["", ""], []]);
 });
 
+test("a new login typed in the popup", async () => {
+  await freshCounts();
+  const p = await visit("/", "shop.test"), pop = await popupOver(p);
+  seen = [];
+  await pop.click("#login");
+  assert.equal(await pop.locator("#site").textContent(), "shop.test");
+  await pop.click("#save");
+  assert.match(await pop.locator("#why").textContent(), /^Type a password/);
+  await pop.fill("#user", "nia"); await pop.click("#strong");
+  await until(async () => (await pop.locator("#secret").inputValue()).length === 20, "one made");
+  const strong = await pop.locator("#secret").inputValue();
+  assert.equal(await pop.locator("#why").textContent(), "", "what it said is done");
+  if (shots) await pop.screenshot({ path: join(shots, "popup-new.png"), clip: { x: 0, y: 0, width: 400, height: 400 } });
+  assert.deepEqual(kept(), [], "nothing is saved before the press");
+  await pop.click("#save");
+  await until(() => kept().length, "saved");
+  assert.equal(kept()[0], `keep https://shop.test nia ${strong} "shop.test" None`);
+  await until(async () => await pop.locator("#add").isHidden() && (await pop.locator("#told").textContent()) === "Login saved", "said");
+  assert.equal(await pop.locator("#secret").inputValue(), "", "nothing left in the form");
+  // one that is there is not written over, nor twice
+  await p.goto("https://library.test/");
+  const two = await popupOver(p);
+  for (const [password, says] of [["made-up-ana", /user name already\. Look at it/], ["made-up-other", /user name already\. Change it/]]) {
+    if (await two.locator("#add").isHidden()) await two.click("#login");
+    await two.fill("#user", "ana.moreno"); await two.fill("#secret", password); await two.locator("#secret").press("Enter");
+    await until(async () => says.test(await two.locator("#why").textContent()), String(says));
+  }
+  // one that asks for the PIN: never that this password is saved, and what was typed stays
+  await p.goto("https://safe.test/");
+  const safe = await popupOver(p);
+  await safe.click("#login"); await safe.fill("#user", "sam"); await safe.fill("#secret", "made-up-changed"); await safe.click("#save");
+  await until(async () => (await safe.locator("#why").textContent()) === "There is a login for this user name already. Look at it in Commonty", "where to look");
+  assert.equal(await safe.locator("#secret").inputValue(), "made-up-changed");
+  await safe.close();
+  assert.equal(kept().length, 1);
+  // over no site there is none to save for
+  const none = await ctx.newPage(); await none.goto("about:blank");
+  const three = await popupOver(none);
+  assert.ok(await three.locator("#login").isHidden());
+  for (const x of [pop, two, three, none, p]) await x.close();
+});
+
+test("a password pasted on another site", async () => {
+  await freshCounts();
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const paste = async (p, text, sel = "#p") => {
+    await p.bringToFront(); await p.focus(sel); // the clipboard is for a page that has the focus
+    await p.evaluate((t) => navigator.clipboard.writeText(t), text);
+    await p.keyboard.press("ControlOrMeta+v");
+  };
+  const asked = () => seen.filter((l) => l.startsWith("elsewhere"));
+  const none = async (p, why) => { await wait(500); assert.ok(!p.frames().some((f) => f.url().includes("keep.html")), why); };
+  seen = [];
+  const p = await visit("/", "evil.test");
+  await paste(p, "made-up-bank");
+  let bar = await barUp(p);
+  assert.deepEqual(await bar.locator("p").allTextContents(), ["This password is saved for bank.test (Bank).", "This page is evil.test."]);
+  assert.ok(!(await bar.content()).includes("made-up-bank"), "the password is not in it");
+  await shot(p, "pasted", 580);
+  assert.deepEqual(await values(p), ["", "made-up-bank"], "the page's own until the press");
+  await wait(400); await bar.locator(".go").click();
+  await until(async () => (await values(p))[1] === "", "taken out");
+  assert.match(await bar.locator("p").textContent(), /^Taken out/);
+  await bar.locator("button").click(); await none(p, "closed");
+  // left as it is
+  await paste(p, "made-up-bank"); bar = await barUp(p); await wait(400);
+  await bar.locator("button", { hasText: "Leave it" }).click(); await none(p, "left");
+  assert.equal((await values(p))[1], "made-up-bank");
+  // its own site, one kept nowhere, one that asks for the PIN: no word; in another field, or by a script: not even asked
+  await p.goto("https://library.test/"); await paste(p, "made-up-ana"); await none(p, "its own site");
+  await p.goto("https://evil.test/"); await paste(p, "made-up-nowhere"); await none(p, "kept nowhere");
+  await paste(p, "made-up-safe"); await none(p, "one that asks for the PIN");
+  const before = asked().length;
+  await paste(p, "made-up-bank", "#u");
+  await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "made-up-bank"); document.querySelector("#p").dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, composed: true })); });
+  await none(p, "not a person's paste of a password");
+  assert.equal(asked().length, before);
+  assert.ok(!seen.some((l) => l.includes("made-up")), "nor is a password told to anyone but the app");
+  // locked: nothing comes up of it
+  await say("lock"); await paste(p, "made-up-bank"); await none(p, "locked"); assert.ok(!seen.includes("unlock window")); await say("unlock");
+  // turned off in the settings
+  const pop = await popupOver(p); await pop.click("#settings"); await until(() => pop.locator("#kinds input[value=paste]").isChecked()); await pop.locator("#kinds input[value=paste]").uncheck();
+  const w = ctx.serviceWorkers()[0];
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => s.notKinds?.includes("paste"))), "kept");
+  const now = asked().length;
+  await paste(p, "made-up-bank"); await none(p, "turned off"); assert.equal(asked().length, now);
+  await w.evaluate(() => chrome.storage.local.remove("notKinds"));
+  await pop.close(); await p.close();
+});
+
+test("a code's QR picture, from the popup", async () => {
+  await freshCounts();
+  const add = (pop) => pop.locator(".login", { hasText: "family" }).locator(".parts button", { hasText: "Add a code from this page" });
+  const look = async (p) => {
+    const pop = await popupOver(p);
+    await pop.locator(".login", { hasText: "family" }).locator(".copies").click();
+    await add(pop).click();
+    await pop.locator(".own").waitFor();
+    return pop;
+  };
+  // from another site, an address that is no code's, one nobody sees, none at all: said, and nothing kept
+  for (const path of ["/qr-other", "/qr-link", "/qr-unseen", "/none"]) {
+    seen = [];
+    const p = await visit(path), pop = await look(p);
+    assert.match(await pop.locator(".own").textContent(), /^No QR code that can be read here\. Type the code's key in Commonty instead/, path);
+    assert.equal(await pop.locator(".own .go").count(), 0);
+    await pop.close(); await p.close();
+  }
+  // whose it is comes before it is kept, and the key never into the popup
+  for (const path of ["/qr-svg", "/qr-canvas", "/qr"]) {
+    seen = [];
+    const p = await visit(path), pop = await look(p);
+    assert.deepEqual(await pop.locator(".own .words span").allTextContents(), ["Shop", "ana@shop.example"], path);
+    assert.ok(!(await pop.content()).includes("GEZDGNBV") && !seen.some((l) => l.startsWith("codes kept")), path);
+    if (path !== "/qr") { await pop.close(); await p.close(); continue; }
+    if (shots) await pop.screenshot({ path: join(shots, "qr.png") });
+    // the page changes its picture meanwhile: the one that was shown is kept
+    await p.evaluate(() => { document.querySelector("img").src = "/link.png"; });
+    await pop.locator(".own .go").click();
+    await until(async () => (await pop.locator("#told").textContent()) === "One-time codes added", "added");
+    assert.deepEqual(seen.filter((l) => l.startsWith("codes kept")), ["codes kept otpauth://totp/Shop:ana%40shop.example?secret=GEZDGNBVGY3TQOJQ&issuer=Shop"]);
+    // it has codes now: they are copied, and not written over
+    await pop.locator(".login", { hasText: "family" }).locator(".copies").click();
+    const parts = pop.locator(".login", { hasText: "family" }).locator(".parts button");
+    assert.deepEqual(await parts.allTextContents(), ["User name", "Password", "One-time code"]);
+    await pop.close(); await p.close();
+  }
+  await say("codes gone");
+});
+
 test("copied from the popup", async () => {
   await freshCounts();
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -761,7 +921,21 @@ test("copied from the popup", async () => {
   assert.equal(await byApp("Library, Ana", "One-time code"), "287082");
   if (shots) await pop.screenshot({ path: join(shots, "copy.png") });
   assert.ok(!(await pop.content()).includes("made-up"), "no password in the popup's page");
-  assert.equal(await pop.locator(".login", { hasText: "family" }).locator(".parts button").count(), 2, "no code where there is none");
+  assert.equal(await pop.locator(".login", { hasText: "family" }).locator(".parts button").allTextContents().then((t) => t.join()), "User name,Password,Add a code from this page", "no code where there is none");
+  // its note and own fields after a press, as text; a hidden one by its name alone, copied by the app
+  assert.ok(!(await pop.content()).includes("L-2041"), "nothing of them before the press");
+  await pop.locator(".login", { hasText: "Library, Ana" }).locator(".parts button", { hasText: "Notes and fields" }).click();
+  const own = pop.locator(".own");
+  await own.waitFor();
+  assert.deepEqual(await own.locator(".said").allTextContents(), ["L-2041", "Hidden", "Card at the desk\n<b>second floor</b>"]);
+  assert.deepEqual(await own.locator(".sub").allTextContents(), ["Member", "Desk PIN"], "no empty field");
+  if (shots) await pop.screenshot({ path: join(shots, "more.png") });
+  seen = [];
+  await own.locator("button", { hasText: "Copy" }).nth(1).click();
+  await until(async () => (await pop.locator("#told").textContent()) === "Field copied", "the field copied");
+  assert.deepEqual(seen.filter((l) => l.startsWith("copied ")), ["copied made-up-desk"]);
+  assert.ok(!(await pop.content()).includes("made-up"), "no hidden field in the popup's page");
+  assert.equal(await pop.locator(".login", { hasText: "family" }).locator("button", { hasText: "Notes" }).count(), 0, "not offered where there are none");
   // one of another site, by its own; nothing is filled or opened
   await pop.fill("#find", "bank"); await pop.locator(".row", { hasText: "Bank" }).waitFor();
   const tabs = ctx.pages().length;
@@ -1047,8 +1221,21 @@ test("a new password from the popup", async () => {
   assert.deepEqual(await values(q), ["", ""], "nothing in the login");
   await other.click("#new");
   assert.ok(await other.locator("#find").isVisible() && await other.locator(".row").count());
-  // locked while it is open
+  // of words, five to begin with; the other kind has its own length again
   await other.click("#new"); await until(() => other.locator("#pw").textContent());
+  const now = () => other.locator("#pw").textContent(), turns = (want) => until(async () => want.test(await now()), `${want}`);
+  await other.uncheck("#digits");
+  await other.check("#words"); await turns(/^[a-z]+(-[a-z]+){4,9}$/);
+  assert.deepEqual([await other.locator("#long").textContent(), await other.locator("#symbols").isVisible()], ["5", false]);
+  await other.check("#digits"); await turns(/^(?=.*[2-9])[A-Z][a-z2-9]*(-[a-z2-9]+){4,9}$/);
+  if (shots) await other.screenshot({ path: join(shots, "words.png") });
+  await other.focus("#length"); await other.keyboard.press("End"); await turns(/^[A-Z][a-z2-9]*(-[a-z2-9]+){7,15}$/);
+  await wait(200);
+  const eight = await now();
+  await other.click("#copy");
+  await until(() => seen.includes(`used ${eight}`) && seen.includes(`copied ${eight}`), "words are kept and copied too");
+  await other.uncheck("#words"); await turns(/^[!-~]{20}$/);
+  // locked while it is open
   await say("lock");
   await other.click("#another");
   await until(async () => /locked/.test(await other.locator(".note").textContent().catch(() => "")), "locked, said");
@@ -1086,8 +1273,13 @@ test("the right-click menu", async () => {
   assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
   // known as it is: said, and gone by itself
   await choose(p, "#p", "save");
-  await until(async () => /Already saved/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
-  await until(() => !barOf(p), "the note gone");
+  await until(async () => /for this user name already\. Look at it/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
+  await wait(1500); await until(() => !barOf(p), "the note gone"); // it stays four seconds, to be read
+  // one that asks for the PIN, with another password: the same words, and nothing of it being saved
+  const q = await visit("/", "safe.test"); await type(q, "sam", "made-up-changed");
+  await choose(q, "#p", "save");
+  await until(async () => /for this user name already\. Look at it/.test(await barOf(q)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "where to look, said");
+  await q.close(); await p.bringToFront();
   // from the user name's field too, and only after a press
   await type(p, "ria", "made-up-ria");
   seen = [];
@@ -1685,8 +1877,12 @@ test("no passkey is made unasked, for another site, or after a no", async () => 
   await makes(p, { rp: "www.library.test" }); const own = await askUp(p);
   assert.equal(await own.locator("h1").textContent(), "Save a passkey for www.library.test?");
   await own.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
-  // for the name it is under, and by itself without a press: not ours
-  await makes(p); await wait(1200); assert.ok(!askOf(p));
+  // for the name it is under: said so, with who asks; and by itself without a press: not ours
+  await makes(p); const above = await askUp(p);
+  assert.deepEqual([await above.locator("h1").textContent(), (await above.locator("p").allTextContents())[0]], ["Save a passkey for library.test?", "Asked by www.library.test"]);
+  await above.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
+  // for an ending others have names under
+  await makes(p, { rp: "test" }); await wait(1200); assert.ok(!askOf(p));
   const evil = await visit("/none", "evil.test"); await browsers(evil);
   await makes(evil, { rp: "library.test" }); await wait(1200); assert.ok(!askOf(evil));
   seen = [];
@@ -1971,6 +2167,7 @@ try {
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.github.io:443 127.0.0.1:${serverPort}, MAP github.io:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
+  answered(Object.getPrototypeOf(ctx.pages()[0].locator("body")));
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
   // each of the extension's own parts once: what a change to it breaks first
   const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",
@@ -1984,7 +2181,7 @@ try {
     catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 40).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
-  console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}`);
+  console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}${unanswered ? `; ${unanswered} presses closed their frame before the browser answered` : ""}`);
 } finally {
   await ctx?.close();
   child?.stdin.end("end\n");

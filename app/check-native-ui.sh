@@ -235,10 +235,11 @@ run_case() {
   fi
 }
 
-# the tests beside the walk: UI_AGENT=0 where a walk split over machines has
-# another run them
-beside=${UI_AGENT:-1}
-if [[ $beside != 0 ]]; then
+# the tests beside the walk that this machine runs (.github/units.py, BESIDE):
+# all, unless told; "none" where another runs them
+beside=,${UI_BESIDE:-window,agent-test,frame-test},
+[[ $beside =~ ^,(none|window(,agent-test)?(,frame-test)?),$ ]] || { echo "no such tests beside the walk: $beside" >&2; exit 1; }
+if [[ $beside == *,window,* ]]; then
   # the page's process killed once the page has loaded: the window must come
   # back by itself (tauri/src/webprocess.rs), not stay a blank one
   SMOKE_WEB_PROCESS_ENDS=1 run_case smoke 180 1280x800
@@ -288,9 +289,11 @@ if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then
   grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk-player.log"
 fi
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
-if [[ $beside != 0 ]]; then
+if [[ $beside == *,agent-test,* ]]; then
   run_case agent-test 950 1280x800
   grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
+fi
+if [[ $beside == *,frame-test,* ]]; then
   # hostile mail in the real window, clicked by xdotool; GTK reads its clicks
   # as core X events (app/package.nix, app-mail-frame)
   GDK_CORE_DEVICE_EVENTS=1 run_case frame-test 300 1280x800

@@ -4,6 +4,7 @@
 "use strict";
 
 import { wrapTab } from "./dom.js";
+import { watchSizes } from "./sizes.js";
 import { adopt } from "./style.js";
 
 adopt("layer", `
@@ -18,7 +19,8 @@ const EDGE = 8;
 const stack = [];
 
 // `panel` beside `anchor` (an element, or a point { x, y }): below it or
-// above, whichever holds it, and scrolled to where it was. Reads, then writes
+// above, whichever holds it (`side` "right": at its right or left, where one of
+// them does), and scrolled to where it was. Reads, then writes
 export function place(panel, anchor, { side = "bottom", align = "start", gap = 6 } = {}) {
   const s = panel.style, at = panel.scrollTop;
   s.left = s.top = "0";
@@ -27,8 +29,17 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   const p = panel.getBoundingClientRect();
   // p.left, p.top: where 0, 0 is, which is not the window's in a blurred popup
   const top = Math.max(0, p.top) + EDGE, end = innerHeight - EDGE;
+  if (side === "right" && (a.right + gap + p.width <= innerWidth - EDGE || a.left - gap - p.width >= EDGE)) {
+    const h = Math.min(p.height, end - top);
+    if (h < p.height) s.maxHeight = `${h}px`;
+    s.left = `${(a.right + gap + p.width <= innerWidth - EDGE ? a.right + gap : a.left - gap - p.width) - p.left}px`;
+    // its first line beside the anchor's
+    s.top = `${Math.max(top, Math.min(a.top - 7, end - h)) - p.top}px`;
+    if (at) panel.scrollTop = at;
+    return;
+  }
   const below = end - a.bottom - gap, above = a.top - gap - top;
-  const under = side === "bottom" ? p.height <= below || below >= above : p.height > above && below > above;
+  const under = side !== "top" ? p.height <= below || below >= above : p.height > above && below > above;
   const h = Math.min(p.height, Math.max(under ? below : above, 80), end - top);
   // cut short, it has a scroll bar, and may be wider for it
   if (h < p.height) s.maxHeight = `${h}px`;
@@ -112,12 +123,7 @@ export function open(panel, { anchor = null, at = null, tabCloses = false, keep 
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
   host(anchor).append(panel);
   // put right when what is in it comes later, or grows
-  // in the next frame: placed inside the observer it changes the size told of
-  let next = 0;
-  const grown = new ResizeObserver(() => {
-    cancelAnimationFrame(next);
-    next = requestAnimationFrame(() => { if (at || l.anchor?.isConnected) place(panel, at ?? l.anchor, opts); });
-  });
+  const grown = watchSizes(() => { if (at || l.anchor?.isConnected) place(panel, at ?? l.anchor, opts); });
   place(panel, at ?? anchor, opts);
   grown.observe(panel);
   if (!stack.length) listen(true);
@@ -129,7 +135,6 @@ export function open(panel, { anchor = null, at = null, tabCloses = false, keep 
     stack.splice(i, 1);
     if (!stack.length) listen(false);
     grown.disconnect();
-    cancelAnimationFrame(next);
     panel.remove();
     if (giveBack && back?.isConnected) back.focus({ preventScroll: true });
     onclose?.();

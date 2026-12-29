@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -49,6 +50,10 @@ object TranslateVoice {
     @Volatile
     private var ready = false
 
+    // the engine said whether it can speak; what was asked for before that
+    private var answered = false
+    private val early = ArrayList<() -> Unit>()
+
     @Volatile
     private var audio: AudioManager? = null
 
@@ -60,8 +65,13 @@ object TranslateVoice {
     @Volatile
     private var earGeneration = 0
 
-    private class Saying(val id: Long, val out: String, val generation: Int, val earGeneration: Int, val pauseMs: Int) {
+    private class Saying(val id: Long, val out: String, val generation: Int, val earGeneration: Int, val made: Int) {
         val asked = System.nanoTime()
+
+        // as fast as it is to be heard; `made`: as fast as the engine speaks it.
+        // Both in hundredths of the voice's own
+        @Volatile
+        var pace = made
 
         // set before the first sound
         var rate = 0
@@ -76,11 +86,14 @@ object TranslateVoice {
 
     private val saying = ConcurrentHashMap<String, Saying>()
 
+    // asked for and not yet over
+    private val open = ConcurrentHashMap<Long, Saying>()
+
     // one player for each output, so the two can be heard at once
     private val players = HashMap<String, Handler>()
 
     // the longest pause inside a piece, in ms: as the voice makes them at its own
-    // speed; while it catches up 300, and 100 at its fastest (voice.rs, FASTEST).
+    // speed; while it catches up 300, and 100 from 1.3 on (voice.rs, NORMAL).
     // A stop inside a word is shorter than that
     private fun pause(speed: Int) = if (speed <= 100) 60_000 else maxOf(100, 300 - (speed - 100) * 20 / 3)
 
@@ -114,7 +127,14 @@ object TranslateVoice {
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        tts = TextToSpeech(app) { status -> ready = status == TextToSpeech.SUCCESS }.apply {
+        tts = TextToSpeech(app) { status ->
+            val waited = synchronized(this) {
+                ready = status == TextToSpeech.SUCCESS
+                answered = true
+                early.toList().also { early.clear() }
+            }
+            waited.forEach { it() }
+        }.apply {
             setOnUtteranceProgressListener(listener)
         }
     }
@@ -135,12 +155,18 @@ object TranslateVoice {
 
     private fun speaker() = outputs().firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
 
-    // a voice for `lang` ("en", "zh": Mandarin) that is installed and needs no network
-    private fun voice(lang: String): Voice? {
-        val all = runCatching { tts?.voices }.getOrNull() ?: return null
+    // what typed text goes into (core/translate/src/tongues.rs)
+    private val LANGUAGES = listOf("en", "zh", "id", "ms", "cs", "es", "fr", "nl", "pt", "vi", "tr", "ru", "uk", "ar", "ko", "ja")
+
+    private fun voices(): Collection<Voice> = runCatching { tts?.voices }.getOrNull() ?: emptySet()
+
+    // a voice for `lang` ("zh": Mandarin) that is installed and needs no network
+    private fun voice(lang: String, all: Collection<Voice> = voices()): Voice? {
+        // engines name a language by two letters or three, and Indonesian also by its old two
+        val named = Locale(lang).isO3Language
         return all.filter { v ->
-            val l = v.locale.language
-            val spoken = if (lang == "zh") (l == "zh" || l == "zho" || l == "cmn") && v.locale.country != "HK" else l == "en" || l == "eng"
+            val l = runCatching { v.locale.isO3Language }.getOrNull()
+            val spoken = if (lang == "zh") (l == "zho" || l == "cmn") && v.locale.country != "HK" else l == named
             spoken && !v.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features
         }.maxByOrNull { it.quality }
     }
@@ -156,7 +182,8 @@ object TranslateVoice {
         // unknown until the engine answers: not said to be missing before
         val now = SystemClock.elapsedRealtime()
         if (ready && (lookedAt == 0L || now - lookedAt > LOOK_MS)) {
-            lacking = listOf("en", "zh").filter { voice(it) == null }
+            val all = voices()
+            lacking = LANGUAGES.filter { voice(it, all) == null }
             lookedAt = now
         }
         return JSONObject().put("earbuds", earbud() != null).put("missing", JSONArray(lacking))
@@ -165,6 +192,12 @@ object TranslateVoice {
     // `speed`: in hundredths of the voice's own
     fun say(context: Context, id: Long, text: String, lang: String, out: String, speed: Int) {
         start(context)
+        val asked = generation
+        val waits = synchronized(this) {
+            if (!answered) early.add { if (generation == asked) say(context, id, text, lang, out, speed) else said(id) }
+            !answered
+        }
+        if (waits) return
         val engine = tts
         val found = voice(lang)
         if (engine == null || found == null) {
@@ -172,13 +205,20 @@ object TranslateVoice {
             return
         }
         val key = id.toString()
-        saying[key] = Saying(id, out, generation, earGeneration, pause(speed))
+        val piece = Saying(id, out, generation, earGeneration, speed)
+        saying[key] = piece
+        open[id] = piece
         engine.voice = found
         engine.setSpeechRate(speed / 100f)
         if (engine.synthesizeToFile(text, null, File("/dev/null"), key) != TextToSpeech.SUCCESS) {
             saying.remove(key)
+            open.remove(id)
             said(id)
         }
+    }
+
+    fun pace(id: Long, speed: Int) {
+        open[id]?.pace = speed
     }
 
     private val listener = object : UtteranceProgressListener() {
@@ -209,7 +249,12 @@ object TranslateVoice {
 
         private fun over(utteranceId: String) {
             val s = saying.remove(utteranceId) ?: return
-            if (s.begun) s.end() else said(s.id)
+            if (s.begun) {
+                s.end()
+            } else {
+                open.remove(s.id)
+                said(s.id)
+            }
         }
 
         override fun onStop(utteranceId: String, interrupted: Boolean) = over(utteranceId)
@@ -234,7 +279,8 @@ object TranslateVoice {
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(s.rate, mask, AudioFormat.ENCODING_PCM_16BIT), s.rate / 5))
+            // room for a voice made faster while it is heard
+            .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(s.rate, mask, AudioFormat.ENCODING_PCM_16BIT) * 3 / 2, s.rate / 5))
             .build()
         // refused: not played anywhere else
         if (!track.setPreferredDevice(device)) {
@@ -252,6 +298,7 @@ object TranslateVoice {
         var heard = 0L
         var frames = 0
         val frame = 2 * s.channels
+        var paced = s.made
         try {
             track.play()
             val off = { dropped() || (ears && track.routedDevice?.let { isEarbud(it) } == false) }
@@ -266,6 +313,11 @@ object TranslateVoice {
             val write = { sound: ByteArray, from: Int, to: Int ->
                 var at = from
                 while (at < to && !off()) {
+                    if (s.pace != paced) {
+                        paced = s.pace
+                        // its pitch stays. Refused: only the next piece changes
+                        runCatching { track.playbackParams = track.playbackParams.setPitch(1f).setSpeed(paced / s.made.toFloat()) }
+                    }
                     val n = track.write(sound, at, minOf(s.rate / 10 * frame, to - at))
                     if (n <= 0) break
                     at += n
@@ -273,7 +325,7 @@ object TranslateVoice {
                 }
                 (at - from) / frame
             }
-            val ends = VoiceEnds(s.rate, s.channels, s.pauseMs) { sound, from, to -> frames += write(sound, from, to) }
+            val ends = VoiceEnds(s.rate, s.channels, pause(s.made)) { sound, from, to -> frames += write(sound, from, to) }
             var waited = 0L
             while (!off() && waited < STUCK_MS) {
                 val sound = s.sound.poll(100, TimeUnit.MILLISECONDS)
@@ -317,6 +369,7 @@ object TranslateVoice {
 
     // what was made and is not played
     private fun forget(s: Saying) {
+        open.remove(s.id)
         while (true) (s.sound.poll() ?: return).fill(0)
     }
 
@@ -326,6 +379,7 @@ object TranslateVoice {
         // a player waiting for more need not
         saying.values.forEach { it.end() }
         saying.clear()
+        open.clear()
     }
 
     fun settings(context: Context) {

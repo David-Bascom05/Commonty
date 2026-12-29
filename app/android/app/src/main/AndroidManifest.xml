@@ -12,6 +12,9 @@
     <!-- the private network while Commonty is locked (Vpn.kt, NetworkVpn) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- music plays on with the screen off, with the phone's own controls (Media.kt) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- the translator's microphone, only while it runs (TranslateService.kt) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -76,6 +79,11 @@
             android:name=".UnlockedService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- what plays, on the lock screen, headphones and in the notification (Media.kt) -->
+        <service
+            android:name=".MediaService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <service
             android:name=".TranslateService"
             android:exported="false"

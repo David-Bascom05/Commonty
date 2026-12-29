@@ -47,6 +47,8 @@ pub struct Rewrite<'a> {
     dead: HashSet<u32>,
     names: HashMap<Vec<u8>, Object>,
     seen: HashSet<u32>,
+    /// what could not be read whole is taken as it was read, and not refused
+    pub damaged: bool,
 }
 
 /// Whether a page can be taken out of this file, and whether the file is
@@ -134,7 +136,7 @@ pub fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead
 impl<'a> Rewrite<'a> {
     /// Nothing taken out, nothing changed yet
     pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Rewrite<'a> {
-        Rewrite { doc, cancel, over: HashMap::new(), dead: HashSet::new(), pages: HashSet::new(), names: HashMap::new(), seen: HashSet::new() }
+        Rewrite { doc, cancel, over: HashMap::new(), dead: HashSet::new(), pages: HashSet::new(), names: HashMap::new(), seen: HashSet::new(), damaged: false }
     }
 
     pub fn get(&self, num: u32) -> Arc<Object> {
@@ -591,7 +593,7 @@ impl<'a> Rewrite<'a> {
     }
 
     /// Everything the trailer still leads to
-    fn collect(self, pages: Vec<u32>) -> Result<Plan, Refused> {
+    pub fn collect(self, pages: Vec<u32>) -> Result<Plan, Refused> {
         let mut to = Numbers { of: HashMap::new(), order: vec![] };
         let mut trailer = Dict::new();
         for (k, v) in self.doc.trailer().iter().filter(|(k, _)| **k != *"Encrypt" && !OF_ITS_SECTION.iter().any(|s| **k == **s)) {
@@ -604,14 +606,17 @@ impl<'a> Rewrite<'a> {
             if objects.len() as u32 >= MOST_NUMBER - 1 {
                 return Err(Refused::Damaged("its object numbers are too high"));
             }
-            if !clean.is(num) {
+            if !self.damaged && !clean.is(num) {
                 return Err(Refused::Damaged("an object was not read whole"));
             }
             let o = self.get(num);
             let mut new = self.moved(&o, &mut to);
             if let Object::Stream(s) = &mut new {
-                let raw = self.doc.stream_opened(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
-                s.dict.insert(key("Length"), Object::Int(raw.len() as i64));
+                match self.doc.stream_opened(&o) {
+                    Some(raw) => { s.dict.insert(key("Length"), Object::Int(raw.len() as i64)); }
+                    None if self.damaged => new = Object::Null,
+                    None => return Err(Refused::Damaged("a stream was not read whole")),
+                }
             }
             objects.push((num, new));
         }
@@ -623,7 +628,8 @@ impl<'a> Rewrite<'a> {
     fn moved(&self, o: &Object, to: &mut Numbers) -> Object {
         let dict = |d: &Dict, to: &mut Numbers| -> Dict { d.iter().map(|(k, v)| (k.clone(), self.moved(v, to))).filter(|(_, v)| *v != Object::Null).collect() };
         match o {
-            Object::Ref(r) if self.dead.contains(&r.num) || (!self.over.contains_key(&r.num) && self.doc.get(*r).is_ok_and(|o| *o == Object::Null)) || self.doc.locate(r.num).is_none() => Object::Null,
+            Object::Ref(r) if self.dead.contains(&r.num) => Object::Null,
+            Object::Ref(r) if !self.over.contains_key(&r.num) && (self.doc.locate(r.num).is_none() || self.doc.get(*r).map_or(self.damaged, |o| *o == Object::Null)) => Object::Null,
             Object::Ref(r) => Object::Ref(id(to.take(r.num))),
             Object::Array(a) => Object::Array(a.iter().map(|x| self.moved(x, to)).collect()),
             Object::Dict(d) => Object::Dict(dict(d, to)),

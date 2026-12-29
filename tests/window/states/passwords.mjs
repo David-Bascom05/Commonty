@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { browser, page, serve } from "../corner.mjs";
+import { SETTLES, browser, page, serve } from "../corner.mjs";
 
 // a vault of made-up entries; what the page sends is kept in window.__sent
 // RFC 6238's own test value, and the same in base32
@@ -33,6 +33,7 @@ const APP = `(() => {
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
+    make: (a) => ({ password: "Made-up-words-of-" + a.words + "-words", words: true }),
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: true, sends: [] }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
     earlier: () => ({ versions: [{ version: "v1", at: 1766000000000 }] }), settle: (a) => { window.__items = window.__items.filter((r) => r.id !== "d"); return { id: "a" }; },
     compare: (a) => { const now = window.__items[0], other = { ...now, folderId: null, commontyAttachments: [], login: { ...now.login, username: "ana@new", password: "from the phone", fido2Credentials: [{ credentialId: "k", rpId: "bank.example" }] } };
@@ -59,7 +60,7 @@ const START = `
 `;
 // one step, on a page of its own
 const step = async (name, does) => {
-  const p = await page(b, { width: 1280, height: 800, script: APP });
+  const p = await page(b, { width: 1280, height: 800, script: SETTLES + APP });
   try {
     await p.open(site.url);
     await p.until("document.querySelector('.home-page .app')", "Home");
@@ -118,7 +119,7 @@ await step("the first website of an entry that had none", async (p, { pick, sent
 // the keys go along what the search shows, and act on nothing else
 await step("the keys go through the results of a search", async (p) => {
   await p.run(`window.__copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (x) => { window.__copied.push(x); } } })`);
-  const key = (k) => p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true })); new Promise((r) => setTimeout(r, 60))`);
+  const key = (k) => p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true })); window.__settled()`);
   const search = async (text, rows) => {
     await p.until(`document.querySelector("#pw-search input")`, "the search");
     await p.run(`(() => { const i = document.querySelector("#pw-search input"); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new InputEvent("input", { bubbles: true })); i.blur(); })()`);
@@ -138,7 +139,7 @@ await step("the keys go through the results of a search", async (p) => {
   assert.deepEqual(await p.run("window.__copied"), ["correct horse battery"]);
   // read again (another device's change) before one is chosen: the first result, not the first of all
   await search("code", 4);
-  await p.run(`import("./screens/passwords/passwords.js").then((m) => { m.passwords.changed(["passwords"]); return new Promise((r) => setTimeout(r, 300)); })`);
+  await p.run(`import("./screens/passwords/passwords.js").then((m) => { m.passwords.changed(["passwords"]); return window.__settled(); })`);
   assert.equal(await shown(), "Code 256");
   await search("nothing like it", 0);
   await key("ArrowDown"); await key("c"); await key("u");
@@ -214,7 +215,7 @@ await step("an entry in Trash is deleted for good, once that is said again", asy
   await p.run(`${trash}.click()`);
   await pick("Old gym");
   await act(p, "Delete forever");
-  await p.run("new Promise((r) => setTimeout(r, 200))");
+  await p.settled();
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "c" });
@@ -223,7 +224,7 @@ await step("an entry in Trash is deleted for good, once that is said again", asy
 await step("another device's version of an entry is deleted, the entry stays", async (p, { pick, sent }) => {
   await pick("Bank (conflict, phone, 2026-12-20)");
   await act(p, "Delete this version");
-  await p.run("new Promise((r) => setTimeout(r, 200))");
+  await p.settled();
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
@@ -253,7 +254,8 @@ await step("a save that landed beside another device's change opens the choice",
   await p.run(`window.__beside = "d"`);
   await press("Save");
   await p.until(`document.querySelector(".pw-it h1")?.textContent.includes("conflict") && [...document.querySelectorAll(".pw-item c-row button")].some((x) => x.textContent.trim() === "Choose")`, "the two versions");
-  assert.ok((await p.run(`document.querySelector("c-toast, .c-toast, .toast")?.textContent ?? ""`)).includes("Another device changed this entry too"));
+  // (what shows a message is fetched with the first one)
+  await p.until(`document.querySelector(".c-toasts")?.textContent.includes("Another device changed this entry too")`, "said");
 });
 
 await step("an earlier version of an entry is compared and nothing is chosen on Cancel", async (p, { pick, press }) => {
@@ -271,7 +273,7 @@ await step("a password made and used is there again, though the entry was never 
   await pick("Cafe");
   await press("Edit");
   await press("Generate");
-  await p.run("new Promise((r) => setTimeout(r, 200))");
+  await p.settled();
   assert.equal(await p.run(`Boolean(window.__button("Made before"))`), false, "none yet: nothing is said of it");
   await press("Use this");
   const { password } = await sent("madeKeep");
@@ -347,6 +349,20 @@ await step("an empty section, and the settings", async (p) => {
 });
 
 // the kinds that are not logins: made, shown and changed, each as the Bitwarden apps keep it
+await step("a password of words comes from the app, and only the last asked for is shown", async (p, { pick, sent, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await press("Generate");
+  const shown = () => p.run(`document.querySelector(".pw-gen").textContent`);
+  assert.equal((await shown()).length, 20);
+  await p.run(`document.querySelector(".pw-genpanel .pw-line").click()`);
+  assert.deepEqual(await sent("make"), { do: "make", words: 5, digits: true });
+  await p.until(`document.querySelector(".pw-gen").textContent === "Made-up-words-of-5-words"`, "the words");
+  assert.deepEqual(await p.run(`["Length", "Symbols", "Words", "Capital and digit"].map((w) => [...document.querySelectorAll(".pw-genpanel > *")].some((x) => x.checkVisibility() && x.innerText.includes(w)))`), [false, false, true, true]);
+  await press("Use this");
+  assert.equal((await sent("madeKeep")).password, "Made-up-words-of-5-words");
+});
+
 await step("a card, an identity and a note", async (p, { sent, press }) => {
   const section = async (label) => { await p.run(`document.querySelector(".pw-list").dataset.before = ""; [...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}" && !document.querySelector(".pw-list").matches("[data-before]")`, label); };
   const type = (label, text) => p.run(`(() => { const f = [document.querySelector(".pw-name-input"), ...document.querySelectorAll(".pw-form c-field")].find((x) => (x.label ?? x.getAttribute("label")) === ${JSON.stringify(label)}); if (!f) throw new Error("no field " + ${JSON.stringify(label)}); window.__type(f, ${JSON.stringify(text)}); })()`);

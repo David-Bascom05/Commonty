@@ -129,7 +129,9 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     sync(&ann).unwrap();
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
-    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    let people = org(json!({ "do": "read", "id": family }));
     let ravi_key = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
     let say = |d: &Device, v: Value| ask(d, &v).unwrap();
 
@@ -187,6 +189,26 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     refresh(&ann).unwrap();
     assert_eq!((entries(&ann).len(), of_ann.folders()[0].unread), (2, 0));
 
+    // one too large to be shown to anybody is refused, not written and hidden; one just under is shown
+    let long = |n: usize| { let mut r = login(7, "Long", "made-up"); r["notes"] = "x".repeat(n).into(); r };
+    assert!(of_ann.put(&folder, &long(1 << 20), None).unwrap_err().contains("too large for a shared folder"));
+    assert_eq!((entries(&ann).len(), of_ann.folders()[0].unread), (2, 0));
+    let held = of_ann.put(&folder, &long((1 << 20) - 1000), None).unwrap();
+    assert_eq!((entries(&ann).len(), of_ann.folders()[0].unread), (3, 0));
+    of_ann.delete(&folder, held["id"].as_str().unwrap(), &held["revisionDate"]).unwrap();
+    // and so is one more than a folder shows
+    let full = say(&ann, json!({ "do": "sharedNew", "org": family, "name": "Full" })).unwrap()["id"].as_str().unwrap().to_string();
+    let its = commonty_accounts_worker::content::Namespace { thing: full[64..].into(), ..ns.clone() };
+    ann.with_shared(its.clone(), true, |c| {
+        for n in 0..4000 { c.put(&format!("items/8a9b0c1d-0000-4000-9000-{n:012}.json"), b"{}", 1_700_000_000)?; }
+        c.commit().map(|_| ())
+    }).unwrap();
+    assert!(of_ann.put(&full, &login(7, "One more", "made-up"), None).unwrap_err().contains("this folder is full"));
+    ann.with_shared(its, true, |c| {
+        for n in 0..4000 { c.remove(&format!("items/8a9b0c1d-0000-4000-9000-{n:012}.json"))?; }
+        c.commit().map(|_| ())
+    }).unwrap();
+
     // an entry the boxes do not give just now stays as it was read; a new one is said to be missing
     refresh(&ravi).unwrap();
     let on_boxes = || (1..=3).flat_map(|n| files(&tmp.path().join(format!("box{n}")))).collect::<BTreeSet<_>>();
@@ -235,7 +257,22 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     // who sees it, and one no longer in the family has nothing of it left
     let people = say(&ann, json!({ "do": "sharedPeople", "folder": folder })).unwrap();
     assert_eq!(people["members"].as_array().unwrap().len(), 2, "{people}");
+    let reader = |thing: &str| ann.users().unwrap().content_gate(&commonty_accounts_worker::content::Namespace { thing: thing[64..].into(), ..ns.clone() }).unwrap().reader();
+    let before = [reader(&folder), reader(&full)];
     org(json!({ "do": "remove", "id": family, "person": ravi_key, "pin": PIN }));
+    // the upkeep names each folder's new reader key, one folder a round, with
+    // nobody opening them
+    let cycle = ann.dir.join("shared/maintenance-cycle.json");
+    for _ in 0..4 {
+        let mut c: Value = serde_json::from_slice(&std::fs::read(&cycle).unwrap()).unwrap();
+        assert!(c["next_at"].is_u64(), "{c}");
+        c["next_at"] = 0.into();
+        std::fs::write(&cycle, c.to_string()).unwrap();
+        let _ = ann.shared_maintenance();
+    }
+    let after = [reader(&folder), reader(&full)];
+    println!("readers named: {:?} before, {:?} after", before, after);
+    assert!(after.iter().all(|k| k.is_some() && !before.contains(k)), "a folder's new reader key is not named");
     refresh(&ravi).unwrap();
     assert!(kept(&ravi).is_empty());
     assert!(commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up"), None).is_err());

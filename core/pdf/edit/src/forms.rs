@@ -378,6 +378,16 @@ fn may_be(places: &[(Chain, Field)], value: &str) -> Result<(), Refused> {
     }
 }
 
+// whether its answer can be written anew: every letter of it, as it is shown
+pub(crate) fn writable(f: &Field) -> Result<(), Refused> {
+    let shown = |v: &str| v.chars().find(|c| code(*c).is_none() && *c != '\n').map_or(Ok(()), |c| Err(Refused::Letter(c)));
+    match &f.kind {
+        Kind::Choice { options, list: true, .. } => options.iter().try_for_each(|(_, o)| shown(o)),
+        Kind::Choice { options, .. } => shown(options.iter().find(|o| o.0 == f.value).map_or(&f.value, |o| &o.1)),
+        _ => shown(&f.value),
+    }
+}
+
 // the box a widget is drawn in: its size upright, its turn, how thick its
 // border is, and what is drawn behind the value
 fn boxed(doc: &Document, widget: &Dict) -> (f64, f64, [f64; 6], f64, String) {
