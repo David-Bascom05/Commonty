@@ -32,6 +32,9 @@ pub struct Pages {
     device: DeviceKey,
     // every device the account ever had, as storage's last read knew them: whose a comment is
     own: HashSet<DeviceKey>,
+    // the devices of the people here, each with its account, and the comments that count by that
+    whose: whose::People,
+    judged: HashMap<DocId, whose::Kept>,
     sidebars: BTreeMap<String, Doc>,
     pages: HashMap<DocId, Doc>,
     alias: HashMap<(DocId, String), String>,
@@ -137,7 +140,7 @@ struct View {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, reads_only: false, others: false, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), reminds: HashMap::new(), stamped: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
+            prefs: Prefs::default(), reminds: HashMap::new(), stamped: HashMap::new(), whose: Default::default(), judged: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -1271,6 +1274,8 @@ mod db;
 mod kinds;
 #[path = "pages_stamps.rs"]
 mod stamps;
+#[path = "pages_whose.rs"]
+mod whose;
 #[path = "pages_stand.rs"]
 mod pictures;
 pub(crate) use pictures::a_language;
