@@ -14,6 +14,12 @@
   // here before any script of the page, which so cannot keep a press from it, nor make one
   const press = (e) => { if (e.isTrusted && (e.type === "click" || e.key === "Enter")) pressed = performance.now(); };
   for (const t of ["click", "keydown"]) addEventListener(t, press, true);
+  // what the page raised over everything, and when: for box.js, in a browser
+  // that has no word of its own on what lies over what
+  const raised = globalThis.commontyRaised = new WeakSet();
+  addEventListener("beforetoggle", (e) => { if (e.newState === "open") raised.add(e.composedPath()[0]); }, true);
+  // gone to full screen, for the first time or again: over everything as well
+  addEventListener("fullscreenchange", (e) => { const at = e.composedPath()[0]; if (at.matches?.(":fullscreen")) raised.add(at); }, true);
   const stop = (n) => chrome.runtime.sendMessage({ do: "passkey-stop", n }).catch(() => {});
 
   addEventListener("commonty-passkey", (e) => {

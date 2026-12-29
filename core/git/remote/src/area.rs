@@ -155,6 +155,12 @@ fn copy_checked(oid: &str, size: u64, src: &mut dyn Read, dest: &Path) -> Result
     Ok(r.n)
 }
 
+/// What the files of a private repository begin with in its owner's storage;
+/// None for a name no repository has
+pub fn stored_under(repo: &str) -> Option<String> {
+    commonty_git_core::name::repo_ok(repo.as_bytes()).then(|| format!("git/{}/", commonty_git_core::name::repo_key(repo)))
+}
+
 pub struct Private<'a> {
     pub c: &'a mut dyn Storage,
     base: String,

@@ -56,6 +56,15 @@ pub enum Action {
     Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
+    /// files or folders of a shared space get other names, in the same folder
+    /// of it or, within one shared folder, in another
+    Name { space: String, names: Vec<crate::shared::Rename> },
+    /// files or folders of a shared space go to its Trash, by the names shown
+    Bin { space: String, items: Vec<crate::given::Binned> },
+    /// and come back from there, by the names they have in it
+    Unbin { space: String, items: Vec<crate::given::Binned> },
+    /// a save whose file in a shared space is gone, and where it goes
+    Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
     Pause { on: bool },
     /// one, or none for all not in yet
@@ -204,6 +213,14 @@ fn last(name: &str) -> &str {
 // folder `name`: no other is looked at
 fn of<'a>(all: &'a [Entry], name: &'a str) -> impl Iterator<Item = &'a Entry> {
     all[all.partition_point(|e| e.shown.as_str() < name)..].iter().take_while(move |e| if is_folder(name) { e.shown.starts_with(name) } else { e.shown == name })
+}
+
+/// The stored names of the person's file `name`, or of all in the folder; None
+/// when there is none of that name
+pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String> {
+    let all = entries(&*d.read_copy()?);
+    let mut found = of(&all, name).peekable();
+    Ok(found.peek().is_some().then(|| found.filter(|e| !is_folder(&e.shown)).map(|e| e.stored.clone()).collect()))
 }
 
 fn none(name: &str) -> String {
@@ -494,6 +511,13 @@ impl Device {
             Action::Who { items, space } => return self.space_who(items, space),
             Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
+            Action::Name { space, names } => return self.space_rename(space, names),
+            Action::Bin { space, items } => return self.space_bin(space, items),
+            Action::Unbin { space, items } => return self.space_unbin(space, items),
+            Action::Place { id, to } => {
+                self.space_place(id, *to)?;
+                return self.uploads();
+            }
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
             Action::Stop { id } => return self.upload_stop(*id),
@@ -506,7 +530,8 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [] })),
+                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
+                Action::Trash {} => self.space_binned(space),
                 _ => Err("Only in your own files".into()),
             };
         }
@@ -519,6 +544,14 @@ impl Device {
 
     fn own_files(&self, action: &Action, with_apps: bool) -> Result<Value, String> {
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
+        // what is kept on this device stays so under its new name
+        let carried = |from: &mut dyn Iterator<Item = &String>, done: Result<Value, String>| {
+            if let Ok(done) = &done {
+                let to = done["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                self.here_moved("files", &from.cloned().zip(to.map(str::to_string)).collect::<Vec<_>>());
+            }
+            done
+        };
         match action {
             Action::List {} => {
                 let c = self.read_copy()?;
@@ -547,19 +580,19 @@ impl Device {
             Action::Copy { names, to } => change(&|c| copy(c, names, to, self.arranges())),
             Action::Restore { name, version } => change(&|c| restore(c, name, version, self.arranges())),
             Action::NewFolder { name } => change(&|c| new_folder(c, name)),
-            Action::Rename { name, to } => change(&|c| {
+            Action::Rename { name, to } => carried(&mut [name].into_iter(), change(&|c| {
                 let to = if is_folder(name) { format!("{}/", to.trim_end_matches('/')) } else { to.clone() };
                 relocate(c, &[(name.clone(), to)], false)
-            }),
-            Action::Move { names, to } => change(&|c| {
+            })),
+            Action::Move { names, to } => carried(&mut names.iter(), change(&|c| {
                 let to = if to.is_empty() || is_folder(to) { to.clone() } else { format!("{to}/") };
                 let mut done = relocate(c, &names.iter().map(|n| (n.clone(), format!("{to}{}", last(n)))).collect::<Vec<_>>(), true)?;
                 // what takes it back: Undo hands it to MoveBack as it is
                 let back: Vec<_> = done["names"].as_array().into_iter().flatten().zip(names).map(|(now, before)| json!([now, before])).collect();
                 done["undo"] = json!({ "do": "moveBack", "names": back });
                 Ok(done)
-            }),
-            Action::MoveBack { names } => change(&|c| relocate(c, names, true)),
+            })),
+            Action::MoveBack { names } => carried(&mut names.iter().map(|(from, _)| from), change(&|c| relocate(c, names, true))),
             Action::Delete { names } => change(&|c| delete(c, names, self.arranges())),
             Action::PutBack { items, folders } => change(&|c| put_back(c, items, folders, self.arranges())),
             _ => Err("no such action".into()),
