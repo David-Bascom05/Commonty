@@ -296,9 +296,9 @@ of a space is an item of its own: it is renamed there, and not moved.
   as they left it.
 - Who may no longer write there is told that the file keeps its name.
 - A file stays its author's: what they signed, with the name it had, goes with
-  it in the item's list (`renamed`). Take back looks at that. App 0.14 passes
-  over it; if that version then changes the same item, the proof is gone and
-  the file counts as put there by who renamed it.
+  it in the item's list (`renamed`). App 0.14 passes over it; if that version
+  then changes the same item, the proof is gone and the file counts as put
+  there by who renamed it.
 - What this device sent is in the list it keeps before it leaves the queue, and
   a reading that began earlier is not kept over it: no name flickers back.
 

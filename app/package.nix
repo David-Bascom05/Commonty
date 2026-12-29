@@ -13,6 +13,9 @@
   pkg-config,
   openssl,
   tpm2-tss,
+  # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+  libx11,
+  libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
   # Music's player: the sound output (cpal) and the Opus decoder
@@ -138,6 +141,8 @@ let
       "-p"
       "commonty-app-games"
       "-p"
+      "commonty-app-dictation"
+      "-p"
       "commonty-app-translate"
       "-p"
       "commonty-app-updater"
@@ -219,7 +224,8 @@ let
     # the tray icon's library and Vulkan's loader are opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator vulkan-loader ]})
+      # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst vulkan-loader ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";

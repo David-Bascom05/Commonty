@@ -214,6 +214,8 @@ pub struct PieceServer {
     removed: Arc<crate::removed::Removed>,
     roots: Option<Arc<crate::removed::RootGate>>,
     shared: Option<Arc<crate::shared::SharedGate>>,
+    // the TVs owners let in (tv.rs)
+    tvs: Option<Arc<crate::tv::TvGate>>,
     // the fleet's public files (public.rs)
     public: Option<Arc<crate::public::PublicGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
@@ -405,6 +407,7 @@ impl PieceServer {
             removed: Arc::new(crate::removed::Removed::none()),
             roots: None,
             shared: None,
+            tvs: None,
             public: None,
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
@@ -555,6 +558,16 @@ impl PieceServer {
         self
     }
 
+    pub fn with_tvs(mut self, tvs: Arc<crate::tv::TvGate>) -> PieceServer {
+        self.tvs = Some(tvs);
+        self
+    }
+
+    // the owner's pass for this key as a TV, when it is none of their devices
+    fn tv_of(&self, owner: &Key, from: &Key) -> Option<&Arc<crate::tv::TvGate>> {
+        self.tvs.as_ref().filter(|g| self.serves(owner) && g.known(self.store.as_ref(), owner, from))
+    }
+
     pub fn with_removed(mut self, removed: Arc<crate::removed::Removed>) -> PieceServer {
         self.removed = removed;
         self
@@ -614,6 +627,11 @@ impl PieceServer {
         if let Some(o) = owner_parts(&req.name).map(|(o, _)| o).filter(|o| signs(o)) {
             return vec![Party::Member(o)];
         }
+        // a TV has room of its own: what it uses up is neither its owner's nor
+        // everyone else's
+        if owner_parts(&req.name).is_some_and(|(o, _)| self.tv_of(&o, &req.from).is_some()) {
+            return vec![Party::Member(req.from)];
+        }
         let lists: Vec<Party> = self.served().into_iter().filter(|o| signs(o)).map(Party::Member).collect();
         if lists.is_empty() { vec![Party::Other] } else { lists }
     }
@@ -630,12 +648,16 @@ impl PieceServer {
 
     // what this box's records make of a key, for the transport: another box
     // by its settings, or a device of an owner it serves by that owner's
-    // account; None for anyone else (the Worker never connects)
+    // account, or a TV one let in; None for anyone else (the Worker never
+    // connects)
     pub fn knows(&self, key: &Key) -> Option<commonty_transport::Kind> {
         if self.peer_role(key) == Some(Role::Peer) {
             return Some(commonty_transport::Kind::Box);
         }
-        self.signs_for_any(key).then_some(commonty_transport::Kind::Device)
+        if self.signs_for_any(key) {
+            return Some(commonty_transport::Kind::Device);
+        }
+        self.served().iter().any(|o| self.tv_of(o, key).is_some()).then_some(commonty_transport::Kind::Tv)
     }
 
     // one frame in, one signed answer out, whatever arrives
@@ -800,6 +822,15 @@ impl PieceServer {
         self.peer_role(from).unwrap_or(Role::Stranger)
     }
 
+    // the owner a TV acts for, as they stand now: nobody it no longer serves,
+    // nor one whose account may not do this
+    fn tv_maker(&self, owner: &Key, op: Op) -> commonty_accounts_limited::rules::Maker<'static> {
+        use commonty_accounts_core::policy::Purpose;
+        let purpose = if op == Op::Put { Purpose::ContentWrite } else { Purpose::ReadExisting };
+        let may = self.serves(owner) && self.roots.as_ref().is_none_or(|g| g.allows(owner, purpose, now()));
+        if may { commonty_accounts_limited::rules::Maker::Own } else { commonty_accounts_limited::rules::Maker::Gone }
+    }
+
     fn answer(&self, req: &Request) -> Answer {
         self.answer_with(req, &mut false)
     }
@@ -871,6 +902,17 @@ impl PieceServer {
             self.role(&req.from, owner.as_ref())
         };
         let account_put = req.op == Op::Put && owner.is_some() && inner == ACCOUNT;
+        if let (Role::Stranger, Some(o), false) = (role, owner, account_put) {
+            if let Some(gate) = self.tv_of(&o, &req.from) {
+                if !shape_ok(req) {
+                    return Answer::status(Status::Bad, "not a usable name");
+                }
+                if let Some(why) = self.fresh(req) {
+                    return Answer::status(Status::Stale, &why);
+                }
+                return gate.answer(req, &o, inner, self.store.as_ref(), self.tv_maker(&o, req.op), now());
+            }
+        }
         // a stranger may only touch join requests, and offer an owner's
         // account (it proves itself): refused before its nonce is kept
         if role == Role::Stranger

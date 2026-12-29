@@ -1478,14 +1478,12 @@ mod tests {
         d.set_setting("space", &json!(one)).unwrap();
         d.upload_dropped(vec![file.clone()]);
         let names = ["a.txt".to_string()];
-        let given = [crate::given::Given { thing: one.clone(), name: "a.txt".into(), size: 1, time: 1 }];
         let ways = [
             d.upload(vec![file.clone()], "", Some(&one)).map(drop),
             d.upload_bytes(vec![("b.txt".into(), b"b".to_vec())], "", Some(&one)).map(drop),
             d.upload_take_dropped("", Some(&one)).map(drop),
             d.share_readers(&names, &one).map(drop),
             d.share(&names, &one).map(drop),
-            d.take_back(&given, &one).map(drop),
             d.shared_save_file(&one, "b.txt", b"b"),
             d.queue_shared_file(&one, "b.txt", b"b"),
             d.save_locked("b.txt", b"b"),
@@ -1497,7 +1495,7 @@ mod tests {
             assert_eq!(w, Err("Files cannot go into a shared space in this version".into()), "way {n}");
         }
         assert_eq!(quiet(&d)["items"], json!([]));
-        for kept in ["shared/outbox", "shared/outbox-data", "shared/taken"] {
+        for kept in ["shared/outbox", "shared/outbox-data"] {
             assert!(!tmp.path().join(kept).exists(), "{kept}");
         }
         // one's own files are as ever

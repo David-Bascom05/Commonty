@@ -203,12 +203,17 @@ impl Resolver for PublicOnly {
 #[derive(Default)]
 pub struct Web {
     until: Option<Instant>,
+    header: Option<(&'static str, &'static str)>,
 }
 
 impl Web {
     /// All that is asked through this one takes no longer than `whole` together
     pub fn within(whole: Duration) -> Web {
-        Web { until: Some(Instant::now() + whole) }
+        Web { until: Some(Instant::now() + whole), header: None }
+    }
+    /// One header more with each question
+    pub fn saying(self, name: &'static str, value: &'static str) -> Web {
+        Web { header: Some((name, value)), ..self }
     }
 }
 
@@ -227,7 +232,8 @@ impl Fetch for Web {
             .user_agent("Mozilla/5.0 (compatible; Commonty)")
             .build();
         let agent = ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), PublicOnly::default());
-        let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
+        let ask = agent.get(url);
+        let mut resp = match self.header { Some((name, value)) => ask.header(name, value), None => ask }.call().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
         let mut body = Vec::new();

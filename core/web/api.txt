@@ -3,6 +3,7 @@ crate: #[derive(Default)] pub struct Web
 crate: impl Fetch for Web
 crate: impl Resolver for PublicOnly
 crate: impl Web
+crate: impl Web :: pub fn saying(self, name: &'static str, value: &'static str) -> Web
 crate: impl Web :: pub fn within(whole: Duration) -> Web
 crate: pub fn begin(f: &dyn Fetch, url: &str, max: usize) -> Option<(Vec<u8>, bool, String)>
 crate: pub fn domain_ok(d: &str) -> bool

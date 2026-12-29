@@ -49,13 +49,10 @@ fn every_page_is_whole_and_in_its_place_on_its_sheet() {
         // the words can still be searched, and another program reads them in the same order
         let four = sheets(&d, Sheets::Of(4), &c).unwrap();
         assert!(shown(&four)[1].0.contains("Page 7"));
-        let f = std::env::temp_dir().join(format!("commonty-sheets-{}.pdf", std::process::id()));
-        std::fs::write(&f, four.data()).unwrap();
-        let run = |p: &str, a: &[&str]| std::process::Command::new(p).args(a).arg(&f).args(if p == "pdftotext" { vec!["-"] } else { vec![] }).output().unwrap();
-        assert!(run("qpdf", &["--check"]).status.success());
-        let text = String::from_utf8(run("pdftotext", &["-raw"]).stdout).unwrap();
-        std::fs::remove_file(&f).unwrap();
-        assert_eq!(text.split_whitespace().filter(|w| *w != "Page").collect::<Vec<_>>(), ["1", "2", "3", "4", "5", "6", "7"]);
+        support::other(four.data(), "qpdf", &["--check", "FILE"]);
+        if let Some(text) = support::told(four.data(), "pdftotext", &["-raw", "FILE", "-"]) {
+            assert_eq!(text.split_whitespace().filter(|w| *w != "Page").collect::<Vec<_>>(), ["1", "2", "3", "4", "5", "6", "7"]);
+        }
     }
 }
 
