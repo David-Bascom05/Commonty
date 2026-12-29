@@ -34,6 +34,15 @@ MAY = {
     "app/agent/src/install.rs": {OWN: "install replace", ASKED: "uninstall"},
     "app/agent/src/ipc.rs": {OWN: "bind_in drop"},
     "app/agent/src/server.rs": {OWN: "drop start_as"},
+    "app/ai/src/chatgpt.rs": {
+        "a sign-in that is over, by the record just read: signed out by the person, or refused by OpenAI": "clear",
+        "the account's list, read just now, has the device taken off, OpenAI confirmed its sign-in's end or its key is gone, and the person is told": "end_removed",
+    },
+    "app/ai/src/keys.rs": {"the owner removed that key, and the removal is kept; a list not read removes none": "clear"},
+    "app/ai/src/lib.rs": {
+        CARRIES: "purge",
+        "a person deleted that chat, and the deletion is kept; one not read clears nothing": "clear_chats",
+    },
     "app/core/src/crash.rs": {
         ASKED: "drop_all remove",
         SPENT: "adopt_native",
@@ -52,6 +61,7 @@ MAY = {
         SPENT: "not_taken taken",
     },
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
+    "app/device/src/box_keys.rs": {"a conflict copy read whole, once the file has every key in it": "join_box_keys"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
     "app/device/src/devkey.rs": {
         "Passwords' keys for this device's apps, made again when gone: only once this PIN opened the device key and not them, and no unfinished entry or password made lately is sealed with them": "passwords_out",
@@ -60,7 +70,9 @@ MAY = {
         SPENT: "not_one_pin",
     },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
-    "app/device/src/files.rs": {ASKED: "files"},
+    "app/device/src/files.rs": {ASKED: "own_files"},
+    "app/device/src/given.rs": {"the space has the change, or says for good that this person may not": "back_one"},
+    "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
@@ -70,11 +82,25 @@ MAY = {
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
+    "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
+    "app/device/src/shared/waiting.rs": {
+        # what is shown of a space's list, sealed; the files are on the boxes
+        "the users service, asked now, says the account is in no such space": "space_read_behind",
+        "the account removed this device: made again from the boxes": "space_lists_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
+    "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},
-    "app/git/src/ci.rs": {OWN: "send_to_box store_run unrun_run"},
+    "app/git/src/ci.rs": {
+        OWN: "send_to_box store_run unrun_run",
+        # by itself: the run is stored and the list this job was on is saved
+        # without it; one it could not store stays, with its files. Results
+        # only on the box that gave them back
+        "a finished job's sealed files, after its run is stored or it failed": "clear_spent",
+    },
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
     "app/keystore/src/file.rs": {CARRIES: "delete_key"},
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
@@ -98,7 +124,7 @@ MAY = {
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
-    "app/tauri/src/monty.rs": {ASKED: "command"},
+    "app/tauri/src/monty.rs": {ASKED: "memory"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
     "app/updater/src/updater.rs": {OWN: "clear download replace"},
     "core/accounts/client/src/transport.rs": {CARRIES: "call"},
@@ -125,6 +151,9 @@ MAY = {
         "closed, not restored, and the log's time is past its last day": "expire_due",
         "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
+    "core/ai/box/src/files.rs": {"the note that a download is wanted, never the model: it is whole, wrong or stopped": "fetch stop"},
+    "core/ai/box/src/main.rs": {OWN: "run"},
+    "core/ai/runtime/src/store.rs": {ASKED: "remove", OWN: "receive verify"},
     "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
     "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
@@ -150,6 +179,8 @@ MAY = {
         "in Trash and asked for by its owner, or 90 days of signed time after a close": "run",
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
+    "core/control/agent/src/feed.rs": {"a note under /run of whose AI it is, said again each look; the controller answered just now, and without an answer it stays": "say_owner"},
+    "core/control/jobs/src/objects.rs": {CARRIES: "remove"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},
     "core/control/agent/src/private.rs": {OWN: "start_public"},
     "core/control/worker/src/enrollment.rs": {"a tunnel or name no box of the record has": "sweep"},
@@ -255,6 +286,10 @@ MAY = {
         "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
     },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
+    "core/storage/net/src/ai.rs": {
+        ASKED: "turn",
+        "the AI switch an earlier owner left on, never the model: both spaces read just now; one that cannot be read stays": "is_on",
+    },
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
         OWN: "bootstrap_root_index migrate_commitments serve",
@@ -307,6 +342,11 @@ MAY = {
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
+    "core/storage/store/src/here.rs": {
+        # copies of what the boxes hold; what was not sent yet is in cache/
+        OWN: "put trim",
+        "the account removed this device: copies only": "forget_here",
+    },
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
     "core/storage/store/src/nofollow.rs": {CARRIES: "remove_dir remove_file remove_strict"},
@@ -358,9 +398,6 @@ MAY = {
 # moves up once it lands, and goes when its pull request is closed. Till then
 # a delete put into a function of that name passes
 COMING = {
-    "app/ai/src/chatgpt.rs": {ASKED: "clear end_removed"},
-    "app/ai/src/keys.rs": {"the owner removed that key, and the removal is kept": "clear"},
-    "app/ai/src/lib.rs": {ASKED: "clear_chats", CARRIES: "purge"},
     "app/device/src/downloads.rs": {OWN: "drop save"},
     "app/dictation/src/lib.rs": {ASKED: "remove"},
     "app/git/src/gitworld.rs": {OWN: "push_site"},
@@ -370,7 +407,6 @@ COMING = {
     "app/people/src/post.rs": {SPENT: "give look"},
     "app/tauri/src/files_pictures.rs": {OWN: "keep open"},
     "core/accounts/worker/src/allowance.rs": {"a day's count, past its day": "token_check"},
-    "core/ai/runtime/src/store.rs": {ASKED: "remove", OWN: "receive verify"},
     "core/ci/executor/src/host.rs": {OWN: "run"},
     "core/compute/box/src/host.rs": {OWN: "open", "a system disk older than the one the record names": "stage"},
     "core/control/agent/src/private.rs": {SPENT: "unfollow"},
@@ -393,7 +429,6 @@ COMING = {
 # Taken away by those: a line goes with its function
 GOING = {
     "app/photos/src/photos.rs": "photos",
-    "app/tauri/src/monty.rs": "command",
     "core/accounts/worker/src/allowance.rs": "allowance_check_inner",
     "core/passwords/src/recent.rs": "drop_all",
     "core/photos/store/src/library.rs": "gc purge",

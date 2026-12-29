@@ -71,6 +71,8 @@ pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10)
 
 // what the uploader last saw, for the status (which never waits)
 
+const SET_UP_AGAIN: &str = "This device is being set up again. Try once more in a moment";
+
 /// Where setting this device up again is (account.rs, sign_in_again)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Again {
@@ -229,7 +231,7 @@ impl std::ops::Deref for Device {
 
 /// run inside each step of `take_file`, given the client it holds
 #[cfg(test)]
-pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+pub(crate) type InStep = Box<dyn FnMut(&mut Client) + Send>;
 
 pub struct Parts {
     pub dir: PathBuf,
@@ -272,10 +274,12 @@ pub struct Parts {
     pub locking: std::sync::atomic::AtomicUsize,
     // shared changes made whose copy this device did not keep (`shared_unkept`)
     pub(crate) unkept: std::sync::atomic::AtomicU64,
-    // how far the uploads were that a lock ended (uploads.rs): numbers alone
-    pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
+    // one at a time reads or writes the list of uploads on the disk (uploads.rs)
+    pub(crate) uploads_list: Mutex<()>,
     // whether Files may write what earlier versions never stored (files.rs, ARRANGES)
     pub(crate) arranges: std::sync::atomic::AtomicBool,
+    // whether files may go into a shared space (shared.rs, SPACE_WRITES)
+    pub(crate) space_writes: std::sync::atomic::AtomicBool,
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
@@ -289,6 +293,13 @@ pub struct Parts {
     /// the window in front (desktop: focused); behind others, nothing reads
     /// storage on a timer
     pub in_front: std::sync::atomic::AtomicBool,
+    /// the notifications shown and what a press opens (notes.rs): set once, by the shell
+    pub notes: std::sync::OnceLock<commonty_shared_notify::Board>,
+    /// the computer's lock locks the app too (the shell watches it), so its
+    /// lock screen never has a note's words
+    pub locks_with_computer: std::sync::atomic::AtomicBool,
+    // the app the window shows; empty on Home, Settings and the like
+    pub(crate) on_screen: Mutex<String>,
     // the sitting as last read, for when the state is held (0: locked)
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the sitting now, its epoch and one; 0 from the first moment of a lock
@@ -319,6 +330,10 @@ pub struct Parts {
     // the sitting whose keep records are being signed, and one more: they
     // are counted from 0; 0: none
     keeping: std::sync::atomic::AtomicU64,
+    // the account's box keys as this sitting knows them, and whether the
+    // admin's is being looked after (box_keys.rs, control.rs)
+    pub(crate) box_keys: Mutex<crate::box_keys::Known>,
+    pub(crate) admin_looking: std::sync::atomic::AtomicBool,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
     // never from the disk. None for a file that could not be read: unknown,
@@ -697,14 +712,18 @@ impl Device {
             online: Default::default(),
             locking: Default::default(),
             unkept: Default::default(),
-            uploads_cut: Default::default(),
+            uploads_list: Default::default(),
             arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
+            space_writes: std::sync::atomic::AtomicBool::new(crate::shared::SPACE_WRITES),
             #[cfg(test)]
             in_step: Mutex::new(None),
             ending: Default::default(),
             lock_asked: Default::default(),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
+            notes: Default::default(),
+            locks_with_computer: Default::default(),
+            on_screen: Default::default(),
             seen_session: seen.clone(),
             sitting: Default::default(),
             memory: Default::default(),
@@ -721,6 +740,8 @@ impl Device {
             sender: Default::default(),
             homes_short: Default::default(),
             keeping: Default::default(),
+            box_keys: Default::default(),
+            admin_looking: Default::default(),
             status_files: Mutex::new(StatusFiles { unread: Some(None) }),
             lost: Default::default(),
             views: Default::default(),
@@ -919,7 +940,13 @@ impl Device {
         let began = std::time::Instant::now();
         self.tick();
         // a lock that comes during the slow work below wins over this unlock
-        let ticket = self.inner().lock.begin_unlock();
+        let ticket = {
+            let inner = self.inner();
+            if inner.again == Again::TakesOver {
+                return Err(SET_UP_AGAIN.into());
+            }
+            inner.lock.begin_unlock()
+        };
         // one at a time: the files opened twice, only the later one writes
         let _one = self.unlocking.lock().unwrap_or_else(|e| e.into_inner());
         let key = self.go_on_again(pin).and_then(|()| HeldKey::load(self.store.as_ref(), pin)).inspect_err(|e| {
@@ -957,7 +984,7 @@ impl Device {
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
         if inner.again == Again::TakesOver {
-            return Err("This device is being set up again. Try once more in a moment".into());
+            return Err(SET_UP_AGAIN.into());
         }
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -977,6 +1004,7 @@ impl Device {
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         client.keep_always = crate::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
+        client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
         inner.heard = 0;
         // a sync is due at once, behind Home
@@ -992,6 +1020,7 @@ impl Device {
         let _ = self.session();
         // Photos' and Movies' (hooks.rs)
         crate::hooks::keep_keys(self);
+        self.uploads_go_on();
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
         drop(transport_secret);
@@ -1006,6 +1035,8 @@ impl Device {
     /// dropped from the account locks, as at any sync
     pub fn after_unlock(&self) {
         let began = std::time::Instant::now();
+        // whether or not a box answers
+        self.here_soon();
         self.net.probe();
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
@@ -1099,6 +1130,7 @@ impl Device {
         }
         if crate::shared::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+            self.space_sent();
         }
         // the services' own passes (hooks.rs): Photos' weekly freeing, its
         // watched folders, and the dates and pictures an earlier version left out
@@ -1386,6 +1418,9 @@ impl Device {
                 shows(&page.into_iter().collect::<Vec<_>>());
             }
             crate::hooks::changed_here(&d, &apps);
+            if !apps.is_empty() {
+                d.here_soon();
+            }
             std::thread::sleep(TELL_PACE);
         });
         if begun.is_err() {
@@ -1443,11 +1478,13 @@ impl Device {
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
         let (asked, began) = (now(), std::time::Instant::now());
+        let (mut keys_before, mut told, mut took_in) = (None, false, false);
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
             }
             client.keeps_elsewhere = true;
+            keys_before = self.box_keys_before(client);
             client.sync_take()
         })?;
         steps.done("taken in");
@@ -1457,6 +1494,8 @@ impl Device {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
                 Some(Ok(done)) => {
                     whole = done.whole;
+                    took_in = done.took_in();
+                    told = took_in && done.published > 0;
                     self.note_heard_whole(whole, began);
                     if done.took_in() && !self.giving.left_calls() {
                         self.took_in(asked);
@@ -1473,7 +1512,13 @@ impl Device {
         // asked before the feed follows with it, nobody kept from the client
         #[cfg(target_os = "android")]
         self.push_handle();
-        let after = self.client_away(wait, |client| self.after_sync(client))?;
+        let after = self.client_away(wait, |client| {
+            let out = self.after_sync(client);
+            if out.is_ok() && !reading_only {
+                self.box_keys_synced(client, keys_before, told, took_in);
+            }
+            out
+        })?;
         steps.done("after it");
         // asks the users service: the client is back
         if let (Ok(_), Ok(view)) = (&after, self.read_copy()) {
@@ -1487,12 +1532,14 @@ impl Device {
                 crate::hooks::after_sync(self);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
+                self.here_soon();
             }
             Err(_) => self.left(),
         }
         steps.done("services");
         if after.is_ok() {
             self.sign_keeps_behind();
+            self.admin_key_behind();
         }
         Some(after.map(|_| whole))
     }
@@ -1569,6 +1616,8 @@ impl Device {
         #[cfg(target_os = "android")]
         crate::notify::forget();
         crate::hooks::revoked(self);
+        self.space_lists_forget();
+        self.here_forget();
     }
 
     // what a sync does once the catalogs are in, with the client: the
@@ -1668,6 +1717,12 @@ impl Device {
             }
         }
         self.offer_records();
+        if let Ok(me) = self.account_key() {
+            self.privnet.mine(me);
+        }
+        if self.bound().is_some_and(|b| b.guest) {
+            self.privnet.let_in(crate::privnet::LetIn { all: true, ..Default::default() });
+        }
         self.privnet.run(self.net.router());
     }
 
@@ -1753,6 +1808,7 @@ impl Device {
         self.contest_after_sync();
         if crate::shared::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+            self.space_sent();
         }
         true
     }
@@ -1956,7 +2012,7 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        let _up = self.not_setting_up().ok_or("This device is being set up again. Try once more in a moment")?;
+        let _up = self.not_setting_up().ok_or(SET_UP_AGAIN)?;
         crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
     }
 
@@ -1992,6 +2048,7 @@ impl Device {
     // What the device itself holds of sitting `ended`, gone at any lock
     // (lock, and locked_now for idleness and the like): with the state held
     fn forget_sitting(&self, ended: u64) {
+        self.notes_at_lock();
         self.views.forget();
         self.lost.forget(ended);
         // where Photos' and Movies' files are, with their keys
@@ -2291,8 +2348,13 @@ impl Device {
     // output goes nowhere when it is started from the desktop): the newest
     // last, the file started again past 256 KB
     pub(crate) fn upload_log(&self, e: &str) {
+        self.log_line("upload.log", e);
+    }
+
+    /// A line in the log `name` beside the device's files, kept as the uploader's is
+    pub fn log_line(&self, name: &str, e: &str) {
         use std::io::Write;
-        let path = self.dir.join("upload.log");
+        let path = self.dir.join(name);
         let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10);
         let f = std::fs::OpenOptions::new().create(true).append(!fresh).write(true).truncate(fresh).open(&path);
         if let Ok(mut f) = f {
@@ -2332,7 +2394,7 @@ impl Device {
             return c.get(name).map_err(|e| e.to_string());
         }
         let name = name.to_string();
-        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get(&name).map_err(|e| e.to_string()))
+        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get_opened(&name).map_err(|e| e.to_string()))
     }
 
     /// Whether `name` is a file now, as `get_file` would read it (None: not found)
@@ -2428,7 +2490,7 @@ impl Device {
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
         if let Some(record) = self.settings().space {
-            return self.shared_things(&record);
+            return self.space_things(&record);
         }
         self.personal_things()
     }
@@ -2436,7 +2498,7 @@ impl Device {
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {
         Ok(persons_files(&*self.read_copy()?)
             .into_iter()
-            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time })
+            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time, unsent: false, label: None })
             .collect())
     }
 
@@ -2479,7 +2541,7 @@ impl Device {
 
     pub fn view(&self, name: &str) -> Result<View, String> {
         if self.settings().space.is_some() {
-            return self.shared_view(name, None);
+            return self.space_view(name, None);
         }
         let c = self.read_copy()?;
         let at = persons_file(&c, name)?;
@@ -2615,6 +2677,9 @@ impl Device {
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
         drop(inner);
+        if matches!(name, "cacheMb" | "keepMobile") {
+            self.here_soon();
+        }
         // a service's previews turned on or off: its keys in or out of the store
         #[cfg(target_os = "android")]
         if name == "previews" {

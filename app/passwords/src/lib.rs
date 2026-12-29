@@ -6,6 +6,7 @@
 pub mod checks;
 pub mod icons;
 pub mod passwords;
+mod passwords_here;
 /// Reading other managers' files, as the server does (the window walk reads one with it)
 pub use commonty_passwords::import;
 
@@ -31,6 +32,9 @@ impl Service for Passwords {
     }
     fn revoked(&self) {
         passwords::left();
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        passwords_here::kept_files(device, id)
     }
     // after a sync: the files of attachments no entry names any more
     fn client_synced(&self, device: &Device, _: &Client) {

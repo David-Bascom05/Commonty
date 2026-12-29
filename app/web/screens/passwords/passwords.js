@@ -736,6 +736,7 @@ async function load(page) {
   data = d;
   // Shared links are in the sidebar only where the link page exists
   sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
+  if (kind === "links" && !sends?.available && !sendEditing) kind = "all";
   if (!picked && !editing) picked = first();
   redraw(page);
   await readDrafts(page);
@@ -830,7 +831,9 @@ export const passwords = {
   settings: "passwordsSettings",
   frame: "app",
   service: "Passwords",
-  render() {
+  render(p) {
+    // a place can open one of its lists (`list`); a link being typed keeps its own
+    if (["all", "links"].includes(p?.list) && !sendEditing) kind = p.list;
     const page = el("div", { className: "pw" });
     document.removeEventListener("keydown", keys);
     document.addEventListener("keydown", keys);

@@ -201,6 +201,29 @@ fn what_is_always_kept_never_makes_room() {
     assert_eq!(w.c.get(".commonty/passwords/items/a.json").unwrap(), b"a made-up entry");
 }
 
+// Kept on this device and read from there: it is still here once the person
+// lets go of that, as an app cannot open without it.
+#[test]
+fn what_is_always_kept_outlives_kept_on_this_device() {
+    let mut w = world(3);
+    let name = ".commonty/passwords/items/a.json";
+    w.c.put(name, b"a made-up entry").unwrap();
+    let (_d, mut r) = reader(&mut w);
+    r.keep_always = vec![".commonty/passwords/items/".into()];
+    let pieces = r.not_here(name).unwrap();
+    assert!(!pieces.is_empty());
+    r.keep_only(pieces.iter().map(|p| p.id).collect());
+    for p in &pieces {
+        r.bring_here(p).unwrap();
+    }
+    offline(&w, true);
+    assert_eq!(r.get(name).unwrap(), b"a made-up entry");
+    r.keep_only(Default::default());
+    r.let_go_lately(u64::MAX);
+    assert_eq!(r.here_bytes(), (0, 0));
+    assert_eq!(r.get(name).unwrap(), b"a made-up entry");
+}
+
 // One box a piece: a file read on a device with nothing cached asks, for
 // each piece it needs, one box (the nearest holder) and no other. The file
 // spans the bundle's k data pieces; the parity holder is never asked.
