@@ -1278,7 +1278,9 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 record of what passed. Three machines do it side by side (`PARTS`): Friends whole;
 the Workers with buckets, Projects and the app's states; and all others, every new
 check among them. Cold, one machine took an hour, most of it our own crates, which
-each of these checks builds with features of its own. A derivation's name is a hash of all it is made from, so
+each of these checks builds with features of its own. Friends whole takes its test
+program from `testPrograms` (`core/rust.nix`): our crates quickly made and once each,
+the outside ones as they ship. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
 built itself as an artifact a part. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
