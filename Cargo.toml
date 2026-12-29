@@ -30,6 +30,7 @@ members = [
     "core/transport/testing",
     "core/feed",
     "core/people",
+    "core/contacts",
     "core/ai/runtime",
     "core/ai/engine",
     "core/ai/device",

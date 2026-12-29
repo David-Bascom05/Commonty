@@ -1,7 +1,8 @@
 # Contacts
 
-Status: proposed 2026-12-29, nothing built. What is stored needs a yes first
-(Stored, below). Calendar is its sister: calendar.md.
+Status: decided 2026-12-29. Built: `core/contacts` (files in and out, names in
+order, likely doubles). It goes live only once the boxes can hold its store
+(What it waits for, below). Calendar is its sister: calendar.md.
 
 ## What it is
 
@@ -72,8 +73,10 @@ so that a number added on the phone and another on the laptop both stay.
 
 ## Order of work
 
-1. `core/contacts`: vCard 2.1, 3.0 and 4.0 read and written, names sorted,
-   likely doubles found. No storage and no window, so it waits for nothing.
+1. `core/contacts` (built): vCard 2.1, 3.0 and 4.0 read, 3.0 written, which every
+   program reads; names sorted; likely doubles found. A Commonty username is
+   neither written to a file nor read from one: a card from somebody else must
+   not tie a person to an account.
 2. The way in for apps, with whoever looks after Records.
 3. The app: the tables, the page, files in and out.
 4. Mail: To, Cc and Bcc, and "Add to contacts".
@@ -83,12 +86,12 @@ does for the shared picker of people.
 
 ## Threats
 
-| Threat | Met by | Test to write |
+| Threat | Met by | Test |
 | --- | --- | --- |
-| A vCard made to crash or fill the app | our own reader, with bounds on lines, fields, nesting and pictures; a bad card is skipped and counted | `core/contacts/tests/hostile.rs` |
-| A card names a picture or link to be fetched | nothing is ever fetched; only a picture inside the file is read, and made anew | the same |
-| A card's text is taken for the app's own (a name with line breaks, or that turns the writing direction) | control and direction characters are taken out where it is shown | the same |
-| A contact's name makes an unchecked sender look known | the checked address decides, and stands beside the name | Mail's page states |
-| Two devices change one person apart | the table above | a test with two devices |
-| Words left behind after a lock or a removed device | the store closes with the lock and goes with the device, as Mail's texts do | a device test |
-| Contacts leave through Monty | not offered to a model, and in no index, until ai.md's switch for Contacts is built | Monty's contract test |
+| A vCard made to crash or fill the app | our own reader, with bounds on lines, fields, nesting and pictures; what does not come in is named | `core/contacts/tests/hostile.rs`; `what_does_not_come_in_is_named` |
+| A card names a picture or link to be fetched | nothing is ever fetched; only a picture inside the file is read, and made anew before it is kept | `a_picture_that_is_only_pointed_to_stays_a_line` |
+| A card's text is taken for the app's own (a name with line breaks, or that turns the writing direction) | control characters are taken out as it is read, direction characters where it is shown | `core/contacts/tests/hostile.rs`; the page's, to write |
+| A contact's name makes an unchecked sender look known | the checked address decides, and stands beside the name | to write: Mail's page states |
+| Two devices change one person apart | the table above | to write: two devices |
+| Words left behind after a lock or a removed device | the store closes with the lock and goes with the device, as Mail's texts do | to write: a device test |
+| Contacts leave through Monty | not offered to a model, and in no index, until ai.md's switch for Contacts is built | to write: Monty's contract test |
