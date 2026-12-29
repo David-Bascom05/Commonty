@@ -6,7 +6,7 @@ use crate::forms::{acro, has_form, look, read, ticked, Chain, Kind, PUSH};
 use crate::lines::code;
 use crate::lock::{same, whole};
 use crate::marks::{annotations, finish, key, name, Out};
-use crate::rewrite::file;
+use crate::rewrite::{file, Lock};
 use crate::running::{left_open, own, packed, plain, resources};
 use crate::retype::content;
 use crate::Refused;
@@ -51,7 +51,7 @@ pub(crate) struct Flat<'a> {
 
 impl<'a> Flat<'a> {
     pub(crate) fn of(doc: &'a Document) -> Flat<'a> {
-        Flat { doc, form: acro(doc).unwrap_or_default(), layers: Layers::of(doc), out: Out { changed: BTreeMap::new(), next: doc.size() } }
+        Flat { doc, form: acro(doc).unwrap_or_default(), layers: Layers::told(doc), out: Out { changed: BTreeMap::new(), next: doc.size() } }
     }
 
     // what a field or a mark shows: its look, as an object of the file, and where; none for one that shows nothing
@@ -193,7 +193,7 @@ pub fn flat(doc: &Document, cancel: &Cancel) -> Result<Document, Refused> {
     f.out.changed.insert(root.num, Object::Dict(catalog));
     let first = finish(doc, &pages, f.out, false, HashSet::new(), cancel)?;
     let plan = whole(&first, cancel)?;
-    let new = same(&plan, &first, Document::open(file(&first, &plan, None, cancel)?, doc.limits().clone(), cancel)?, cancel)?;
+    let new = same(&plan, &first, first.changed(file(&first, &plan, Lock::Same, cancel)?, cancel)?, cancel)?;
     let now = new.pages(cancel)?;
     let left = now.iter().any(|p| annotations(&new, p).iter().any(|a| new.resolve(a).as_dict().is_some_and(|d| is_widget(&new, d))));
     if left || acro(&new).is_some() || !now.iter().map(|p| (p.crop_box, p.rotate)).eq(pages.iter().map(|p| (p.crop_box, p.rotate))) {

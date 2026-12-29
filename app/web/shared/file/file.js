@@ -115,6 +115,8 @@ export function fileViewer({ back, before = [], after = [] }) {
   }
   return {
     node, stage, show, stop: end,
+    /** the file that is open has another name now */
+    named(now) { name.textContent = name.title = now; },
     /** changed and not saved */
     holds: () => Boolean(stop?.holds?.()),
     /** the viewer has this key: only Escape is the app's in a PDF, and nothing in what is drawn or played */

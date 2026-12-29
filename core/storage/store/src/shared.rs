@@ -98,7 +98,7 @@ pub fn decode(bytes: &[u8]) -> Result<SharedFile, Error> {
     if !r.done() {
         return Err(Error::Corrupt("bytes after a shared file"));
     }
-    Ok(SharedFile { signers: Signers { owner, root, devices }, chunks })
+    Ok(SharedFile { signers: Signers { owner, root, devices, left: Default::default() }, chunks })
 }
 
 /// The bundles a shared file's chunks are in: what its readers are granted.

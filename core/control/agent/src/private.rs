@@ -119,6 +119,22 @@ pub fn stop(assignment: &JobAssignment, exec: &mut impl Executor) -> Result<(), 
     attempt(exec, assignment, "cancel").map(|_| ())
 }
 
+/// Whether a job running here ended since the last look, which asks this box's
+/// executor and nobody else. Each is told once: one whose results could not be
+/// taken in waits for the agent's next round, as does any other
+pub fn ended(running: &[JobAssignment], told: &mut std::collections::BTreeSet<String>, exec: &mut impl Executor) -> bool {
+    told.retain(|job| running.iter().any(|a| a.job == *job));
+    let mut any = false;
+    for a in running.iter().filter(|a| !told.contains(&a.job)).collect::<Vec<_>>() {
+        let over = attempt(exec, a, "status").is_ok_and(|s| matches!(s["state"].as_str(), Some("candidate" | "accepted" | "unknown" | "cancelled")));
+        if over {
+            told.insert(a.job.clone());
+            any = true;
+        }
+    }
+    any
+}
+
 /// How a started job is: None while it runs; its report once it ended,
 /// its sealed results put in the owner's space here
 pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String> {

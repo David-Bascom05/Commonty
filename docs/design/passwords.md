@@ -485,6 +485,32 @@ Commonty decides; Bitwarden displays.
   the same dialog as Files: to people, a team, a family or an
   organisation, at Read (view) or Write (edit). Guests cannot be chosen.
   Sharing with someone new asks the PIN again (accounts.md, Signing in).
+- As built (`app/passwords`, `folders.rs`): a folder is a shared space of the
+  record's kind `kind-4`, made in an organisation or a family. In it `name` is
+  the folder's name and `items/<id>.json` an entry. "New shared folder" is
+  offered by itself where the users service, everybody's app and the boxes say
+  they know the kind (accounts.md, The access record). What was last read is
+  kept on the device sealed to its key, and goes with the grant or when
+  Passwords is turned off. A folder or an entry that cannot be read just now
+  stays as it was read last, and so do the folders of an organisation whose
+  record does not read; only what is really gone goes.
+- A change says which version it was made on (`revisionDate`, as with one's own
+  entries). Where somebody else changed the entry since, theirs stays and this
+  one goes beside it, named "(changed at the same time)"; into Trash, out of it
+  and deleted for good are refused then, to be looked at again.
+- An entry in a folder is written by other people's devices, so its shape is
+  checked when it is read as when it is written (`sharing::check`). One that does
+  not pass is left out alone, the folder says how many are, and a save never
+  writes over it. An app names an entry by its id only: the member's own comes
+  before a folder's, and an id in two folders is changed in neither.
+- Deleted, an entry goes into the folder's Trash for everybody (its
+  `deletedDate`, as in a Bitwarden app) and stays there until somebody who may
+  change the folder brings it back or deletes it for good.
+- Somebody taken off a folder may have kept what they saw: the screen lists those
+  entries, to be changed where they are used. Moving an entry in names what goes
+  along: password, one-time code, passkey, older passwords.
+- Not yet: a team chosen in the screen, files attached to an entry in a folder,
+  and a leaving member's own copies.
 - The folder's items live in its namespace, whose keys go only to those
   the grant reaches, through MLS (accounts.md, Keys follow grants). That
   is where other people's keys come in, and only from their signed account
@@ -510,7 +536,10 @@ Commonty decides; Bitwarden displays.
   apps sealed to the device's RSA key.
 - Moving an item into a shared folder in a Bitwarden app (`/share`) or in
   the Passwords screen writes the record into the folder's namespace and
-  deletes it from the vault, in that order.
+  deletes it from the vault, in that order. An app sends its own copy of the
+  entry: one that has not seen the newest version is refused, and so is one
+  that does not say which it saw and leaves out anything the entry has. An
+  entry with attached files is not moved.
 - Removing someone, or narrowing their grant below Read, moves the
   namespace to a new epoch they never get, at once; their devices drop the
   collection at the next sync. What they synced before, they keep. The
@@ -680,7 +709,7 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - The lookup is made by the app itself and every address it gives is
   checked; a name with even one private address among its answers is refused
   whole, and the connection goes to the addresses that passed (no second
-  lookup, so no rebinding). No proxy, no cookies; redirects are followed by
+  lookup, so no rebinding; `core/web`, shared with Pages). No proxy, no cookies; redirects are followed by
   the server's own logic, each target checked as a name again. Only `https`
   on port 443.
 - Cached in the app's data folder on this device for 30 days, never in

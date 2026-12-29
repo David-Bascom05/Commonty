@@ -31,6 +31,10 @@ mod mac;
 #[cfg(windows)]
 mod windows;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub mod gnome;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod known;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod wayland;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod x11;
@@ -69,6 +73,15 @@ struct Live {
     hotkey_state: String,
     /// what the desktop says the shortcut is, when it says (Wayland: the person may change it in its dialog)
     trigger: Option<String>,
+    /// where the desktop lets no app set a shortcut (`gnome`): the key of the person's own, if one is set up
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    own_key: Option<Option<String>>,
+    /// where the desktop gives a shortcut only to an app it has a desktop file of (`known`)
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    known: Option<known::Known>,
+    /// how often that was set up or taken out here
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    asked: u64,
     /// how often the app was turned on or off in this sitting (`shortcut`)
     #[cfg(not(target_os = "android"))]
     turns: u64,
@@ -221,6 +234,90 @@ fn worker_command() -> Arc<dyn Fn() -> std::process::Command + Send + Sync> {
     })
 }
 
+/// Whether this process was started by the shortcut the desktop holds (`gnome`): then it is that and nothing else.
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub fn is_press() -> bool {
+    std::env::args_os().nth(1).is_some_and(|a| a == gnome::PRESS_FLAG)
+}
+
+/// Tells the running app, or the person that none runs. Returns the exit code.
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub fn press_main() -> i32 {
+    use commonty_voice_portal::{press, Sign};
+    if press(None).unwrap_or(false) {
+        return 0;
+    }
+    if let Ok(mut sign) = Sign::new(None, wayland::APP_ID) {
+        sign.show("Dictation isn't running", "Open and unlock Commonty, then press again.", false);
+        // GNOME takes a program's notices down when it ends
+        std::thread::sleep(std::time::Duration::from_secs(6));
+    }
+    1
+}
+
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+static LAYOUT: std::sync::OnceLock<gnome::Layout> = std::sync::OnceLock::new();
+
+/// How the window's toolkit reads the keyboard's map: given once, before `register`.
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub fn layout_with(read: gnome::Layout) {
+    let _ = LAYOUT.set(read);
+}
+
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+fn layout(chars: &[char]) -> Option<Vec<Vec<gnome::Sym>>> {
+    LAYOUT.get().and_then(|read| read(chars))
+}
+
+/// What the button in Settings does where the shortcut needs one, and its opposite: the shortcut of the person's own with `key`
+/// (`gnome`), or the desktop file (`known`).
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, String> {
+    let s = sitting(device)?;
+    let (own, known) = s.memory(|l: &mut Live| (l.own_key.is_some(), l.known)).ok_or("locked")?;
+    if own {
+        let key = if set { Some(key.ok_or("which key")?) } else { None };
+        match key {
+            Some(k) => gnome::set_up(&gnome::Gsettings, k)?,
+            None => gnome::remove(&gnome::Gsettings)?,
+        }
+        s.memory(|l: &mut Live| {
+            l.own_key = Some(key.map(String::from));
+            l.asked += 1;
+        });
+        return Ok(json!({ "key": key }));
+    }
+    if known.is_none() {
+        return Err("This desktop has no shortcut to set up".into());
+    }
+    let at = known::path().ok_or("Your home folder is not known")?;
+    if set { known::set_up(&at, &gnome::program()?)? } else { known::remove(&at)? }
+    // the desktop is asked again: a shortcut it gave ends with its connection
+    let closers = s.memory(|l: &mut Live| {
+        l.known = Some(known::Known { set, works: set });
+        l.asked += 1;
+        l.turns += 1;
+        std::mem::take(&mut l.closers)
+    });
+    drop(closers);
+    Ok(json!({ "ok": true }))
+}
+
+/// What Settings shows of it: none where the desktop lets the app set its shortcut.
+fn own_key(l: &Live) -> Value {
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    return match (&l.own_key, l.known) {
+        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS }),
+        (None, Some(k)) => json!({ "file": known::path().map(|p| known::shown(&p)), "set": k.set, "works": k.works }),
+        (None, None) => Value::Null,
+    };
+    #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
+    {
+        let _ = l;
+        Value::Null
+    }
+}
+
 /// What the app does when it is started with the worker flag (the first thing it does): serve the engine on
 /// standard input and output. Returns the exit code.
 pub fn worker_main() -> i32 {
@@ -305,7 +402,18 @@ fn can_hear(device: &Device) -> Result<(), String> {
     if models::hears(&store, &[]).is_some() {
         return Ok(());
     }
-    Err("Dictation needs its speech model first: download it on the Record page".into())
+    Err(NO_MODEL.into())
+}
+
+const NO_MODEL: &str = "Dictation needs its speech model first: download it on the Record page";
+
+/// The model came: that it was missing is said no more
+fn model_came(sitting: &Sitting) {
+    let _ = sitting.memory(|l: &mut Live| {
+        if l.notice.as_ref().is_some_and(|(_, said)| said == NO_MODEL) {
+            l.notice = None;
+        }
+    });
 }
 
 /// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
@@ -429,11 +537,11 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
             }
             models::choose(&store, role).map_err(|e| e.to_string())
         });
-        if let Err(e) = result {
+        match result {
+            Ok(_) if can_hear(sitting.device()).is_ok() => model_came(sitting),
             // a pause is not a failure
-            if !paused.load(Ordering::Relaxed) {
-                notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there."));
-            }
+            Err(e) if !paused.load(Ordering::Relaxed) => notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there.")),
+            _ => {}
         }
         let _ = sitting.memory(|l: &mut Live| l.download = None);
     });
@@ -1009,11 +1117,15 @@ impl DictationExt for Device {
                 Ok(answer)
             }
             Some("keepNotes") => keep_left_over(self, &api, &own, action["id"].as_str().ok_or("which notes")?),
+            #[cfg(all(target_os = "linux", not(target_os = "android")))]
+            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str()),
+            #[cfg(all(target_os = "linux", not(target_os = "android")))]
+            Some("dropShortcut") => set_shortcut(self, false, None),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger, said) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said)).unwrap_or_default();
+                let (state, notice, trigger, said, own_key) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l))).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key }))
             }
             Some("level") => {
                 let r = recorder(self)?;
