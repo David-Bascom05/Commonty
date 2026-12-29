@@ -53,6 +53,7 @@ implementation of the app. Where the two differ, it passes and the app fails.
 |---|---|
 | `guests` not among the commands Tauri allows (`754e413`) | the walk answers itself; a contract test came after |
 | Games' command missing from the isolation frame | only the walk saw it; a unit test holds it now |
+| Tauri's fetch of a large answer (8 KB, Android) missing there | only the phone's walk sees it; a unit test holds the name now |
 | `main` did not build for Android (`ad18da5`); dead code there (`5201287`) | CI built only three crates for Android; it builds the app now |
 | An unanswered unlock emptied the account: Mail, Photos, Settings' tabs gone (`4a67abf`) | unlock tests had a users service that always answered |
 | A trait's default answers dropped 18 calls (storage) | the same shape is `hooks::Service` here: promise 8 |

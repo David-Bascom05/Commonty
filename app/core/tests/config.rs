@@ -96,6 +96,11 @@ fn the_isolation_hook_passes_the_commands_only() {
         .filter(|s| !s.is_empty())
         .collect();
     assert_eq!(names, commonty_app_core::commands::COMMANDS);
+    // and one thing that is none: Tauri's fetch of a large answer, without
+    // which a phone's long lists stay empty
+    assert!(text.contains("const ANSWER = \"plugin:__TAURI_CHANNEL__|fetch\";"));
+    assert!(text.contains("if (!payload || !(allowed.has(payload.cmd) || payload.cmd === ANSWER)) {"));
+    assert_eq!(text.matches("plugin:").count(), 1, "no other plugin");
 }
 
 // every secret field (the device PIN to unlock or asked again, a password,
@@ -127,7 +132,8 @@ fn secret_fields_are_only_taken() {
     }
     // the lock card takes the PIN in the call to its caller's unlock itself,
     // and the lock screen sends what it is given
-    assert!(text.contains("const call = unlock(status.needsPin ? take(id) : null);"));
+    assert!(text.contains("const asks = needsPin() && label !== null;"));
+    assert!(text.contains("const call = unlock(asks ? take(id) : null);"));
     assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
