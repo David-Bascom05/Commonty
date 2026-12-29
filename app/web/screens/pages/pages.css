@@ -318,7 +318,7 @@
 .pages-screen .cmsg .cwho { display: flex; align-items: center; gap: 0 8px; min-height: 32px; }
 .pages-screen .cmsg .cmore { margin-left: auto; }
 .pages-screen .cedit { display: flex; flex-direction: column; gap: 6px; }
-.pages-screen .cmsg .cface { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel); color: var(--navy); font: 700 12px var(--sans); }
+.pages-screen .cmsg .cface { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel); color: var(--navy); font: 700 var(--t-xs) var(--sans); }
 .pages-screen .cmsg .cat { font-size: 12px; color: var(--ink-4); }
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* no room beside the page: a sheet over it, on a phone all of the screen */
