@@ -13,6 +13,8 @@ struct Said {
     // the other device the last recording went to, which has a model
     // what is being recorded: "dictate" or "meeting"
     recording: Option<String>,
+    /// one that failed waits for another try
+    kept: bool,
     history: Vec<Value>,
     texts: Vec<Value>,
     device: Value,
@@ -34,6 +36,7 @@ fn begin() -> Said {
         faster: false,
         left: true,
         recording: None,
+        kept: false,
         history: vec![
             json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
             json!({ "id": "h1", "text": "Buy bread and milk.", "app": "Notes", "lang": "en", "at": 1_790_000_100u64 }),
@@ -81,7 +84,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "said": s.history.len(), "own": s.own })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own })),
         // a GNOME that lets no app set a shortcut, or a KDE that does not know the app, for the settings page
         "gnome" | "setShortcut" | "dropShortcut" => {
             if action["file"] == true || s.own["file"].is_string() {
@@ -91,6 +94,11 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             }
             s.own = json!({ "key": action["key"], "keys": ["F9", "F8", "Scroll_Lock"] });
             Ok(json!({ "key": action["key"] }))
+        }
+        // one that the engine failed
+        "walk_kept" | "dropKept" => {
+            s.kept = asked("do") == "walk_kept";
+            Ok(json!({ "ok": true }))
         }
         "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning"), "run": s.recording.as_ref().map(|_| 1), "talk": s.recording.as_deref() == Some("talk") })),
         // spoken into a message of another app

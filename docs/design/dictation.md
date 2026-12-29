@@ -357,7 +357,9 @@ after ten minutes, when nothing more of it is kept: the microphone is closed,
 the text goes to history (to Notes when no history is kept) and is typed
 nowhere, and the Record page says so. Speech the engine could not recognise,
 whether it did not start, had no model, refused or stopped answering, stays in
-memory for "Try again" until the next recording or a lock.
+memory until it is tried again, thrown away (both on the Record page) or
+Commonty locks. A new recording leaves it there, and a meeting's notes wait
+with it.
 
 **Pressed while the last text is still worked out**, or while the speech
 model still loads: the microphone opens at once, and nothing said waits for
@@ -366,8 +368,8 @@ either. Each recording is worked out and typed on a second thread
 they were spoken; a text waits until the keys of the next one are let go. The
 engine does one thing at a time: the last pass of a recording goes before the
 words shown of the next, and ending or throwing away one recording never
-stops the engine at another's (`Turn`, `core/voice/run/src/live.rs`). Two
-that the engine fails are both kept, and tried in their order. A lock ends
+stops the engine at another's (`Turn`, `core/voice/run/src/live.rs`). Those
+that the engine fails are all kept, and tried in their order. A lock ends
 all of them.
 
 - Reading evdev (as Handy and OpenWhispr do) would work on every Linux

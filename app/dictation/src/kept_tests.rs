@@ -461,6 +461,64 @@ fn a_recording_the_engine_fails_is_kept_with_its_notes_and_the_person_is_told() 
 }
 
 #[test]
+fn a_recording_that_failed_outlives_the_next_ones_and_its_notes_come_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let fails = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let kept = |d: &Device| ask(d, json!({ "do": "status" })).unwrap()["kept"] == true;
+    let meet = |d: &Device, note: &str| {
+        fails.store(true, Ordering::SeqCst);
+        begin_as(d, Kind::Meeting);
+        ask(d, json!({ "do": "note", "text": note })).unwrap();
+        assert!(ask(d, json!({ "do": "stop" })).is_err());
+        fails.store(false, Ordering::SeqCst);
+    };
+    hears(&d, 1, Arc::new(Fails(fails.clone())));
+    meet(&d, "ask Sam");
+    meet(&d, "ask Kim");
+    // a dictation, and a meeting that is saved: neither takes the notes of those that wait
+    begin_as(&d, Kind::Dictation);
+    assert_eq!(ask(&d, json!({ "do": "stop" })).unwrap()["text"], "Good morning.");
+    begin_as(&d, Kind::Meeting);
+    assert!(!ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().unwrap().contains("ask "));
+    assert_eq!(meetings(&d)["left"], json!([]));
+    assert!(kept(&d));
+    let text = ask(&d, json!({ "do": "retry" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(text.contains("ask Sam") && text.contains("Good morning."), "{text}");
+    // the other is thrown away: what the person wrote is offered
+    assert!(kept(&d));
+    ask(&d, json!({ "do": "dropKept" })).unwrap();
+    assert!(!kept(&d) && ask(&d, json!({ "do": "dropKept" })).is_err());
+    assert_eq!(meetings(&d)["left"].as_array().unwrap().len(), 1);
+    // and a lock leaves none
+    meet(&d, "ask Lee");
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert!(!kept(&d));
+}
+
+// `Hears`, which fails while this says so
+struct Fails(Arc<std::sync::atomic::AtomicBool>);
+impl commonty_ai_runtime::backend::Backend for Fails {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        Hears(|| {}).describe()
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        if self.0.load(Ordering::SeqCst) {
+            return Err(commonty_ai_runtime::backend::Error::Engine("no".into()));
+        }
+        Hears(|| {}).run(job, out)
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+#[test]
 fn a_forgotten_dictation_ends_where_nothing_more_is_kept_with_its_text_kept_and_said() {
     let tmp = tempfile::tempdir().unwrap();
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));

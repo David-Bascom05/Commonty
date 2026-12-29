@@ -190,7 +190,7 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
     let Finished::Dictation(done) = r.retry(Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
     assert_eq!(done.outcome.text, "heard 16000 on the processor", "the whole recording, as it was");
     assert!(!r.has_kept(), "and gone once it is recognised");
-    // a recording kept is thrown away by a cancel and by the next one
+    // a recording kept is thrown away by a cancel, and not by the next one: nothing said is lost
     let w2 = Arc::new(worker(&fresh("kept2"), 99, "hang"));
     let r2 = Recorder::with_engines(Arc::new(Script(vec![0.5; 8000])), Engines { ears: w2, brain: None, vad: None, warm: None, anew: None });
     r2.start(Kind::Dictation, None).unwrap();
@@ -201,7 +201,7 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
     r2.start(Kind::Dictation, None).unwrap();
     assert!(r2.stop(Path::new("/nonexistent"), &ctx).is_err());
     r2.start(Kind::Dictation, None).unwrap();
-    assert!(!r2.has_kept(), "a new recording replaces the kept one");
+    assert!(r2.has_kept(), "a new recording leaves the kept one alone");
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn two_recordings_the_engine_fails_one_after_the_other_are_both_kept_and_tried_i
         assert!(r.work_out(e, Path::new("/nonexistent"), &ctx).is_err());
     }
     for n in [8000, 16_000] {
-        assert_eq!(r.kept(), Some(Kind::Meeting));
+        assert!(r.has_kept());
         let Finished::Meeting(m) = r.retry(Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a meeting") };
         assert!(m.transcript().contains(&format!("heard {n}")), "{}", m.transcript());
     }

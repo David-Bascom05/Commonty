@@ -310,6 +310,8 @@ struct Active {
     pauses: commonty_voice::pauses::Pauses,
 }
 
+pub const NONE_KEPT: &str = "There is no recording to try again";
+
 /// A recording that is over and not worked out yet (`Recorder::work_out`). Dropped, nothing of it is left.
 pub struct Ended {
     kind: Kind,
@@ -347,9 +349,9 @@ pub struct Recorder {
     command: Mutex<Option<Supervision>>,
     // how many recordings were begun: the last one's number
     runs: std::sync::atomic::AtomicU64,
-    // a recording the engine could not recognise, in memory only, for one more try (`retry`)
-    // (more than one only where they overlapped)
-    kept: Mutex<VecDeque<(Kind, Vec<f32>)>>,
+    // the recordings the engine could not recognise, in memory only, for another try (`end_kept`): what each was to be saved as
+    // (`Context::id`), and its sound
+    kept: Mutex<VecDeque<(Kind, String, Vec<f32>)>>,
     turn: Arc<Turn>,
     // the words of a dictation so far, while it is spoken (zeroed when it ends), and what to expect of it
     heard: Mutex<Arc<Mutex<String>>>,
@@ -410,24 +412,31 @@ impl Recorder {
         !self.kept.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
-    /// What `retry` would try.
-    pub fn kept(&self) -> Option<Kind> {
-        self.kept.lock().unwrap_or_else(|e| e.into_inner()).front().map(|k| k.0)
+    /// Whether the one that was to be saved as `id` is kept.
+    pub fn keeps(&self, id: &str) -> bool {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k.1 == id)
     }
 
-    /// One more try with the recording the engine could not recognise; the first of them.
+    /// The first of those kept, for one more `work_out`, and the id it was to be saved as.
+    pub fn end_kept(&self) -> Option<(Ended, String)> {
+        let (kind, id, mut pcm) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).pop_front()?;
+        let mut buf = AudioBuffer::new(pcm.len().div_ceil(commonty_voice::audio::RATE as usize));
+        buf.push(&pcm);
+        pcm.iter_mut().for_each(|s| *s = 0.0);
+        Some((Ended { kind, buf: Arc::new(Mutex::new(buf)), hearing: None, heard: Arc::default() }, id))
+    }
+
+    /// One more try with it.
     pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String> {
-        let (kind, mut pcm) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).pop_front().ok_or("There is no recording to try again")?;
-        let result = self.finish(kind, &pcm, None, dir, ctx);
-        self.settle(kind, &mut pcm, &result);
-        result.map_err(|e| e.to_string())
+        let (e, _) = self.end_kept().ok_or(NONE_KEPT)?;
+        self.work_out(e, dir, ctx)
     }
 
     // zeroes the audio, unless the engine failed it (it did not start, has no model, said no or did not answer): then it is kept
     // in memory for `retry`. With no speech in it there is nothing to try again
-    fn settle(&self, kind: Kind, pcm: &mut Vec<f32>, result: &Result<Finished, Refused>) {
+    fn settle(&self, kind: Kind, id: &str, pcm: &mut Vec<f32>, result: &Result<Finished, Refused>) {
         if matches!(result, Err(Refused::Engine(_))) {
-            self.kept.lock().unwrap_or_else(|e| e.into_inner()).push_back((kind, std::mem::take(pcm)));
+            self.kept.lock().unwrap_or_else(|e| e.into_inner()).push_back((kind, id.into(), std::mem::take(pcm)));
         } else {
             pcm.iter_mut().for_each(|s| *s = 0.0);
         }
@@ -476,8 +485,6 @@ impl Recorder {
         if active.is_some() {
             return Err("Already recording".into());
         }
-        // a new recording replaces the one kept for another try
-        self.drop_kept();
         let seconds = if kind == Kind::Meeting { MEETING_SECONDS } else { MAX_SECONDS };
         let buf = Arc::new(Mutex::new(AudioBuffer::new(seconds)));
         let sink_buf = buf.clone();
@@ -538,7 +545,7 @@ impl Recorder {
         let kind = e.kind;
         drop(e);
         self.forget();
-        self.settle(kind, &mut pcm, &result);
+        self.settle(kind, ctx.id, &mut pcm, &result);
         result.map_err(|e| e.to_string())
     }
 
@@ -566,17 +573,11 @@ impl Recorder {
         self.throw_away(a);
     }
 
-    /// Throws the recording away, and the one kept for another try.
+    /// Throws the recording away, and those kept for another try.
     pub fn cancel(&self) {
-        self.drop_kept();
+        while self.end_kept().is_some() {}
         let a = self.active.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.throw_away(a);
-    }
-
-    fn drop_kept(&self) {
-        for (_, mut pcm) in self.kept.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
-            pcm.iter_mut().for_each(|s| *s = 0.0);
-        }
     }
 
     fn throw_away(&self, a: Option<Active>) {

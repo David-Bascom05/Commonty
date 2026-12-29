@@ -19,13 +19,14 @@ crate: impl Recorder
 crate: impl Recorder :: pub fn cancel(&self)
 crate: impl Recorder :: pub fn cancel_run(&self, run: u64)
 crate: impl Recorder :: pub fn end(&self) -> Result<Ended, String>
+crate: impl Recorder :: pub fn end_kept(&self) -> Option<(Ended, String)>
 crate: impl Recorder :: pub fn end_run(&self, run: u64) -> Result<Ended, String>
 crate: impl Recorder :: pub fn goes_on(&self, run: u64) -> bool
 crate: impl Recorder :: pub fn has_kept(&self) -> bool
 crate: impl Recorder :: pub fn heard(&self) -> String
 crate: impl Recorder :: pub fn hint(&self, languages: Vec<String>, context: Vec<String>)
 crate: impl Recorder :: pub fn is_full(&self, run: u64) -> bool
-crate: impl Recorder :: pub fn kept(&self) -> Option<Kind>
+crate: impl Recorder :: pub fn keeps(&self, id: &str) -> bool
 crate: impl Recorder :: pub fn level(&self) -> f32
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn quiet(&self, run: u64) -> Option<std::time::Duration>
@@ -42,6 +43,7 @@ crate: impl Recorder :: pub fn use_helper(&self, helper: Arc<dyn Backend>)
 crate: impl Recorder :: pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder
 crate: impl Recorder :: pub fn work_out(&self, mut e: Ended, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: pub const MEETING_SECONDS: usize
+crate: pub const NONE_KEPT: &str
 crate: pub enum Finished
 crate: pub enum Finished :: Dictation(Box<Dictated>)
 crate: pub enum Finished :: Meeting(Meeting)
