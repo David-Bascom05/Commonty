@@ -103,6 +103,9 @@ function sortAhead(all, on, done) {
   turn();
 }
 
+// the largest file Files opens from a space (VIEW_LIMIT)
+const OPENS = 16 * 1024 * 1024;
+
 export const files = {
   frame: "app",
   service: "Files",
@@ -324,14 +327,17 @@ export const files = {
         el("div", { className: "fs-ways" }, w.now ? way(`Save to ${base(w.now)}`, "now", true) : null, way(`Save in ${spaceOf(w)} as ${base(w.name)}`, "again", !w.now), way("Save in My files", "mine"),
           el("c-button", { label: "Throw away", variant: "secondary", size: "small", full: true, onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
     };
-    // the person's own files, by the names the device knows them by
-    const keeps = (l) => l.map((t) => ({ app: "files", id: t.folder ? `${t.name}/` : t.name, title: base(t.name) }));
+    // the person's own files, by the names the device knows them by; a space's
+    // by its item too, and a folder there by its name (shared/opened.rs, Pin)
+    const keeps = (l) => l.map((t) => ({ app: "files", id: `${key ? `//${key}/${t.folder ? "" : t.namespace}/` : ""}${t.name}${t.folder ? "/" : ""}`, title: base(t.name) }));
     // kept itself, or in a folder that is
     const keptBy = (t) => {
-      if (!mine || view === "trash" || t.app) return null;
-      const [{ id }] = keeps([t]);
-      return here.kept()?.things.find((k) => k.app === "files" && (k.id === id || (k.id.endsWith("/") && id.startsWith(k.id)))) ?? null;
+      if (view === "apps" || view === "trash" || t.app) return null;
+      const [{ id }] = keeps([t]), at = key ? `//${key}//${t.name}` : id;
+      return here.kept()?.things.find((k) => k.app === "files" && (k.id === id || (k.id.endsWith("/") && at.startsWith(k.id)))) ?? null;
     };
+    // what is not sent yet is here anyway, and what a space does not open is no use here
+    const stays = (l) => l.every((t) => t.folder || (t.namespace && !t.unsent && t.size <= OPENS));
     const keepItem = (l) => (l.some((t) => { const k = keptBy(t); return t.fresh || t.twin || (k && k.id !== keeps([t])[0].id); }) ? null : here.item(keeps(l)));
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
@@ -346,6 +352,7 @@ export const files = {
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
+      ...(key && stays(l) && !l.some((t) => t.up || t.fresh) ? ["-", keepItem(l)] : []),
       ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         moves(l) ? { label: "Move", icon: "folder", onpick: move } : null] : []),
       ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),

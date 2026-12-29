@@ -93,6 +93,10 @@ MAY = {
         "the users service, asked now, says the account is in no such space": "space_read_behind",
         "the account removed this device: made again from the boxes": "space_lists_forget",
     },
+    "app/device/src/shared/opened.rs": {
+        "this device's sealed copy of an opened file its own list no longer has; the space's file stays on the boxes": "opened_change_held",
+        "the account removed this device: copies of files that are on the boxes": "opened_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/device/src/tvs.rs": {"the record of a TV that the users service has as removed, which it said just now": "forget_tv"},
     "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
