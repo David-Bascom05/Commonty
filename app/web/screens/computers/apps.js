@@ -8,7 +8,7 @@ import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast } from "../../app.js";
 
 const ask = (action) => invoke("computers", { action });
-const BUSY = { installing: "Installing", updating: "Updating", removing: "Removing" };
+const BUSY = { installing: "Installing", updating: "Updating", removing: "Removing", starting: "Starting" };
 let timer = 0;
 
 // the menu's code is read when first needed
@@ -67,7 +67,7 @@ export const computerApps = {
       const has = a.password ? [{ label: "Copy password", onpick: () => password(a) }] : [];
       const removing = { label: "Remove", danger: true, onpick: () => remove(a) };
       const end = doing.has(a.id) || BUSY[a.state]
-        ? [el("span", { className: "cp-quiet", role: "status" }, el("span", { className: "c-spin", ariaHidden: "true" }), ` ${BUSY[a.state] ?? "Asking"}…`)]
+        ? [el("span", { className: "cp-quiet", role: "status" }, el("span", { className: "c-spin", ariaHidden: "true" }), `${BUSY[a.state] ?? "Asking"}…`)]
         : { none: () => [Object.assign(button("Install", () => tell(a, "appInstall")), { disabled: Boolean(a.not) })],
             running: () => [button(a.web ? "Open" : "Copy address", () => open(a)), more([...has, { label: "Stop", onpick: () => tell(a, "appStop") }, removing])],
             stopped: () => [button("Start", () => tell(a, "appStart")), more([...has, removing])],

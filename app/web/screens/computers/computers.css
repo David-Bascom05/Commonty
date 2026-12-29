@@ -65,6 +65,7 @@
 .cp-with .lab { display: block; }
 .cp-with .note { font-size: var(--t-sm); color: var(--ink-2); }
 .cp-apps { max-width: 760px; margin-top: var(--s5); }
+.cp-apps .cp-acts .cp-quiet { display: inline-flex; align-items: center; gap: var(--s1); padding: 0 4px; }
 .cp-apps h2 { margin-top: var(--s6); }
 .cp-pop .lab { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .cp-images { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -19,6 +19,7 @@ crate::apps: #[derive(Deserialize)] pub struct Container :: pub image: String
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub keeps: BTreeMap<String, String>
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub name: String
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub runs_as: Option<u32>
+crate::apps: #[derive(Deserialize)] pub struct Container :: pub tag: String
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub up: Vec<String>
 crate::apps: #[derive(Deserialize)] pub struct Recipe
 crate::apps: #[derive(Deserialize)] pub struct Recipe :: pub about: String

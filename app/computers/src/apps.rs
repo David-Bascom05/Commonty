@@ -54,9 +54,13 @@ pub struct Container {
     pub image: String,
     /// the same image at each, the first asked first
     pub from: Vec<String>,
+    /// what its maker calls the newest of this series: the weekly job asks
+    /// for its hash (.github/apps_newer.py), a computer never does
+    pub tag: String,
     /// folders of the app's data, and where it finds them
     pub keeps: BTreeMap<String, String>,
-    /// settings; `@password` and `@key` are made on the computer
+    /// settings; `@password` and `@key` are made on the computer, the same
+    /// in all of one app's
     pub env: BTreeMap<String, String>,
     /// the user and group inside, where it does not start as root
     #[serde(default)]
@@ -88,13 +92,13 @@ impl Recipe {
             if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
                 return no("an image without its hash");
             }
-            if !plain(&c.name, "") || c.from.is_empty() || !c.from.iter().all(|f| f.contains('.') && plain(f, "-._/")) {
+            if !plain(&c.name, "") || !plain(&c.tag, "-.") || c.from.is_empty() || !c.from.iter().all(|f| f.contains('.') && plain(f, "-._/")) {
                 return no("an image's name");
             }
             if !c.keeps.iter().all(|(k, at)| folders.insert(k) && plain(k, "-") && at.starts_with('/') && !at.contains("..") && plain(at, "-._/")) {
                 return no("a folder");
             }
-            if !c.env.iter().all(|(k, v)| plain(k, "_") && (["@password", "@key"].contains(&v.as_str()) || plain(v, "-._/:, "))) {
+            if !c.env.iter().all(|(k, v)| plain(k, "_") && (["@password", "@key"].contains(&v.as_str()) || plain(v, "-._/:, '$[]();") && !v.contains("$("))) {
                 return no("a setting");
             }
             if c.up.is_empty() || !c.up.iter().chain(&c.command).all(|w| plain(w, "-._/:=,")) {
@@ -148,7 +152,10 @@ impl Recipe {
         if !c.command.is_empty() {
             u += &format!("Exec={}\n", c.command.join(" "));
         }
-        u + "[Service]\nEnvironment=CONTAINERS_STORAGE_CONF=%h/.config/commonty-apps/storage.conf\nRestart=always\nRestartSec=5\nTimeoutStartSec=300\n[Install]\nWantedBy=default.target\n"
+        // after a cut of the power all are still in the store, and the first is
+        // not replaced while another names it
+        let clear = if n == 0 && self.containers.len() > 1 { format!("ExecStartPre=-/usr/bin/podman rm -f -i --depend {}\n", named(c)) } else { String::new() };
+        u + "[Service]\n" + &clear + "Environment=CONTAINERS_STORAGE_CONF=%h/.config/commonty-apps/storage.conf\nRestart=always\nRestartSec=5\nTimeoutStartSec=300\n[Install]\nWantedBy=default.target\n"
     }
 
     // what apps.sh reads of it
@@ -191,7 +198,7 @@ struct Is<'a> {
 fn is(line: &str) -> Option<Is<'_>> {
     let mut w = line.splitn(6, ' ');
     let (app, state) = (w.next()?, w.next()?);
-    if !["installing", "updating", "removing", "running", "down", "stopped", "gone", "failed"].contains(&state) {
+    if !["installing", "updating", "removing", "running", "starting", "down", "stopped", "gone", "failed"].contains(&state) {
         return None;
     }
     let (rev, series, port) = (w.next()?.parse().ok()?, w.next()?, w.next()?.parse().ok()?);
@@ -252,8 +259,8 @@ pub fn due(said: &str) -> Vec<(String, &'static str)> {
     said.lines().skip(1).filter_map(is).filter_map(|i| {
         let r = all.iter().find(|r| r.id == i.app)?;
         match i.state {
-            // a Reset took its images and Podman
-            "gone" if i.why.is_empty() && follows(r, &i) => Some((i.app.to_string(), "install")),
+            // a Reset took its images and Podman; tried each day until it is back
+            "gone" if follows(r, &i) => Some((i.app.to_string(), "install")),
             // one that failed is not tried again by itself with the same recipe
             "running" | "down" if i.why.is_empty() && follows(r, &i) && r.rev > i.rev => Some((i.app.to_string(), "update")),
             _ => None,
@@ -347,6 +354,8 @@ mod tests {
             assert!(units[0].contains(&format!("PublishPort=127.0.0.1:@PORT@:{}\n", r.port)));
             assert_eq!(all.matches("NoNewPrivileges=true").count(), units.len());
             assert!(!all.contains("Privileged") && !all.contains("Network=host") && !all.contains("@password") && !all.contains("@key"));
+            // several come back after a cut of the power
+            assert_eq!(units[0].contains("ExecStartPre=-/usr/bin/podman rm -f -i --depend "), units.len() > 1);
             // nothing of its owner's but its own folders
             assert!(all.lines().filter(|l| l.starts_with("Volume=")).all(|l| l.starts_with(&format!("Volume=%h/apps/{}/", r.id))));
         }
@@ -377,6 +386,7 @@ mod tests {
         let (rev, series) = (r.rev, &r.series);
         let go = |state: &str, rev: u32, series: &str, why: &str| due(&format!("room 1 1 1 1 debian\npostgres {state} {rev} {series} 5432 {why}\n"));
         assert_eq!(go("gone", rev, series, ""), [("postgres".to_string(), "install")]);
+        assert_eq!(go("gone", rev, series, "no network"), [("postgres".to_string(), "install")]);
         assert_eq!(go("running", rev, series, ""), []);
         assert_eq!(go("running", rev + 1, series, ""), [], "another device of its owner has a newer app");
         assert_eq!(go("gone", rev + 1, series, ""), []);

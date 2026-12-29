@@ -39,7 +39,18 @@ one() {
   elif [ ! -d "$store" ] || ! command -v podman >/dev/null; then echo "$a gone $is $why"
   else
     s=running
-    for c in $(services "$a"); do user is-active -q "commonty-$a-$c.service" || s=down; done
+    # the first that is not up says how it is
+    for c in $(services "$a"); do
+      case "$(user show -P ActiveState "commonty-$a-$c.service")" in
+        active) ;;
+        activating) if [ "$(user show -P NRestarts "commonty-$a-$c.service")" -gt 5 ]; then s=down; else s=starting; fi; break ;;
+        *) s=down; break ;;
+      esac
+    done
+    # a Reset took its images, and another app has the store again already
+    if [ "$s" != running ]; then
+      for i in $(sed -n "s/^Image=//p" "$quadlets/commonty-$a"-*.container 2>/dev/null); do podman image exists "$i" || s=gone; done
+    fi
     echo "$a $s $is $why"
   fi
 }
@@ -91,7 +102,8 @@ up() {
 }
 exec 9>"$all/lock"
 flock 9
-rm -f "$me/failed"
+# what one cut off left
+rm -rf "$me/failed" "$all"/.new.*
 
 if [ "$what" = remove ] || [ "$what" = wipe ]; then
   down
@@ -124,7 +136,11 @@ try as_root install -d -m 711 /var/lib/commonty-apps
 try as_root install -d -m 700 -o "$(id -un)" "$store"
 # they run while nobody is logged in
 loginctl enable-linger 2>/dev/null || try as_root loginctl enable-linger "$(id -un)"
-printf "[storage]\ndriver = \"overlay\"\ngraphroot = \"%s\"\nrunroot = \"%s/commonty-apps\"\n" "$store" "$XDG_RUNTIME_DIR" >"$CONTAINERS_STORAGE_CONF"
+# without root only the last line counts; in the home folder the images would
+# be in every backup
+printf "[storage]\ndriver = \"overlay\"\ngraphroot = \"%s\"\nrunroot = \"%s/commonty-apps\"\nrootless_storage_path = \"%s\"\n" "$store" "$XDG_RUNTIME_DIR" "$store" >"$CONTAINERS_STORAGE_CONF"
+at=$(podman info --format "{{.Store.GraphRoot}}" 2>/dev/null || true)
+if [ "$at" != "$store" ]; then fail "Podman keeps its images in ${at:-no place}, not in $store"; fi
 
 # each by its hash, from the first place that gives it: what has another hash
 # is no answer

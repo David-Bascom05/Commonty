@@ -1,0 +1,52 @@
+# The one-click apps' weekly look at what their makers have published
+# (docs/design/compute-apps.md): the newer hashes as a pull request, for a
+# person to read and land. Nothing reaches a computer but by an app release.
+# No secrets beyond the workflow's own token
+name: apps-newer
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: apps-newer
+  cancel-in-progress: false
+
+jobs:
+  newer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - name: What is newer
+        shell: bash
+        run: |
+          set -euo pipefail
+          said="$RUNNER_TEMP/said.md"
+          failed=0
+          python3 .github/apps_newer.py > "$said" || failed=1
+          cat "$said"
+          if ! git diff --quiet; then
+            hash=$(git hash-object app/computers/src/apps.json)
+            branch="apps-newer/${hash:0:12}"
+            if [ -z "$(git ls-remote origin "refs/heads/$branch")" ]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git switch -c "$branch"
+              git commit -qam "Computers: newer images of the one-click apps"
+              git push origin "$branch"
+              gh pr create --draft --title "Computers: newer images of the one-click apps" --body-file "$said"
+            fi
+          fi
+          exit "$failed"
