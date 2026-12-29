@@ -133,7 +133,7 @@
 .ph-album .name { font-weight: 600; }
 .ph-album .meta { font-size: 13px; color: var(--ink-4); }
 .ph-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
-/* Import, Backup and Trash: the window's whole width and height, cards in
+/* Import: the window's whole width and height, cards in
    columns, the wide one taking what height is left */
 .ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
@@ -144,19 +144,16 @@
 /* Backup and Trash is higher than a low window: one page that scrolls */
 .ph-page.ph-full.ph-grows { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
 .ph-grows .ph-main { height: auto; }
-.ph-cards.backup { grid-template-rows: 1fr auto; }
+.ph-set { background: var(--ground); }
 .ph-card .ph-tools { margin-top: auto; padding-top: 6px; }
-.ph-folders { display: flex; flex-direction: column; }
-.ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
-.ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
 @media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
 @media (max-width: 720px) {
   .ph-page.ph-full { height: auto; overflow: visible; }
   .ph-full .ph-main { height: auto; }
-  .ph-cards, .ph-cards.backup, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .ph-cards, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   /* the menu is one row above the page, moved sideways */
   .ph-page { flex-direction: column; }
   .ph-page .ph-nav { flex: none; flex-direction: row; gap: 20px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }

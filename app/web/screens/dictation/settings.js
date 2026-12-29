@@ -34,7 +34,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   const keyNote = el("c-notice", { hidden: true });
   // where the desktop lets no app set a shortcut (GNOME before 48), one is added to the person's own there; where it gives one only to
   // an app it has a file of (KDE, an AppImage), the file is made
-  const keyRow = el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
+  const keyRow = el("c-row", { icon: "mic", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
     end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) });
   const KEY_NAMES = { Scroll_Lock: "Scroll Lock" };
   const name = (k) => KEY_NAMES[k] ?? k;
@@ -55,18 +55,18 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     if (!own.keys) {
       const set = el("c-button", { label: "Set up the shortcut", size: "small", hidden: own.works, onclick: () => change(set, { do: "setShortcut" }) });
       const remove = el("c-button", { label: "Remove", size: "small", variant: "secondary", hidden: !own.set, onclick: () => change(remove, { do: "dropShortcut" }) });
-      ownRow.replaceChildren(el("c-row", { icon: "key", title: own.works ? "Shortcut set up" : "Set up the shortcut",
+      ownRow.replaceChildren(el("c-row", { icon: "mic", title: own.works ? "Shortcut set up" : "Set up the shortcut",
         meta: `${own.works ? "A small file in your home folder tells" : "Puts a small file into your home folder that tells"} your desktop about Commonty: ${own.file}`, end: el("span", { className: "dic-fix" }, set, remove) }));
       return;
     }
     if (own.key) {
       const remove = el("c-button", { label: "Remove", size: "small", variant: "secondary", onclick: () => change(remove, { do: "dropShortcut" }) });
-      ownRow.replaceChildren(el("c-row", { icon: "key", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop. Stay in the window and press no keys until it has written", end: remove }));
+      ownRow.replaceChildren(el("c-row", { icon: "mic", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop. Stay in the window and press no keys until it has written", end: remove }));
       return;
     }
     const pick = el("c-select", { bare: true, size: "small", label: "Key", value: own.keys[0], options: own.keys.map((k) => ({ value: k, label: name(k) })) });
     const set = el("c-button", { label: "Set up the shortcut", size: "small", onclick: () => change(set, { do: "setShortcut", key: pick.value }) });
-    ownRow.replaceChildren(el("c-row", { icon: "key", title: "Shortcut", meta: "Added to your own shortcuts in GNOME. Your other apps no longer get this key", end: el("span", { className: "dic-fix" }, pick, set) }));
+    ownRow.replaceChildren(el("c-row", { icon: "mic", title: "Shortcut", meta: "Added to your own shortcuts in GNOME. Your other apps no longer get this key", end: el("span", { className: "dic-fix" }, pick, set) }));
   };
   const tellKey = async () => {
     try {
@@ -113,6 +113,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   const word = field("A word", { placeholder: "A name or word to get right", maxlength: 80 });
   const heard = field("Heard as", { placeholder: "Heard as", maxlength: 80 });
   const written = field("Written as", { placeholder: "Written as", maxlength: 80 });
+  const add = (title, onclick) => el("c-button", { label: "Add", title, variant: "secondary", size: "small", onclick });
   const addWord = () => {
     if (word.value.trim()) { v.words.push({ text: word.value.trim(), edited: now(), deleted: false }); word.value = ""; saveVocab(); drawWords(); }
   };
@@ -144,8 +145,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }))),
     block("Words and corrections", words, el("div", { className: "card rows" },
-      el("c-row", { icon: "plus", title: "Add a word", end: word, action: "Add", onclick: addWord }),
-      el("c-row", { icon: "plus", title: "Add a correction", end: el("span", { className: "dic-fix" }, heard, written), action: "Add", onclick: addFix }))),
+      el("c-row", { icon: "plus", title: "Add a word", end: el("span", { className: "dic-fix" }, word, add("Add the word", addWord)) }),
+      el("c-row", { icon: "plus", title: "Add a correction", end: el("span", { className: "dic-fix" }, heard, written, add("Add the correction", addFix)) }))),
     a.modes.length ? block("Apps", apps) : null,
     s.apps?.length ? block("Line breaks", lines) : null,
   ];

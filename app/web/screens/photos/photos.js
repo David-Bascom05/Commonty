@@ -9,6 +9,7 @@
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
+import { section } from "../appsettings.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
@@ -1248,47 +1249,40 @@ export const photoSettings = {
   render() {
     // nothing is chosen until this device has said what is set
     let kept = 0;
-    const days = el("select", { id: "trash-days", disabled: true, onchange: async () => {
+    const days = el("c-select", { id: "trash-days", label: "Keep photos in Trash for", bare: true, size: "small", disabled: true, options: [], onchange: async () => {
       try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); kept = Number(days.value); toast("Saved"); } catch (e) { days.value = kept; fail(e); }
     } });
     ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
       kept = k.days;
-      days.append(...[...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => el("option", { value: d, text: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days`, selected: d === kept })));
-      days.disabled = false;
+      days.update({ options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })), value: String(kept), disabled: false });
     }).catch(fail);
-    const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
-    const folders = el("div", { className: "ph-folders" });
-    const state = el("p", { className: "ph-status" });
+    const folders = el("div", { className: "card rows" });
     let polling = 0;
     const show = (b) => {
-      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
-        el("button", { type: "button", className: "ph-btn", text: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
-        : [el("p", { className: "ph-status", text: "No folders yet" })]));
-      state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
+      const state = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
         : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
+      const now = el("c-row", { icon: "upload", title: "Back up now", meta: state, action: "Back up" });
+      now.onaction = () => ask("backupNow");
+      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => {
+        return el("c-row", { icon: "folder", title: f.name, end: el("c-button", { label: "Stop", title: `Stop backing up ${f.name}`, variant: "secondary", size: "small", onclick: () => ask("backupRemove", { at: f.at }) }) });
+      }) : [el("c-row", { icon: "folder", title: "No folders yet" })]), now);
       clearTimeout(polling);
       if (b.running) polling = setTimeout(() => ask("backupView"), 1000);
     };
     const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
     ready().then(() => ask("backupView"));
     photoSettings.leave = () => clearTimeout(polling);
-    const backup = card("Backup from this computer", folders, state,
-      el("div", { className: "ph-tools" },
-        el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
-        el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
-    backup.classList.add("wide");
+    const backup = el("section", { className: "sect" }, el("div", { className: "sect-head" }, el("h2", { text: "Backup from this computer" }),
+      el("c-button", { label: "Add a folder", icon: "plus", variant: "secondary", size: "small", onclick: () => ask("backupAdd") })), folders);
     backup.dataset.monty = "photos.backup-panel";
-    const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
-      el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
-    onDevice.classList.add("wide");
-    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main ph-set" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
-      el("div", { className: "ph-cards backup" }, backup,
-        onDevice,
-        card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
-          el("p", { text: "Photos in Trash count against your storage until they leave it." })),
-        card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
+      el("c-sections", {}, backup,
+        section("On this device", ...[["timeline", "All photos", "photos", "Opens without a connection. New photos come by themselves"], ["favourites", "Favourites", "star"]].map(([id, title, sign, meta]) =>
+          el("c-row", { icon: sign, title, meta, end: here.button([{ app: "photos", id, title }]) }))),
+        section("Trash", el("c-row", { icon: "trash", title: "Keep photos in Trash for", meta: "They count against your storage until they leave it", end: days })),
+        section("Hidden", el("c-row", { icon: "lock", title: "Hidden photos", meta: "They stay out of the timeline and open with this device's PIN or fingerprint" })))));
   },
 };
 
