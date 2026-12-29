@@ -231,3 +231,54 @@ fn the_recording_is_kept_too_when_the_engine_does_not_start_or_cannot_load_its_m
     assert_eq!(done.outcome.text, "heard 16000");
     assert!(!r.has_kept());
 }
+
+#[test]
+fn what_is_said_while_the_model_still_loads_is_heard_whole() {
+    let start: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(|| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_commonty-voice-stand-in"));
+        c.env("COMMONTY_TEST_START", "slow");
+        c
+    });
+    let w = Arc::new(Worker::new(start, Init { dir: String::new(), brain: false }));
+    let r = Recorder::with_engines(Arc::new(Script(vec![0.5; 16_000])), Engines { ears: w, brain: None, vad: None, warm: None, anew: None });
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r1", title: "t", now: 1, notes: &[] };
+    // the first, and another one: both begin and end before the model is there
+    let t = std::time::Instant::now();
+    let ended: Vec<_> = (0..2).map(|_| r.start(Kind::Dictation, None).and_then(|run| r.end_run(run)).unwrap()).collect();
+    assert!(t.elapsed() < Duration::from_millis(900), "nobody waits for it: {:?}", t.elapsed());
+    for e in ended {
+        let Finished::Dictation(done) = r.work_out(e, Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
+        assert!(done.outcome.text.to_lowercase().starts_with("heard 16000"), "{}", done.outcome.text);
+    }
+    assert!(t.elapsed() >= Duration::from_secs(1), "it was slow");
+}
+
+#[test]
+fn two_recordings_the_engine_fails_one_after_the_other_are_both_kept_and_tried_in_their_order() {
+    let w = Arc::new(worker(&fresh("both"), 4, "hang"));
+    let r = Recorder::with_engines(Arc::new(Longer(Default::default())), Engines { ears: w, brain: None, vad: None, warm: None, anew: None });
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r1", title: "t", now: 1, notes: &[] };
+    let ended: Vec<_> = (0..2).map(|_| r.start(Kind::Meeting, None).and_then(|run| r.end_run(run)).unwrap()).collect();
+    // each is asked for twice, and each time the process hangs
+    for e in ended {
+        assert!(r.work_out(e, Path::new("/nonexistent"), &ctx).is_err());
+    }
+    for n in [8000, 16_000] {
+        assert_eq!(r.kept(), Some(Kind::Meeting));
+        let Finished::Meeting(m) = r.retry(Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a meeting") };
+        assert!(m.transcript().contains(&format!("heard {n}")), "{}", m.transcript());
+    }
+    assert!(!r.has_kept());
+}
+
+/// Each recording is half a second longer than the one before.
+struct Longer(std::sync::atomic::AtomicUsize);
+impl Source for Longer {
+    fn open(&self, _: Option<&str>, mut sink: Sink) -> Result<Box<dyn Capture>, String> {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        sink(&vec![0.5; 8000 * n]);
+        Ok(Box::new(Open))
+    }
+}

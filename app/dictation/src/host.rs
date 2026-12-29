@@ -2,9 +2,11 @@
 //! of the app, over the device's recorder and saves, with the system's own part (the
 //! app in front, typing, pasting) given by a `Platform`.
 use super::*;
-use commonty_voice::dictator::{Host, TypeError};
+use commonty_voice::dictator::{Host, Said, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::settings::Account;
+use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// What a system supplies.
 pub(crate) trait Platform {
@@ -19,6 +21,88 @@ pub(crate) trait Platform {
     fn as_heard(&self) -> bool {
         false
     }
+    /// A dictation has begun whose text will be typed (`Typist::begun`), or none is left to type
+    fn ready(&mut self, _soon: bool) {}
+}
+
+enum Work {
+    Begun,
+    Over,
+    Said(Said, Box<Spoken>),
+}
+
+/// The thread that works recordings out and types them, one after the other in the order they were spoken. The shortcut's own thread
+/// never waits for it: the next press opens the microphone at once. It ends when this is dropped.
+pub(crate) struct Typist {
+    to: Sender<Work>,
+    left: Arc<AtomicUsize>,
+}
+
+/// What the thread has to do.
+pub(crate) struct Queue {
+    from: Receiver<Work>,
+    left: Arc<AtomicUsize>,
+    id: String,
+}
+
+impl Typist {
+    /// `body` makes the system's own part and gives it to `Queue::type_all`.
+    pub fn new(sitting: &Sitting, id: &str, body: impl FnOnce(&Sitting, Queue) + Send + 'static) -> Typist {
+        let (to, from) = channel();
+        let left = Arc::new(AtomicUsize::new(0));
+        let queue = Queue { from, left: left.clone(), id: id.to_string() };
+        sitting.device().behind(APP, move |sitting| body(sitting, queue));
+        Typist { to, left }
+    }
+
+    /// A dictation has begun: each is followed by its recording, or by `over`.
+    #[cfg(target_os = "linux")]
+    pub fn begun(&self) {
+        let _ = self.to.send(Work::Begun);
+    }
+
+    /// It was ended by something else, and nothing of it is typed.
+    #[cfg(target_os = "linux")]
+    pub fn over(&self) {
+        let _ = self.to.send(Work::Over);
+    }
+
+    /// Whether something is still worked out or typed.
+    #[cfg(target_os = "linux")]
+    pub fn busy(&self) -> bool {
+        self.left.load(Ordering::SeqCst) > 0
+    }
+
+    fn said(&self, said: Said, spoken: Spoken) {
+        self.left.fetch_add(1, Ordering::SeqCst);
+        if self.to.send(Work::Said(said, Box::new(spoken))).is_err() {
+            self.left.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Queue {
+    pub fn type_all(self, sitting: &Sitting, platform: &mut impl Platform) {
+        let mut begun = 0usize;
+        for work in &self.from {
+            match work {
+                Work::Begun => {
+                    begun += 1;
+                    platform.ready(true);
+                    continue;
+                }
+                Work::Over => {}
+                Work::Said(said, spoken) => {
+                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken) });
+                    self.left.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            begun = begun.saturating_sub(1);
+            if begun == 0 {
+                platform.ready(false);
+            }
+        }
+    }
 }
 
 pub(crate) struct Hosted<'a, P: Platform> {
@@ -26,6 +110,10 @@ pub(crate) struct Hosted<'a, P: Platform> {
     pub sitting: &'a Sitting,
     pub id: &'a str,
     pub platform: &'a mut P,
+    /// who works out and types what is said; None: whoever ends the recording
+    pub typist: Option<&'a Typist>,
+    /// the recording to work out, where it has ended already
+    pub spoken: Option<Spoken>,
 }
 
 impl<P: Platform> Hosted<'_, P> {
@@ -66,10 +154,27 @@ impl<P: Platform> Host for Hosted<'_, P> {
 
     fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String> {
         let as_heard = self.platform.as_heard();
-        let done = self.with_api(|a| finish_recording(self.sitting.device(), a, self.id, app, as_heard, Take::Run(run)))?;
+        let ended = self.spoken.take();
+        let done = self.with_api(|a| {
+            let spoken = ended.map_or_else(|| end_recording(self.sitting.device(), a, self.id, as_heard, Take::Run(run)), Ok)?;
+            work_out(self.sitting.device(), a, self.id, app, spoken)
+        })?;
         // locked or turned off while the engine was at it: what was said is in history, and nothing is typed any more
         self.still()?;
         Ok(done["text"].as_str().unwrap_or("").to_string())
+    }
+
+    fn hand_over(&mut self, said: Said) {
+        let Some(typist) = self.typist else { return said.deliver(self) };
+        let as_heard = self.platform.as_heard();
+        match self.with_api(|a| end_recording(self.sitting.device(), a, self.id, as_heard, Take::Run(said.run))) {
+            Ok(spoken) => typist.said(said, spoken),
+            Err(e) => self.note(&e),
+        }
+    }
+
+    fn talking(&self) -> bool {
+        recorder(self.sitting.device()).is_ok_and(|r| r.recording().is_some_and(|r| r.0 == Kind::Dictation))
     }
 
     fn keys_held(&mut self) -> bool {

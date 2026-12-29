@@ -149,13 +149,6 @@ impl Hold {
         if first { Came::Unsure } else { Came::Press }
     }
 
-    /// One that came while nothing listened: the key may still be held.
-    pub fn passed(&mut self, at: Instant) {
-        self.last = Some(at);
-        self.down = true;
-        self.pressed = true;
-    }
-
     pub fn held(&self) -> bool {
         self.down
     }

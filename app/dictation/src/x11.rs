@@ -3,7 +3,7 @@
 //! (`XGrabKey`) and hands its press and release to the dictator. The thread
 //! ends with the sitting, and the grab with it. Wayland sessions have no X11
 //! grab: the portal layer (wayland.rs) is theirs.
-use super::host::{Hosted, Platform};
+use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
@@ -61,6 +61,7 @@ fn run(sitting: &Sitting) {
     let Ok(id) = device_id(device) else { return };
     let mut held: Option<(String, Hotkey)> = None;
     let mut platform = X { sitting, typer: None };
+    let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut X { sitting, typer: Typer::open(None).ok() }));
     let mut dictator = Dictator::default();
     while working(sitting) {
         let chord = Own::new(device);
@@ -87,7 +88,7 @@ fn run(sitting: &Sitting) {
             Some(XEdge::Up) => Edge::Up,
             None => continue,
         };
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
     }
     // locked or turned off: a recording in the air is thrown away with its audio
     if let Some(rec) = sitting_recorder(device) {
