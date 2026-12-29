@@ -28,6 +28,8 @@ webpki-roots = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# large photos made smaller before they are sent (photos.rs)
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = { version = "1", features = ["serde"] }
 # Google Takeout's files, as Games reads a world's
@@ -41,7 +43,6 @@ commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ed25519-dalek = "2"
 # a mail server's certificate, made in the test (server.rs)
 rcgen = "0.14"

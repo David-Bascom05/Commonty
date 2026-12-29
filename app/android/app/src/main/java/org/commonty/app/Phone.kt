@@ -25,6 +25,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -291,6 +292,43 @@ object Phone {
         val uris = ask(ActivityResultContracts.PickMultipleVisualMedia(MOST_SHARED), PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             .getOrElse { return failure(it.message) }
         return JSONObject().put("files", described(context, uris)).toString()
+    }
+
+    // One photo by the phone's camera app, into a place of ours lent to it
+    // for that alone. It stays there until photoTaken, unsealed: Rust reads it
+    // at once. (The app may scan codes, so Android asks the person's yes for
+    // the camera here too)
+    @JvmStatic
+    fun takePhoto(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED &&
+            !ask(ActivityResultContracts.RequestPermission(), Manifest.permission.CAMERA).getOrDefault(false)
+        ) return failure("Commonty may not use the camera. Allow it in Android's settings, under Apps.")
+        dropPhoto(context)
+        return try {
+            val name = "Photo ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT).format(java.util.Date())}.jpg"
+            val file = File(photoFolder(context).apply { mkdirs() }, name)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera", file)
+            val taken = ask(ActivityResultContracts.TakePicture(), uri).getOrThrow() && file.length() > 0
+            if (!taken) dropPhoto(context)
+            JSONObject().put("files", described(context, if (taken) listOf(uri) else emptyList())).toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "the camera: ${e.message}")
+            dropPhoto(context)
+            failure("The camera could not be opened.")
+        }
+    }
+
+    @JvmStatic
+    fun photoTaken(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        dropPhoto(context)
+        return ok()
+    }
+
+    private fun photoFolder(context: Context) = File(context.cacheDir, "camera")
+
+    // also at the app's start: one that was ended while the camera was open
+    fun dropPhoto(context: Context) {
+        if (!photoFolder(context).deleteRecursively()) Log.w(TAG, "a photo of the camera stays")
     }
 
     // where each is, its name and its size, as its provider says

@@ -8034,6 +8034,12 @@ rec {
             packageId = "hex";
           }
           {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
             name = "ring";
             packageId = "ring";
           }
@@ -8103,12 +8109,6 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
-          }
-          {
-            name = "image";
-            packageId = "image";
-            usesDefaultFeatures = false;
-            features = [ "jpeg" ];
           }
           {
             name = "rcgen";

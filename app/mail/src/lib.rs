@@ -12,6 +12,7 @@ pub mod mail;
 mod mail_here;
 mod old;
 mod old_files;
+mod photos;
 mod opened;
 mod outside;
 mod pictures;

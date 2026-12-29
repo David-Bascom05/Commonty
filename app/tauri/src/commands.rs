@@ -295,10 +295,10 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     use tauri_plugin_opener::OpenerExt;
     match &action {
         #[cfg(not(target_os = "android"))]
-        Mail::Attach { files, .. } => {
+        Mail::Attach { files, size, .. } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect();
-            device.attach_picked(files, &paths)
+            device.attach_picked(files, &paths, *size)
         }
         #[cfg(not(target_os = "android"))]
         Mail::BringOld => {
@@ -307,20 +307,23 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         }
         // (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
-        Mail::AttachDropped { files } => {
+        Mail::AttachDropped { files, size } => {
             use commonty_app_pages::attach::PageFilesExt;
             let paths = device.page_files_take_dropped();
             if paths.iter().any(|p| p.is_dir()) {
                 return Err("a folder cannot be attached".into());
             }
-            device.attach_picked(files, &paths.into_iter().map(Picked::at).collect::<Vec<_>>())
+            device.attach_picked(files, &paths.into_iter().map(Picked::at).collect::<Vec<_>>(), *size)
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
-        Mail::Attach { files, photos } => {
-            use commonty_app_device::android::{pick_files, pick_photos};
+        Mail::Attach { files, photos, camera, size } => {
+            use commonty_app_device::android::{pick_files, pick_photos, take_photo};
             device.account_key()?;
-            device.attach_picked(files, &if *photos { pick_photos() } else { pick_files() }?)
+            if *camera {
+                return device.attach_taken(files, take_photo()?, *size);
+            }
+            device.attach_picked(files, &if *photos { pick_photos() } else { pick_files() }?, *size)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {

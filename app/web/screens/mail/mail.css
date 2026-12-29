@@ -194,6 +194,9 @@
 .pictured[hidden] { display: none; }
 .chip { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 6px 0 12px; border-radius: 15px; background: var(--picked); color: var(--navy); font-size: 14px; font-weight: 600; max-width: 100%; }
 .attached .chip { overflow-wrap: anywhere; }
+.photo-size { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
+.compose-form .photo-size { padding-top: 8px; }
+.photo-size[hidden] { display: none; }
 .label-dot { flex: none; width: 10px; height: 10px; border-radius: 5px; }
 .label-dots { flex: none; display: flex; gap: 4px; align-self: center; margin-left: auto; }
 .label-lines { display: flex; flex-direction: column; gap: 2px; flex: none; }

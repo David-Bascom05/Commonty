@@ -15,6 +15,8 @@ class MainActivity : TauriActivity() {
         super.onCreate(savedInstanceState)
         current = WeakReference(this)
         Crash.install(applicationContext)
+        if (first) Phone.dropPhoto(applicationContext)
+        first = false
         Phone.opened(intent)
         Phone.secure(this)
         // the page sits between the system bars and above the keyboard
@@ -68,6 +70,10 @@ class MainActivity : TauriActivity() {
     companion object {
         @Volatile
         private var current: WeakReference<MainActivity>? = null
+
+        // since the app was started; not the window made again while the
+        // camera is open
+        private var first = true
 
         // the window Rust's requests are shown over (passkeys, the scanner,
         // the save dialog, the installer)

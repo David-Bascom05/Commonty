@@ -344,6 +344,9 @@ function find(text, typing = false) {
 // headings alone, as what the person called their folders is sealed. The one
 // shown stays in sight
 const FOLDED = "mail.folded";
+// how large photos go into a mail, as chosen last on this device
+const PHOTO_SIZE = "mail.photos";
+const photoSize = () => { try { return ["small", "medium"].find((s) => s === localStorage.getItem(PHOTO_SIZE)) ?? "full"; } catch { return "full"; } };
 let folds = null;
 const folded = (part) => {
   if (!folds) { try { folds = new Set(JSON.parse(localStorage.getItem(FOLDED)) ?? []); } catch { folds = new Set(); } }
@@ -1948,11 +1951,50 @@ function writer(p, over, under = null) {
         begun ? null : el("button", { type: "button", ariaLabel: `Remove ${f.name}`, onclick: () => {
           files = files.filter((_, n) => n !== i);
           drawAttached();
+          drawPhotos();
           changed();
           keeper.now();
         } }, icon("x")))),
       ...(adding ? [el("span", { className: "chip" }, el("span", { className: "c-spin" }), "Adding files")] : []));
       missing.hidden = !filesOf || Boolean(adding);
+    };
+    // large photos can go smaller: what they take in each size
+    const photos = el("div", { className: "photo-size", hidden: true });
+    let measured = 0;
+    const drawPhotos = async () => {
+      const one = ++measured;
+      let s = null;
+      // sizes that cannot be told are not offered: the photos go as they are
+      try { if (files.some((f) => f.mime === "image/jpeg") && !begun) s = await mailDo({ do: "photoSizes", files }); } catch (e) { console.error("mail: photo sizes", e); }
+      if (one !== measured) return;
+      photos.hidden = !s;
+      if (!s) return;
+      const options = [["small", "Small", s.small], ["medium", "Medium", s.medium], ["full", "As it is", s.full]].map(([value, label, n]) => ({ value, label: `${label} (${size(n)})`, disabled: value === "full" && !s.fullFits }));
+      photos.replaceChildren(el("span", { text: "Photo size" }), el("c-select", { label: "Photo size", bare: true, size: "small", options, value: s.now, onchange: (e) => {
+        try { localStorage.setItem(PHOTO_SIZE, e.detail); } catch { /* this mail only */ }
+        const had = files;
+        const these = adding = Promise.all([adding, inSize(had, e.detail)]).then((all) => {
+          if (adding === these) adding = null;
+          drawAttached();
+          drawPhotos();
+          return !all.includes(false);
+        });
+        drawAttached();
+      } }));
+    };
+    const inSize = async (had, to) => {
+      try {
+        const now = await mailDo({ do: "photoSize", files: had, size: to });
+        // one taken off or added meanwhile stays so
+        files = files.map((f) => now[had.indexOf(f)] ?? f);
+        changed();
+        keeper.now();
+        return true;
+      } catch (e) {
+        if (writing !== mine) fail(e);
+        else { problem.tone = "warn"; problem.failure = e; problem.hidden = false; }
+        return false;
+      }
     };
     // Cc and Bcc have their lines once they are asked for, or have a name
     const more = el("c-button", { className: "ccs", label: "Cc Bcc", size: "tiny", variant: "secondary", onclick: () => { drawCopies(true); cc.focus(); } });
@@ -2192,17 +2234,19 @@ function writer(p, over, under = null) {
     const addFiles = (how, from, pasted, more) => {
       // there is one now
       if (forgot) forgot = !(problem.hidden = confirm.hidden = true);
-      const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files, ...more };
+      const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files, size: photoSize(), ...more };
       const these = adding = Promise.all([adding, adds(ask, from ? 0 : files.length, from)]).then((all) => {
         if (adding === these) adding = null;
         drawAttached();
+        drawPhotos();
         return !all.includes(false);
       });
       drawAttached();
       return these;
     };
-    // on a phone also out of its gallery
+    // on a phone also a photo taken now, or out of its gallery
     const attach = btn("Attach", () => (!status.canScan ? addFiles("attach") : own.opens(attach, [
+      { label: "Camera", icon: "camera", onpick: () => addFiles("attach", null, null, { camera: true }) },
       { label: "Photos", icon: "photos", onpick: () => addFiles("attach", null, null, { photos: true }) },
       { label: "Files", icon: "file", onpick: () => addFiles("attach") }], { label: "Attach", align: "end" })), { icon: "clip", className: "sign" });
     // a picture pasted, or files copied elsewhere; words beside them are what was meant
@@ -2301,7 +2345,7 @@ function writer(p, over, under = null) {
       mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
         el("div", { className: "reply-to" }, icon("reply", 16), whom, el("span", { className: "grow" }),
           btn("Full page", whole)),
-        body, pictured, attached, missing, timed, went, problem, confirm, others,
+        body, pictured, attached, photos, missing, timed, went, problem, confirm, others,
         el("div", { className: "reply-acts" }, send, timing, attach, emoji, quoting, el("span", { className: "grow" }), discard));
       mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
@@ -2314,7 +2358,7 @@ function writer(p, over, under = null) {
         el("label", { className: "line" }, el("span", { text: "To" }), to, more),
         ...copies,
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, missing, timed, went, problem, confirm, others, body,
+        attached, photos, missing, timed, went, problem, confirm, others, body,
         el("div", { className: "foot" }, emoji, pictured)));
     mine.el.addEventListener("keydown", byKey);
     return mine;

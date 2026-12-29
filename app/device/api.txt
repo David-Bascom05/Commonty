@@ -158,6 +158,7 @@ crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
+crate::android: pub fn take_photo() -> Result<Vec<(String, Vec<u8>)>, String>
 crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn test_run() -> bool
 crate::android: pub fn testing() -> bool

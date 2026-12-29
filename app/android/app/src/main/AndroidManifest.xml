@@ -128,6 +128,17 @@
             </intent-filter>
         </service>
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
+        <!-- where the camera app puts a photo for a mail (Phone.kt, takePhoto):
+             lent to it for that one, open to nobody -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/camera_place" />
+        </provider>
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
         <!-- Archive in a mail's notice, pressed while the app is unlocked -->
         <receiver android:name=".Phone$NoteArchive" android:exported="false" />

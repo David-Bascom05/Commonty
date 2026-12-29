@@ -756,15 +756,20 @@ pub enum Mail {
     Forward { id: String },
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
-    /// (on a phone out of its gallery, with `photos`)
-    Attach { #[serde(default)] files: Vec<DraftFile>, #[serde(default)] photos: bool },
+    /// (on a phone out of its gallery, with `photos`, or a photo taken now,
+    /// with `camera`); large photos in `size`
+    Attach { #[serde(default)] files: Vec<DraftFile>, #[serde(default)] photos: bool, #[serde(default)] camera: bool, #[serde(default)] size: PhotoSize },
+    /// what a draft's photos take in each size (`PhotoSizes`), or null; and
+    /// its files with the photos in another
+    PhotoSizes { files: Vec<DraftFile> },
+    PhotoSize { files: Vec<DraftFile>, size: PhotoSize },
     /// what another app on the phone shared last (`Shared`), or null; and its
     /// files, added to a draft's
     Shared,
-    AttachShared { #[serde(default)] files: Vec<DraftFile> },
+    AttachShared { #[serde(default)] files: Vec<DraftFile>, #[serde(default)] size: PhotoSize },
     /// the same with the files last dropped on the window, whose paths the
     /// app keeps to itself
-    AttachDropped { #[serde(default)] files: Vec<DraftFile> },
+    AttachDropped { #[serde(default)] files: Vec<DraftFile>, #[serde(default)] size: PhotoSize },
     /// the same with files pasted into the text, a picture of the screen say:
     /// the window has their bytes and no more
     AttachPasted { #[serde(default)] files: Vec<DraftFile>, pasted: Vec<Pasted> },
@@ -926,6 +931,29 @@ pub struct DraftFile {
     pub mime: String,
     pub size: u64,
     pub hash: String,
+}
+
+/// How large photos go into a mail: 1024 or 2048 pixels on the long side, or
+/// as they are
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PhotoSize {
+    Small,
+    Medium,
+    #[default]
+    Full,
+}
+
+/// Bytes of a draft's photos in each size, and the one they are in now
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoSizes {
+    pub small: u64,
+    pub medium: u64,
+    pub full: u64,
+    pub now: PhotoSize,
+    /// a message has room for them as they are
+    pub full_fits: bool,
 }
 
 /// A file pasted into a draft
@@ -1371,7 +1399,7 @@ mod tests {
         let s: Mail = serde_json::from_str(r#"{"do":"save","id":"x","index":2}"#).unwrap();
         assert_eq!(s, Mail::Save { id: "x".into(), index: 2 });
         // the window names no file: attaching takes nothing but the request
-        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![], photos: false });
+        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![], photos: false, camera: false, size: PhotoSize::Full });
         let o: Mail = serde_json::from_str(r#"{"do":"openLink","id":"x","index":0}"#).unwrap();
         assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
         let i: Admin = serde_json::from_str(r#"{"do":"invite","email":"a@b.c"}"#).unwrap();

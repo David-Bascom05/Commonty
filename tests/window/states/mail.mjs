@@ -25,7 +25,9 @@ const APP = `(() => {
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends ?? null }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       attachPasted: a.do === "attachPasted" && [...a.files, ...a.pasted.map((f) => ({ name: f.name, mime: "image/png", size: f.base64.length, hash: "" }))],
       attachShared: a.do === "attachShared" && [...a.files, { id: "s1", name: "IMG_2041.jpg", mime: "image/jpeg", size: 4.1e6, hash: "" }],
-      attach: a.do === "attach" && [...a.files, { id: "p" + a.files.length, name: a.photos ? "from the gallery.jpg" : "a file.pdf", mime: "image/jpeg", size: 3.2e6, hash: "" }],
+      attach: a.do === "attach" && [...a.files, { id: "p" + a.files.length, name: a.camera ? "Photo 2026-12-29 14.02.11.jpg" : a.photos ? "from the gallery.jpg" : "a file.pdf", mime: "image/jpeg", size: a.size === "medium" ? 9e5 : 3.2e6, hash: "" }],
+      photoSizes: a.do === "photoSizes" && (window.__phone ? { small: 3.1e5, medium: 9e5, full: 3.2e6, now: a.files.at(-1).size === 9e5 ? "medium" : "full", fullFits: true } : null),
+      photoSize: a.do === "photoSize" && a.files.map((f, i) => (i === a.files.length - 1 ? { ...f, id: f.id + a.size, size: 9e5 } : f)),
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
@@ -215,7 +217,18 @@ await look({
         await seen("attach-from");
         await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Photos"))?.click()`);
         await has(`document.querySelector(".compose .attached")?.textContent.includes("from the gallery.jpg")`, "a photo picked is not attached");
-        await p.run(`window.__phone = false; import("./app.js").then((m) => m.refresh())`);
+        // a large photo can go smaller; the choice stays for the next one
+        await has(`[...document.querySelectorAll(".photo-size option")].map((o) => o.textContent).join("|") === "Small (310.0 KB)|Medium (900.0 KB)|As it is (3.2 MB)" && document.querySelector(".photo-size select").value === "full"`, "a large photo's sizes are not offered");
+        await p.settled();
+        await seen("photo-size");
+        await p.run(`(() => { const s = document.querySelector(".photo-size select"); s.value = "medium"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+        await has(`document.querySelector(".compose .attached").textContent.includes("from the gallery.jpg (900.0 KB)") && document.querySelector(".compose .attached").textContent.includes("IMG_2041.jpg") && document.querySelector(".photo-size select").value === "medium"`, "a photo is not made smaller");
+        await has(`window.__mail.some((a) => a.do === "draftSave" && a.text.files.at(-1).size === 9e5)`, "a photo made smaller is not kept in the draft");
+        await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Attach").querySelector("button").click()`);
+        await has(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.includes("Camera"))`, "Attach on a phone does not offer the camera");
+        await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Camera"))?.click()`);
+        await has(`document.querySelector(".compose .attached")?.textContent.includes("Photo 2026-12-29 14.02.11.jpg (900.0 KB)") && window.__mail.some((a) => a.do === "attach" && a.camera && a.size === "medium")`, "a photo taken is not attached in the size chosen last");
+        await p.run(`localStorage.removeItem("mail.photos"); window.__phone = false; import("./app.js").then((m) => m.refresh())`);
         await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
         await p.until(`!document.querySelector(".compose-form")`);
         // the list pulled down from its top looks for new mail; a little pull,
