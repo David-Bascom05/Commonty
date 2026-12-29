@@ -31,11 +31,12 @@ phone number, which is not planned at all.
 
 ## Stored
 
-One store of Records (records.md) in the person's own space, with two tables. It
-is sealed and synced like any store of Records: a box sees how many changes
-there are, their padded size and when they came.
+Two tables in the person's one store of Records (records.md), which every app
+that stands on it shares: Contacts has no store of its own. It is sealed and
+synced as records are: a box sees how many changes there are, their padded size
+and when they came, and not which app made them.
 
-**`people`**
+**`contacts.people`**
 
 | Field | Type | Holds |
 | --- | --- | --- |
@@ -48,7 +49,7 @@ there are, their padded size and when they came.
 | `uid` | Text | the vCard's own id, so the same file read twice adds nobody twice |
 | `more` | Text | lines of a vCard we show nowhere, so that they go out again as they came; at most 8 KB |
 
-**`ways`**: one record for each address or number, with `person`, `kind` (email,
+**`contacts.ways`**: one record for each address or number, with `person`, `kind` (email,
 phone, postal, link), `label`, `value` and `place` in the order. A record each,
 so that a number added on the phone and another on the laptop both stay.
 
@@ -58,7 +59,8 @@ so that a number added on the phone and another on the laptop both stay.
   the note is kept twice.
 - **Deleting** hides the person with their `ways`; Undo brings both back.
 - **Two made one**: the `ways` move to one, the other is deleted. Undo reverses it.
-- **An older app** knows no such store and leaves it alone.
+- **An older app** that knows Records keeps tables it does not know and passes
+  them on; one from before Records never sees them.
 - **Limits**: 20,000 people, 100 `ways` each, 4 KB a value; more is refused with
   what was left out named.
 
@@ -67,9 +69,9 @@ so that a number added on the phone and another on the laptop both stay.
 1. **Records**: Contacts would be the first app to stand on it. The boxes
    released so far (up to v0.48) keep no Records, and records.md says an app moves
    only when the oldest supported box can.
-2. **A way in for apps**: `app/device` opens a store of Records for an app, syncs
-   it behind the window and closes it at a lock. Not there yet. It belongs to core,
-   and Calendar needs the same one.
+2. **A way in for apps**: `app/device` holds the person's one store, lends it to
+   each app, syncs it behind the window and closes it at a lock. Not there yet. It
+   belongs to core, and Calendar needs the same one.
 
 ## Order of work
 
@@ -93,5 +95,5 @@ does for the shared picker of people.
 | A card's text is taken for the app's own (a name with line breaks, or that turns the writing direction) | control characters are taken out as it is read, direction characters where it is shown | `core/contacts/tests/hostile.rs`; the page's, to write |
 | A contact's name makes an unchecked sender look known | the checked address decides, and stands beside the name | to write: Mail's page states |
 | Two devices change one person apart | the table above | to write: two devices |
-| Words left behind after a lock or a removed device | the store closes with the lock and goes with the device, as Mail's texts do | to write: a device test |
+| Words left behind after a lock or a removed device | the person's store closes with the lock and goes with the device | to write: a device test |
 | Contacts leave through Monty | not offered to a model, and in no index, until ai.md's switch for Contacts is built | to write: Monty's contract test |

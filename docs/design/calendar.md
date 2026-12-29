@@ -27,13 +27,14 @@ device is on, and CalDAV, since it needs a server that can read the events.
 
 ## Stored
 
-One store of Records (records.md) in the person's own space, with two tables. A
-box sees how many changes there are, their padded size and when they came,
-never a date or a title.
+Two tables in the person's one store of Records (records.md), which every app
+that stands on it shares: Calendar has no store of its own. A box sees how many
+changes there are, their padded size and when they came, never a date or a
+title.
 
-**`calendars`**: `name`, `colour` (from a fixed set) and `place` in the order.
+**`calendar.calendars`**: `name`, `colour` (from a fixed set) and `place` in the order.
 
-**`events`**
+**`calendar.events`**
 
 | Field | Type | Holds |
 | --- | --- | --- |
@@ -55,7 +56,7 @@ never a date or a title.
   stays nine. Whole days have no zone.
 - **"This and the following"** ends the old event the day before and begins a new one.
 - **Size** (estimate): about 400 bytes an event; 20,000 events are about 8 MB.
-- **An older app** knows no such store and leaves it alone.
+- **An older app**: as for Contacts (contacts.md, Stored).
 - **On this device only, not synced**: which calendars are ticked, and the
   moments of the next reminders.
 
