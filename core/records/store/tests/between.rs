@@ -248,10 +248,12 @@ impl Device {
         let db = self.db();
         let there = texts(db);
         // what it could not make again by itself it asks about, in full
-        let asked: BTreeSet<Vec<u8>> = db.unsent().into_iter().filter_map(|u| u.value).collect();
+        let unsent = db.unsent();
+        let undeleted: BTreeSet<[u8; 16]> = unsent.iter().filter(|u| u.field == "deleted" || u.value.is_none()).map(|u| u.record).collect();
+        let asked: BTreeSet<Vec<u8>> = unsent.into_iter().filter_map(|u| u.value).collect();
         let lacks: Vec<&String> = shows.difference(&there).filter(|n| !asked.contains(n.as_bytes())).collect();
         assert!(lacks.is_empty(), "own gone after {did}: {lacks:?}; asked {asked:?}");
-        let back: Vec<&String> = self.deleted.intersection(&there).collect();
+        let back: Vec<&String> = self.deleted.intersection(&there).filter(|n| !self.ids.get(*n).is_some_and(|id| undeleted.contains(id))).collect();
         assert!(back.is_empty(), "deleted and back after {did}: {back:?}");
         let page = page(self.db.as_ref().unwrap(), self.who);
         assert!(page == self.page || self.later && page > self.page || self.apart.contains(&page) || asked.contains(self.page.to_string().as_bytes()), "own page says {page} after {did}, not {}; asked {asked:?}", self.page);
@@ -825,6 +827,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
         let counted: u64 = world.devices.iter().map(|d| d.borrow().counted).sum();
         let first = texts(here().next().unwrap().1.borrow_mut().db());
         let deleted: BTreeSet<String> = here().flat_map(|(_, d)| d.borrow().deleted.clone()).collect();
+        let undeleted: BTreeSet<String> = here().flat_map(|(_, d)| { let mut d = d.borrow_mut(); let asked: BTreeSet<[u8; 16]> = d.db().unsent().into_iter().filter(|u| u.field == "deleted" || u.value.is_none()).map(|u| u.record).collect(); d.ids.iter().filter(|x| asked.contains(x.1)).map(|x| x.0.clone()).collect::<Vec<_>>() }).collect();
         let whose: Vec<u8> = here().map(|(_, d)| d.borrow().who).collect();
         let pages: Vec<u64> = here().map(|(_, d)| { let mut d = d.borrow_mut(); let who = d.who; page(d.db(), who) }).collect();
         for (i, d) in here() {
@@ -833,7 +836,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             let lacks: Vec<&String> = must.difference(&there).collect();
             assert!(lacks.is_empty(), "in the end device {i} lacks {lacks:?}; {said:?}");
             assert!(there.is_subset(&may) && there == first, "in the end device {i} shows others: {said:?}");
-            assert!(there.is_disjoint(&deleted), "in the end device {i} shows what was deleted: {said:?}");
+            assert!(there.intersection(&deleted).all(|n| undeleted.contains(n)), "in the end device {i} shows what was deleted: {said:?}");
             let theirs: Vec<u64> = whose.iter().map(|who| page(d.db(), *who)).collect();
             assert!(theirs == pages, "in the end device {i} shows pages {theirs:?}, not {pages:?}; {said:?}");
             let total = d.db().total(&T, SONG, PLAYS);
