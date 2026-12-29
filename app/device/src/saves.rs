@@ -1139,8 +1139,13 @@ impl Folder {
         self.room(app, file, size)?;
         let (gen, sealed) = self.seal(name, at, base, bytes)?;
         let since = old.as_ref().filter(|k| k.kind == Kind::Text || k.unsure()).map_or(at, |k| k.since);
+        let was = old.as_ref().filter(|k| k.base != base).map(Kept::head);
         let (given, gone) = old.map(|k| (k.given.filter(|g| g.0 < at), k.gone)).unwrap_or_default();
-        self.write(file, &Kept { kind: Kind::Text, how, app: app.into(), at, since, size, base, given, gone, gen, sealed })
+        self.write(file, &Kept { kind: Kind::Text, how, app: app.into(), at, since, size, base, given, gone, gen, sealed })?;
+        if let Some(was) = was {
+            self.drop_made_of(name, &was);
+        }
+        Ok(())
     }
 
     /// The text `upto` let go: deleted by the person, or sent. A newer one,
@@ -1196,7 +1201,11 @@ impl Folder {
         if !stored || k.kind != Kind::Text {
             k = Kept { kind: Kind::Removed, size: 0, gen, sealed, ..k };
         }
-        self.write(&file, &k)
+        self.write(&file, &k)?;
+        if k.kind == Kind::Removed {
+            self.drop_made_of(name, &k);
+        }
+        Ok(())
     }
 
     /// Whatever text of `name` waits here let go, the newest of the name or
@@ -1492,9 +1501,12 @@ impl Folder {
             let done = match k.kind {
                 Kind::Text => {
                     (k.kind, k.since) = (Kind::Sent, 0);
-                    self.write(&busy.1, &k).inspect(|()| carried.extend(k.given.map(|g| (name.clone(), g.1))))
+                    self.write(&busy.1, &k).inspect(|()| {
+                        carried.extend(k.given.map(|g| (name.clone(), g.1)));
+                        self.drop_made_of(&name, &k);
+                    })
                 }
-                _ => self.unlink(&busy.1).map_err(NotSaved::Refused),
+                _ => self.unlink(&busy.1).map_err(NotSaved::Refused).inspect(|()| self.drop_made_of(&name, &k)),
             };
             if let Err(e) = done {
                 eprintln!("a save goes to storage again: {e}");
@@ -1591,10 +1603,41 @@ impl Folder {
         (given.0.to_string() == at).then_some(given.1)
     }
 
+    // the save after `seen`, a mark of one given to storage before the last
+    fn after(&self, name: &str, seen: Option<&str>) -> Option<VersionId> {
+        let at = seen?.strip_prefix(SAVED_HERE)?;
+        self.kept(&file_of(name)).ok()??.given.filter(|g| g.0.to_string() != at).map(|g| g.1)
+    }
+
+    // The text of version `of`, beside what waits here made of it: joining
+    // that with a later one needs it, and no box may be asked
+    fn keep_made_of(&self, app: &str, name: &str, of: VersionId, text: &[u8]) -> Result<(), NotSaved> {
+        self.keep_here(app, &made_of(name, of), text)
+    }
+
+    // That text: from storage, if it is on this device, else as it was kept.
+    // One that does not read is none: the person's change is not refused for it
+    fn read_made_of(&self, c: &Client, app: &str, name: &str, of: VersionId) -> Option<Vec<u8>> {
+        let stored = c.versions_of(name).into_iter().find(|v| v.id == of && c.version_here(v));
+        stored.and_then(|v| c.read_version(&v).ok()).or_else(|| {
+            self.read_here(c.ring(), app, &made_of(name, of)).unwrap_or_else(|e| {
+                eprintln!("what a record was made of does not read: {e}");
+                None
+            })
+        })
+    }
+
+    // nothing waits any more that was made of it
+    fn drop_made_of(&self, name: &str, k: &Kept) {
+        if let Some(of) = k.base.filter(|_| k.how == How::Record) {
+            let _ = std::fs::remove_file(self.dir.join(here_of(&made_of(name, of))));
+        }
+    }
+
     // `near`: no box is asked. If the record is not all on this device, the
     // change is made of what is nearest to it here, on that, and joined later
     #[allow(clippy::too_many_arguments)]
-    fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, near: Option<&Near>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
+    fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, near: Option<&Near<'_>>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
@@ -1636,15 +1679,40 @@ impl Folder {
         // what waits here is joined with a text no box may give again: written
         // joined, as what a page read is what its changes are made from
         let apart = near.is_none() && waits.is_some() && one.is_none() && !all_here();
+        // the text of `base`, which may leave this device before storage has
+        // what is made of it here
+        let mut under_it = None;
         let (base, over, now) = match (waits.zip(mine), far) {
+            // only on a text that the page's version is in: on any other, what
+            // the person took away would still stand there, and come back
             (Some((k, mine)), Some(n)) => {
-                n.anew.set(k.base.is_none() && n.seen.is_some());
-                (k.base.or(n.seen), vec![], Some(Arc::new(mine)))
+                let has = |seen| k.gone.iter().chain(&k.base).any(|v| merged::came_from(c, name, *v, seen));
+                match n.seen.filter(|seen| !has(*seen)) {
+                    None => (k.base, vec![], Some(Arc::new(mine))),
+                    Some(seen) => {
+                        let from = k.base.and_then(|v| (rules.decode)(&self.read_made_of(c, app, name, v)?));
+                        let page = (rules.decode)(n.before).ok_or("not a record this version reads")?;
+                        under_it = Some(n.before.to_vec());
+                        (Some(seen), vec![], Some(Arc::new((rules.merge)(from.as_ref(), &mine, &page))))
+                    }
+                }
             }
-            (None, Some(n)) => match merged::nearest(c, name, n.seen.is_none(), gone) {
-                Some(v) => (Some(v.id), vec![], Some(Arc::new((rules.decode)(&c.read_version(&v).map_err(text)?).ok_or("not a record this version reads")?))),
-                None => (n.seen, vec![], None),
-            },
+            (None, Some(n)) => {
+                let with = |seen| heads.iter().filter(|v| c.version_here(v) && merged::came_from(c, name, v.id, seen)).max_by_key(|v| (v.time, v.id)).cloned();
+                let near = n.seen.or(n.after).and_then(with).or_else(|| n.seen.is_none().then(|| merged::nearest(c, name, gone)).flatten());
+                match near {
+                    Some(v) => {
+                        let bytes = c.read_version(&v).map_err(text)?;
+                        let now = (rules.decode)(&bytes).ok_or("not a record this version reads")?;
+                        under_it = Some(bytes);
+                        (Some(v.id), vec![], Some(Arc::new(now)))
+                    }
+                    None => {
+                        under_it = n.seen.map(|_| n.before.to_vec());
+                        (n.seen, vec![], None)
+                    }
+                }
+            }
             _ if known.is_some() => (one.and_then(|s| s.base), vec![], known),
             (Some((k, mine)), _) if one.is_some() => (k.base, vec![], Some(Arc::new(mine))),
             (None, _) if removed => (None, vec![], None),
@@ -1689,6 +1757,9 @@ impl Folder {
         old.gone.retain(|v| Some(*v) != base);
         old.gone.sort();
         old.gone.dedup();
+        if let Some((of, was)) = base.zip(under_it) {
+            self.keep_made_of(app, name, of, &was).map_err(|e| e.to_string())?;
+        }
         self.keep(&file, app, name, &bytes, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
         *read = Some((Stamp { at, base }, new.clone()));
         Ok(Some(new))
@@ -1754,14 +1825,21 @@ fn due(k: &Kept) -> bool {
     now >= k.at.saturating_add(pause) || now >= k.since.saturating_add(most) || k.at > now.saturating_add(most)
 }
 
-// A change for which no box is asked: the version it was made from, whether
-// the record must still be there, and whether what waits here was made from
-// nothing (that version was not on this device)
+// A change for which no box is asked: the version a page read and its text,
+// or, if that is not known, one that came after it, and whether the record must
+// still be there
 #[derive(Default)]
-struct Near {
+struct Near<'a> {
     seen: Option<VersionId>,
+    after: Option<VersionId>,
+    before: &'a [u8],
     stands: bool,
-    anew: std::cell::Cell<bool>,
+}
+
+// the name of version `of` of a record, whose waiting text was made of it, on
+// this device alone
+fn made_of(name: &str, of: VersionId) -> String {
+    format!("{name}.made-of.{}", merged::stamp(of))
 }
 
 // how `overlay`, and the calls that give a stamp, mark a text that waits here
@@ -2010,7 +2088,7 @@ impl Saves {
         Ok(new.map(Arc::unwrap_or_clone))
     }
 
-    fn made<T: Clone>(&self, name: &str, rules: &Rules<T>, near: Option<&Near>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
+    fn made<T: Clone>(&self, name: &str, rules: &Rules<T>, near: Option<&Near<'_>>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
         let mut new = false;
         let seen = |now: Option<&T>| change(now).inspect(|c| new = c.is_some());
         let done = self.folder().update(|| self.device.read_copy(), self.app, name, rules, near, read, seen, |put| self.device.if_home(put));
@@ -2079,10 +2157,10 @@ impl Saves {
         if let Ok(Some(Some((id, now)))) = self.if_free(name, |c| merged::here(c, name).then(|| merged::change_on(c, name, join, f.version_of(name, seen), before, mine)).transpose()) {
             return Ok((merged::stamp(id), now));
         }
-        let near = Near { seen: f.version_of(name, seen), stands: true, ..Near::default() };
+        let near = Near { seen: f.version_of(name, seen), after: f.after(name, seen), before, stands: true };
         let mut read = None;
         let now = self.made(name, &Rules::joined(join), Some(&near), &mut read, |now| match now {
-            Some(now) => join((!near.anew.get()).then_some(before), now, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
+            Some(now) => join(Some(before), now, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
             // not read, so `mine` as it is, for the next read to join
             None => Ok(Some(mine.to_vec())),
         })?;

@@ -1386,9 +1386,10 @@ crate::merged: impl<'a, T: Mergeable + 'a> Rules<'a, T> :: pub fn typed() -> Sel
 crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
 crate::merged: impl<T> Merged<T> :: pub fn versions(&self) -> (Option<VersionId>, &[VersionId])
+crate::merged: pub fn came_from(c: &Client, path: &str, id: VersionId, old: VersionId) -> bool
 crate::merged: pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>, before: &[u8], mine: &[u8]) -> Result<(VersionId, Vec<u8>), String>
 crate::merged: pub fn here(c: &Client, path: &str) -> bool
-crate::merged: pub fn nearest(c: &Client, path: &str, before: bool, not: &[VersionId]) -> Option<Version>
+crate::merged: pub fn nearest(c: &Client, path: &str, not: &[VersionId]) -> Option<Version>
 crate::merged: pub fn of_stamp(stamp: &str) -> Option<VersionId>
 crate::merged: pub fn prepare(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Made, String>
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>

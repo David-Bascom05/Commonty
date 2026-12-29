@@ -6,7 +6,7 @@ use crate::testing::{again, alone, ended_at_every_step, hold_client, let_go, sec
 use crate::device::Device;
 use commonty_storage::boxes::DirStore;
 use commonty_storage::client::{finish_join, request_join, Client};
-use commonty_storage::merged;
+use commonty_storage::{merged, VersionId};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -262,6 +262,228 @@ fn a_record_that_is_elsewhere_is_changed_with_no_box_asked() {
             let want = if first { "before noted phone typed z" } else { "noted phone typed z" };
             assert_eq!(said(&record(&m)), want, "held {held}, first {first}");
         }
+    }
+}
+
+// Every file of `at` that `of` does without, deleted
+fn let_go_but(d: &Device, at: &Path, of: &[VersionId]) {
+    for path in std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()) {
+        if path.is_dir() {
+            let_go_but(d, &path, of);
+        } else if path.file_name().is_some_and(|n| n.len() == 64) && ["cache", "keep"].iter().any(|f| at.ends_with(f)) {
+            let was = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let there = d.with_client(|c| Ok(c.versions_of(N).iter().filter(|v| of.contains(&v.id)).all(|v| c.version_here(v)))).unwrap();
+            if !there {
+                std::fs::write(&path, was).unwrap();
+            }
+        }
+    }
+}
+
+// The versions `of` are the only ones on the laptop, and the box is silent
+fn only_here(d: &Device, slow: &crate::testing::Slow, of: &[VersionId]) {
+    let here = |v: &commonty_storage::Version| d.with_client(|c| Ok(c.version_here(v))).unwrap();
+    let all = d.with_client(|c| Ok(c.versions_of(N))).unwrap();
+    d.with_client(|c| {
+        for l in c.list().iter().filter(|l| l.path == N && of.contains(&l.version)) {
+            c.not_here(&l.name).unwrap().iter().for_each(|r| c.bring_here(r).unwrap());
+        }
+        Ok(())
+    })
+    .unwrap();
+    let_go_but(d, &d.storage_dir(), of);
+    for v in &all {
+        assert_eq!(here(v), of.contains(&v.id), "{:?} of {of:?}", v.id);
+    }
+    slow.hold();
+}
+
+fn page_of(d: &Device, v: VersionId) -> Page {
+    let text = d.with_client(|c| Ok(c.versions_of(N).into_iter().find(|o| o.id == v).map(|v| c.read_version(&v).unwrap()))).unwrap().unwrap();
+    (text, Some(merged::stamp(v)))
+}
+
+// a laptop with `text` on the box, and a phone that has it too
+fn laptop_and_phone(dir: &Path, text: &[u8]) -> (Device, Arc<crate::testing::Slow>, Client, VersionId) {
+    crate::example_app::register_mail();
+    let (d, slow) = with_slow_box(&dir.join("laptop"));
+    d.saves("mail").put_stamped(N, text).unwrap();
+    crate::testing::until_whole(&d);
+    let phone = second(&d, &dir.join("phone"), &slow);
+    let first = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+    (d, slow, phone, first)
+}
+
+fn get(d: &Device) {
+    d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+}
+
+// storage has all of it, the box answers, and the record is read
+fn at_the_end(d: &Device, slow: &crate::testing::Slow) -> String {
+    slow.release();
+    d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    said(&record(&d.saves("mail")))
+}
+
+// The page has this device's version, another's stands beside it, and what
+// both were made from is not here: what the person takes away stays away
+#[test]
+fn what_is_taken_away_beside_anothers_version_stays_away() {
+    for held in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow, mut phone, _) = laptop_and_phone(tmp.path(), b"x");
+        on_the_phone(&mut phone, "p", "");
+        let mine = d.with_client_mut(|c| c.put(N, b"x y").map_err(|e| e.to_string())).unwrap();
+        phone.sync().unwrap();
+        get(&d);
+        let page = page_of(&d, mine);
+        let heads: Vec<_> = d.with_client(|c| Ok(c.heads_of(N).iter().map(|v| v.id).collect())).unwrap();
+        assert_eq!(heads.len(), 2);
+        only_here(&d, &slow, &heads);
+        let sync = held.then(|| hold_client(&d));
+        let now = change(&d.saves("mail"), &page, "", "y");
+        assert!(!words(&now.0).contains("y"), "held {held}");
+        // the page as it was once, and once more
+        let now = change(&d.saves("mail"), &page, "typed", "y");
+        assert!(!words(&now.0).contains("y"), "held {held}");
+        drop(sync);
+        assert_eq!(at_the_end(&d, &slow), "p typed x", "held {held}");
+    }
+}
+
+// The page's version is no longer one of those there are: one device went on
+// from it, and that is not here; another never had it, and that is
+#[test]
+fn what_is_taken_away_of_a_version_that_was_replaced_stays_away() {
+    for held in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow, mut phone, _) = laptop_and_phone(tmp.path(), b"x");
+        on_the_phone(&mut phone, "p", "");
+        let page = d.with_client_mut(|c| c.put(N, b"x y").map_err(|e| e.to_string())).unwrap();
+        let page = page_of(&d, page);
+        let later = d.with_client_mut(|c| c.put(N, b"c x y").map_err(|e| e.to_string())).unwrap();
+        phone.sync().unwrap();
+        get(&d);
+        let theirs: Vec<_> = d.with_client(|c| Ok(c.heads_of(N).iter().map(|v| v.id).filter(|v| *v != later).collect())).unwrap();
+        assert_eq!(theirs.len(), 1);
+        only_here(&d, &slow, &theirs);
+        let sync = held.then(|| hold_client(&d));
+        let now = change(&d.saves("mail"), &page, "", "y");
+        assert!(!words(&now.0).contains("y"), "held {held}");
+        drop(sync);
+        assert_eq!(at_the_end(&d, &slow), "c p x", "held {held}");
+    }
+}
+
+// The page has a text saved here before the last one, of which only the last is
+// known by its mark: it goes on that, not on another's later version
+#[test]
+fn what_is_taken_away_of_a_text_saved_here_before_the_last_stays_away() {
+    for held in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow, mut phone, first) = laptop_and_phone(tmp.path(), b"x");
+        on_the_phone(&mut phone, "p", "");
+        let give = || d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        let m = d.saves("mail");
+        let saved = |page: &Page, more: &str| {
+            let sync = hold_client(&d);
+            let now = change(&m, page, more, "");
+            drop(sync);
+            give();
+            now
+        };
+        let page = saved(&page_of(&d, first), "y");
+        assert!(page.1.as_ref().unwrap().starts_with("saved here"));
+        saved(&page, "later");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        phone.sync().unwrap();
+        on_the_phone(&mut phone, "q", "");
+        phone.sync().unwrap();
+        get(&d);
+        let heads: Vec<_> = d.with_client(|c| Ok(c.heads_of(N).iter().map(|v| v.id).collect())).unwrap();
+        assert_eq!(heads.len(), 2);
+        only_here(&d, &slow, &heads);
+        let sync = held.then(|| hold_client(&d));
+        let now = change(&m, &page, "", "y");
+        assert_eq!(said(&now.0), "later x", "held {held}");
+        drop(sync);
+        assert_eq!(at_the_end(&d, &slow), "later p q x", "held {held}");
+    }
+}
+
+// A note of the app's own waits, made on an older version than the page has,
+// which may have gone from the device since. Neither what the person takes
+// away nor what the phone did comes back, and the note stays
+#[test]
+fn what_is_taken_away_over_a_note_on_an_older_version_stays_away() {
+    for (held, old_here) in [(false, true), (false, false), (true, true), (true, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow, mut phone, old) = laptop_and_phone(tmp.path(), b"x z");
+        on_the_phone(&mut phone, "y", "z");
+        phone.sync().unwrap();
+        get(&d);
+        let page = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+        let page = page_of(&d, page);
+        assert_eq!(page.0, b"x y");
+        only_here(&d, &slow, &[old]);
+        let sync = held.then(|| hold_client(&d));
+        note(&d.saves("mail"), "n");
+        if !old_here {
+            let_go(&d.storage_dir());
+        }
+        let now = change(&d.saves("mail"), &page, "", "y");
+        // (a note that storage has already shows again once they are joined)
+        let shown = |n: &Page, want: &str| assert!(said(&n.0) == want || (!held && format!("n {}", said(&n.0)) == want), "{}, held {held}, old here {old_here}", said(&n.0));
+        shown(&now, "n x");
+        let now = change(&d.saves("mail"), &now, "typed", "x");
+        shown(&now, "n typed");
+        drop(sync);
+        assert_eq!(at_the_end(&d, &slow), "n typed", "held {held}, old here {old_here}");
+        assert_eq!(d.with_client(|c| Ok(c.heads_of(N).len())).unwrap(), 1, "held {held}, old here {old_here}");
+        // nothing of it is left beside the storage
+        let left = std::fs::read_dir(d.storage_dir().join("here")).map_or(0, |all| all.filter(|e| e.as_ref().unwrap().file_name().len() == 32).count());
+        assert_eq!(left, 0, "held {held}, old here {old_here}");
+    }
+}
+
+// A name and marks, joined as Movies joins a title: a field both changed is
+// the greater
+fn title(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let of = |x: &[u8]| std::str::from_utf8(x).unwrap().split_once('|').map(|(n, m)| (n.to_string(), m.as_bytes().to_vec())).unwrap();
+    let (base, a, b) = (base.map(of), of(a), of(b));
+    let was = base.as_ref().map(|x| &x.0);
+    let name = if a.0 == b.0 || was == Some(&b.0) { &a.0 } else if was == Some(&a.0) { &b.0 } else { (&a.0).max(&b.0) };
+    Some(format!("{name}|{}", said(&join(base.as_ref().map(|x| &x.1[..]), &a.1, &b.1)?)).into_bytes())
+}
+
+// "Alien" was "Zulu" on the phone, and is renamed "Brazil" here over a note
+// made on "Zulu", or beside the phone's: no older name wins for being greater
+#[test]
+fn an_older_name_does_not_win_over_the_one_just_typed() {
+    for (noted, old_here) in [(true, true), (true, false), (false, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow, mut phone, old) = laptop_and_phone(tmp.path(), b"Zulu|");
+        phone.put(N, b"Alien|").unwrap();
+        phone.sync().unwrap();
+        get(&d);
+        let page = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+        only_here(&d, &slow, &[old]);
+        let _sync = hold_client(&d);
+        let m = d.saves("mail");
+        if noted {
+            m.update_here(N, title, &mut |now| Ok(Some(title(now, now.unwrap_or(b"|"), format!("{}seen", said(now.unwrap_or(b"|"))).as_bytes()).unwrap()))).unwrap();
+        }
+        if !old_here {
+            let_go(&d.storage_dir());
+        }
+        let (_, now) = m.change(N, title, Some(&merged::stamp(page)), b"Alien|", b"Brazil|").unwrap();
+        let want = if noted { "Brazil|seen" } else { "Brazil|" };
+        assert_eq!(said(&now), want, "noted {noted}, old here {old_here}");
+        drop(_sync);
+        slow.release();
+        d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        assert_eq!(said(&m.update_joined(N, title, &mut |_| Ok(None)).unwrap().unwrap()), want, "noted {noted}, old here {old_here}");
     }
 }
 

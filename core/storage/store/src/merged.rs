@@ -277,8 +277,8 @@ pub fn here(c: &Client, path: &str) -> bool {
 }
 
 /// The version of `path` closest to what it is now that reads with no box:
-/// one of its versions of now, else (`before`) the latest they came from
-pub fn nearest(c: &Client, path: &str, before: bool, not: &[VersionId]) -> Option<Version> {
+/// one of its versions of now, else the latest they came from
+pub fn nearest(c: &Client, path: &str, not: &[VersionId]) -> Option<Version> {
     let history = History::new(c.versions_of(path));
     let mut at = ids(&c.heads_of(path));
     at.retain(|id| !not.contains(id));
@@ -290,10 +290,16 @@ pub fn nearest(c: &Client, path: &str, before: bool, not: &[VersionId]) -> Optio
         }
         seen.extend(at.iter().copied());
         at = at.iter().flat_map(|id| history.parents(*id)).filter(|id| !seen.contains(id)).collect();
-        if at.is_empty() || !before {
+        if at.is_empty() {
             return None;
         }
     }
+}
+
+/// Whether version `id` of `path` is `old` or was made from it, in however
+/// many steps and joins
+pub fn came_from(c: &Client, path: &str, id: VersionId, old: VersionId) -> bool {
+    id == old || History::new(c.versions_of(path)).ancestry(id).contains(&old)
 }
 
 /// A version as text, as `Blobs::list` gives it, and back
