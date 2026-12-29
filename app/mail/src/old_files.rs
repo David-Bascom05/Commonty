@@ -6,6 +6,7 @@ use crate::old::{Count, End};
 use commonty_app_core::mbox;
 use commonty_app_device::device::Device;
 use commonty_storage::boxes::atomic_write;
+use commonty_storage::kept;
 use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -57,10 +58,13 @@ fn name(d: &Device) -> Result<String, String> {
 }
 
 impl Place {
-    pub(crate) fn read(d: &Device) -> Option<Place> {
-        let sealed = std::fs::read(d.dir.join(name(d).ok()?)).ok()?;
-        let key = d.with_client(|c| Ok(c.device_key())).ok()?;
-        serde_json::from_slice(&key.unseal(&sealed).ok()?).ok()
+    /// None: nothing was cut off. One this device cannot open (it was signed
+    /// in again since) begins nothing: the file can be picked again
+    pub(crate) fn read(d: &Device) -> Result<Option<Place>, String> {
+        let Some(sealed) = kept::read(&d.dir.join(name(d)?)).map_err(|e| e.to_string())? else { return Ok(None) };
+        let key = d.with_client(|c| Ok(c.device_key()))?;
+        let place = key.unseal(&sealed).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&place).map(Some).map_err(|e| e.to_string())
     }
 
     /// Not kept, it begins at an earlier place, and nothing comes twice
@@ -99,10 +103,17 @@ fn gone(file: &Path) {
 
 /// This device is no longer the account's
 pub(crate) fn remove(d: &Device) {
-    for e in std::fs::read_dir(&d.dir).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with(FILE) {
-            gone(&e.path());
+    let all = || -> io::Result<()> {
+        for e in std::fs::read_dir(&d.dir)? {
+            let e = e?;
+            if e.file_name().to_string_lossy().starts_with(FILE) {
+                gone(&e.path());
+            }
         }
+        Ok(())
+    };
+    if let Err(e) = all() {
+        eprintln!("mail: how far old mail was read may still be kept: {e}");
     }
 }
 

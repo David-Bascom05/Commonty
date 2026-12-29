@@ -114,7 +114,11 @@ pub(crate) fn go_on(d: &Device) {
     if d.this_sitting().and_then(first) != Some(true) {
         return;
     }
-    let Some(place) = Place::read(d) else { return };
+    let place = match Place::read(d) {
+        Ok(Some(place)) => place,
+        Ok(None) => return,
+        Err(e) => return eprintln!("mail: how far old mail was read cannot be read: {e}"),
+    };
     let c = place.count.clone();
     let now = State { new: c.new, had: c.had, left_out: c.left_out, not_read: c.not_read, ..State::default() };
     let begun = begin(d, now, move |new| {

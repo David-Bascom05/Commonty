@@ -267,8 +267,19 @@ nowhere but, sealed, to the person's own boxes.
   several labels, the first by name is its folder; the others are shown on it.
   In a file without such labels (Thunderbird) the file's name is the folder.
 - A message's id is made from its bytes, so the same file chosen again, or one
-  that holds some of the same mail, adds only what is missing. That is also how
-  one stopped half way goes on. What the person did with a message stands.
+  that holds some of the same mail, adds only what is missing. What the person
+  did with a message stands.
+- How far the files are read is kept on this device alone, sealed to its key
+  (`mail-old-<account>.sealed`: their places, sizes and dates, where the next
+  message begins, the counts), each time what came before is in the list. After
+  a lock or the app's end it goes on from there by itself; a file that has moved
+  or changed is said, and picked again. A Stop, the end and a removed device let
+  it go. Another mailbox does not go on: its password is not kept.
+- An mbox file may go on in the next zip: a part that does not begin with a
+  message is read on from the part before it, in the order of the files' numbers.
+  A part missing before or after is said, and a message cut off is not taken.
+- The files are never in memory. What grows with the number of messages is the
+  mailbox itself, open: the list, and what storage knows of each file.
 - Nobody vouches for it: it is unverified whatever its headers say, and never a
   member's. Filters and the spam filter are not asked, and no phone is told.
 - Another mailbox is asked by this device itself (`app/mail/src/server.rs`),

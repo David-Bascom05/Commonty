@@ -222,10 +222,10 @@ fn an_mbox_that_goes_on_in_the_next_zip_is_one() {
     assert_eq!(folder(d, "Trips"), (0..9).map(|n| format!("s {n}")).collect::<Vec<_>>());
     assert_eq!((folder(d, "Work").len(), at_sent(d)), (1, 1));
     // and with a number of its own, as Google names a second file
-    zipped(&at(4), &[("Takeout/Mail/All mail.mbox", plain(40).as_bytes())]);
-    zipped(&at(5), &[("Takeout/Mail/All mail-002.mbox", plain(41).as_bytes())]);
+    zipped(&at(4), &[("Takeout/Mail/Bills.mbox", plain(40).as_bytes())]);
+    zipped(&at(5), &[("Takeout/Mail/Bills-002.mbox", plain(41).as_bytes())]);
     assert_eq!(bring(d, &[&at(4), &at(5)])["new"], 2);
-    assert_eq!(folder(d, "All mail").len(), 2);
+    assert_eq!(folder(d, "Bills").len(), 2);
 }
 
 fn at_sent(d: &Device) -> usize {
@@ -323,4 +323,13 @@ fn twenty_thousand_old_messages() {
     }
     println!("{}", memory("VmHWM"));
     println!("{many} in {:?}; the list took at most {slowest:?}; {}", t.elapsed(), d.mail(&Mail::OldState).unwrap());
+    // what a mailbox of that size takes when nothing is brought in
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    commonty_app_device::hooks::given_back();
+    println!("at rest after it: {}", memory("VmRSS"));
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    d.mail(&Mail::List { filter: MailFilter { limit: Some(100), ..MailFilter::default() } }).unwrap();
+    commonty_app_device::hooks::given_back();
+    println!("unlocked anew, the list shown: {}", memory("VmRSS"));
 }

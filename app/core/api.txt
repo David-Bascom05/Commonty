@@ -761,6 +761,8 @@ crate::mbox: #[derive(Debug, PartialEq, Eq)] pub struct Old :: pub raw: Option<V
 crate::mbox: #[derive(Debug, PartialEq, Eq)] pub struct Old :: pub received: Option<u64>
 crate::mbox: impl<R: BufRead> Iterator for Mbox<R>
 crate::mbox: impl<R: BufRead> Mbox<R>
+crate::mbox: impl<R: BufRead> Mbox<R> :: pub fn at(&self) -> u64
+crate::mbox: impl<R: BufRead> Mbox<R> :: pub fn cut(&self) -> bool
 crate::mbox: impl<R: BufRead> Mbox<R> :: pub fn new(from: R) -> Self
 crate::mbox: pub const LARGEST: usize
 crate::mbox: pub const STAR: &str
