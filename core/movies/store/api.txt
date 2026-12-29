@@ -4,6 +4,8 @@ crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] p
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub at: i64
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub content: String
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub done: bool
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub kept_as: String
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub moved: bool
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub size: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub ahead: u8
@@ -88,6 +90,7 @@ crate: pub enum Range
 crate: pub enum Range :: Here(Vec<u8>, u64)
 crate: pub enum Range :: Stored { name: String, at: u64, len: u64, total: u64 }
 crate: pub fn art_name(name: &str) -> String
+crate: pub mod tv
 crate: pub struct Adding
 crate: pub struct Adding :: pub container: String
 crate: pub struct Adding :: pub duration_ms: u64
@@ -108,6 +111,21 @@ crate: pub struct Opening :: pub at: u64
 crate: pub struct Opening :: pub len: u64
 crate: pub struct Opening :: pub object: String
 crate: pub use commonty_storage_media::Blobs
+crate: pub use here::Kept
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Film(String)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Next(String)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Season(String, u32)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Video(String)
+crate::here: impl Kept
+crate::here: impl Kept :: pub fn id(&self) -> String
+crate::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
+crate::here: impl Movies
+crate::here: impl Movies :: pub fn download_moved(&mut self, moved: &[(String, Kept)]) -> Result<(), String>
+crate::here: impl Movies :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
+crate::here: impl Movies :: pub fn kept_videos(&self, what: &Kept) -> Option<Vec<&Video>>
+crate::here: impl Movies :: pub fn stored_video(&self, video: &str) -> Option<String>
+crate::here: impl Movies :: pub fn taken_over(&self) -> Vec<(String, Kept, String)>
 crate::record: impl Fresh for commonty_movies_core::library::Title
 crate::record: impl Fresh for commonty_movies_core::library::Video
 crate::record: impl Fresh for std::collections::BTreeMap<String, i64>
@@ -116,3 +134,61 @@ crate::record: pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Ve
 crate::record: pub fn join_progress(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::record: pub trait Fresh: Sized
 crate::record: pub trait Fresh: Sized :: fn fresh() -> Option<Self>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub items: BTreeSet<String>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub list: List
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub objects: BTreeSet<[u8; 32]>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub waiting: Vec<(String, String)>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct List
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub titles: Vec<OnTv>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Stopped
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Stopped :: pub places: BTreeMap<String, StoppedAt>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Given
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Given :: All
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Given :: Titles(BTreeSet<String>)
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub container: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub duration_ms: u64
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub episode: Option<u32>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub id: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub keys: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub name: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub overview: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub place: Option<Place>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub season: Option<u32>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub size: u64
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub still: Option<String>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub subtitles: Vec<(String, String)>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub tracks: Vec<Track>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub added: i64
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub backdrop: Option<String>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub files: Vec<File>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub id: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub kind: Kind
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub name: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub overview: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub poster: Option<String>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub year: Option<u32>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StoppedAt
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StoppedAt :: pub at: u32
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StoppedAt :: pub when: i64
+crate::tv: impl Given
+crate::tv: impl Given :: pub fn has(&self, title: &str) -> bool
+crate::tv: impl List
+crate::tv: impl List :: pub fn decode(bytes: &[u8]) -> Result<List, String>
+crate::tv: impl List :: pub fn encode(&self) -> Result<Vec<u8>, String>
+crate::tv: impl Making<'_>
+crate::tv: impl Movies
+crate::tv: impl Movies :: pub fn stopped_on_tv(&mut self, given: &Given, tv: &str, said: &Stopped, now: i64) -> Result<bool, String>
+crate::tv: impl Movies :: pub fn tv_shelf(&self, given: &Given, make: &mut Making) -> Result<Shelf, String>
+crate::tv: impl Stopped
+crate::tv: impl Stopped :: pub fn place(&self, f: &File) -> Option<Place>
+crate::tv: impl Stopped :: pub fn stop(&mut self, list: &List, file: &str, at: u32, when: i64)
+crate::tv: impl StoppedAt
+crate::tv: pub fn stored_at(at: u64) -> u64
+crate::tv: pub struct Making<'a>
+crate::tv: pub struct Making<'a> :: pub from: &'a dyn Blobs
+crate::tv: pub struct Making<'a> :: pub key: &'a ShelfKey
+crate::tv: pub struct Making<'a> :: pub keys: &'a mut dyn FnMut(&str) -> Result<SharedFile, Error>
+crate::tv: pub struct Making<'a> :: pub put: &'a mut dyn FnMut(Item) -> Result<(), String>

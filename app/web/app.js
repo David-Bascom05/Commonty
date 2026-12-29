@@ -33,14 +33,20 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as dictationScreens from "./screens/dictation/dictation.js";
+import { talkButton } from "./screens/dictation/talk.js";
 import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as peopleScreens from "./screens/people/people.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as dictationSettingsScreens from "./screens/dictation/settings.js";
+import * as translateScreens from "./screens/translate/translate.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
+import * as mailSettingsScreens from "./screens/mail/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
+import * as translateSettingsScreens from "./screens/translate/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -116,7 +122,7 @@ const screens = {
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
-  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, tvChange: settings.tvChange, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, testRecovery: settings.testRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   whatsNew: about.whatsNew, bugReport: about.bugReport,
@@ -129,15 +135,20 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...dictationScreens.screens,
   ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...translateScreens.screens,
   ...peopleScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...dictationSettingsScreens.screens,
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
+  ...mailSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
+  ...translateSettingsScreens.screens,
 };
 
 let current = null;
@@ -151,7 +162,7 @@ function syncMonty() {
         // who else can answer as him, asked for only when one did not
         others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
         use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
-      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }));
+      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }), talkButton);
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;
@@ -190,6 +201,7 @@ export function go(name, params = {}, sure = false) {
   renderOffline();
   const view = $("view");
   opens(screen.service ?? name);
+  nowOn(screen.frame === "app" ? name : "");
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
@@ -199,6 +211,26 @@ export function go(name, params = {}, sure = false) {
 }
 
 export function here() { return current?.name; }
+
+// Notifications (docs/design/notifications.md): the app looked at says
+// nothing over itself, and a press of one opens what it is about, after the
+// unlock when the app was locked
+let on = "";
+function nowOn(name) {
+  if (!status?.unlocked || name === on) return;
+  on = name;
+  invoke("notices", { action: { do: "screen", app: name } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
+}
+async function openNote() {
+  if (!status?.unlocked) return;
+  let n;
+  // locked in between: it is asked again at the unlock
+  try { n = await invoke("notices", { action: { do: "pressed" } }); } catch { return; }
+  if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
+}
+window.addEventListener("commonty-note", openNote);
+// a phone's list of them drawn over the app and one pressed there
+window.addEventListener("focus", openNote);
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
@@ -266,7 +298,10 @@ function settle() {
     if (opened) { clear(); forgetErrors(); }
     opened = false;
   };
-  if (s.unlocked && s.setUp && !s.needsLock) opened = true;
+  if (s.unlocked && s.setUp && !s.needsLock && !opened) {
+    opened = true;
+    window.dispatchEvent(new CustomEvent("commonty-opened"));
+  }
   // no key can be made or opened without one
   if (s.needsLock) {
     forget();
@@ -323,10 +358,10 @@ async function readStatus() {
 export async function refresh() {
   const read = await readStatus();
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
-  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
+  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null, opened = !status?.unlocked && read.unlocked;
   status = read;
   // a lock that came by itself cannot ask: what was typed and not saved in Passwords is gone with it
-  if (!status.unlocked) passwordsScreens.drop();
+  if (!status.unlocked) { passwordsScreens.drop(); on = ""; }
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
@@ -337,7 +372,9 @@ export async function refresh() {
   clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
+  if (current?.screen.frame === "app") openedByNote();
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
+  if (opened) openNote();
   return status;
 }
 
@@ -523,22 +560,22 @@ async function askLeaving(what, go) {
     onyes: async () => { gone = true; pagesScreens.letGo(); try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed (a screen's own unsaved words too) and what was changed in
+// "commonty-finish": what a screen left behind still has to do adds its promise.
+// What was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it
 // The page takes nothing more meanwhile: what stands in it is what was handed
 // over. `covered`: the computer locks, and nothing of it shows until the lock
 // screen does
 const still = (on) => { document.body.inert = on; };
-const cover = (on) => {
-  const c = $("cover");
-  if (c.matches(":popover-open") !== on) c.togglePopover(on);
-};
+const cover = (on) => document.body.classList.toggle("covered", on);
 window.addEventListener("commonty-locked", () => { still(false); cover(false); });
 const sent = async (covered = false) => {
   still(true);
   if (covered) cover(true);
-  else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
-  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+  else setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
+  const more = [];
+  window.dispatchEvent(new CustomEvent("commonty-finish", { detail: more }));
+  await within(Promise.all([...more, current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 };
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async ({ detail }) => {
@@ -587,7 +624,8 @@ export function fail(e) { toast(e, "error"); }
 export function size(n) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
-  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  // as it is written: 999,960 bytes are 1.0 MB, not 1000.0 KB
+  while ((i ? Number(n.toFixed(1)) : n) >= 1000 && i < units.length - 1) { n /= 1000; i++; }
   return `${i ? n.toFixed(1) : n} ${units[i]}`;
 }
 
@@ -640,6 +678,8 @@ header.addEventListener("home", () => {
 // popup closes, a screen deeper in goes back as its own way out does. Whether
 // it was for the page; if not, the phone does what it does
 function phoneBack() {
+  // a menu first, as Esc closes it
+  if (document.querySelector(".c-layer")) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); return true; }
   const popups = document.querySelectorAll(".c-veil .c-popup-x");
   if (popups.length) { popups[popups.length - 1].click(); return true; }
   return Boolean(current?.screen.back?.());
@@ -710,6 +750,14 @@ async function openedByCode() {
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
+
+// a mail's notice pressed on the phone: the message, and what was asked
+async function openedByNote() {
+  if (!status?.unlocked) return;
+  let note = null;
+  try { note = await invoke("opened_note"); } catch { return; } // locked meanwhile: asked again once it is not
+  if (note && status?.unlocked) go("mail", { open: note.id, act: note.act });
+}
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

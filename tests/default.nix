@@ -840,7 +840,10 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/outside.js} mail/outside.js
+        cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
         cp ${../core/mail/box/tests/limits.json} mail/limits.json
@@ -856,7 +859,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
@@ -962,6 +965,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -1029,8 +1043,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -1047,6 +1066,10 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
   # friends: the list, and what travels between two people
   people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # and whole, over two made-up members, the real users Worker and a made-up clock
@@ -1101,6 +1124,15 @@ in
     cat log
     mv log $out
   '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
+    cat log
+    mv log $out
+  '';
   # the text editor every app has, the whole of it in a real Chromium (its
   # parts: pageTests), Markdown in and out (tests/window/editor.mjs)
   editor-window = inBrowser "editor-window" [ ] ''
@@ -1109,11 +1141,11 @@ in
     mv log $out
   '';
   # the browser extension in a real Chromium, a small set of its tests in four
-  # browsers side by side, and its finder on every form of ours: under two
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
   # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
   # that no Rust is built and only a change to the extension runs it. The whole
   # set is run by hand (docs/design/extension.md, Tests)
-  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
     mkdir -p repo/tests repo/app/agent/src
     cp -r ${../app/extension} repo/app/extension
     cp -r ${./extension} repo/tests/extension
@@ -1126,6 +1158,7 @@ in
       timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
     done
     timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
     ended=0
     for one in "''${parts[@]}"; do wait "$one" || ended=1; done
     cat part?

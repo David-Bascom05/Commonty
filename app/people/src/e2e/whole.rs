@@ -88,6 +88,31 @@ impl Whole {
             for _ in 0..2 { self.round(on); }
         }
     }
+    // day after day until it is so: what a day's rounds do not get done, for a request
+    // that was stale or a device that was slow, the next day's do
+    fn until_days(&self, on: &[&Device], what: &str, most: u64, done: impl Fn() -> bool) {
+        for day in 0..most {
+            if done() { return println!("ok: {what}, {day} days on"); }
+            self.days(1, on);
+        }
+        panic!("never in {most} days: {what}\n{}", on.iter().map(|d| waiting(d)).collect::<Vec<_>>().join("\n"));
+    }
+    // `who` learns that `of` is no friend any more from no box knowing the key: once
+    // 30 days have gone by since the first that said so, and not before
+    fn learns(&self, on: &[&Device], who: &Device, of: &Device) {
+        let (to, over) = (of.account_key().unwrap(), || friends(who).is_empty());
+        let since = || crate::kept::read(who).unwrap().mine.out.iter().filter(|o| o.send.item.to == to).find_map(|o| o.unknown_since);
+        self.until_days(on, "no box knows the key", 40, || since().is_some() || over());
+        let since = since().filter(|_| !over());
+        self.until_days(on, "the end is learnt of", 40, over);
+        assert!(since.is_none_or(|t| now() >= t + commonty_people::list::ASK_LIFE), "not before its time");
+    }
+    fn agree(&self, on: &[&Device; 2]) {
+        let same = || friends(on[0]).len() == friends(on[1]).len();
+        self.until_days(on, "both or neither are friends", 80, same);
+        self.days(3, on);
+        assert!(same(), "and so it stays");
+    }
     fn on(&self, d: &Device) {
         if d.this_sitting().is_none() || d.people(&Ask::List).is_err() { d.unlock(Some(BY)).unwrap(); self.w.reach(d); }
         d.net.reset();
@@ -186,9 +211,7 @@ fn answered_while_off() {
     x.on(ann);
     for _ in 0..5 { x.round(&all); }
     println!("back: ann {}\nben {}", short(ann), short(ben));
-    x.days(64, &all);
-    println!("64 days on: ann {}\nben {}", short(ann), short(ben));
-    assert_eq!(friends(ann).len(), friends(ben).len(), "both or neither are friends");
+    x.agree(&all);
     if friends(ann).is_empty() { made(&x, ann, ben); }
     x.end();
 }
@@ -247,9 +270,7 @@ fn ended_while_off() {
     x.days(31, &[ann]);
     x.on(ben);
     assert_eq!(face(ben, ann), json!({}), "no old name or picture");
-    x.days(32, &all);
-    println!("32 days on: ben {}", short(ben));
-    assert!(friends(ben).is_empty(), "ben learns of it");
+    x.learns(&all, ben, ann);
     x.end();
 }
 
@@ -268,9 +289,7 @@ fn ended_by_one_who_is_then_off() {
     x.days(31, &[ben]);
     assert_eq!(face(ben, ann), json!({}));
     x.on(ann);
-    x.days(64, &all);
-    println!("64 days on: ann {}\nben {}", short(ann), short(ben));
-    assert!(friends(ben).is_empty(), "ben learns of it");
+    x.learns(&all, ben, ann);
     x.end();
 }
 
@@ -288,9 +307,7 @@ fn link_opened_while_off() {
     x.until(&[ben], "the opening is sent", || sent(ben));
     x.days(31, &[ben]);
     x.on(ann);
-    x.days(64, &all);
-    println!("64 days on: ann {}\nben {}", short(ann), short(ben));
-    assert_eq!(friends(ann).len(), friends(ben).len(), "both or neither are friends");
+    x.agree(&all);
     if friends(ann).is_empty() { made(&x, ann, ben); }
     x.end();
 }
