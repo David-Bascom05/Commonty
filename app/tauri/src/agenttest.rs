@@ -13,7 +13,8 @@
 //! program allowed before it is not asked again after the unlock; each
 //! service's switch starts off and a level holds (cli.md); turning
 //! it off takes the commands away. Before that, Files as a person uses it:
-//! New, a file and a folder uploaded, both in the list at once, and opened. Run by the app check (app/package.nix).
+//! New, a file and a folder uploaded, both in the list at once, and opened; a
+//! spreadsheet and a PDF renamed while open and saved. Run by the app check (app/package.nix).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::device::Device;
@@ -43,6 +44,7 @@ pub fn start() {
         return;
     }
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(900));
         eprintln!("agent test: no verdict within fifteen minutes");
@@ -366,6 +368,99 @@ fn files_as_a_person(t: &T) {
     t.click(".fv-bar button", "");
     t.shows("back in the folder", &row("Trip/plan.txt"));
     mark("Files: a file and a folder uploaded, seen at once and opened");
+    arranges_as_a_person(t, &row);
+}
+
+// New folder, rename and move, on a real device: each is seen, and stored once
+fn arranges_as_a_person(t: &T, row: &dyn Fn(&str) -> String) {
+    let stored = |what: &str, names: &[&str], folders: &[&str]| t.wait(what, 60, || {
+        t.device().read_copy().is_ok_and(|c| {
+            let l: Vec<String> = c.list().into_iter().map(|l| l.name).filter(|n| n.ends_with(".md") || n.ends_with(".txt")).collect();
+            l == names && c.folders() == folders
+        })
+    });
+    let name = |v: &str| t.eval(&format!(
+        "(async () => {{ for (let i = 0; i < 600; i++) {{ const f = document.querySelector('.fs-name');\
+           if (f) {{ f.value = {v:?}; f.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true }})); return; }} await new Promise((r) => setTimeout(r, 100)); }} }})();"
+    ));
+    t.click(".fs-top .up", "My files");
+    t.shows("My files again", &row("hello.md"));
+    t.click(".fs c-sidebar c-button button", "New");
+    t.click(".c-menu button", "Folder");
+    name("Letters");
+    t.shows("the new folder", &row("Letters"));
+    stored("the new folder stored", &["Trip/day one/notes.txt", "Trip/plan.txt", "hello.md"], &["Letters"]);
+    t.eval(&format!("{{ const r = {}; r.click(); r.focus(); r.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'F2', bubbles: true }})); }}", row("hello.md")));
+    name("greeting.md");
+    t.shows("the file by its new name alone", &format!("{} && !{}", row("greeting.md"), row("hello.md")));
+    stored("the rename stored", &["Trip/day one/notes.txt", "Trip/plan.txt", "greeting.md"], &["Letters"]);
+    t.eval(&format!("{}.click()", row("greeting.md")));
+    t.click(".fs-act button[aria-label=Move]", "");
+    t.click(".fs-dir", "Letters");
+    t.click(".fs-pane c-button button", "Move here");
+    t.shows("moved out of this folder", &format!("!{}", row("greeting.md")));
+    stored("the move stored", &["Letters/greeting.md", "Trip/day one/notes.txt", "Trip/plan.txt"], &["Letters"]);
+    t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row("Letters")));
+    t.shows("in its new folder", &row("Letters/greeting.md"));
+    t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row("Letters/greeting.md")));
+    t.shows("it opens there", "document.querySelector('.fv-page h1')?.textContent === 'Hello from my computer'");
+    t.click(".fv-bar button", "");
+    mark("Files: a folder made, a file renamed and moved into it, each stored once, and opened there");
+}
+
+// A spreadsheet and a PDF renamed while they are open and changed, the one by
+// the window's own rename, the other as another device's comes in: Save goes
+// into the renamed file, its new name is in the bar, and nothing has the old one
+fn renamed_while_open(t: &T) {
+    const SHEET: (&str, &str) = ("Budget.xlsx", "Budget 2027.xlsx");
+    const PDF: (&str, &str) = ("lease.pdf", "Letters/lease 2027.pdf");
+    let pdf = crate::walk_pdf::file(3);
+    for (name, bytes) in [(SHEET.0, &include_bytes!("walk_files/budget.xlsx")[..]), (PDF.0, &pdf[..])] {
+        t.device().save_file(name, bytes).unwrap_or_else(|e| fail(format!("{name}: {e}")));
+    }
+    let row = |id: &str| format!("document.querySelector('.fs-body [data-id={id:?}]')");
+    let bar = |name: &str| format!("document.querySelector('.fv-bar .name')?.textContent === {name:?}");
+    let once = |(old, new): (&str, &str), was: &[u8]| t.wait(&format!("{new}: the save is in it, and no {old}"), 60, || {
+        t.device().read_copy().is_ok_and(|c| {
+            let l: Vec<String> = c.list().into_iter().map(|l| l.name).collect();
+            !l.iter().any(|n| n == old) && l.iter().filter(|n| *n == new).count() == 1 && c.heads_of(new).len() == 1 && c.get(new).is_ok_and(|b| b != was)
+        })
+    });
+    let open = |id: &str| t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row(id)));
+
+    t.click(".fs-top .up", "My files");
+    t.shows("both in the list", &format!("{} && {}", row(SHEET.0), row(PDF.0)));
+    open(SHEET.0);
+    t.shows("the spreadsheet, open", "document.querySelector('.pv-sheet .over')?.textContent.includes('$1,250.00')");
+    t.eval("(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), o = document.querySelector('.pv-sheet .over'), c = [...o.querySelectorAll('.c')].find((x) => x.textContent === '$1,250.00').getBoundingClientRect();\
+        o.focus(); o.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', button: 0, clientX: c.left + 9, clientY: c.top + 9 })); await wait(600);\
+        o.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })); const t = document.querySelector('.pv-sheet .room > textarea'); t.value = '1300'; t.dispatchEvent(new Event('input', { bubbles: true }));\
+        t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })();");
+    t.shows("a cell changed, not saved", "document.querySelector('.pv-sheet .over').textContent.includes('$1,300.00') && !document.querySelector('.pv-tools c-button button').disabled");
+    t.eval(&format!("window.__TAURI__.core.invoke('files', {{ action: {{ do: 'rename', name: {:?}, to: {:?} }} }}).then(() => {{ window.__renamed = true; }});", SHEET.0, SHEET.1));
+    t.shows("renamed while it is open", "window.__renamed === true");
+    t.click(".pv-tools c-button button", "Save");
+    t.shows("the spreadsheet's new name in the bar", &format!("{} && document.querySelector('.pv-tools c-button button').disabled", bar(SHEET.1)));
+    once(SHEET, include_bytes!("walk_files/budget.xlsx"));
+    t.click(".fv-bar button[aria-label=Back]", "");
+
+    t.shows("the list by the new name", &format!("{} && !{}", row(SHEET.1), row(SHEET.0)));
+    open(PDF.0);
+    t.shows("the PDF, open", "document.querySelectorAll('.pdfv-pages > *').length === 3");
+    // a button of the bar, or in its Arrange menu where the window is narrower
+    t.eval("(async () => { const seen = (n) => [...document.querySelectorAll('.pdfv-tools button')].find((b) => b.offsetWidth && b.ariaLabel === n), one = seen('Pages'); if (one) { one.click(); return; }\
+        seen('Arrange').click(); await new Promise((d) => setTimeout(d, 100)); [...document.querySelectorAll('.c-menu button')].find((b) => b.querySelector('.words')?.textContent === 'Pages').click(); })();");
+    t.shows("its pages", "document.querySelectorAll('.pdfv-small').length === 3");
+    t.eval("document.querySelectorAll('.pdfv-small')[0].click();");
+    t.click(".pdfv-arrange c-button button", "Turn right");
+    t.shows("a page turned, not saved", "document.querySelector('.pdfv-small').dataset.turn === '1'");
+    t.device().with_client_mut(|c| c.rename(PDF.0, PDF.1).map(drop).map_err(|e| e.to_string())).unwrap_or_else(|e| fail(format!("the PDF's rename: {e}")));
+    t.click(".pdfv-arrange c-button button", "Save");
+    t.shows("the PDF's new name in the bar", &format!("{} && document.querySelector('.pdfv-said')?.textContent === 'Saved'", bar("lease 2027.pdf")));
+    once(PDF, &pdf);
+    t.click(".fv-bar button[aria-label=Back]", "");
+    t.shows("the list again", &row(SHEET.1));
+    mark("Files: a spreadsheet and a PDF renamed while open, each saved into the renamed file");
 }
 
 fn steps(t: &T) {
@@ -374,6 +469,7 @@ fn steps(t: &T) {
     // unlocked with the PIN in the window, then turned on there with it again
     t.unlock_in_the_window();
     files_as_a_person(t);
+    renamed_while_open(t);
     if Command::new("commonty").env("PATH", &t.path).arg("files").arg("list").output().is_ok_and(|o| o.status.success()) {
         fail("a command answered before Developer settings was on".into());
     }
@@ -684,7 +780,7 @@ fn last_words(t: &T) {
                    f.focus(); let n = 0, all = 'r{round}-';\
                    const stop = () => {{ clearInterval(typing); history.replaceState(null, '', '#' + all); }};\
                    const typing = setInterval(() => {{ if (document.body.inert || !f.isConnected) return; all += n++ % 10; if ('value' in f) f.value = all; else f.textContent = all; f.dispatchEvent(new InputEvent('input', {{ bubbles: true }})); if (n === 5) history.replaceState(null, '', '#typing'); }}, 3);\
-                   window.addEventListener('commonty-ending', () => {{ if (!document.getElementById('cover').matches(':popover-open')) all += '-in-sight'; }}, {{ once: true }});\
+                   window.addEventListener('commonty-ending', () => {{ if (!document.body.classList.contains('covered')) all += '-in-sight'; }}, {{ once: true }});\
                    window.addEventListener('commonty-locked', stop, {{ once: true }}); }})();"
             ));
             let at = || t.app.get_webview_window("main").and_then(|w| w.url().ok()).and_then(|u| u.fragment().map(str::to_string)).unwrap_or_default();
