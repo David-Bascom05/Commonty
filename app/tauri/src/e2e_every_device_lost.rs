@@ -216,6 +216,13 @@ fn loses(at: &Path, device: &str) {
     }
 }
 
+/// Devices of several people in this very process, one test at a time: a lock
+/// of any takes away the order of Git's records that another set (order::forget)
+static HERE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn here() -> std::sync::MutexGuard<'static, ()> {
+    HERE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// `play` once for every test that looks at it, also when it fails
 fn once<T>(of: &'static OnceLock<Result<T, String>>, play: impl FnOnce() -> T) -> &'static T {
     let said = |e: Box<dyn std::any::Any + Send>| e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();

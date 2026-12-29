@@ -20,6 +20,7 @@ fn chat(d: &Device, id: &str, says: &[(&str, &str)]) {
 
 #[test]
 fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
+    let _one = here();
     let tmp = tempfile::tempdir().unwrap();
     let at = tmp.path();
     let stands = stands(at, 3);
