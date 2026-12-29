@@ -68,7 +68,7 @@ pub trait Service: Sync + Send {
     fn take_staged(&self, _device: &Device) {}
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
-    fn revoked(&self) {}
+    fn revoked(&self, _device: &Device) {}
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -668,7 +668,8 @@ pub fn take_staged(device: &Device) {
 
 pub fn revoked(device: &Device) {
     let instead = [HOLDS_KEYS, &["revoked"]].concat();
-    tell(SITTING, &device.dir, "revoked", &instead, WAIT, |s| s.revoked());
+    let d = device.clone();
+    tell(SITTING, &device.dir, "revoked", &instead, WAIT, move |s| s.revoked(&d));
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {

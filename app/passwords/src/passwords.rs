@@ -1440,7 +1440,7 @@ mod tests {
         *service.lock().unwrap() = Some(0);
         d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
         wait("the password noted", &seen);
-        for ends in [&|| crate::Passwords.revoked(), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+        for ends in [&|| crate::Passwords.revoked(&d), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
             d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
             super::locked(&d.dir);
             assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");

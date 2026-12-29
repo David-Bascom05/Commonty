@@ -91,6 +91,8 @@ mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;
 #[cfg(all(test, unix))]
+mod e2e_mailkey;
+#[cfg(all(test, unix))]
 mod e2e_unlock;
 #[cfg(all(test, unix))]
 mod e2e_upgrade;

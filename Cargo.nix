@@ -7965,6 +7965,12 @@ rec {
             packageId = "ring";
           }
           {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -7984,9 +7990,19 @@ rec {
             features = [ "rustls" ];
           }
           {
+            name = "webpki-roots";
+            packageId = "webpki-roots 1.0.12";
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
         devDependencies = [
@@ -8020,6 +8036,10 @@ rec {
             packageId = "image";
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
           }
           {
             name = "tempfile";

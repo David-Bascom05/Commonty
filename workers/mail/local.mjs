@@ -1,7 +1,7 @@
 // What Cloudflare gives the mail service, on an ordinary machine, for tests:
 // objects with storage and one alarm each, and a notice sender that keeps
 // what is sent.
-import { Directory, Hold } from './worker.js';
+import { Directory, Hold, Outside } from './worker.js';
 
 export function local(settings, { meter = null } = {}) {
   // the budget test's count of what Cloudflare bills (workers/budget): requests
@@ -60,6 +60,7 @@ export function local(settings, { meter = null } = {}) {
         restart: () => {
           instance = new Kind(ctx, env);
         },
+        alarm: async () => alarm,
         ring: async () => {
           m.requests += 1;
           alarm = null;
@@ -73,6 +74,7 @@ export function local(settings, { meter = null } = {}) {
   };
   env.DIRECTORY = space(Directory);
   env.HOLD = space(Hold);
+  env.OUTSIDE = space(Outside);
   env.NOTICE = { send: async (m) => void sent.push(m) };
   return { env, sent };
 }

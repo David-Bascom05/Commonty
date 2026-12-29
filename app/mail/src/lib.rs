@@ -1,6 +1,7 @@
 //! The app's Mail (docs/design/email.md): the inbox opened on this device,
 //! member mail sealed here, drafts, addresses and aliases
 mod arrived;
+mod asked;
 mod drafts;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
@@ -9,7 +10,14 @@ mod fetchers;
 mod lists;
 pub mod mail;
 mod mail_here;
+mod old;
+mod opened;
+mod outside;
+mod folders;
+mod rules;
+mod server;
 mod records;
+mod send;
 mod texts;
 mod words;
 
@@ -29,6 +37,14 @@ impl commonty_app_device::hooks::Service for Mail {
     // the list it last read is in core's saves, the sitting's; a message's
     // files being written are the device's, gone with its client
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
+    fn revoked(&self, device: &commonty_app_device::device::Device) {
+        texts::remove(device);
+        opened::remove(device);
+    }
+    // another device deleted some, or marked them as spam
+    fn after_sync(&self, device: &commonty_app_device::device::Device) {
+        opened::look(device);
+    }
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);
     }
