@@ -26,8 +26,16 @@ export function watched({ ask, look, button, when, fail, stopping, words = { goi
     clearTimeout(again);
     if (b.running && !left) again = setTimeout(() => get("view"), 1000);
   };
-  // one that answers without the folders (a pass begun, a picker closed): asked for
-  const get = (what, more = {}) => ask(what, more).then((b) => (b.folders ? show(b) : get("view")), fail);
+  // One that answers without the folders (a pass begun, a picker closed) is
+  // asked for; so is one while something was changed, which may be from before
+  let changes = 0; // begun, and answered
+  const get = async (what, more = {}) => {
+    const change = what !== "view", at = change ? ++changes : changes;
+    try {
+      const b = await ask(what, more).finally(() => { if (change) changes++; });
+      if (b.folders && changes === at + change) show(b); else await get("view");
+    } catch (e) { fail(e); }
+  };
   return {
     parts: [folders, state, ...(missed ? [missed] : []), el("div", { className: c("tools") },
       button("Add a folder", () => get("add"), { primary: true }), button(words.now, () => get("now"), {}))],

@@ -68,3 +68,21 @@ test("a pass under way is looked at again, and no more once the page is left", a
     assert.equal(waits, null);
   } finally { [globalThis.setTimeout, globalThis.clearTimeout] = real; }
 });
+
+// a look asked before Stop and answered after it still has the folder
+test("a stopped folder does not come back with an older answer", async () => {
+  const waits = [], line = { folders: [{ at: 0, name: "Scans" }], last: 5, lastSent: 0, running: false, failed: [] }, none = { ...line, folders: [] };
+  let real = line;
+  const w = watched({ look: "fs", button, when: String, fail: assert.fail, stopping: (n) => `Stop ${n}`, ask: (what) => new Promise((d) => waits.push([what, d])) });
+  const drawn = () => w.parts.flatMap(all).some((e) => e.text === "Scans"), settle = () => new Promise((d) => setImmediate(d));
+  w.start(); waits.shift()[1](line); await settle();
+  assert.ok(drawn());
+  w.start(); // a look under way
+  w.parts.flatMap(all).find((e) => e.ariaLabel === "Stop Scans").onclick();
+  const [look, stop] = waits.splice(0);
+  assert.deepEqual([look[0], stop[0]], ["view", "remove"]);
+  real = none; stop[1](none); await settle();
+  look[1](line); await settle();
+  while (waits.length) { const [what, d] = waits.shift(); assert.equal(what, "view"); d(real); await settle(); }
+  assert.ok(!drawn(), "it is drawn again");
+});
