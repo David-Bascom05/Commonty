@@ -66,8 +66,10 @@ crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp:
 crate::catalogue::suggest: impl Index
 crate::catalogue::suggest: impl Index :: pub fn find(&self, typed: &str, most: usize) -> Vec<&Name>
 crate::catalogue::suggest: impl Index :: pub fn new(names: impl IntoIterator<Item = Name>) -> Index
+crate::music: impl Ahead
 crate::music: impl Backend for DeviceBackend
 crate::music: impl Backend for NoStorage
+crate::music: impl Blobs for Ahead
 crate::music: impl Blobs for Store<'_>
 crate::music: impl FileHandle for Handle
 crate::music: impl FileHandle for Kept
@@ -121,6 +123,7 @@ crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>
 crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
 crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_family: impl Blobs for Adding<'_>
 crate::music_family: impl Blobs for InShared<'_, '_>
 crate::music_family: impl Blobs for Lazy<'_>
 crate::music_family: impl Blobs for Nothing

@@ -1,7 +1,7 @@
 //! A family's library between two people: a users service, two boxes, their
 //! devices, and songs that are real files.
 use crate::music::{opened_in, tests::wav};
-use crate::music_family::{add, change, family, not_sent, refresh, rights, seen, send, start, Lazy};
+use crate::music_family::{add, change, family, not_sent, refresh, rights, rights_held, seen, send, start, Lazy};
 use crate::turn_test::*;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
@@ -291,6 +291,10 @@ fn a_change_in_a_familys_library_waits_for_nobody_and_goes_out_by_itself() {
     w.ravi.unlock(Some(PIN)).unwrap();
     assert_eq!(made(&w.ravi), ("Rope, mine".into(), true));
     assert!(plays(&w.ravi), "a song added is still there");
+    // nor does the first change after a restart need the service
+    assert_eq!(rights_held(&w.ravi, &home)["write"], true);
+    named(&w.ravi, &rope, "Rope, again");
+    named(&w.ravi, &rope, "Rope, mine");
 
     // it arrived, and the answer was lost: sent again it is the same, and ann's part stays
     const LIST: &str = ".commonty/music/families";

@@ -15,10 +15,10 @@ crate: pub mod rights
 crate: pub mod source
 crate: pub mod tags
 crate: pub mod text
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Owner
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Read
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Write
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung :: Read
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung :: Write
 crate::access: #[derive(Clone, Debug, Default)] pub struct Members
 crate::access: #[derive(Clone, Debug, Default)] pub struct Members :: pub guests: BTreeSet<String>
 crate::access: #[derive(Clone, Debug, Default)] pub struct Members :: pub rungs: BTreeMap<String, Rung>
@@ -287,16 +287,16 @@ crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub t
 crate::radio: pub const MOST_STATIONS: usize
 crate::radio: pub fn search_url(server: &str, name: &str, tag: Option<&str>, limit: usize) -> String
 crate::radio: pub fn take_stations(answer: &Value) -> Vec<Station>
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Admin
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Guest
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Member
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Add
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Edit
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Restore
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Trash
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Admin
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Guest
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Member
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Owner
 crate::rights: #[derive(Clone, Debug)] pub struct Standing
 crate::rights: #[derive(Clone, Debug)] pub struct Standing :: pub rights: Rights
 crate::rights: #[derive(Clone, Debug)] pub struct Standing :: pub role: Option<Role>

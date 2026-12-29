@@ -40,6 +40,9 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub body: T
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub position: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub writer: String
+crate: impl Added
+crate: impl Added :: pub fn id(&self) -> &str
+crate: impl Added :: pub fn name(&self) -> Result<String, String>
 crate: impl Adder
 crate: impl Adder :: pub fn print(&self, bytes: &mut dyn Read) -> std::io::Result<String>
 crate: impl Adder :: pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags, small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64, same: &dyn Fn(&str) -> Option<String>) -> Result<Added, String>

@@ -160,7 +160,8 @@ impl Backend for DeviceBackend {
         use tauri::Manager;
         let device = self.app.state::<Device>();
         device.unlocked_here()?;
-        read_free(&self.lib, reader(&device, &self.space).as_ref(), |m, b| m.track_range(b, track, q, start, len))
+        let from = reader(&device, &self.space);
+        read_free(&self.lib, from.as_ref(), |m, b| m.track_range(b, track, q, start, len))
     }
     // locked, it is not the network that is missing
     fn up(&self) -> bool {
@@ -2383,7 +2384,7 @@ pub(crate) mod tests {
         assert_eq!((add(), songs()), ((0, 3), 2), "none twice, whatever the file is called");
         std::fs::write(src.path().join("b.wav"), wav(8000, 2, 0.11)).unwrap();
         assert_eq!((add(), songs()), ((1, 2), 3));
-        let first = lib.read().unwrap().tracks().next().unwrap().id.clone();
+        let first = lib.read().unwrap().tracks().find(|t| t.tags().title.as_deref() == Some("a")).unwrap().id.clone();
         lib.write().unwrap().remove(&mem, &first, 200).unwrap();
         add();
         assert_eq!(songs(), 3, "one in Trash is there again");

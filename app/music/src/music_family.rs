@@ -48,6 +48,7 @@ struct Mem {
     rights: HashMap<String, Value>,
     // the list of what waits is changed by one at a time, and sent to a family by one at a time
     turn: Arc<Mutex<()>>,
+    stood: Option<Stood>,
     queued: BTreeSet<String>,
     sends: HashMap<String, Arc<Mutex<()>>>,
 }
@@ -85,7 +86,7 @@ pub(crate) struct Record {
 impl Record {
     fn held(device: &Device, space: &str) -> Result<Record, String> {
         let (users, id) = (device.users()?, hex32(space)?);
-        let changes = users.access_held().into_iter().find(|(k, _)| *k == id).map(|(_, c)| c).ok_or("that organisation's record is not read yet")?;
+        let changes = users.access_held().into_iter().find(|(k, _)| *k == id).map(|(_, c)| c).ok_or("this library has not been opened on this device yet")?;
         Ok(Record { owner: users.owner(), id, names: users.records(), changes, at: Where::Thing(MUSIC, hex32(&family_thing(&id))?), folded: Default::default() })
     }
     fn kept(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Option<Access>>> { self.folded.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -236,13 +237,42 @@ impl Blobs for Nothing {
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
+// where the person stood in each family's record when it was last read, and how long that was: the record itself is
+// in memory alone, and is not there while it is read again
+const STOOD: &str = ".commonty/music/stood";
+type Stood = BTreeMap<String, (u64, Option<Role>, Option<Rung>)>;
+fn stood(device: &Device) -> Result<Stood, String> {
+    let s = device.this_sitting().ok_or("Commonty is locked")?;
+    if let Some(all) = s.memory(|m: &mut Mem| m.stood.clone()).ok_or("Commonty is locked")? { return Ok(all); }
+    let all: Stood = device.saves("music").read_here(STOOD)?.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    Ok(s.memory(|m: &mut Mem| m.stood.get_or_insert(all).clone()).ok_or("Commonty is locked")?)
+}
+fn keep_stood(device: &Device, space: &str, position: u64, me: &Standing) -> Result<(), String> {
+    let now = stood(device)?;
+    if now.get(space) == Some(&(position, me.role, me.rung)) { return Ok(()); }
+    let all = device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| {
+        let all = m.stood.get_or_insert(now);
+        all.insert(space.into(), (position, me.role, me.rung));
+        all.clone()
+    })).ok_or("Commonty is locked")?;
+    device.saves("music").keep_here(STOOD, &serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+/// Where the person stands, for a change made here: no network is asked. Whether it may go out is asked as it is sent.
+fn stands(device: &Device, space: &str) -> Result<(u64, Standing), String> {
+    if let Some((position, role, rung)) = stood(device)?.remove(space) { return Ok((position, Standing { role, rung, rights: everyone() })); }
+    let (record, account) = (Record::held(device, space)?, device.account_key()?);
+    Ok((record.position(), record.me(&account)))
+}
+
 /// One session of a family's library, which then knows where the person stands.
 fn session<T>(device: &Device, space: &str, lib: &RwLock<Music>, writing: bool, f: impl FnOnce(&InShared, &Record) -> Result<T, String>) -> Result<T, String> {
     let account = device.account_key()?;
     device.with_shared(family(space)?, writing, |content| {
         // just read again by the shared part
         let record = Record::held(device, space)?;
-        lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(record.position(), record.me(&account), now() as i64);
+        let me = record.me(&account);
+        if let Err(e) = keep_stood(device, space, record.position(), &me) { eprintln!("music: where the person stands in a family is not kept: {e}"); }
+        lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(record.position(), me, now() as i64);
         f(&InShared { c: Mutex::new(content), waiting: Default::default(), record: &record }, &record)
     })
 }
@@ -312,10 +342,10 @@ impl Blobs for Written {
 /// A change of the library: on this device's disk when it returns, and shown. It goes to the family behind
 /// that (`send`), now or when they can be reached; no network is asked here.
 pub(crate) fn change<T>(device: &Device, space: &str, lib: &RwLock<Music>, f: impl FnOnce(&mut Music, &dyn Blobs) -> Result<T, String>) -> Result<T, String> {
-    let (record, account) = (Record::held(device, space)?, device.account_key()?);
+    let (position, me) = stands(device, space)?;
     let out = {
         let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
-        m.set_standing(record.position(), record.me(&account), now() as i64);
+        m.set_standing(position, me, now() as i64);
         let (before, new) = (m.before(), Written::default());
         // the library's own file is written after the list: ended in between, the change is taken from there
         m.hold_saves();
@@ -527,8 +557,8 @@ impl Blobs for Adding<'_> {
 /// One file into it, none where it is a song of it already: on this device, whole and shown, when it returns, with
 /// the library free for the screens meanwhile. It goes to the family's boxes behind that, as a change does.
 pub(crate) fn add(device: &Device, space: &str, lib: &RwLock<Music>, song: &commonty_shared_take::picked::Picked, now: i64) -> Result<Option<String>, String> {
-    let (record, account) = (Record::held(device, space)?, device.account_key()?);
-    lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(record.position(), record.me(&account), now);
+    let (position, me) = stands(device, space)?;
+    lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(position, me, now);
     let b = Adding { d: device, space, texts: Default::default(), files: Default::default() };
     let added = crate::music::store_one(lib, &b, song, now);
     let files = b.files.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -600,7 +630,7 @@ pub(crate) fn rights_held(device: &Device, space: &str) -> Value {
     device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.rights.get(space).cloned())).flatten()
         .unwrap_or_else(|| {
             // not asked since the unlock, as with no network: as the record said when it was last read
-            let me = device.account_key().and_then(|k| Ok(Record::held(device, space)?.me(&k)));
+            let me = stands(device, space).map(|(_, s)| s);
             let rung = me.ok().filter(|s| s.role.is_some_and(|r| r != Role::Guest)).and_then(|s| s.rung);
             json!({ "shared": true, "ready": true, "read": true, "write": rung >= Some(Rung::Write), "empties": rung == Some(Rung::Owner) })
         })
