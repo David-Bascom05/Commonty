@@ -114,6 +114,8 @@ FILES = {
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/dictation/gnome.sh": None,  # by hand: root, a 2 GB GNOME folder and a speech model
     "tests/dictation/session.sh": None,  # run by gnome.sh, inside that folder
+    "tests/dictation/plasma.sh": None,  # by hand: root, a 2 GB KDE folder and a speech model
+    "tests/dictation/plasma_session.sh": None,  # run by plasma.sh, inside that folder
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
