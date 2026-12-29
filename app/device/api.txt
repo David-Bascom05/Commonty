@@ -1114,6 +1114,7 @@ crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Resul
 crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
 crate::shared: impl Device :: pub fn space_writes(&self) -> bool
+crate::shared: impl Device :: pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker)
 crate::shared: impl Device :: pub fn takes_kind(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> Result<bool, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
@@ -1300,6 +1301,7 @@ crate::testing: pub fn arranging(device: &Device, on: bool)
 crate::testing: pub fn between(reads: impl FnOnce(&Device))
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf
+crate::testing: pub fn comes_in(boss: &Device, who: &Device, record: &Key, op: &serde_json::Value)
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
 crate::testing: pub fn disk(d: &Device, faults: &Arc<commonty_storage::boxes::Faults>)
 crate::testing: pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dyn Fn(&Device) -> String + Sync))

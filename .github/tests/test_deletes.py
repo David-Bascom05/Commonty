@@ -164,6 +164,7 @@ MAY = {
     "core/accounts/worker/src/glue.rs": {CARRIES: "store"},
     "core/accounts/worker/src/guestbook.rs": {"an invite or a grant the guest book no longer has": "guests_settle"},
     "core/accounts/worker/src/held.rs": {"the ask is no longer waiting and its link has expired": "held_prune"},
+    "core/accounts/worker/src/invited.rs": {"an invitation answered, withdrawn or past its 30 days, or of an account or a record that is gone": "invited uninvite"},
     "core/accounts/worker/src/mailside.rs": {SPENT: "mail_answered"},
     "core/accounts/worker/src/mls.rs": {"past what a group's log keeps": "evict_for", SPENT: "post"},
     "core/accounts/worker/src/orgs.rs": {SPENT: "post"},
