@@ -35,6 +35,16 @@ not_dumped() { local what=$1 d; shift; d=$($adb shell dumpsys "$@" 2>/dev/null) 
 # phone is still waking is lost, and the PIN then goes nowhere
 awake_power() { dumped "mWakefulness=Awake" power; }
 awake() { awake_power && dumped "mDreamingLockscreen=false" window && not_dumped "isKeyguardShowing=true" window; }
+# The PIN pad up. MENU brings it, and is sent again while neither it nor the
+# unlocked screen is there: the keyguard shows before a waking phone takes keys.
+# Not sent where the screen could not be read
+pin_pad() {
+  local d
+  d=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null)
+  if grep -qF "com.android.systemui:id/pinEntry" <<<"$d"; then return 0; fi
+  if grep -qF "<hierarchy" <<<"$d" && ! awake; then $adb shell input keyevent KEYCODE_MENU; fi
+  return 1
+}
 set_pin() {
   $adb shell locksettings set-pin 1111 >&2
   $adb shell input keyevent KEYCODE_SLEEP
@@ -43,8 +53,7 @@ set_pin() {
   $adb shell input keyevent KEYCODE_WAKEUP
   lock_screen() { awake_power && dumped "isKeyguardShowing=true" window; }
   most=30 until_ok "the lock screen" lock_screen
-  $adb shell input keyevent KEYCODE_MENU
-  most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
+  most=30 until_ok "the PIN pad" pin_pad
   $adb shell input text 1111
   $adb shell input keyevent KEYCODE_ENTER
   most=30 until_ok "the emulator unlocked" awake

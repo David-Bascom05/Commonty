@@ -376,12 +376,14 @@ impl Api {
     /// Every unfinished entry saved as if Save were pressed on it, before
     /// Passwords is turned off on this device; how many are left that could not
     /// be: all of them while closed, one changed on another device since, one
-    /// in a folder that is gone, or none written at all. Those stay as they are
+    /// in a folder that is gone (a shared one: that takes no change now), or none written at all. Those stay as they are
     pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
         let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
         for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
             let mut item = d["item"].clone();
-            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
+            // typed in a shared folder: saved there or nowhere, never among the person's own
+            let folder = item["_shared"]["folder"].clone();
+            let gone = folder.is_null() && item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
             if let Some(m) = item.as_object_mut() {
                 // what the screen adds to an entry is not of it
                 m.retain(|k, _| !k.starts_with('_'));
@@ -396,7 +398,8 @@ impl Api {
                 }
             }
             let known = item["revisionDate"].clone();
-            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+            let what = if folder.is_null() { "save" } else { "sharedSave" };
+            if self.screen(&json!({ "do": what, "folder": folder, "item": item, "revisionDate": known })).is_ok() {
                 self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
             }
         }
@@ -719,7 +722,7 @@ impl Api {
                 let into = into.unwrap_or_else(|| crate::fit::fresh(&page, "", wanted.user, ""));
                 let proved = o.rush.take(now, &id, &crate::passkey::once("newPasskey", &page.host, wanted.challenge), what);
                 if (action["verify"] == true || crate::fit::asks(&into)) && !proved {
-                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": wanted.rp } }));
                 }
                 let (r, answer) = crate::passkey::make(into, &wanted, proved, &crate::vault::iso(crate::vault::now_ms()))?;
                 changed(if id == "new" { o.vault.create(store.as_ref(), r) } else { o.vault.update(store.as_ref(), &id, r, None) })?;
@@ -779,7 +782,14 @@ impl Api {
                 if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
-                return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
+                let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
+                // where a new one may go: the person's own folders, by name
+                if v["state"] == "new" {
+                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+                    v["folders"] = all.into();
+                }
+                return Ok(v);
             }
             Some("keep") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
@@ -799,7 +809,12 @@ impl Api {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
                             return Err("this login is saved already".into());
                         }
-                        changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?
+                        let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
+                        // one deleted since it was named: saved all the same, in none
+                        if let Some(f) = action["folder"].as_str().filter(|f| o.vault.folders.contains_key(*f)) {
+                            r["folderId"] = f.into();
+                        }
+                        changed(o.vault.create(store.as_ref(), r))?
                     }
                 };
                 o.kept.push(now);

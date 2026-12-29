@@ -1,7 +1,7 @@
 import { Kit, el, icon, link, prop } from "./dom.js";
 
-// tabs: [{ key, label, icon, href }], the icon its name in the kit if it has
-// one; `active` is a key; picking one fires "change", or with an address is a
+// tabs: [{ key, label, icon, only, href }], the icon its name in the kit if it
+// has one, `only` it seen and the label its tooltip; `active` is a key; picking one fires "change", or with an address is a
 // link to it ("go", dom.js link)
 class Tabs extends Kit {
   build() {
@@ -12,12 +12,12 @@ class Tabs extends Kit {
         continue;
       }
       this.append(el("button", {
-        type: "button", role: "tab", ariaSelected: String(t.key === this._active),
+        type: "button", role: "tab", title: t.only ? t.label : "", ariaSelected: String(t.key === this._active),
         onclick: () => {
           this.active = t.key;
           this.dispatchEvent(new CustomEvent("change", { detail: t.key }));
         },
-      }, ...(t.icon ? [icon(t.icon, 18)] : []), t.label));
+      }, ...(t.icon ? [icon(t.icon, 18)] : []), t.only ? el("span", { className: "sr", text: t.label }) : t.label));
     }
   }
 }

@@ -18,7 +18,8 @@ const EDGE = 8;
 const stack = [];
 
 // `panel` beside `anchor` (an element, or a point { x, y }): below it or
-// above, whichever holds it, and scrolled to where it was. Reads, then writes
+// above, whichever holds it (`side` "right": at its right or left, where one of
+// them does), and scrolled to where it was. Reads, then writes
 export function place(panel, anchor, { side = "bottom", align = "start", gap = 6 } = {}) {
   const s = panel.style, at = panel.scrollTop;
   s.left = s.top = "0";
@@ -27,8 +28,17 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   const p = panel.getBoundingClientRect();
   // p.left, p.top: where 0, 0 is, which is not the window's in a blurred popup
   const top = Math.max(0, p.top) + EDGE, end = innerHeight - EDGE;
+  if (side === "right" && (a.right + gap + p.width <= innerWidth - EDGE || a.left - gap - p.width >= EDGE)) {
+    const h = Math.min(p.height, end - top);
+    if (h < p.height) s.maxHeight = `${h}px`;
+    s.left = `${(a.right + gap + p.width <= innerWidth - EDGE ? a.right + gap : a.left - gap - p.width) - p.left}px`;
+    // its first line beside the anchor's
+    s.top = `${Math.max(top, Math.min(a.top - 7, end - h)) - p.top}px`;
+    if (at) panel.scrollTop = at;
+    return;
+  }
   const below = end - a.bottom - gap, above = a.top - gap - top;
-  const under = side === "bottom" ? p.height <= below || below >= above : p.height > above && below > above;
+  const under = side !== "top" ? p.height <= below || below >= above : p.height > above && below > above;
   const h = Math.min(p.height, Math.max(under ? below : above, 80), end - top);
   // cut short, it has a scroll bar, and may be wider for it
   if (h < p.height) s.maxHeight = `${h}px`;

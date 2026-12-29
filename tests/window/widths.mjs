@@ -33,8 +33,8 @@ const APP = `(() => {
     control: (a) => ({ joined: [box("a1b2"), box("c3d4")], adminBoxes: { published: true, boxes: [box("a1b2")] } })[a.do],
     admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, { name: "bo", key: "2" }], invites: [{ key: "1", email: "bo@example.com", sent: now }] })[a.do],
     monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
-    network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "laptop", hosted: false }] }] }),
-    buckets: () => ({ keys: [{ id: "K", name: "Backups", bucket: "my-backups", ends: 1.9e9, last_used: null, actions: ["get"] }] }),
+    network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "desktop.ann.internal", hosted: false, v6: "fd7a::2", v4: "100.64.0.3", connected: true }, { name: "db.blog.internal", hosted: true, v6: "fd7a::3", v4: null, connected: false }] }] }),
+    buckets: () => ({ address: "http://127.0.0.1:41731", buckets: ["my-backups", "website"], public: {}, waiting: [], not_sent: null }),
     mail: (a) => ({ aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [],
       signature: { text: "Ann", copies: [] }, oldState: { running: false, new: 0 }, openedSize: { size: 48.3e6 } })[a.do] ?? null,
     movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : a.do === "trashed" ? { titles: [] } : { downloads: { videos: {} }, subtitles: {} }),
@@ -48,7 +48,8 @@ const APP = `(() => {
       notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
     passwords: () => ({ on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
     git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" }, rulesets: { sets: [{ name: "Main", tags: false, include: ["main"], enforcement: "active" }] } })[a.do] ?? {},
-    git_keys: () => ({ address: "https://git.internal", keys: [{ id: "k", name: "laptop", repos: ["blog"], actions: ["push"], lastUsed: now, ends: now }] }),
+    api_keys: () => ({ buckets: ["my-backups", "website"], repos: ["blog"], made: null, keys: [{ id: "K", name: "Backups", made: now, ends: 1.9e9, lastUsed: null, repos: null, buckets: { names: ["my-backups"], reach: 1, under: ["*"], asks: true, actions: ["bucket.read", "bucket.add", "bucket.overwrite", "bucket.delete"] } },
+      { id: "L", name: "Build server", made: now, ends: 1.9e9, lastUsed: now, buckets: { names: ["website"], reach: 1, under: ["*"], asks: false, actions: ["bucket.read", "bucket.add"] }, repos: { names: ["blog"], reach: 1, under: ["*"], asks: false, actions: ["repo.fetch", "repo.push"] } }] }),
     photos: (a) => ({ session: { token: "t" }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
     computers: (a) => ({ list: { computers: [{ id: "c1", name: "dev", cores: 4, memory: 8, disk: 64, image: "nixos", box: "home2", ours: false, stage: "ready", state: "running", net: "x" }, { id: "c2", name: "build", cores: 2, memory: 4, disk: 32, image: "nixos", box: "home", ours: true, stage: "ready", state: "stopped", net: "x" }], images: [], nows: {}, room: null },
       access: { key: "SHA256:abc", opened: {} }, allowance: { takes: [{ kind: "computer", id: "c1", name: "dev", cores: 4, memory: 8 }], free: { cores: 2, memory: 4 } } })[a.do] ?? null,
@@ -61,7 +62,7 @@ const APP = `(() => {
 
 const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
 const PAGES = [
-  ...["account", "apps", "admin", "storage", "hardware", "monty", "device", "network", "programs", "orgs", "developer"].map((t) => settings(t)),
+  ...["account", "apps", "admin", "storage", "hardware", "monty", "device", "network", "keys", "orgs", "developer"].map((t) => settings(t)),
   { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-tab > section" },
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
   { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
@@ -74,7 +75,7 @@ const PAGES = [
   { name: "Git, a new issue", screen: "git", params: { to: "/ann/blog/issues/new" }, room: ".repo-main", ready: ".talk-form" },
   { name: "Games, a server", screen: "gameServer", params: { id: "g", tab: "settings" }, room: ".games-page", ready: ".gsection .c-fields" },
 ];
-const SIZES = [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]];
+const SIZES = [[1180, 900], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]];
 
 // what is wrong with the page as it stands, in words. The room is what the
 // page has inside its padding, a menu beside it left out
@@ -100,6 +101,12 @@ const WRONG = (room, wide) => `(() => {
     if (next && s.clientWidth >= 992 && columns !== 2) found.push("its sections are in " + columns + " column");
     if (s.clientWidth < 992 && columns > 1) found.push("two columns in " + s.clientWidth + " px");
     if (columns === 1 && all.some((r, i) => i && r.top < all[i - 1].bottom - 1)) found.push("its sections are out of order");
+  }
+  // what changes a row stands at its end: nothing is left empty after it
+  for (const a of root.querySelectorAll("c-settings c-row > .acts")) {
+    if (!a.offsetHeight) continue;
+    const row = a.parentElement, end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight), last = a.lastElementChild.getBoundingClientRect().right;
+    if (!a.querySelector(".ask") && end - last > 2) found.push(Math.round(end - last) + " px left empty beside " + JSON.stringify(row.querySelector(".title")?.textContent ?? row.textContent.slice(0, 30)));
   }
   // a fault the app tells is one here too: the answers above are whole
   for (const t of document.querySelectorAll(".c-toast")) { found.push("it says: " + t.innerText.split("\\n")[0]); t.remove(); }
@@ -135,22 +142,15 @@ async function settingsPage(p, phone) {
       await open(p, settings(key), label);
       const there = await p.run("[...document.querySelectorAll('c-settings .page :is(c-row .title .text, h2, c-button button)')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim())");
       for (const f of find) hold(there.includes(f), `a search finds “${f}” in ${label}, where it is not`);
-      const far = await p.run(`[...document.querySelectorAll("c-settings .page c-row")].map((r) => {
-        const range = document.createRange(), words = r.querySelector(".title"), end = r.querySelector(".acts > *");
-        if (!words || !end) return 0;
-        range.selectNodeContents(words);
-        return end.getBoundingClientRect().left - range.getBoundingClientRect().right;
-      }).reduce((a, b) => Math.max(a, b), 0)`);
-      hold(far < 420, `${label}: a control is ${Math.round(far)} px from its words`);
     }
     await open(p, settings("device"), "This device");
   }
   // a search: the row itself is shown, wherever it is
   await type("vpn");
-  hold((await p.run(names)).join() === "Join through the system", `a search for a row finds ${await p.run(names)}`);
+  hold((await p.run(names)).join() === "Use your networks in every program", `a search for a row finds ${await p.run(names)}`);
   await p.key("Enter", 13, "\r");
   await p.until("document.querySelector('c-settings c-row.found')", "the row looked for, its button not pressed by the same key");
-  hold(await p.run("document.querySelector('.found .text').textContent === 'Join through the system' && document.querySelector('c-settings .page-title').textContent === 'Network' && document.activeElement === document.querySelector('.found')"), "the row looked for is not where the keyboard is");
+  hold(await p.run("document.querySelector('.found .text').textContent === 'Use your networks in every program' && document.querySelector('c-settings .page-title').textContent === 'Network' && document.activeElement === document.querySelector('.found')"), "the row looked for is not where the keyboard is");
   if (phone) { await p.run("document.activeElement.blur()"); await p.key("Escape", 27); await p.rest(); }
   await type("zzzz");
   hold(await p.run("document.querySelector('c-settings .none').checkVisibility()"), "nothing found is not said");

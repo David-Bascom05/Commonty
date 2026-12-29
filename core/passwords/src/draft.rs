@@ -46,9 +46,10 @@ fn file_of(dir: &Path, user: &SymKey, name: &str) -> PathBuf {
     folder(dir).join(hex)
 }
 
-/// A draft's name: an entry's id, or the token a new entry's form made (letters, digits, dashes)
+/// A draft's name: an entry's id, in a shared folder the folder's (128 signs)
+/// before it, or the token a new entry's form made (letters, digits, dashes)
 fn name_ok(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    !name.is_empty() && name.len() <= 200 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// Keeps `item` (what is typed so far) as the draft `name`, replacing an earlier one of that name
@@ -184,10 +185,8 @@ mod tests {
     }
 
     fn dir() -> PathBuf {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let d = std::env::temp_dir().join(format!("commonty-draft-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        // not named by the process: its number comes round again
+        tempfile::tempdir().unwrap().keep()
     }
 
     /// every file's bytes and every file name under `d`
@@ -263,6 +262,13 @@ mod tests {
         let back = read_all(&d, &key(1));
         assert_eq!(back.len(), 2);
         assert!(back.iter().any(|b| b["item"]["name"] == "Second new"), "another new entry's draft stays");
+        // of a shared folder: its 128 signs, a dash, and an id of up to 64, beside one's own of that id
+        let there = format!("{}-{}", "f0".repeat(64), "a".repeat(64));
+        keep(&d, &key(1), &there, &json!({ "id": "abc", "type": 1, "name": "Theirs" })).unwrap();
+        assert_eq!(read_all(&d, &key(1)).len(), 3);
+        drop_one(&d, &key(1), &there);
+        assert!(read_all(&d, &key(1)).iter().any(|b| b["name"] == "abc"));
+        assert!(keep(&d, &key(1), "../abc", &json!({})).is_err() && keep(&d, &key(1), &"a".repeat(201), &json!({})).is_err());
     }
 
     #[test]

@@ -305,6 +305,8 @@ pub struct Parts {
     pub locks_with_computer: std::sync::atomic::AtomicBool,
     // the app the window shows; empty on Home, Settings and the like
     pub(crate) on_screen: Mutex<String>,
+    // the person's clock, seconds ahead of UTC, as the window says; i32::MIN before it did
+    pub(crate) clock_ahead: std::sync::atomic::AtomicI32,
     // the sitting as last read, for when the state is held (0: locked)
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the sitting now, its epoch and one; 0 from the first moment of a lock
@@ -735,6 +737,7 @@ impl Device {
             notes: Default::default(),
             locks_with_computer: Default::default(),
             on_screen: Default::default(),
+            clock_ahead: std::sync::atomic::AtomicI32::new(i32::MIN),
             seen_session: seen.clone(),
             sitting: Default::default(),
             memory: Default::default(),

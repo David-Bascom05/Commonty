@@ -17,6 +17,7 @@ crate: impl OfSitting for Mine
 crate: impl Service for Translator
 crate: impl Translate
 crate: impl Translate :: pub fn choices(&self) -> Choices
+crate: impl Translate :: pub fn closed(self: &Arc<Self>)
 crate: impl Translate :: pub fn earbuds_gone(&self)
 crate: impl Translate :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
 crate: impl Translate :: pub fn hear(&self, sound: &[i16])

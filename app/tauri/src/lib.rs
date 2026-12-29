@@ -160,7 +160,7 @@ fn handler() -> Handler {
         commands::backups,
         commands::buckets,
         commands::links,
-        commands::git_keys,
+        commands::api_keys,
         commands::git_save,
         commands::git_add,
         commands::projects,

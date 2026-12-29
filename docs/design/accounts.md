@@ -492,7 +492,7 @@ The 0.12 app, for one release:
   no single device silences the others: a stolen device asking to remove
   every other one leaves each of them using the account, contesting and
   disputing, and none goes before the day.
-- Every device shows each removal waiting (Settings, Removals waiting, and
+- Every device shows each removal waiting (Settings, Account, Removals waiting, and
   on Home when another way asked), with who asked and when it takes
   effect; the recovery key decides it there.
 - "Is this you?" Each ask is also mailed to the member's outside address,
@@ -812,7 +812,8 @@ one, so the app and boxes that know it go out before the first is published.
   Organisations (work), each with its own heading and its own New; a group
   with nothing in it is left out. Opening one shows its settings: People (add a person, choosing
   what and how much), Teams, each person's grants and role, storage (the
-  owner's or shared), and what happens to a leaver's things.
+  owner's or shared). A leaver's things stay with it; taking them along
+  comes later, as a feature of its own (2026-12-26).
 
 ## Closing an account
 
