@@ -278,16 +278,20 @@ site, relay and box:
 
 | Asked | Seen |
 |---|---|
-| names while the own networks are on | none of the others is found while our name server refuses them; all are when it passes them on. So it must pass them on, before any phone gets this |
+| names while the own networks are on | none of the others is found while our name server refuses them. With `Names.java` passing them on all are, asked at the Wi-Fi's own server, also after the Wi-Fi went and came back; with no network none. `.internal` was never asked elsewhere |
 | the service's own connections | beside its VPN once its process is tied to the phone's network (`bindProcessToNetwork`), names included; else they run back into it. It must be tied anew at each change of network |
 | everything through home | apps, programs and names went through home, IPv4 and IPv6, and nothing else left by the Wi-Fi |
-| the service killed, the app updated | out by the Wi-Fi meanwhile: 163 and 41 of 200 packets. After a kill it was not back within the test |
+| the Wi-Fi away and back, everything through home | through home again, after the service is tied to the new network |
+| the service killed, the app updated | out by the Wi-Fi meanwhile: 163 and 40 of 200 packets. Back by itself at once after an update. **After a kill Android did not start it again** in the test, with "Always-on VPN" neither |
 | the same with "Block connections without VPN" | none |
 | that setting with only the own networks on | every other app is without internet. The page has to say so |
 | the box off | nothing beside |
+| the phone restarted | the VPN is there within 30 seconds, with nothing opened, with the setting and without |
 
-Not known yet: the hotel's page while a VPN is on, the phone's restart, and what
-starts a killed service again.
+Not known yet: whether the hotel's page opens while a VPN is on (Android finds
+that there is one, and shows its notice), and whether the way through home works
+at once after a restart. As Android does not start a killed service again, ours
+has to see to that itself.
 
 **Decided (David)**
 

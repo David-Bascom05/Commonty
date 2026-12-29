@@ -139,16 +139,16 @@ hotel() {
   for t in 1 2 3; do
     phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
     shade=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n') || true
-    spot=$(grep -iE 'text="[^"]*sign in to' <<< "$shade" | head -1 |
+    say "notices: $(grep -oE ' text="[^"]+"' <<< "$shade" | tr -d '\n' | cut -c1-600)"
+    spot=$(grep -iE 'text="sign in to (wi-?fi |the )?network' <<< "$shade" | head -1 |
       sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
-    if [ -z "$spot" ]; then
-      say "no notice: $(grep -oE ' text="[^"]+"' <<< "$shade" | tr -d '\n' | cut -c1-600)"
-      sleep 5; continue
-    fi
+    if [ -z "$spot" ]; then sleep 5; continue; fi
     at_all=yes
     # shellcheck disable=SC2086
     $adb shell input tap $spot
     sleep 15
+    say "pressed at $spot; in front: $(phone "dumpsys activity activities" | grep -m1 -E 'mResumedActivity|topResumedActivity')"
+    phone "logcat -d -t 400 -v time" | grep -iE 'captive|ActivityTaskManager: START|ActivityTaskManager.*START' | tail -n 8 | cut -c1-300 >&2 || true
     [ "$(count '^direct http hotel')" = 0 ] || break
   done
   answer "$1: its notice, and the page seen" "${at_all:+a notice}, $(count '^direct http hotel') times"
@@ -284,7 +284,9 @@ restarts() {
   sleep 30
   answer "$1: the VPN is there 30s after the start, nothing opened" "$(up && echo yes || echo no)"
   settle || true
-  wifi_on
+  # what it sent before the rules of this test were there again is remembered
+  # by the phone as going elsewhere: a new network, and new sockets
+  wifi_off; sleep 2; wifi_on
   answer "$1: through home" "$(back)"
 }
 make "names=pass all=1 bound=1"
