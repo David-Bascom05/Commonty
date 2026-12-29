@@ -6581,6 +6581,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "serde";
+            packageId = "serde";
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
           }
