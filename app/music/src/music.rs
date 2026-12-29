@@ -160,8 +160,7 @@ impl Backend for DeviceBackend {
         use tauri::Manager;
         let device = self.app.state::<Device>();
         device.unlocked_here()?;
-        let got = self.lib.read().unwrap_or_else(|e| e.into_inner()).track_range(reader(&device, &self.space).as_ref(), track, q, start, len);
-        got
+        read_free(&self.lib, reader(&device, &self.space).as_ref(), |m, b| m.track_range(b, track, q, start, len))
     }
     // locked, it is not the network that is missing
     fn up(&self) -> bool {
@@ -925,6 +924,37 @@ pub(crate) fn opened_in(device: &Device, space: &str) -> Result<Opened, String> 
 /// What reads a library's bytes from storage.
 fn reader<'d>(device: &'d Device, space: &'d str) -> Box<dyn Blobs + 'd> {
     if space == ME { Box::new(Store(device)) } else { Box::new(crate::music_family::Lazy { d: device, space }) }
+}
+
+/// What was read of storage so far for one reading of a library, and what it lacks: asked for after, with the library free
+#[derive(Default)]
+struct Ahead { had: BTreeMap<Part, Result<Vec<u8>, String>>, lacks: Mutex<Option<Part>> }
+type Part = (String, Option<(u64, u64)>);
+impl Ahead {
+    fn give(&self, p: Part) -> Result<Vec<u8>, String> {
+        if let Some(had) = self.had.get(&p) { return had.clone(); }
+        *self.lacks.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+        Err("not read yet".into())
+    }
+}
+impl Blobs for Ahead {
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.give((name.into(), None)) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.give((name.into(), Some((offset, len)))) }
+    fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("not written from here".into()) }
+    fn delete(&self, _: &str) -> Result<(), String> { Err("not written from here".into()) }
+    fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("not listed here".into()) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+/// A song's bytes or a cover read by `f`. The library is not held while a box is waited for: a press that
+/// changes it meanwhile waits for nothing.
+pub(crate) fn read_free<T>(lib: &RwLock<Music>, b: &dyn Blobs, f: impl Fn(&Music, &dyn Blobs) -> Result<T, String>) -> Result<T, String> {
+    let mut ahead = Ahead::default();
+    loop {
+        let out = f(&lib.read().unwrap_or_else(|e| e.into_inner()), &ahead);
+        let Some(p) = ahead.lacks.lock().unwrap_or_else(|e| e.into_inner()).take() else { return out };
+        let got = match p.1 { Some((offset, len)) => b.get_range(&p.0, offset, len), None => b.get(&p.0) };
+        ahead.had.insert(p, got);
+    }
 }
 
 /// A song of any library as the window draws it, from this device's copy.
@@ -1923,7 +1953,7 @@ impl MusicExt for Device {
         for (_, o) in &all { if let Some(a) = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_local(name) { return Ok(a.to_vec()); } }
         all.sort_by_key(|(_, o)| (!o.lib.read().unwrap_or_else(|e| e.into_inner()).tracks().any(|t| t.art.as_deref() == Some(name)), o.token != token));
         let (space, o) = all.first().ok_or("not open")?;
-        let a = o.lib.read().unwrap_or_else(|e| e.into_inner()).art(reader(self, space).as_ref(), name)?;
+        let a = read_free(&o.lib, reader(self, space).as_ref(), |m, b| m.art(b, name))?;
         Ok(a.to_vec())
     }
 }
@@ -2301,6 +2331,40 @@ pub(crate) mod tests {
         // a lock drops the queue and its keys
         p.lock_out();
         assert!(p.status().locked && p.status().track.is_none());
+    }
+
+    // A song is being fetched from a box that takes its time: what the person presses meanwhile is done at once
+    #[test]
+    fn a_change_does_not_wait_for_a_song_that_is_being_fetched() {
+        struct Slow<'a>(&'a Mem, std::sync::mpsc::Sender<()>, Mutex<std::sync::mpsc::Receiver<()>>);
+        impl Blobs for Slow<'_> {
+            fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+            fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+            fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+            fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+            fn age(&self) -> Option<i64> { self.0.age() }
+            fn get_range(&self, n: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
+                self.1.send(()).unwrap();
+                self.2.lock().unwrap().recv().unwrap();
+                self.0.get_range(n, at, len)
+            }
+        }
+        let (d, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let bytes = wav(8000, 2, 0.05);
+        std::fs::write(src.path().join("a.wav"), &bytes).unwrap();
+        let mem = Mem::default();
+        let lib = RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
+        let id = import_files(&lib, &mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {}).added.remove(0);
+        let ((asked, is_asked), (go, goes)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        let slow = Slow(&mem, asked, Mutex::new(goes));
+        std::thread::scope(|s| {
+            let song = s.spawn(|| read_free(&lib, &slow, |m, b| m.track_range(b, &id, Quality::Original, 0, 1 << 20)));
+            is_asked.recv().unwrap();
+            let free = lib.try_write().map(|mut m| m.remove(&mem, &id, 200).unwrap()).is_ok();
+            go.send(()).unwrap();
+            assert!(free, "the library is held while a box is asked");
+            assert!(song.join().unwrap().unwrap().0 == bytes);
+        });
     }
 
     // The same album added twice, as when a folder is picked again: each song stands in it once. One put in
