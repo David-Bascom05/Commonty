@@ -964,7 +964,8 @@ fn mail(action: Value) -> Result<Value, String> {
             let n = ASKED.fetch_add(u64::from(ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0), std::sync::atomic::Ordering::SeqCst);
             Ok(json!({ "running": n == 1 || n == 2, "from": from, "connecting": from.is_some() && n == 1, "noRoom": false, "percent": if n > 2 { 100 } else { n * 50 }, "new": n.min(3) * 400, "had": 0, "leftOut": 0, "notRead": 0, "stopped": false, "error": null }))
         }
-        "ruleRun" => Ok(json!({ "count": 1 })),
+        "ruleRun" => Ok(json!({ "count": 1, "run": 1 })),
+        "ruleUndo" => Ok(json!({ "count": 1 })),
         "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
         "clearOpened" => {
             OPENED_CLEARED.store(true, std::sync::atomic::Ordering::SeqCst);

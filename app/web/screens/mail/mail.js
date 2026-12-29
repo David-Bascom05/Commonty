@@ -283,7 +283,7 @@ const own = folders({
   place: placeOf,
   load: () => { if (screen) load(); },
   undoes: (f, only) => { if (!only || undo === only) undo = f; },
-  always: (e) => filterPopup({ from: senderOf(e), done: () => { if (screen) load(); } }),
+  always: (e) => filterPopup({ from: senderOf(e), done: (back) => { if (back !== undefined) undo = back; if (screen) load(); } }),
 });
 // what was dragged onto a place in the column
 function dropped(list, to) {

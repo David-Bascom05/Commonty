@@ -745,8 +745,11 @@ pub enum Mail {
     RuleRemove { id: String },
     /// which mail that is here already it would take (`RuleLook`)
     RuleLook { rule: MailRule },
-    /// done with that mail: answers how much there was
+    /// done with that mail: answers how much there was, and the run's number
     RuleRun { rule: MailRule },
+    /// the last run taken back, by its number: what it changed is as it was,
+    /// but for what was changed again since. Answers how much mail that was
+    RuleUndo { run: u64 },
     /// deleted, with the folders in it: their mail goes back to the inbox.
     /// Answers the folders' names and where the mail was
     FolderRemove { folder: String },
