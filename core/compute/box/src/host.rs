@@ -426,7 +426,7 @@ impl Host {
             }
             // one that is off with its world inside starts once more to have
             // it taken out
-            (Order::Start { .. } | Order::Leave { .. }, Some(r)) if matches!(order, Order::Start { .. }) || !(r.running || crate::games::world_out(&dirs(&self.config, &id).disks)?) => {
+            (Order::Start { .. } | Order::Leave { .. }, Some(r)) if matches!(order, Order::Start { .. }) || !(r.running || crate::games::all_out(&dirs(&self.config, &id).disks)?) => {
                 // what the owners want running, and what is starting, fits
                 let (cpu, mem) = self
                     .state
@@ -878,7 +878,7 @@ impl Job {
         // cut short from here on, the box does not start it by itself
         (r.running, r.asleep) = (false, false);
         keep(r.clone())?;
-        let taken = if !up && crate::games::world_out(&disks)? {
+        let taken = if !up && crate::games::all_out(&disks)? {
             Ok(())
         } else {
             let take = self.take.as_ref().ok_or("this box takes no worlds out")?;
@@ -891,7 +891,7 @@ impl Job {
         };
         self.shut_down(&r, 90);
         r.moving = None;
-        let out = taken.and_then(|_| match crate::games::world_out(&disks)? {
+        let out = taken.and_then(|_| match crate::games::all_out(&disks)? {
             true => Ok(()),
             false => Err("its world did not come out whole".into()),
         });
@@ -1459,6 +1459,14 @@ mod tests {
         fs::write(&up, "").unwrap();
         order(Some(whole.clone()), Order::Stop { id: id.into() }).unwrap();
         assert!(crate::games::world_out(&disks).unwrap());
+        // unless that one left the mods out: it is taken again, and a move that
+        // can't have them leaves the server here
+        let meta = disks.join(crate::games::ASLEEP_META);
+        let whole_meta = fs::read(&meta).unwrap();
+        fs::write(&meta, r#"{"save":1,"final":true,"without_mods":true}"#).unwrap();
+        assert_eq!(order(None, leave()).unwrap_err(), "this box has no room for it now");
+        assert_eq!(now(&host).moving, None);
+        fs::write(&meta, whole_meta).unwrap();
         order(None, leave()).unwrap();
         assert_eq!(now(&host).moving, Some(Moving::Leaving));
         // never started, resized or made anew, also by a box back from a boot

@@ -880,6 +880,9 @@ mod tests {
                 f.c.purge_banned(&A, f.now);
             } else {
                 let (p, boxes) = (Policy::default(), [cand(HOME), cand(ATTIC)]);
+                // one that is not in Trash is not purged, nor its old copy
+                assert!(f.c.change_game(&A, "alice", ID, "purge", None, &boxes, &p, f.now).unwrap_err().contains("not in Trash"));
+                assert!(f.c.left.values().all(|l| l.fate == Fate::Trash) && !f.c.left.is_empty());
                 f.c.change_game(&A, "alice", ID, "delete", None, &boxes, &p, f.now).unwrap();
                 f.c.change_game(&A, "alice", ID, "purge", None, &boxes, &p, f.now).unwrap();
             }

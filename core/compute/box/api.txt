@@ -63,6 +63,7 @@ crate::games: pub const ASLEEP_COPY: &str
 crate::games: pub const ASLEEP_META: &str
 crate::games: pub const FILES: [&str; 5]
 crate::games: pub const SETTINGS: &str
+crate::games: pub fn all_out(disks: &std::path::Path) -> Result<bool, String>
 crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
 crate::games: pub fn forget_copy(disks: &std::path::Path) -> Result<(), String>
 crate::games: pub fn world_out(disks: &std::path::Path) -> Result<bool, String>
