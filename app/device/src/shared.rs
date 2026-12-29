@@ -18,6 +18,7 @@ mod placed;
 mod waiting;
 pub use names::Rename;
 pub use placed::To;
+pub(crate) use placed::Refused;
 /// Music's kind in an access record: the first four have names there, a later one its number
 pub const MUSIC: commonty_accounts_core::access::Service = commonty_accounts_core::access::Service::Later(5);
 
@@ -998,7 +999,7 @@ impl Device {
             match (self.refused_for_good(&path, &error), name) {
                 (Some((intent, why)), Some(kept)) => {
                     self.note_beside(kept, |b| b.refused = Some(why.clone()));
-                    self.upload_refused(kept, &intent.record, &intent.name, intent.source.bytes, why);
+                    self.upload_refused(placed::Refused { kept: kept.into(), space: intent.record, name: intent.name, size: intent.source.bytes, why });
                 }
                 _ => failures.push(error),
             }

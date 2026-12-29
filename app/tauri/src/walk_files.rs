@@ -94,6 +94,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
     if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "seen" | "place") {
         let mut u = uploads(&act);
         u["waits"] = waits(action);
+        u["fullSpaces"] = full(action);
         return Ok(u);
     }
     // a change while a sync has the storage: answered once that lets go
@@ -223,11 +224,19 @@ fn waits(action: &Value) -> Value {
     static LEFT: Mutex<Vec<(&str, &str, Option<&str>)>> = Mutex::new(Vec::new());
     let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
     match action["do"].as_str() {
-        Some("retry") => *left = vec![("s1", "Trip/plan.txt", None), ("s2", "Trip/list.txt", Some("Trip/packing.txt"))],
+        Some("retry") if action["id"] == 0 => *left = vec![("s1", "Trip/plan.txt", None), ("s2", "Trip/list.txt", Some("Trip/packing.txt"))],
         Some("place") => left.retain(|w| action["id"] != w.0),
         _ => {}
     }
     left.iter().map(|(id, name, now)| json!({ "id": id, "space": "b2".repeat(32), "name": name, "now": now })).collect()
+}
+
+// a shared space with no room, from the step that asks until the next
+fn full(action: &Value) -> Value {
+    static FULL: Mutex<bool> = Mutex::new(false);
+    let mut on = FULL.lock().unwrap_or_else(|e| e.into_inner());
+    if action["do"] == "retry" { *on = action["id"] == 9; }
+    if *on { json!([{ "space": "b2".repeat(32), "name": "Trip/film.mp4", "count": 3 }]) } else { json!([]) }
 }
 
 fn uploads(act: &str) -> Value {

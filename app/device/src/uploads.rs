@@ -323,7 +323,8 @@ impl Queue {
     }
 
     // the row of one a space refused, once
-    fn refused(&mut self, kept: String, name: String, space: String, size: u64, why: String) {
+    fn refused(&mut self, f: crate::shared::Refused) {
+        let crate::shared::Refused { kept, space, name, size, why } = f;
         if self.items.iter().any(|i| matches!(&i.source, Source::Kept(k) if *k == kept)) { return; }
         self.put(Source::Kept(kept), name, Some(space), size, None);
         if let Some(i) = self.items.back_mut() { i.state = State::Failed(why); }
@@ -1025,9 +1026,7 @@ impl Device {
         // what a space refused before the app was locked has its row still
         let refused = self.space_refused()?;
         if !refused.is_empty() {
-            self.uploads_queue(|q| for (kept, space, name, size, why) in refused {
-                q.refused(kept, name, space, size, why);
-            })?;
+            self.uploads_queue(|q| for f in refused { q.refused(f); })?;
         }
         let mut u = self.uploads_queue(Queue::view)?;
         u["waits"] = json!(self.space_waits()?);
@@ -1123,8 +1122,8 @@ impl Device {
 
     /// One kept for a shared space that the space refused: its row is back,
     /// with why
-    pub(crate) fn upload_refused(&self, kept: &str, space: &str, name: &str, size: u64, why: String) {
-        let _ = self.uploads_change(|q| q.refused(kept.into(), name.into(), space.into(), size, why));
+    pub(crate) fn upload_refused(&self, f: crate::shared::Refused) {
+        let _ = self.uploads_change(|q| q.refused(f));
         self.tell_page("files");
     }
 

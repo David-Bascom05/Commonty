@@ -40,6 +40,15 @@ pub(super) struct Beside {
     pub(super) full: bool,
 }
 
+/// A kept file its space refused, for its row in Files
+pub(crate) struct Refused {
+    pub(crate) kept: String,
+    pub(crate) space: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) why: String,
+}
+
 /// A space with no room, and what waits here for it: the kept file's name to
 /// the file's
 pub(crate) struct Full {
@@ -155,9 +164,9 @@ impl Device {
         self.beside(kept).refused
     }
 
-    /// Those the spaces refused: the kept file, its space, name, size and why
-    pub(crate) fn space_refused(&self) -> Result<Vec<(String, String, String, u64, String)>, String> {
-        Ok(self.space_all()?.into_iter().filter_map(|w| self.refused_why(&w.kept).map(|why| (w.kept, w.record, w.name, w.size, why))).collect())
+    /// Those the spaces refused
+    pub(crate) fn space_refused(&self) -> Result<Vec<Refused>, String> {
+        Ok(self.space_all()?.into_iter().filter_map(|w| self.refused_why(&w.kept).map(|why| Refused { kept: w.kept, space: w.record, name: w.name, size: w.size, why })).collect())
     }
 
     /// The space the file kept at `path` is for
