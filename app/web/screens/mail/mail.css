@@ -344,5 +344,5 @@
 .filter-hit { display: flex; gap: 12px; padding: 4px 0; font-size: var(--t-sm); }
 .filter-hit .by { flex: 0 0 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-hit .what { flex: 1; min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c-popup-foot .filter-here:not([hidden]) { margin-right: auto; }
-@media (max-width: 600px) { .filter-form { grid-template-columns: 1fr; } .c-popup-foot .filter-here:not([hidden]) { flex: 1 0 100%; } }
+.filter-here:not([hidden]) { margin-right: auto; }
+@media (max-width: 600px) { .filter-form { grid-template-columns: 1fr; } .filter-here:not([hidden]) { flex: 1 0 100%; } }
