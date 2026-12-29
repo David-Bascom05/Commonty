@@ -188,6 +188,16 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
     })
 }
 
+// What the page says of a file that could not be stored: the account or the boxes have no
+// room, or something else. Nothing where the boxes are away: it goes once they are back
+fn unstored(why: &str) -> Option<&'static str> {
+    if why.ends_with(commonty_storage::client::ALLOWANCE_FULL) { return Some("account"); }
+    if ["shared manifest is full", "too many files"].iter().any(|w| why.contains(w)) { return Some("space"); }
+    if why.contains("no room on the boxes") { return Some("boxes"); }
+    let away = ["boxes known yet", "boxes answered", "boxes refused"].iter().any(|w| why.contains(w));
+    (!away).then_some("other")
+}
+
 // Where each file of a page is: `here`, `boxes` (read when it is opened), or
 // `coming` (its device has not sent it yet)
 fn files(d: &Device, page: &str) -> Result<Value, String> {
@@ -200,12 +210,18 @@ fn files(d: &Device, page: &str) -> Result<Value, String> {
     let of: shared::States = of.into_iter().map(|(name, there, waits)| { let kept = there.or(kept_at(&dir_of(d), &name).map(|_| true)); (name, kept, waits) }).collect();
     // taken after the folder was looked in: what has left it is in this one
     let c = d.read_copy()?;
+    let kept_here = kept(&dir_of(d));
     let out: Vec<Value> = of.into_iter().map(|(name, kept, waits)| {
         let state = if kept == Some(true) || c.is_here(&name) { "here" }
             else if kept.is_some() || c.resolve(&name).is_ok() { "boxes" } else { "coming" };
         let mut one = json!({ "name": name, "state": state });
         // the others do not have it yet
         if waits { one["waits"] = json!(true); }
+        // (looked at again while one is still to go)
+        if kept_here.at(&name).is_some() { one["goes"] = json!(true); }
+        // (of a shared page's, anything else is said above the page: "still to be sent")
+        let why = if waits { shared::why(d, &name) } else { kept_here.why(&name) };
+        if let Some(why) = why.as_deref().and_then(unstored).filter(|w| !waits || *w != "other") { one["why"] = json!(why); }
         one
     }).collect();
     Ok(json!({ "files": out, "loose": shared::loose(d, page) }))
@@ -270,7 +286,31 @@ mod tests {
             reads(&d, &page, &path);
         }
 
-        // two passes meet: the one before is back, and takes the file out after this one has
+        // the account is full: the page says so of the file, until there is room and it is stored
+    #[test]
+    fn a_file_that_is_refused_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, page, _) = waiting(tmp.path());
+        let one = |d: &Device| files(d, &page).unwrap()["files"][0].clone();
+        assert_eq!(one(&d)["why"], Value::Null);
+        d.with_client_away(|c| c.limit = Some(0)).unwrap();
+        give_now(&d);
+        assert_eq!((&one(&d)["why"], &one(&d)["state"]), (&json!("account"), &json!("here")));
+        d.with_client_away(|c| c.limit = None).unwrap();
+        give_now(&d);
+        assert_eq!((&one(&d)["why"], &one(&d)["state"]), (&Value::Null, &json!("here")));
+        // a shared page's, which goes its own way
+        let tmp = tempfile::tempdir().unwrap();
+            let (d, _, path) = waiting(tmp.path());
+        let k = kept(&dir_of(&d));
+        k.sent(&path, &Err("too many files".into()));
+        assert_eq!(k.why(&path).as_deref().and_then(unstored), Some("space"));
+        k.sent(&path, &Ok(()));
+        assert_eq!(k.why(&path), None);
+        assert_eq!(["no room on the boxes for 3 pieces", "none of the 2 boxes answered: the upload waits for one", "this shared manifest is full", "disk on fire"].map(unstored), [Some("boxes"), None, Some("space"), Some("other")]);
+    }
+
+    // two passes meet: the one before is back, and takes the file out after this one has
     // listed it, or after this one has stored it too
     #[test]
     fn a_file_another_pass_took_out_is_no_error() {

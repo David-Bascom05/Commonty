@@ -24,7 +24,7 @@ import { MOST, along, behind, beside, border, columnAt, columns, depths, folded,
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "path", "button", "preview", "shown"];
+export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "path", "button", "preview", "shown", "synced"];
 const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
 const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
 
@@ -88,6 +88,7 @@ const bar = {
     put: (on, key, to) => on.of.put(on.b, on, key, to),
     kinds: (b, on) => on.of.becomes(b),
     has: (key, on) => on.of.marksHas(key),
+    talk: (on) => on.of.talk(on),
   }), (e) => { shownBar = null; throw e; })),
   link: () => bar.ready().then((b) => b.link()),
   shut: () => shownBar?.then((b) => b.shut(), () => {}), // said when it was asked for
@@ -126,6 +127,7 @@ const bar = {
 //   useOwn(id, mirror)      { name, file }: one of the person's emoji for this text;
 //   picture(file)           and its address
 //   shut, folded(shut)      the toggles and headings that are shut, and that one was turned
+//   synced                  true: lines may stand in several places at once (a row of the host's)
 //   above()                 the cursor goes up from the first line
 //   drawn()                 the lines were made anew
 //   later()                 the marks may be known better by the host now
@@ -142,7 +144,7 @@ export function editor(host) {
     if (k.does === "colour") return marksHas("color") || marksHas("highlight");
     if (k.does === "web") return marksHas("link");
     if (k.does === "remind") return marksHas("date");
-    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : (k.type !== "path" || Boolean(host.path)) && (!host.kinds || host.kinds(k));
+    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : (k.type !== "path" || Boolean(host.path)) && (k.type !== "synced" || Boolean(host.synced)) && (!host.kinds || host.kinds(k));
   };
   const shut = host.shut ?? new Set();
   // the lines on the screen: { blocks }, as the host gave them
@@ -154,13 +156,16 @@ export function editor(host) {
   body.addEventListener("compositionend", (e) => setTimeout(() => {
     composing = false;
     next = null;
-    const text = e.target.closest?.(".txt"), b = text && lineOf(text);
+    const text = ours(e.target) && e.target.closest(".txt"), b = text && lineOf(text);
     if (b && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   }));
+  // (a line of the host's may have an editor in it: what is in there is not of this one)
+  const ours = (x) => x?.closest?.(".blocks") === body;
   const lineOf = (text) => lines(now.blocks).find((x) => x.id === text.closest("[data-id]")?.dataset.id);
 
   // (a table has lines in it that are not its own)
-  const rowOf = (id) => [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].find((t) => t.closest("[data-id]").dataset.id === id);
+  const rowOf = (id) => [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].find((t) => ours(t) && t.closest("[data-id]").dataset.id === id);
+  const lineEl = (id) => rows().find((r) => r.dataset.id === id);
 
   function blockEl(b, mirror, index) {
     const row = rowEl(b, mirror, index);
@@ -292,7 +297,7 @@ export function editor(host) {
       onclick: () => { const t = rowOf(x.id); t?.scrollIntoView({ block: "center" }); focusAt(x.id, "end"); } })) : [el("p", { className: "empty", text: "The headings will stand here" })]));
   }
   function drawContents(mirror) {
-    for (const n of body.querySelectorAll(".ptoc")) n.replaceWith(contents(mirror));
+    for (const n of body.querySelectorAll(".ptoc")) if (ours(n)) n.replaceWith(contents(mirror));
   }
 
   // The box is part of its line: a click on it leaves the cursor in the line, and
@@ -438,7 +443,7 @@ export function editor(host) {
   function turnFold(b, mirror, close) {
     if (close) shut.add(b.id); else shut.delete(b.id);
     host.folded?.(shut);
-    const row = body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+    const row = lineEl(b.id);
     const had = row?.querySelector(".fold")?.contains(document.activeElement);
     row?.querySelector(".fold")?.replaceWith(foldEl(b, mirror));
     nest(mirror);
@@ -605,6 +610,7 @@ export function editor(host) {
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
       ...(host.acts?.comment ? [{ label: "Comment", icon: "comment", onpick: () => host.acts.comment(b, mirror) }] : []),
+      ...(host.synced && !["page", "synced"].includes(b.type) ? [{ label: "Turn into synced block", icon: "again", onpick: () => host.acts.synced(b, mirror) }] : []),
       ...(host.previews?.(b) ? [{ label: "Show preview", icon: "globe", onpick: () => host.acts.preview(b, mirror) }] : []),
       ...(host.acts?.moveout ? [{ label: "Move to", icon: "folder", onpick: () => host.acts.moveout(b, mirror) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
@@ -672,12 +678,12 @@ export function editor(host) {
       host.cut();
       for (const b of words) { b.spans = marked(runsOf(b), 0, b.text.length, key, on); sendMark(b, 0, b.text.length, key, on); paintText(rowOf(b.id), b); }
     },
-    menu(list) { const row = body.querySelector(`[data-id="${CSS.escape(list[0].id)}"]`); openMenu(row, itemsFor(list[0]), { label: "Lines" }); },
+    menu(list) { const row = lineEl(list[0].id); openMenu(row, itemsFor(list[0]), { label: "Lines" }); },
   };
   // a right click: the line's menu, there; in a field or a database it is theirs
   if (many) body.addEventListener("contextmenu", (e) => {
     const i = rows().findIndex((r) => r.contains(e.target));
-    if (i < 0 || e.pointerType === "touch" || matchMedia("(pointer: coarse)").matches || e.target.closest("input, textarea, .pinset, .ptable")) return;
+    if (i < 0 || e.pointerType === "touch" || matchMedia("(pointer: coarse)").matches || e.target.closest("input, textarea, .pinset, .ptable") || !ours(e.target)) return;
     e.preventDefault();
     closeSlash();
     const b = now.blocks[i];
@@ -846,7 +852,7 @@ export function editor(host) {
       if (to) { e.preventDefault(); closeSlash(); moveBeside(b, mirror, to); }
       else if (!e.shiftKey && e.key.toLowerCase() === "d") { e.preventDefault(); if (!e.repeat) copyLine(b, mirror); }
       else if (e.shiftKey && /^Digit\d$/.test(e.code)) turnKey(e, b, mirror);
-      else if (e.shiftKey && e.key.toLowerCase() === "m" && host.acts?.comment) { e.preventDefault(); host.acts.comment(b, mirror); }
+      else if (e.shiftKey && e.key.toLowerCase() === "m" && host.acts?.comment) { e.preventDefault(); const at = selection(text); host.acts.comment(b, mirror, at && at.start !== at.end ? at : null); }
       else if (many && !e.shiftKey && e.key.toLowerCase() === "a") { const at = selection(text); if (!b.text || (at?.start === 0 && at.end === b.text.length)) { e.preventDefault(); many.all(); } }
       else if (!e.shiftKey && e.key === "/") { e.preventDefault(); closeSlash(); grip.show(); }
       else if (!e.shiftKey && e.key === "Enter" && host.does) doLine(e, b, mirror);
@@ -958,7 +964,7 @@ export function editor(host) {
   }
   // Ctrl+Enter: what a press on the line's own sign does
   function doLine(e, b, mirror) {
-    const row = body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+    const row = lineEl(b.id);
     if (b.type === "todo") row.querySelector(".tick input").click();
     else if (folds(b) && !row.querySelector(".fold").hidden) turnFold(b, mirror, !shut.has(b.id));
     else return;
@@ -1001,6 +1007,7 @@ export function editor(host) {
     host.shaped({ do: "add_table", block: on.id, words }, last);
   }
   body.addEventListener("paste", (e) => {
+    if (!ours(e.target)) return;
     const text = e.target.closest?.(".txt"), at = text && selection(text), into = at ? lineOf(text) : null;
     // an address over chosen words is where they lead
     const to = into && at.start !== at.end && into.type !== "code" && marksHas("link") && /^https?:\/\//i.test(e.clipboardData.getData("text/plain").trim()) && address(e.clipboardData.getData("text/plain"));
@@ -1215,12 +1222,12 @@ export function editor(host) {
   // the cursor into a line: at a place, at its "end", or on a selection
   function focusAt(id, where) {
     // (into a table from above: its first cell, from below its last line)
-    const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
-    const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
+    const all = [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].filter(ours);
+    const t = typeof where === "object" ? rowOf(id) : where === "end" ? all.at(-1) : all[0];
     // one inside what is shut is shown first
     const i = now.blocks.findIndex((b) => b.id === id);
     if (i > 0 && rows()[i]?.hidden) for (const o of over(now.blocks, i)) if (shut.has(o.id)) turnFold(o, now, false);
-    if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside, [data-id="${CSS.escape(id)}"] .pititle`)?.focus(); return; }
+    if (!t) { lineEl(id)?.querySelector(".pinside, .pititle")?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
     const n = where === "end" ? t.textContent.length : Math.min(where, t.textContent.length);
@@ -1261,6 +1268,7 @@ export function editor(host) {
     marksHas,
     becomes: (b) => becomes(b, now),
     put: putMark,
+    talk: (on) => host.acts?.comment && (() => host.acts.comment(on.b, now, on)),
     chosen() {
       const text = document.activeElement?.closest(".txt"), b = text && body.contains(text) && lineOf(text);
       const at = b && !composing && selection(text);
@@ -1270,13 +1278,13 @@ export function editor(host) {
   editors.set(body, me);
   bar.ready().catch(fail);
 
-  return { holder: grip.holder, body, tail, redraw, line: blockEl, aside, columnOf, setColumn,
+  return { holder: grip.holder, body, tail, redraw, dropLine, line: blockEl, aside, columnOf, setColumn,
     pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
     focusAt, below, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink, ask, putHere,
     closeMenu: closeSlash, sweep: (e) => many?.sweep(e), shutBar: bar.shut, composing: () => composing,
     // the cursor or the selection, and the line it is in
     cursor() {
-      const block = document.activeElement?.closest("[data-id]")?.dataset.id, text = block && body.contains(document.activeElement) && rowOf(block);
+      const block = document.activeElement?.closest("[data-id]")?.dataset.id, text = block && ours(document.activeElement) && rowOf(block);
       return text ? { block, ...selection(text) } : undefined;
     } };
 }

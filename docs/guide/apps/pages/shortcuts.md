@@ -19,7 +19,7 @@ On a Mac use Command where it says Ctrl.
 | Ctrl + Shift + 9 | A new page, on an empty line |
 | Ctrl + Enter | Ticks a checkbox, or folds a toggle |
 | Ctrl + Alt + T | Folds or opens every toggle |
-| Ctrl + Shift + M | Comment on the line |
+| Ctrl + Shift + M | Comment on the line, or on the selected words |
 | Ctrl + / | The line's menu |
 | Ctrl + K or Ctrl + P | Search, with the pages you saw last |
 | Ctrl + N | A new page |

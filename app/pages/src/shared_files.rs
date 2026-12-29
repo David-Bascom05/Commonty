@@ -83,6 +83,9 @@ pub(crate) fn states(d: &Device, page: &str) -> Option<Result<States, String>> {
     })?
 }
 
+/// Why a file kept here did not go to the shared content its page is in, when that was tried last
+pub(crate) fn why(d: &Device, path: &str) -> Option<String> { kept(&place_of(d, path)?.1).why(path) }
+
 /// The photos and files of somebody's own that this shared page names: no copy of them went
 /// along, so nobody else sees them. Only said, never copied later by itself: anybody who
 /// writes here may write a name of the person's Files
@@ -160,7 +163,8 @@ pub(super) fn send(d: &Device, s: &Sitting, at: &str) -> Result<(), String> {
     let (key, here, mut failed) = (key_of(d)?, kept(&dir), Ok(()));
     for one in list {
         let path = match one { Ok(f) => Ok(f), Err(id) => here.name_of(&id, key.clone()) };
-        if let Err(e) = path.and_then(|path| send_one(d, s, at, &ns, &here, &path)) { failed = Err(e); }
+        let done = path.and_then(|path| { let done = send_one(d, s, at, &ns, &here, &path); here.sent(&path, &done); done });
+        if let Err(e) = done { failed = Err(e); }
     }
     failed
 }

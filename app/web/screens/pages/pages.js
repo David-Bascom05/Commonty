@@ -40,6 +40,7 @@ import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/ed
 import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { pageTop } from "./look.js";
+import { synced } from "./synced.js";
 import { startBox, templateNote } from "./start.js";
 import { blank } from "./offers.js";
 import { crowd, named } from "./people.js";
@@ -57,7 +58,7 @@ const openMenu = menus(fail);
 
 // edits go one command per animation frame, for the page they were made on
 let shown = null;
-let framed = false;
+let framed = false, rests = 0;
 // pages as the window has them, kept while the app has not got their edits
 const mirrors = new Map();
 // why this device can change no page now, and what of the window's is not saved
@@ -97,7 +98,7 @@ window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
   agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
-  tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; came.length = 0;
+  tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; parts = []; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
 });
@@ -107,6 +108,8 @@ const step = steps();
 const sendOf = (page) => (edit, was, apart) => sendTo(page, { ...edit, step: step.of(page, edit, was) }, was, apart);
 function sendTo(page, edit, was, apart) {
   edits.push(page, edit, mirrors.get(page)?.drawn, was, apart);
+  // the other places these lines stand in, once the typing rests
+  if (parts.some((v) => v.mirror.id === page && v.title.isConnected)) { clearTimeout(rests); rests = setTimeout(takeLater, 250); }
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -143,10 +146,13 @@ async function lookHeld() {
 // mirror, title, icon field, editor, the tables in it, its files and what it sends by
 let view = null;
 let beside = null;
-const sheets = () => [view, beside].filter((v) => v?.title.isConnected);
+// the places in them where lines of a page stand once more (synced.js)
+let parts = [];
+const sheets = () => [view, beside, ...parts].filter((v) => v?.title.isConnected);
 const onScreen = (mirror) => Boolean(mirror.v?.title.isConnected);
 // the one the person is in
-const active = () => (beside?.panel.contains(document.activeElement) || !view?.title.isConnected ? sheets().at(-1) : view);
+const inPart = () => parts.find((v) => v.title.isConnected && v.ed?.body === document.activeElement?.closest(".blocks"));
+const active = () => inPart() ?? (beside?.panel.contains(document.activeElement) || !view?.title.isConnected ? [view, beside].filter((v) => v?.title.isConnected).at(-1) : view);
 let redrawTable = null;
 // a word an input method has not finished is never redrawn
 let composing = false;
@@ -156,7 +162,7 @@ const reads = turns();
 // `on`: the drawing the window still shows of it. Asked in turn (`reads`), and
 // waited for however long it takes: one given up could still reach the app after
 // a newer one, which would lose the drawing it gave. A lock ends the wait
-const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at, keep: [...edits.pages(), ...sheets().map((v) => v.mirror.id)] });
+const readPage = (page, on, at) => ask({ do: "read", page, window: true, part: ![view, beside].some((v) => v?.mirror.id === page) && parts.some((v) => v.mirror.id === page), on, at, keep: [...edits.pages(), ...sheets().map((v) => v.mirror.id)] });
 
 function takeLater() {
   late = true;
@@ -165,37 +171,51 @@ function takeLater() {
 const takeIn = () => reads.again(readNew);
 async function readNew() {
   late = false;
-  for (const v of sheets()) await readInto(v);
+  // (a page that stands in several places is read once)
+  const had = new Set();
+  for (const v of sheets()) if (!had.has(v.mirror.id)) { had.add(v.mirror.id); await readInto(v); }
 }
 async function readInto(v) {
   if (!v.title.isConnected) return;
   // what the person typed goes first
   if (composing || edits.waits(v.mirror.id)) { takeLater(); return; }
   const made = edits.made();
-  const at = v.ed.cursor();
+  const cursor = () => (sheets().find((x) => x.mirror.id === v.mirror.id && x.ed.body === document.activeElement?.closest(".blocks")) ?? v).ed.cursor(), at = cursor();
   const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch(() => null);
   if (!data || !v.title.isConnected) return;
-  if (composing || edits.made() !== made || JSON.stringify(v.ed.cursor()) !== JSON.stringify(at)) { takeLater(); return; }
+  if (composing || edits.made() !== made || JSON.stringify(cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);
   if (v === view) talked(v);
   // more of it once the window has moved on from the older drawing
   if (data.more) takeLater();
 }
 
+// what was read of a page goes to every place its lines stand
 function drawTaken(v, data) {
+  const { id } = v.mirror, known = mirrors.get(id);
+  if (known) known.drawn = data.drawn;
+  for (const x of [v, ...sheets().filter((x) => x !== v && x.mirror.id === id)]) drawOne(x, data);
+}
+function drawOne(v, data) {
   const { mirror, title, icon: field, ed } = v;
-  const now = data.title ?? "";
-  if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
-  field.show(data.icon ?? "", data.own ? signOf.image(data) : null);
-  Object.assign(mirror, { title: now, icon: data.icon, own: data.own, look: data.look, drawn: data.drawn });
-  // locked by somebody: it is drawn to be read
-  if (v.top.takes(data.look) && v === view) { go("pages", { page: mirror.id }); return; }
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  if (v.part) {
+    data = v.takes(data);
+    if (!data) return;
+    mirror.drawn = data.drawn;
+  } else {
+    const now = data.title ?? "";
+    if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
+    field.show(data.icon ?? "", data.own ? signOf.image(data) : null);
+    Object.assign(mirror, { title: now, icon: data.icon, own: data.own, look: data.look, drawn: data.drawn });
+    // locked by somebody: it is drawn to be read
+    if (v.top.takes(data.look) && v === view) { go("pages", { page: mirror.id }); return; }
+  }
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.synced, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
-  const on = ed.body.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
+  const on = document.activeElement?.closest(".blocks") === ed.body ? document.activeElement.closest("[data-id]")?.dataset.id : null;
   const at = on && ed.rowOf(on) ? selection(ed.rowOf(on)) : null;
   const had = new Map(lines(mirror.blocks).map((b) => [b.id, b]));
   let place = null;
@@ -204,7 +224,7 @@ function drawTaken(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined, synced: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -212,6 +232,7 @@ function drawTaken(v, data) {
   if (same) { ed.drawContents(mirror); return; }
   ed.closeMenu();
   ed.redraw(mirror, place && on, place);
+  v.fill?.();
   const put = v.under && mirror.blocks.find((b) => b.name === v.under);
   if (!put) return;
   v.under = null;
@@ -1456,14 +1477,15 @@ async function pastTable(b) {
   return el("div", { className: "blk pinset" }, el("div", { className: "pititle", text: d.title || "Untitled" }), holder);
 }
 
-// the page's comments (comments.js), in a panel beside it: `block`, for one line
+// the page's comments (comments.js), in a panel beside it: `block`, for one line; `at`, for
+// words of it
 let talk = null;
 const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush })));
-async function commentsPanel(block = null) {
+async function commentsPanel(block = null, at = null) {
   past?.shut();
   shutBeside(false);
   const c = await talks();
-  if (view?.title.isConnected) await c.panel(view, block);
+  if (view?.title.isConnected) await c.panel(view, block, null, at);
 }
 const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
@@ -2059,6 +2081,7 @@ function rowEl(b, mirror, index) {
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
     return b.photo ? standPicture(row, b, mirror) : row;
   }
+  if (b.type === "synced") return syncs.row(b, mirror);
   if (b.type === "file" && isOwn(b.name)) { const row = mirror.v.own.card(b, mirror); return row.classList.contains("pic") ? standPicture(row, b, mirror) : row; }
   if (b.type === "file") {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
@@ -2097,9 +2120,37 @@ function rowEl(b, mirror, index) {
   return null;
 }
 
+// lines that stand in several places (synced.js)
+const syncs = synced({
+  sendOf, hostOf: (v) => hostOf(v, true), toast, fail, menu: (...a) => openMenu(...a),
+  titleOf: (page) => tree.find((n) => n.id === page)?.title || "Untitled",
+  open: (page) => go("pages", { page }),
+  add: (v) => { parts = [...parts.filter((x) => x.title.isConnected), v]; },
+  // the page's lines as the window has them, or read; what was typed here goes first
+  first: async (page) => {
+    await flush();
+    let data = null;
+    await new Promise((done, no) => { reads.next(async () => {
+      const on = sheets().find((v) => !v.part && v.mirror.id === page)?.mirror;
+      data = on ? { title: on.title, blocks: on.blocks, drawn: on.drawn } : await ask({ do: "read", page, window: true, part: true, on: mirrors.get(page)?.drawn, keep: [...edits.pages(), ...sheets().map((v) => v.mirror.id), page] });
+      if (!on) mirrors.set(page, { id: page, part: true, drawn: data.drawn, blocks: data.blocks });
+    }).then(done, no); }).catch(() => { data = null; });
+    return data;
+  },
+  unsync: async (page, block) => {
+    try {
+      step.cut();
+      await flush();
+      await ask({ do: "unsync", page, block });
+      for (const v of sheets()) for (const [k, x] of v.insets) if (x.part) v.insets.delete(k);
+      await takeIn();
+    } catch (e) { fail(e); }
+  },
+});
+
 // what Pages gives the editor (shared/editor): the lines of its own, and where things go
 const hostOf = (v, aside) => ({
-  label: "Page", columns: true, does: true, languages: true, path: (mirror) => pathOf(mirror.id, true), leaves: aside, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
+  label: "Page", columns: true, synced: !v.part, does: true, languages: true, path: (mirror) => pathOf(mirror.id, true), leaves: aside, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,
@@ -2110,6 +2161,7 @@ const hostOf = (v, aside) => ({
   },
   pick(k, b, mirror) {
     if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type, k.form); return true; }
+    if (k.type === "synced") { syncs.start(b, mirror); return true; }
     if (k.type === "button") { v.ed.sendText(b, ""); v.ed.redraw(mirror, b.id, 0); setButton(b, mirror); return true; }
     if (k.type !== "attach") return false;
     v.ed.sendText(b, "");
@@ -2125,7 +2177,7 @@ const hostOf = (v, aside) => ({
     removeLine(b, mirror);
     return true;
   },
-  drawn: () => v.marked?.(),
+  drawn: () => { v.marked?.(); v.own.drawn(); },
   // "@" or "[[" and a page's name
   offers(text, at, of) {
     const q = asked(text, at);
@@ -2156,8 +2208,9 @@ const hostOf = (v, aside) => ({
   previews: (b) => !CARDS.includes(b.type) && linkIn(b),
   acts: {
     // (a page beside a table is commented on once it is open as a page)
-    ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
+    ...(aside ? {} : { comment: (b, _, at) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null, at).catch(fail) }),
     moveout: moveOut,
+    synced: (b, mirror) => syncs.around(b, mirror),
     // "@" as if typed, and only people behind it
     // (the spaces may be read only after the page)
     get person() { return spacesOf().length ? (b) => { v.asks = { of: "people", from: v.ed.putHere(b, "@") }; v.ed.ask(); } : undefined; },
@@ -2172,6 +2225,7 @@ const hostOf = (v, aside) => ({
   pasted(e, into, at, mirror) {
     const to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
     if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end); return true; }
+    if (syncs.paste(e.clipboardData?.getData("text/plain") ?? "", into, mirror)) return true;
     const given = [...(e.clipboardData?.files ?? [])];
     if (!given.length || e.clipboardData.getData("text/plain")) return false;
     v.own.paste(mirror, mirror.blocks.find((b) => b.id === e.target.closest?.("[data-id]")?.dataset.id), given);
@@ -2181,6 +2235,8 @@ const hostOf = (v, aside) => ({
   above: () => v.title.focus(),
   // (a field in a table that stands here)
   keep() {
+    const part = v.part ? null : inPart(), at = part?.ed.cursor();
+    if (at) return { get isConnected() { return part.title.isConnected; }, focus: () => part.ed.focusAt(at.block, at) };
     const field = document.activeElement?.closest(".pinset") ? document.activeElement : null;
     if (field) saveCell();
     return field;
@@ -2216,7 +2272,7 @@ async function readWhole(page, still) {
   do {
     if (!still()) return null;
     made = edits.made();
-    copy = edits.waits(page) && mirrors.get(page);
+    copy = edits.waits(page) && !mirrors.get(page)?.part && mirrors.get(page);
     data = copy || await readPage(page, mirrors.get(page)?.drawn);
   } while (edits.made() !== made); // something was still sent meanwhile: read with it
   return still() ? { data, copy } : null;
@@ -2297,7 +2353,7 @@ export const pages = {
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
-    view = beside = redrawTable = null;
+    view = beside = redrawTable = null; parts = [];
     composing = late = false;
     // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
     wrap.addEventListener("beforeinput", (e) => {

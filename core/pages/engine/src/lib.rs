@@ -667,6 +667,34 @@ impl Doc {
         Some(now.to_string().chars().take(letters).map(char::len_utf16).sum())
     }
 
+    /// The lasting names of the first and the last letter of some words of a block
+    /// (in UTF-16 units), for what is written elsewhere about them. None: no words
+    pub fn hold(&self, id: &str, from: usize, to: usize) -> Option<(String, String)> {
+        let t = self.text_there(id)?;
+        let (mut units, mut first, mut last) = (0, None, None);
+        for (i, c) in t.to_string().chars().enumerate() {
+            if units >= from && units < to { first = first.or(Some(i)); last = Some(i); }
+            units += c.len_utf16();
+        }
+        let name = |i: usize| t.get_cursor(i, loro::cursor::Side::Middle).and_then(|c| c.id).map(|id| id.to_string());
+        Some((name(first?)?, name(last?)?))
+    }
+
+    /// Where the words are now that `hold` named (in UTF-16 units). None: they are gone, or
+    /// those are no names of letters of this block
+    pub fn held(&self, id: &str, first: &str, last: &str) -> Option<(usize, usize)> {
+        let t = self.text_there(id)?;
+        let place = |name: &str| {
+            let c = loro::cursor::Cursor::new(Some(self.steps.letter(loro::ID::try_from(name).ok()?)), t.id(), loro::cursor::Side::Middle, 0);
+            self.doc.get_cursor_pos(&c).ok().map(|p| (p.current.pos, p.update.is_none()))
+        };
+        let (from, (last, there)) = (place(first)?.0, place(last)?);
+        let to = last + there as usize;
+        let now = t.to_string();
+        let units = |n: usize| now.chars().take(n).map(char::len_utf16).sum();
+        (from < to).then(|| (units(from), units(to)))
+    }
+
     // positions in UTF-16 units, as the window counts them
     pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error> {
         let t = self.block_text(id)?;

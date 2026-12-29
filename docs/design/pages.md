@@ -728,6 +728,16 @@ the document model in JavaScript).
   contents (`toc`) are drawn from the page's headings each time and hold
   nothing. A version without them shows a callout as a plain line and the
   contents as an empty one, and keeps both.
+- A synced block is lines that stand in several places and are the same in all.
+  The line they are made at has the property `synced` with nothing in it, and they
+  stand below it, one deeper. Each other place is an empty line whose `synced` is
+  `<page>/<line>`: there the window has an editor over those lines, and what is
+  written in it goes into the page they are in. So there is one text and nothing to
+  bring together. It stays in its space: who has one of the pages has the other.
+  Unsync writes the lines where they were shown; at the first line it does that in
+  every page this device has, and then takes the line away. An export has the lines
+  themselves. In such a place a synced block is only named, so none stands in
+  itself. An older app shows an empty line in both and keeps the property.
 - A breadcrumb (`path`) holds nothing: the pages above are read from the list each
   time. An export leaves it out. An older version shows an empty line and keeps it.
 - Lines inside lines (`nest.js`): Tab puts a line, with what stands in it, a
@@ -1093,9 +1103,14 @@ the document model in JavaScript).
   cursors (engine positions that survive edits), so writing a comment never
   writes the page. Threads have replies, reactions and resolve; a
   resolved thread is kept.
-  Built so far: a thread is of the page or of one line, by the line's lasting
-  name. The line shows how many open threads it has. Once the line is deleted
-  the thread stays and says so.
+  Built so far: a thread is of the page, of one line, by the line's lasting
+  name, or of chosen words in it. The line shows how many open threads it has.
+  Once the line is deleted the thread stays and says so.
+  One about words also has `on`: the lasting names of their first and last
+  letter, and the words. They are marked in the page while the thread is open,
+  wherever they are by then. When those letters are gone the words are looked
+  for, in their line and then in the page, and count only where they stand once;
+  else the thread is the line's. An older app shows it at the line and keeps `on`.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -1424,7 +1439,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 166 are the same, 42 differ, 89 are missing. A pull request that closes
+297 lines: 169 are the same, 43 differ, 85 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1523,7 +1538,7 @@ then the rest from the top.
 | Copy, wrap and caption on code | differs | Copy, and lines always wrap; no caption |
 | Equation as a line | missing |  |
 | Equation in the text | missing |  |
-| Synced block | missing |  |
+| Synced block | same |  |
 | Breadcrumb as a line | same |  |
 | Button that adds lines | same |  |
 | Button that adds or edits rows, opens a page, asks or notifies | missing |  |
@@ -1577,7 +1592,7 @@ then the rest from the top.
 | Right click opens the menu | same |  |
 | Turn into, Colour, Duplicate, Move to, Delete, Comment | same |  |
 | Turn into a page | missing |  |
-| Turn into a synced block, an equation | missing |  |
+| Turn into a synced block, an equation | differs | a synced block, yes; no equations |
 | Copy link to the line | missing |  |
 | Search field in the menu | missing |  |
 | Count of words and letters of what is selected | missing |  |
@@ -1588,7 +1603,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Turn into, bold, italic, underline, strike, code, link, colour | same |  |
-| Comment on the words | missing |  |
+| Comment on the words | same |  |
 | Equation | missing |  |
 | Emoji as a reaction | missing |  |
 | Link to a page by its name | missing | the bar takes only web addresses |
@@ -1676,7 +1691,7 @@ then the rest from the top.
 |---|---|---|
 | On a page and on a line, answers | same |  |
 | Resolve and reopen | same |  |
-| On chosen words | missing |  |
+| On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | missing |  |
 | Filter: open, resolved, a person | missing |  |
@@ -1928,5 +1943,5 @@ Tests: a device that was away with unsent words; two devices, one putting the pa
 the other deletes it for good (it stays, unless the mark was first in the list); a file two
 pages name; a writer who left; the app closed in the middle of 4; 0.14 and main keep the mark.
 
-To be decided: whether pages leave Deleted by themselves after 30 days, as in Notion. The
-proposal is no, unless the person turns it on.
+Decided: pages do not leave Deleted by themselves, as they do in Notion after 30
+days, and there is no switch for it. Nothing is deleted for good yet.

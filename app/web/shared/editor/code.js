@@ -80,7 +80,7 @@ export function parts(text, language) {
 }
 
 // the place `n` letters into an element's text
-function place(nodes, n) {
+export function place(nodes, n) {
   for (const x of nodes) { if (n <= x.length) return [x, n]; n -= x.length; }
   const x = nodes.at(-1);
   return [x, x.length];

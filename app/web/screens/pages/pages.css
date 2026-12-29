@@ -130,6 +130,12 @@
 .pages-screen .plocked { display: flex; align-items: center; gap: 6px; }
 .pages-screen .pstar[aria-pressed="true"] .icon { color: var(--amber); }
 .pages-screen .pinset { display: block; padding: 10px 0; }
+/* lines that stand in several places: what is synced has a line beside it */
+.pages-screen .psynced { display: block; margin-top: 6px; }
+.pages-screen .psynced .syhead { display: flex; }
+.pages-screen .psynced .syname { color: var(--ink-4); }
+.pages-screen .sybox { padding-left: 26px; }
+.pages-screen .psynced.shows { border-left: 2px solid var(--edge); padding-left: 10px; }
 .pages-screen .pihead { display: flex; align-items: center; gap: 8px; }
 .pages-screen .pititle { flex: 1; min-width: 0; outline: 0; font: 700 var(--t-lg)/1.35 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
 .pages-screen .pititle:empty::before { content: attr(data-placeholder); color: var(--ink-4); }
@@ -296,6 +302,9 @@
 .pages-screen .cquote { flex: 1; min-width: 0; max-width: 100%; }
 .pages-screen .cquote button { max-width: 100%; border-left: 3px solid var(--edge); border-radius: 0; font-weight: 400; }
 .pages-screen .cquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* words somebody commented on, as they stand in the page */
+/* (words in bold or in a colour are in elements of their own, which do not take it from the line) */
+.pages-screen .blk .txt::highlight(commented), .pages-screen .blk .txt *::highlight(commented) { background: var(--mark); }
 .pages-screen .cdo { display: flex; justify-content: space-between; width: 100%; }
 .pages-screen .blk > .cmark { align-self: center; margin: -4px 0; }
 .pages-screen .cnew,
@@ -413,6 +422,8 @@
   .pages-screen .filecard.pic.seen:not(:hover, :focus-within) > .dbx,
   .pages-screen .filecard.pic.seen:not(:hover, :focus-within) > .fsave { opacity: 0; }
 }
+.pages-screen .filecard:has(> .funstored) { flex-wrap: wrap; }
+.pages-screen .filecard > .funstored { flex: 1 0 100%; margin: 0; padding: 4px 8px; border-radius: var(--r-sm); background: var(--warn-bg); font-size: var(--t-sm); color: var(--warn-ink); }
 .pages-screen .fcard .fmore { flex: none; font-size: var(--t-xs); color: var(--ink-3); }
 .pages-screen .fpick,
 .pages-pop .fpick { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }

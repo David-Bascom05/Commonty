@@ -32,7 +32,7 @@ export function handle({ body, rows, items, drop, sides, menu, add }) {
   const beside = (r) => {
     if (drag || !r || r === row && grip.classList.contains("on")) return;
     row = r;
-    const first = r.querySelector(".txt, .pititle, .pinside") ?? r;
+    const first = r.querySelector(".syhead, .txt, .pititle, .pinside") ?? r;
     const line = Math.min(first.getBoundingClientRect().height, parseFloat(getComputedStyle(first).lineHeight) || 24);
     const top = `${first.getBoundingClientRect().top - holder.getBoundingClientRect().top + line / 2 - 16}px`;
     const col = wide.matches && r.closest(".col");
@@ -42,8 +42,10 @@ export function handle({ body, rows, items, drop, sides, menu, add }) {
       x.classList.add("on");
     }
   };
-  const rowOf = (e) => (e.target.closest ? rows().find((r) => r.contains(e.target)) : null);
-  holder.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !still) beside(rowOf(e)); });
+  // (in an editor inside a line, that one's own handle is shown)
+  const inner = (e) => { const at = e.target.closest?.(".plines"); return Boolean(at) && at !== holder; };
+  const rowOf = (e) => (e.target.closest && !inner(e) ? rows().find((r) => r.contains(e.target)) : null);
+  holder.addEventListener("pointermove", (e) => { if (e.pointerType !== "mouse" || still) return; if (inner(e) && !drag) { off(); row = null; } else beside(rowOf(e)); });
   holder.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag && !holder.contains(document.activeElement)) off(); });
   body.addEventListener("focusin", (e) => { cursor = rowOf(e)?.dataset.id ?? null; off(); beside(rowOf(e)); });
   const place = () => rows().indexOf(row);

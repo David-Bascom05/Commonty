@@ -7,7 +7,7 @@ import { folded } from "./nest.js";
 
 const FAR = 4; // px a press may move and still be one
 // what has the pointer for itself
-const OWN = "button, input, textarea, select, img, video, audio, iframe, .pinset, .ptgrip, .slash";
+const OWN = "button, input, textarea, select, img, video, audio, iframe, .pinset, .sybox, .ptgrip, .slash";
 
 // The clipboard, with no words chosen on the page: its events go to the document, so it
 // asks the one that has lines chosen. WebKit asks first whether there is something to copy

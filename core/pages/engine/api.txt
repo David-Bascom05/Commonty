@@ -62,7 +62,9 @@ crate: impl Doc :: pub fn free_pages(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn give_back(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn gone_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
 crate: impl Doc :: pub fn gone_schema(&self) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn held(&self, id: &str, first: &str, last: &str) -> Option<(usize, usize)>
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
+crate: impl Doc :: pub fn hold(&self, id: &str, from: usize, to: usize) -> Option<(String, String)>
 crate: impl Doc :: pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
 crate: impl Doc :: pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error>

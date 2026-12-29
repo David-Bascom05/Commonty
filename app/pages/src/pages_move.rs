@@ -83,6 +83,7 @@ impl Pages {
         self.page_doc(to)?.keep_step(did, Some(step));
         self.touched.push(tid);
         let made = made?;
+        let went: Vec<(String, String)> = lines.iter().map(|(_, b)| b.clone()).zip(made.iter().cloned()).collect();
         let (did, r) = self.tracked(page, |p| -> Result<(), String> {
             let d = p.page_doc(page)?;
             for (_, b) in lines.iter().filter(|(sub, _)| sub.is_none()) { d.delete_block(b).map_err(err)?; }
@@ -92,6 +93,7 @@ impl Pages {
         self.page_doc(page)?.keep_step(did, Some(step));
         self.touched.push(id);
         r?;
+        self.synced_moved(page, to, &went)?;
         Ok(json!({ "made": made, "was": was }))
     }
 

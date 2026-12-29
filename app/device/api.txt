@@ -708,8 +708,10 @@ crate::kept: impl KeptFiles :: pub fn name_of(&self, id: &str, key: Arc<dyn Devi
 crate::kept: impl KeptFiles :: pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String>
 crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn sent(&self, path: &str, done: &Result<(), String>)
 crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>
 crate::kept: impl KeptFiles :: pub fn tidy(&self)
+crate::kept: impl KeptFiles :: pub fn why(&self, path: &str) -> Option<String>
 crate::kept: impl Read for Kept
 crate::kept: pub struct KeptFiles
 crate::kept: pub struct KeptFiles :: pub app: &'static str

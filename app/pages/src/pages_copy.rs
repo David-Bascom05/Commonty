@@ -2,7 +2,7 @@
 // was. Words go with their marks, blocks with all they carry
 use super::*;
 
-const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN];
+const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED];
 
 // Adds blocks at the end, the first in the place of `first`. `to`: the page a
 // line stands for here, or None where there is none
