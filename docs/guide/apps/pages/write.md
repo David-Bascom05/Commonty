@@ -18,6 +18,10 @@ To take a line to another page, press the handle beside it and choose **Move to*
 
 To start from ready-made lines, such as a week plan or meeting notes, type `/template` and press Enter. You can also pick one of your own pages there: its lines are copied, and that page stays as it is.
 
+To make new pages from one of yours, open that page's menu and choose **Use as a template**. Every empty page then offers it below the title. The template itself has a button, **New page from it**.
+
+To show where a page stands, type `/breadcrumb` and press Enter. The line names the pages it is in, and each name opens its page.
+
 ## Choose several lines
 
 - Press Esc to choose the line you are in, then Shift and the up or down arrow for more. Ctrl + A twice chooses the whole page.

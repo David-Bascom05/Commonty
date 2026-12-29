@@ -641,6 +641,10 @@ keeps Owner.
   row made of it has those cells, its name and a copy of its lines. One of them may
   be for every new row. It is in no list of pages and no row. A version that does
   not know templates shows it as a page in the table and keeps the mark and cells.
+- A page of one's own is a template by the same mark, with the value `page`. It stays
+  a page in the list and is offered on every empty page of its section, never of
+  another. The page made of it is a copy, with the pages inside it, and no template
+  itself. A version that does not know the mark shows a page and keeps it.
 
 ### Rows as pages
 
@@ -715,6 +719,8 @@ the document model in JavaScript).
   contents (`toc`) are drawn from the page's headings each time and hold
   nothing. A version without them shows a callout as a plain line and the
   contents as an empty one, and keeps both.
+- A breadcrumb (`path`) holds nothing: the pages above are read from the list each
+  time. An export leaves it out. An older version shows an empty line and keeps it.
 - Lines inside lines (`nest.js`): Tab puts a line, with what stands in it, a
   step in, Shift+Tab and Backspace a step out, at most eight. The lines stay
   one list and each has its `depth`, shown at most one more than the line
@@ -1407,7 +1413,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 165 are the same, 40 differ, 92 are missing. A pull request that closes
+297 lines: 166 are the same, 42 differ, 89 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1507,7 +1513,7 @@ then the rest from the top.
 | Equation as a line | missing |  |
 | Equation in the text | missing |  |
 | Synced block | missing |  |
-| Breadcrumb as a line | missing |  |
+| Breadcrumb as a line | same |  |
 | Button that adds lines | same |  |
 | Button that adds or edits rows, opens a page, asks or notifies | missing |  |
 | Picture from the device | same |  |
@@ -1588,7 +1594,7 @@ then the rest from the top.
 | Pages above this one, as a path | same |  |
 | Linked from | differs | ours stands under the page, not above the title |
 | When it was changed last and by whom | missing |  |
-| New page offers a template, a table, an import | missing |  |
+| New page offers a template, a table, an import | differs | it offers one's own templates; a table and an import are elsewhere |
 | Star for the favourites | same |  |
 | Share button | same |  |
 
@@ -1641,7 +1647,7 @@ then the rest from the top.
 | Delete for good; gone by itself after 30 days | missing |  |
 | Drag into the trash | missing |  |
 | Inbox | missing |  |
-| Templates | missing |  |
+| Templates | differs | each stands in the list of pages, and empty pages offer them; there is no gallery |
 
 ### Search
 
