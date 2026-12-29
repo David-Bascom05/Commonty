@@ -25,6 +25,10 @@ commonty-agent = { path = "../agent" }
 commonty-app-keystore = { path = "../keystore" }
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# says that the internet stopped (notice.rs)
+commonty-shared-notify = { path = "../shared/notify" }
+
 [target.'cfg(windows)'.dependencies]
 # the private networks for every program, by its service
 commonty-adapter = { path = "../../core/network/adapter" }

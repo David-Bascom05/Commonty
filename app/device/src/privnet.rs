@@ -10,7 +10,7 @@ use commonty_accounts_core::access;
 use commonty_app_network::Joins;
 pub use commonty_app_network::{carry, forward_name_ok, system_offered, Forward, Joined, Settings};
 #[cfg(target_os = "linux")]
-pub use commonty_app_network::{drive::carrying::started as service, helper};
+pub use commonty_app_network::{drive::carrying::started as service, helper, notice::started as notice};
 use commonty_network::home::Switch;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_network::records::Org;

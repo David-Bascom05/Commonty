@@ -24,6 +24,12 @@ fn the_service() {
     assert!(ended.is_ok(), "network-service: {ended:?}");
 }
 
+#[test]
+fn the_notice() {
+    let Some(a) = args() else { return };
+    commonty_app_network::notice::started(&a).unwrap();
+}
+
 // what the app has pkexec start, as the app's own main does
 #[test]
 fn the_helper() {

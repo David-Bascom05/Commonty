@@ -107,6 +107,12 @@ switched the box on: that needs an unlocked device.
   other program, or a browser it opens would go directly with it.
 - Turning it off needs an unlocked app: whoever holds a locked computer cannot
   lead its traffic onto the Wi-Fi.
+- **When it has stopped for 10 seconds the desktop says so once**, also with
+  Commonty locked or closed: "Internet is stopped", why, and that a press opens
+  Commonty, where the button is. The notice goes when the internet does again,
+  and comes at most every 5 minutes. A small program of its own shows it
+  (`app/network/src/notice.rs`), as the service may reach no other program and
+  may be what died.
 - **It ends when the person signs out**, also where their programs run on after
   that or Commonty's service is dead, or others who use the computer would
   have no internet, and when the computer restarts or the device is removed. It
@@ -125,8 +131,6 @@ What it does not do yet:
   network. The page says so beside the switch.
 - "Reach devices on this Wi-Fi" and "Sign in to this Wi-Fi" are not built: turn
   it off for that.
-- While Commonty is closed or locked nobody is told that the internet stopped;
-  the lock screen says it.
 - **It holds against the Wi-Fi and against mistakes, not against a hostile
   program that runs as the person.** Such a one can have the person's own
   systemd start it where Commonty's service runs, and goes directly then (tried),
@@ -262,6 +266,7 @@ to a nearer place than the device's, which favours it.
 | IPv6 leaks where the home has none | the same, with IPv6 on the Wi-Fi |
 | the Wi-Fi hands out routes or a name server of its own | the same, with such routes and a name server of the Wi-Fi's |
 | the person is told that it goes when it does not, or a relay carries it | `core/network/tests/out_device.rs` |
+| it stops while Commonty is closed, and nobody knows why | `tests/network/locked.py`: the box away, the service killed; the notice's words and a press |
 | turned off, or the person signed out, while nothing of ours runs: others stay without internet, or the rules stay for good | the same: killed and turned off at once, and a sign-out that lingers |
 | the step that needs an administrator runs a tool the person's folder holds | the same, and `tests/network/locked.py`, with such folders named first |
 | locked, closed or killed it goes another way; signed out it leaves others without internet | `tests/network/locked.py` |

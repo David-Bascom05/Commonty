@@ -20,8 +20,11 @@ let
   # what APPIMAGE names, when it lies in APPDIR itself: this, with the service's
   # arguments.
   session = pkgs.writeShellScript "session" ''
-    part=$1; shift
+    part=$1; shift || true
     [ "$part" != network-service ] || part=service
+    [ "$part" != network-notice ] || part=notice
+    # a press of the notice opens the app
+    [ -n "$part" ] || exec touch "$HOME/opened"
     [ "$part" != network-helper ] || part=helper PATH=/tmp/first:/run/current-system/sw/bin
     COMMONTY_TRY_SESSION=$(printf '%s\n' "$@") APPDIR=${programs} APPIMAGE=$0 \
       exec ${programs}/tests/session "the_$part" --exact --nocapture
@@ -54,6 +57,10 @@ in
         pkgs.nftables
         pkgs.iproute2
         pkgs.curl
+        # ann's desktop, as far as its notices go
+        (pkgs.writeShellScriptBin "a-desktop" ''
+          exec ${pkgs.python3.withPackages (p: [ p.dbus-next ])}/bin/python3 -u ${./a-desktop.py}
+        '')
         # opening Commonty, as a person does from their session
         (pkgs.writeShellScriptBin "commonty-here" ''
           mkdir -p ~/app

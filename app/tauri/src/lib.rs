@@ -359,6 +359,14 @@ pub fn run() {
             }
             std::process::exit(ended.is_err().into())
         }
+        // says that the internet stopped while it goes through home
+        if args.get(1).map(String::as_str) == Some("network-notice") {
+            let ended = privnet::notice(&args[2..]);
+            if let Err(e) = &ended {
+                eprintln!("network-notice: {e}");
+            }
+            std::process::exit(ended.is_err().into())
+        }
     }
     smoke::began();
     // before a thread or a process of the window's begins

@@ -649,7 +649,9 @@ impl Drive {
         if r.is_err() && first {
             crate::way_out::end()?;
         }
-        r.map(|_| ())
+        r?;
+        crate::notice::begin(s);
+        Ok(())
     }
 
     /// "Use this connection instead": also when nobody carries it any more
@@ -675,6 +677,10 @@ impl Drive {
     /// At the app's own start, locked: the networks back up after the
     /// computer was restarted, where hardware kept the key
     pub fn begin(&self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(s) = self.carrying.socket.get().filter(|_| self.carrying.able() && crate::way_out::on()) {
+            crate::notice::begin(s);
+        }
         let Ok(_one) = self.turning.try_lock() else { return Ok(()) };
         let Some(State { on: true, over: Some(key), .. }) = self.state() else { return Ok(()) };
         if !self.carrying.able() || self.carrying.runs(&key) {

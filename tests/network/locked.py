@@ -2,6 +2,8 @@ import json
 
 
 def signs_in(tty, who):
+    # the screen of the login before is no answer
+    machine.wait_until_succeeds(f"pgrep -f 'agetty.*tty{tty}'")
     machine.wait_until_tty_matches(tty, "login: ")
     machine.send_chars(f"{who}\n")
     machine.wait_until_tty_matches(tty, "Password: ")
@@ -75,6 +77,10 @@ def quits_and_stays(who, port):
     assert through(port), "closed, it stays"
 
 
+def noticed(what, seconds=90):
+    machine.wait_until_succeeds(f"tail -n1 /home/ann/notices | grep -q '{what}'", timeout=seconds)
+
+
 SITE = "sudo -u ben curl -sm 5 http://93.184.215.14/"
 
 
@@ -125,6 +131,8 @@ try:
         opens("ann")
 
     with subtest("internet through home: turned on it goes, locked and closed too"):
+        machine.succeed("systemd-run --user -M ann@ --collect /run/current-system/sw/bin/a-desktop")
+        machine.wait_until_succeeds("grep -q there /home/ann/notices")
         # an AppImage names folders of its own first: no tool is taken from there
         machine.succeed("mkdir /tmp/first; for t in id ip nft sh systemctl systemd-run; do printf '#!/bin/sh\\ntouch /tmp/used\\n' > /tmp/first/$t; done; chmod +x /tmp/first/*")
         told("ann", "unlock")
@@ -138,6 +146,18 @@ try:
         assert "Turn that off first" in s["said"] and s["up"], s
         goes(told("ann", "lock"))
         told("ann", "quit")
+        assert machine.succeed(SITE) == "a site"
+
+    with subtest("with Commonty closed the desktop says once that the internet has stopped, and a press opens Commonty"):
+        machine.succeed("systemctl stop attic")
+        noticed("Internet is stopped: Your box at home does not answer.*Open Commonty")
+        machine.fail(SITE)
+        machine.fail("test -e /home/ann/opened")
+        machine.succeed("pkill -USR1 -f '[a]-desktop.py'")
+        machine.wait_until_succeeds("test -e /home/ann/opened", timeout=30)
+        machine.succeed("sleep 15; [ $(grep -c stopped /home/ann/notices) = 1 ]")
+        machine.succeed("systemctl start attic")
+        noticed("taken", 180)
         assert machine.succeed(SITE) == "a site"
 
     with subtest("the service killed, the internet stops until the app has started it again"):
@@ -160,6 +180,13 @@ try:
     with subtest("signed out with it on, others have this computer's own internet again"):
         told("ann", "unlock")
         told("ann", "out")
+        goes()
+        # the one that carries it is dead: said all the same
+        told("ann", "quit")
+        machine.succeed("pkill -9 -f '[s]ession the_service'")
+        noticed("Internet through home is not running.*Open Commonty")
+        opens("ann")
+        told("ann", "unlock")
         goes()
 
     with subtest("signed out it is over"):

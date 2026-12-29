@@ -12,6 +12,7 @@ crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: 
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub stop: fn()
 crate: #[cfg(target_os = "android")] pub fn set_phone(p: Phone)
 crate: #[cfg(target_os = "linux")] pub mod limits
+crate: #[cfg(target_os = "linux")] pub mod notice
 crate: #[cfg(target_os = "linux")] pub mod way_out
 crate: #[cfg(target_os = "linux")] pub use system::helper
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
@@ -171,6 +172,9 @@ crate::limits: pub fn only(own: &[&Path]) -> io::Result<()>
 crate::limits: pub fn signed_out() -> bool
 crate::limits: pub use calls::no_way_to_others
 crate::limits::calls: pub fn no_way_to_others() -> io::Result<()>
+crate::notice: impl Now
+crate::notice: impl Watch
+crate::notice: pub fn started(args: &[String]) -> Result<(), String>
 crate::own: #[derive(Clone, Debug)] pub struct Own(PathBuf)
 crate::own: impl Own
 crate::own: impl Own :: pub fn file(&self, name: &str) -> io::Result<PathBuf>

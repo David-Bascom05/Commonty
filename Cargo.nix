@@ -8491,6 +8491,11 @@ rec {
             packageId = "commonty-network";
           }
           {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

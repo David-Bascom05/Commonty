@@ -2047,6 +2047,7 @@ dependencies = [
  "commonty-agent",
  "commonty-app-keystore",
  "commonty-network",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-transport",
  "ed25519-dalek 2.2.0",

@@ -21,6 +21,8 @@ pub mod own;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod service;
 #[cfg(target_os = "linux")]
+pub mod notice;
+#[cfg(target_os = "linux")]
 pub mod way_out;
 
 use commonty_network::addr::NetId;
