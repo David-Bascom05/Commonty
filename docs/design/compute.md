@@ -1041,7 +1041,8 @@ The key to a computer (`app/computers/src/keys.rs`):
   The apps of the devices that stay, on Linux or macOS, unlocked, do it over
   SSH at their look every half hour:
   1. a new key is made and stored, unless a newer one is there already;
-  2. with a key that opens the computer the new one is added to
+  2. with a key that opens the computer, of all it ever had, five at a login,
+     the new one is added to
      `~/.ssh/authorized_keys`;
   3. a login with the new key alone is tried, and once it is known to be in
      storage's boxes,
@@ -1066,7 +1067,9 @@ The key to a computer (`app/computers/src/keys.rs`):
 
 - For a computer no stored key opens, and to close the three gaps above. The
   person types the device's PIN, checked in the app as for going back; the
-  box is told nothing of it. The app makes and stores a key as above.
+  box is told nothing of it. The app makes and stores a key as above, and
+  goes on only once that key is on the storage's boxes: a computer never lets
+  in a key that one device alone has.
 - The app asks the computer's box, on the connection backups use
   (`computer_box_ask`): `{"keys": {"id", "set": ["ssh-ed25519 …"]}}`, one to
   five Ed25519 keys, no options and no comments. The box answers as it does
@@ -1082,14 +1085,67 @@ The key to a computer (`app/computers/src/keys.rs`):
   that they count from the next start with a new system.
 - The app then proves a login with the new key before it says it is done.
   Activity shows "A device was let in" with the time, from the box's record.
+- A controller, or anyone between, that holds back the newer record: the box
+  reads the account's devices from its chain, which the account signs, and
+  would go on with the older one it has, a removed device in it. So:
+  - The asking app first gives the box what it holds itself: the account's
+    chain, and the users log's records from where the box's log ends, as the
+    chain's root may have moved. The box checks both as it does from the feed
+    (`core/network/src/kept.rs`): valid by their own signatures and newer, or
+    not taken; never back to an older one. Then it looks who asks. So the
+    first ask of any device that stays shuts the removed one out at that box,
+    whatever the controller does.
+  - The device that removes another gives the same to each box that runs one
+    of the owner's computers, at once and again at every look until that box
+    says it has it. A box not reached yet is named beside the removal.
+  - Left over: until one of the owner's devices has reached the box, a removed
+    device that still has its key can ask that box. The box's record and
+    Activity show what it let in, and the first look of a device that stays
+    sets the box's keys to the account's own again. What was done on the
+    computer meanwhile stays done: its owner goes back to a backup.
 - What it cannot promise: our box software does nothing here without one of
   the owner's devices, but whoever controls a box can change any computer that
   runs on it, its keys included, as its disk is opened there to run it. Who
   must rule that out keeps the computer on hardware of their own.
 - Tests before the code: another member's device, a guest, an organisation's
-  member, a removed device and the controller are each refused; a cut between
+  member, a removed device and the controller are each refused; a removed
+  device is refused by a box that has only the older record once one that
+  stays has asked, and an older record sent never replaces a newer; the box is
+  not asked while the key is not on the storage's boxes; a cut between
   record and guest; Reset after it lets in the new key and not the old; more
   than five keys, options, another key type and a newline are refused.
+
+A desktop (compared 2026-12-28; nothing built, the client waits for David's
+word, as it would be a new library in the app):
+
+| | Picture | Beside it | New in the app | New on a box |
+|---|---|---|---|---|
+| VNC from the computer (TigerVNC) | good for work, poor for film | text clipboard, resize; no sound | noVNC 1.7.0, MPL-2.0, JavaScript, 0.6 MB, no dependencies | an image |
+| RDP from the computer (xrdp) | the same, less data | clipboard, resize, sound | IronRDP 0.19, MIT or Apache-2.0, Rust, many crates | an image |
+| QEMU's own screen | as VNC | works before the system is up | as VNC | the box sees and carries the screen; QEMU has a display |
+| A film stream (Sunshine, WebRTC) | best | sound | a video client | needs a graphics card, or many cores to encode |
+
+- Recommended: VNC from the computer, with noVNC, used as it is published and
+  pinned by hash. It is the smallest, and the box sees SSH alone as today.
+  Sound is what it lacks; RDP can take its place later behind the same switch.
+- The way there is the key's own login (`keys.rs`, `Login`): the app runs one
+  command on the computer that joins the screen's socket to the login's own
+  input and output. The VNC server listens on a socket in the owner's
+  `/run/user`, no port, so neither the network, nor another user there, nor
+  another program on this device reaches it. A lock ends it.
+- The desktop is Xfce, light enough without a graphics card. On Ubuntu 24.04
+  it and TigerVNC add about 160 packages, 70 MB to fetch and 300 MB on disk
+  (GNOME: 550, 280 MB and 900 MB), counted from the package lists, not built.
+- **Include a desktop**, a switch when a computer is made, off at first. On, it
+  takes the system's image with a desktop (`ubuntu-desktop`, and so on), built
+  by the box from the same pins as the one without: a first boot fetches
+  nothing. The form then starts at 2 cores and 4 GB. An image more on a box is
+  about 1 GB, so a box builds one once somebody there asks for it.
+- **Open desktop** then stands beside Open terminal, on Linux, macOS and
+  Windows alike once SSH through the app is on Windows.
+- Needs a box release (the images and their names) and the controller's. In
+  this order: the images with a test that logs in and finds a desktop on the
+  socket; the switch; the screen in the app.
 
 Not yet, in the order they are built (David, 2026-12-26):
 
@@ -1100,8 +1156,7 @@ Not yet, in the order they are built (David, 2026-12-26):
 3. One-click apps: a library of recipes that run in Docker on a computer,
    each pinned by hash, its data in the computer's backup.
 
-How 2 carries the picture and the recipe format of 3 are
-designed here before they are built.
+The recipe format of 3 is designed here before it is built.
 
 Also not yet: always-on's restart on another box by itself (a save is in its owner's storage, which only their devices read: they make it again from there), a computer that stops on its own (a crash, the guest's own
 shutdown) told to the controller, SSH through the app on Windows,
