@@ -225,9 +225,9 @@ struct Kinds {
     out: BTreeSet<Named>,
 }
 
-/// The shared record as one device has it: what it holds, where it was left, and
-/// the name of the one that is deleted and brought back, if it is there
-type Shared = (BTreeSet<Named>, Option<String>, Option<Option<String>>);
+/// What both shared records show: the names, where one is, and the title of the
+/// other where that is listed
+type Shows = (BTreeSet<Named>, Option<String>, Option<Option<String>>);
 
 /// What the shared record shows
 fn shared(db: &Db) -> BTreeSet<Named> {
@@ -615,7 +615,7 @@ impl World<'_> {
                 asked.extend(u.value.and_then(|v| String::from_utf8(v).ok()).map(|v| (false, v)));
             }
         }
-        let shows: Vec<Shared> = stay.iter().map(|i| { let mut d = self.devices[*i].borrow_mut(); let db = d.db(); (shared(db), db.text(&SHARED, SONG, WHERE), db.list(&SHARED, 9).contains(&HALL).then(|| db.text(&SHARED, HALL, TEXT))) }).collect();
+        let shows: Vec<Shows> = stay.iter().map(|i| { let mut d = self.devices[*i].borrow_mut(); let db = d.db(); (shared(db), db.text(&SHARED, SONG, WHERE), db.list(&SHARED, 9).contains(&HALL).then(|| db.text(&SHARED, HALL, TEXT))) }).collect();
         assert!(shows.iter().all(|s| *s == shows[0]), "in the end the shared record differs: {shows:?}; {said:?}");
         let there = &shows[0].0;
         let lacks: Vec<&Named> = must.iter().filter(|n| !there.contains(n) && !out.contains(n) && !unsure.contains(n) && !asked.contains(n)).collect();
