@@ -421,7 +421,7 @@ in
 
   # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
   long-lists = inBrowser "long-lists" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log
+    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log || { cat log; exit 1; }
     cat log
     mv log $out
   '';
