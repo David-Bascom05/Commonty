@@ -1,6 +1,7 @@
 # commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod daemon
 crate: pub mod audio
+crate: pub mod bar
 crate: pub mod hls
 crate: pub mod plan
 crate: pub mod segments
@@ -12,6 +13,24 @@ crate::audio: pub const RATE: usize
 crate::audio: pub fn demuxer(extension: &str) -> Option<&'static str>
 crate::audio: pub fn pcm_of(extension: &str, total: u64, read: serve::Ranges, wait: Duration) -> Option<Vec<f32>>
 crate::audio: pub fn pcm_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, wait: Duration) -> Option<Vec<f32>>
+crate::bar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum End
+crate::bar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum End :: Failed
+crate::bar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum End :: Stopped
+crate::bar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum End :: Whole
+crate::bar: impl Cut
+crate::bar: impl Drop for Reaped
+crate::bar: pub const EVERY: u32
+crate::bar: pub const EVERY_BIG: u32
+crate::bar: pub const MOST: usize
+crate::bar: pub fn big(wide: u32, high: u32) -> bool
+crate::bar: pub fn pictures(film: Film, go_on: &dyn Fn() -> bool, got: &mut dyn FnMut(Vec<u8>)) -> End
+crate::bar: pub struct Film<'a>
+crate::bar: pub struct Film<'a> :: pub big: bool
+crate::bar: pub struct Film<'a> :: pub demux: &'a str
+crate::bar: pub struct Film<'a> :: pub duration_ms: u64
+crate::bar: pub struct Film<'a> :: pub from: u32
+crate::bar: pub struct Film<'a> :: pub read: serve::Ranges
+crate::bar: pub struct Film<'a> :: pub total: u64
 crate::daemon: pub const RANGE_WAIT: Duration
 crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
 crate::hls: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cuts

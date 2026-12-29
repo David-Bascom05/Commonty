@@ -144,8 +144,21 @@ crate: pub struct Opening :: pub object: String
 crate: pub struct Sent
 crate: pub struct Wordless
 crate: pub struct Wordless :: pub id: String
+crate: pub use bar::Bar
 crate: pub use commonty_storage_media::Blobs
 crate: pub use here::Kept
+crate::bar: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Bar
+crate::bar: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Bar :: pub done: bool
+crate::bar: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Bar :: pub every: u32
+crate::bar: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Bar :: pub pictures: Vec<Vec<u8>>
+crate::bar: impl Bar
+crate::bar: impl Bar :: pub fn bytes(&self) -> usize
+crate::bar: impl Movies
+crate::bar: impl Movies :: pub fn bar(&self, video: &str) -> Bar
+crate::bar: impl Movies :: pub fn bar_picture(&self, video: &str, n: usize) -> Option<Vec<u8>>
+crate::bar: impl Movies :: pub fn bar_state(&self, video: &str) -> (bool, u32, usize)
+crate::bar: impl Movies :: pub fn bars_wanted(&self) -> Vec<String>
+crate::bar: impl Movies :: pub fn keep_bar(&self, video: &str, bar: &Bar)
 crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
 crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Film(String)
 crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Next(String)

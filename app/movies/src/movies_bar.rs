@@ -5,25 +5,27 @@
 use crate::movies::{by_token, opened, recent_cap, MoviesExt, ME};
 use crate::movies_convert::available;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
 use commonty_movies_convert::bar::{self, End, Film, EVERY, EVERY_BIG, MOST};
 use commonty_movies_convert::{plan, serve};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// After the last byte of a film was asked for, or a conversion begun
-const PLAYED: Duration = Duration::from_secs(30);
+const PLAYED: u64 = 30;
 /// With nothing left to make, looked at again after this long
 const AGAIN: Duration = Duration::from_secs(600);
 
-static AT: Mutex<Option<Instant>> = Mutex::new(None);
+// that moment, in seconds of this computer's clock
+static AT: AtomicU64 = AtomicU64::new(0);
+fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
 /// Something of Movies plays or is about to: what is being made ends
-pub(crate) fn plays() { *AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now()); }
-pub(crate) fn playing() -> bool { AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < PLAYED) }
+pub(crate) fn plays() { AT.store(now(), Ordering::SeqCst); }
+pub(crate) fn playing() -> bool { now().abs_diff(AT.load(Ordering::SeqCst)) < PLAYED }
 
 // the machine's load of the last minute, as Linux says it
 fn load() -> f64 { std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| s.split(' ').next()?.parse().ok()).unwrap_or(0.0) }
@@ -43,12 +45,12 @@ fn room(begun: bool) -> bool {
     load() < if begun { cores + 1.0 } else { cores / 2.0 } && !on_battery(Path::new("/sys/class/power_supply"))
 }
 
-// one at a time, and what this run of the app need not try again
+// one at a time
 static MAKING: AtomicBool = AtomicBool::new(false);
+// what need not be tried again until the device is locked
 #[derive(Default)]
 struct Seen { none_left: Option<Instant>, failed: HashSet<String> }
-static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
-fn seen<T>(f: impl FnOnce(&mut Seen) -> T) -> T { f(SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default()) }
+impl OfSitting for Seen { const APP: &'static str = "movies"; }
 
 struct Making;
 impl Drop for Making { fn drop(&mut self) { MAKING.store(false, Ordering::SeqCst); } }
@@ -85,13 +87,15 @@ impl MoviesBarExt for Device {
     /// the machine is needed or the device locks. The person's own library: a
     /// shared one's films are read another way
     fn movies_bars(&self, read: &dyn Fn(&str) -> serve::Ranges) {
-        if !available() || recent_cap(self) == 0 || seen(|s| s.none_left.is_some_and(|t| t.elapsed() < AGAIN)) || MAKING.swap(true, Ordering::SeqCst) { return; }
+        if !available() || recent_cap(self) == 0 || MAKING.swap(true, Ordering::SeqCst) { return; }
         let _making = Making;
-        let free = |begun| !playing() && room(begun) && self.unlocked_here().is_ok() && self.movies_space() == ME;
+        let Some(sitting) = self.this_sitting() else { return };
+        if sitting.memory(|s: &mut Seen| s.none_left.is_some_and(|t| t.elapsed() < AGAIN)) != Some(false) { return; }
+        let free = |begun| !playing() && room(begun) && sitting.now() && self.movies_space() == ME;
         if !free(false) { return; }
         let Ok(o) = opened(self, ME) else { return };
         let wanted = o.lib.read().unwrap_or_else(|e| e.into_inner()).bars_wanted();
-        for v in wanted.into_iter().filter(|v| !seen(|s| s.failed.contains(v))) {
+        for v in wanted.into_iter().filter(|v| sitting.memory(|s: &mut Seen| s.failed.contains(v)) == Some(false)) {
             if !free(true) { return; }
             let whole = || -> Option<bool> {
                 let f = o.lib.read().unwrap_or_else(|e| e.into_inner()).stored_video(&v)?;
@@ -102,10 +106,10 @@ impl MoviesBarExt for Device {
             match self.movie_bar_make(&v, read(&v), &|| free(true)) {
                 Ok(End::Whole) => {}
                 Ok(End::Stopped) => return,
-                Ok(End::Failed) | Err(_) => seen(|s| { s.failed.insert(v); }),
+                Ok(End::Failed) | Err(_) => { sitting.memory(|s: &mut Seen| s.failed.insert(v)); }
             }
         }
-        seen(|s| s.none_left = Some(Instant::now()));
+        sitting.memory(|s: &mut Seen| s.none_left = Some(Instant::now()));
     }
 
     /// One film's, going on from what is here of them; what was made is kept

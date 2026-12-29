@@ -85,37 +85,40 @@ fn run(film: &Film, from: u32, decode: &[&str], only: &[&str], first: &str, go_o
     let Ok(mut child) = sandbox::spawn(cmd) else { return End::Failed };
     let _ = pid.set(child.id());
     let out = child.stdout.take();
-    let mut child = Reaped(child);
+    let child = Reaped(child);
     let Some(mut out) = out else { return End::Failed };
     let (tx, rx) = std::sync::mpsc::sync_channel::<Option<Vec<u8>>>(4);
-    // ends when ffmpeg does, or is stopped (its pipe closes)
-    std::thread::spawn(move || {
-        let mut cut = Cut::default();
-        let mut buf = [0u8; 16 << 10];
+    std::thread::scope(move |s| {
+        s.spawn(move || {
+            let mut cut = Cut::default();
+            let mut buf = [0u8; 16 << 10];
+            loop {
+                match out.read(&mut buf) {
+                    Ok(0) | Err(_) => { let _ = tx.send(None); return; }
+                    Ok(n) => for b in &buf[..n] {
+                        match cut.byte(*b) {
+                            Ok(Some(j)) => if tx.send(Some(j)).is_err() { return; },
+                            Ok(None) => {}
+                            Err(()) => return,
+                        }
+                    },
+                }
+            }
+        });
+        // both go as this ends, and the reader with them: ffmpeg's pipe closes
+        let (mut child, rx) = (child, rx);
+        let mut silent = Duration::ZERO;
         loop {
-            match out.read(&mut buf) {
-                Ok(0) | Err(_) => { let _ = tx.send(None); return; }
-                Ok(n) => for b in &buf[..n] {
-                    match cut.byte(*b) {
-                        Ok(Some(j)) => if tx.send(Some(j)).is_err() { return; },
-                        Ok(None) => {}
-                        Err(()) => return,
-                    }
-                },
+            if !go_on() { return End::Stopped; }
+            match rx.recv_timeout(LOOK) {
+                Ok(Some(j)) => { silent = Duration::ZERO; got(j); }
+                // all of its output is here: how it ended says whether that is the film
+                Ok(None) => return if child.0.wait().is_ok_and(|s| s.success()) { End::Whole } else { End::Failed },
+                Err(RecvTimeoutError::Timeout) => { silent += LOOK; if silent >= SILENT { return End::Failed; } }
+                Err(RecvTimeoutError::Disconnected) => return End::Failed,
             }
         }
-    });
-    let mut silent = Duration::ZERO;
-    loop {
-        if !go_on() { return End::Stopped; }
-        match rx.recv_timeout(LOOK) {
-            Ok(Some(j)) => { silent = Duration::ZERO; got(j); }
-            // all of its output is here: how it ended says whether that is the film
-            Ok(None) => return if child.0.wait().is_ok_and(|s| s.success()) { End::Whole } else { End::Failed },
-            Err(RecvTimeoutError::Timeout) => { silent += LOOK; if silent >= SILENT { return End::Failed; } }
-            Err(RecvTimeoutError::Disconnected) => return End::Failed,
-        }
-    }
+    })
 }
 
 // ffmpeg's JPEGs one after another, cut where each ends (inside a picture's
