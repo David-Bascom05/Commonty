@@ -527,7 +527,8 @@ impl Viewer {
     /// form filled in (`"fields"`: `[[of, value]]`, see `fields`), or lines of its
     /// own text changed (`"lines"`: `[[page, line, text]]`, see `typed`), or pages
     /// cropped (`"crop"`: `[[page, box]]`, or null for all of the page), or fields of a
-    /// form put on (`"make"`, see `making`) and taken off (`"off"`, their numbers), or
+    /// form put on (`"make"`, see `making`) and taken off (`"off"`, their numbers), or with the letters of some it has
+    /// changed (`"letters"`: `[[of, letters]]`, see `lettered`), or
     /// links (`"links"`, see `linked`)
     pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
         if !action["fields"].is_null() {
@@ -538,7 +539,11 @@ impl Viewer {
         if !action["make"].is_null() {
             let off: Vec<u32> = serde_json::from_value(action["off"].clone()).map_err(|_| Refused::OtherFile)?;
             let on = action["make"].as_array().and_then(|a| a.iter().map(making).collect::<Option<Vec<Made>>>()).ok_or(Refused::OtherFile)?;
-            let make = std::panic::AssertUnwindSafe(|| make(&self.doc, &on, &off, cancel));
+            let letters = match &action["letters"] {
+                Value::Null => vec![],
+                l => l.as_array().and_then(|a| a.iter().map(|l| Some((u32::try_from(l[0].as_u64()?).ok()?, lettered(&l[1])?))).collect::<Option<Vec<_>>>()).ok_or(Refused::OtherFile)?,
+            };
+            let make = std::panic::AssertUnwindSafe(|| make(&self.doc, &on, &off, &letters, cancel));
             let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
                 Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its form would break the signature."),
                 e => e.into(),
@@ -1354,6 +1359,11 @@ fn shown(f: &Field) -> Value {
     out
 }
 
+// how an answer is written: `{ "face", "size" (0: as fits), "color" }`
+fn lettered(l: &Value) -> Option<Letters> {
+    Some(Letters { face: [Face::Sans, Face::SansBold, Face::Serif, Face::SerifBold][FACES.iter().position(|f| l["face"] == *f)?], size: l["size"].as_f64()?, color: color(&l["color"])? })
+}
+
 /// A field to put on a page: `{ "page", "box", "name", "required", "kind" }`, a choice with its `"options"`,
 /// a round button with its `"answer"` (those of one name are one field),
 /// how its answer is written in `"letters"`: `{ "face", "size" (0: as fits), "color" }`, or null for the usual,
@@ -1376,7 +1386,7 @@ fn making(m: &Value) -> Option<Made> {
     let bounds = serde_json::from_value(m["box"].clone()).ok()?;
     let letters = match &m["letters"] {
         Value::Null => None,
-        l => Some(Letters { face: [Face::Sans, Face::SansBold, Face::Serif, Face::SerifBold][FACES.iter().position(|f| l["face"] == *f)?], size: l["size"].as_f64()?, color: color(&l["color"])? }),
+        l => Some(lettered(l)?),
     };
     Some(Made { page: usize::try_from(m["page"].as_u64()?).ok()?, bounds, name: m["name"].as_str()?.into(), required: m["required"] == true, kind, letters })
 }

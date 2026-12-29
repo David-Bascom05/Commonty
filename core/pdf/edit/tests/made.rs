@@ -15,7 +15,7 @@ fn on(d: &Document, page: usize) -> Vec<Field> {
     fields(d, &d.pages(&Cancel::new()).unwrap()[page])
 }
 fn made(d: &Document, on: &[Made], off: &[u32]) -> Result<Document, Refused> {
-    Ok(open(make(d, on, off, &Cancel::new())?.data().to_vec()))
+    Ok(open(make(d, on, off, &[], &Cancel::new())?.data().to_vec()))
 }
 fn of(d: &Document, name: &str) -> Field {
     (0..d.pages(&Cancel::new()).unwrap().len()).flat_map(|p| on(d, p)).find(|f| f.name == name).unwrap_or_else(|| panic!("no {name}"))
@@ -260,4 +260,71 @@ fn the_form_s_own_fonts_keep_their_names_and_sizes_have_an_end() {
     for size in [3.0, 73.0, -1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(made(&d, &[Made { letters: lettered(Face::Sans, size, [0; 3]), ..field(0, "New", 60.0, text()) }], &[]).err(), Some(Refused::TooMuch), "{size}");
     }
+}
+
+#[test]
+fn the_letters_of_a_field_that_is_there_change_and_its_answer_stays() {
+    let of_two = |d: &Document| on(d, 0).into_iter().filter(|f| f.name == "Twice").collect::<Vec<_>>();
+    let mut o = objects(3);
+    o[5].1 = o[5].1.replace(" >>", " /Annots [13 0 R 14 0 R 15 0 R] >>");
+    assert!(o[5].1.contains("/Annots"), "{}", o[5].1);
+    o[0].1 = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [12 0 R 15 0 R] /DR << /Font << /F9 << /Type /Font /Subtype /Type1 /BaseFont /Courier >> >> >> /DA (/F9 0 Tf 0 g) >> >>".into();
+    let w = |rect: &str, more: &str| format!("<< /Type /Annot /Subtype /Widget /F 4 /Rect [{rect}] {more} >>");
+    // one field in two places, the second with letters of its own, and a list
+    for b in ["<< /FT /Tx /T (Twice) /V (M\\374ller) /DS (font: Courier 9pt) /Kids [13 0 R 14 0 R] >>".to_string(), w("40 200 200 220", "/Parent 12 0 R"), w("40 160 200 180", "/Parent 12 0 R /DA (/F9 7 Tf 1 0 0 rg)"),
+        w("40 100 200 120", "/FT /Ch /Ff 131072 /T (Work) /Opt [[(e) (Employed)] [(x) (\\200 sworn)]] /V (e)")] {
+        o.push((o.len() + 1, b));
+    }
+    for f in [table(&o), stream(&o)] {
+        let d = open(f);
+        let (twice, work) = (of(&d, "Twice"), of(&d, "Work"));
+        let change = |d: &Document, on: &[Made], off: &[u32], l: &[(u32, Letters)]| Ok::<_, Refused>(open(make(d, on, off, l, &Cancel::new())?.data().to_vec()));
+        let blue = Letters { face: Face::SerifBold, size: 13.0, color: [29, 78, 216] };
+        let new = change(&d, &[], &[], &[(twice.of, blue)]).unwrap();
+        assert!(new.data().starts_with(d.data()), "the original bytes are first, unchanged");
+        let two = of_two(&new);
+        assert_eq!(two.len(), 2);
+        for f in &two {
+            assert_eq!((f.face, f.size, f.color, f.value.as_str()), (blue.face, blue.size, blue.color, "Müller"));
+        }
+        assert_eq!(of(&new, "Work"), work);
+        // it is seen so, in both places
+        let page = flat(&new, &Cancel::new()).unwrap();
+        let p = &page.pages(&Cancel::new()).unwrap()[0];
+        let lines = page.page_text(p, &Cancel::new()).unwrap();
+        let wide: Vec<f64> = lines.lines().iter().filter(|l| l.text == "Müller").map(|l| { let b = l.view_box(p); b[2] - b[0] }).collect();
+        assert!(wide.len() == 2 && wide.iter().all(|w| (w - Face::SerifBold.width("Müller", 13.0)).abs() < 0.2), "{wide:?}");
+        if let Some(says) = other(&new, &["pdffonts", "@"]) {
+            assert!(says.contains("Times-Bold"), "{says}");
+        }
+        other(&new, &["qpdf", "--check", "@"]);
+        // what is filled in then is written so too, and one save does all three
+        assert_eq!(of_two(&put(&new, &[("Twice", "Neu")]).unwrap()).iter().map(|f| (f.face, f.size)).collect::<Vec<_>>(), [(blue.face, 13.0); 2]);
+        let all = change(&d, &[field(0, "New", 300.0, text())], &[work.of], &[(twice.of, Letters { size: 0.0, ..blue })]).unwrap();
+        assert_eq!((of_two(&all).len(), of(&all, "New").face, on(&all, 0).len()), (2, Face::Sans, 3));
+        // a list says what is shown for its value, not the value
+        let list = change(&d, &[], &[], &[(work.of, blue)]).unwrap();
+        assert_eq!((of(&list, "Work").value.as_str(), of(&list, "Work").face), ("e", blue.face));
+        for (off, l, why) in [
+            (vec![work.of], vec![(work.of, blue)], Refused::OtherFile), (vec![], vec![(1, blue)], Refused::OtherFile), (vec![], vec![(work.of, blue); 2], Refused::OtherFile),
+            (vec![], vec![(work.of, Letters { size: 100.0, ..blue })], Refused::TooMuch),
+        ] {
+            assert_eq!(change(&d, &[], &off, &l).err(), Some(why));
+        }
+    }
+}
+
+#[test]
+fn letters_that_cannot_be_written_and_tick_boxes_keep_their_looks() {
+    let l = Letters { face: Face::Sans, size: 9.0, color: [0; 3] };
+    let mut o = objects(1);
+    let at = o.iter().position(|(_, b)| b.contains("/Type /Page /")).unwrap();
+    let n = o.len() + 1;
+    o[at].1 = o[at].1.replace(" >>", &format!(" /Annots [{n} 0 R {} 0 R] >>", n + 1));
+    o[0].1 = format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{n} 0 R {} 0 R] >> >>", n + 1);
+    o.push((n, "<< /Type /Annot /Subtype /Widget /Rect [40 200 200 220] /FT /Tx /T (Name) /V <FEFF04180432> >>".into()));
+    o.push((n + 1, "<< /Type /Annot /Subtype /Widget /Rect [40 160 60 180] /FT /Btn /T (Tick) >>".into()));
+    let d = open(table(&o));
+    let change = |name: &str| make(&d, &[], &[], &[(of(&d, name).of, l)], &Cancel::new()).err();
+    assert_eq!((change("Name"), change("Tick")), (Some(Refused::Letter('И')), Some(Refused::OtherFile)));
 }
