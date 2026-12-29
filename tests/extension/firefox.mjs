@@ -7,9 +7,11 @@
 //   cargo build -p commonty-agent --bin commonty-cli
 //   cargo build -p commonty-app-passwords --example passwords_stand_in
 //   node tests/extension/firefox.mjs [--quick] [--shots <folder>] [--only <words of a test's name>]
-// FIREFOX and GECKODRIVER: where they are, else by the PATH
+// FIREFOX and GECKODRIVER: where they are, else by the PATH; on Windows the
+// driver is in the folder GitHub's machines name in GeckoWebDriver, which a
+// shell there that tells capitals apart does not find by another spelling
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { createServer as createPlain } from "node:http";
 import { connect, createServer as createTcp } from "node:net";
@@ -31,6 +33,10 @@ const listen = (s) => new Promise((done) => s.listen(0, "127.0.0.1", () => done(
 const windows = process.platform === "win32", exe = windows ? ".exe" : "";
 // Windows names a host in the user's own registry: not in anybody's but CI's
 if (windows && !process.env.CI) throw Error("this would change your own registry: it runs in CI");
+const drivers = process.env.GECKOWEBDRIVER; // Windows and Node take any capitals
+if (windows && !process.env.GECKODRIVER && !drivers) throw Error("neither GECKODRIVER nor GECKOWEBDRIVER is set: where is geckodriver.exe?");
+const gecko = process.env.GECKODRIVER ?? (windows ? join(drivers, "geckodriver.exe") : "geckodriver");
+if (windows && !existsSync(gecko)) throw Error(`no geckodriver at ${gecko}`);
 const dir = mkdtempSync(join(tmpdir(), "commonty-fox-")), home = join(dir, "home"), socket = windows ? `\\\\.\\pipe\\commonty-fox-${process.pid}` : join(dir, "agent", "agent.sock");
 const env = { ...process.env, HOME: home, COMMONTY_AGENT: socket, MOZ_HEADLESS: "1", TMPDIR: dir };
 const seen = []; // what the app was asked
@@ -90,7 +96,7 @@ const say = (w) => inside ? inside.say(w) : new Promise((done) => { tell = done;
 
 // ---- the browser, by its own driver ----
 const free = createTcp(), port = await listen(free); free.close();
-const driver = spawn(process.env.GECKODRIVER ?? "geckodriver", ["--port", String(port), "--websocket-port", "0", ...(process.env.FIREFOX ? ["--binary", process.env.FIREFOX] : [])], { env, stdio: "ignore" });
+const driver = spawn(gecko, ["--port", String(port), "--websocket-port", "0", ...(process.env.FIREFOX ? ["--binary", process.env.FIREFOX] : [])], { env, stdio: "ignore" });
 let session = "";
 const call = async (method, path, body) => {
   const r = await fetch(`http://127.0.0.1:${port}${session}${path}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
