@@ -37,6 +37,17 @@
 .ai-code { position: relative; }
 .ai-code pre { margin: 0; padding-right: 48px; }
 .ai-code c-iconbutton { position: absolute; top: 6px; right: 6px; }
+.ai-code c-iconbutton.ai-wide { right: 40px; }
+.ai-code:has(.ai-wide) pre { padding-right: 84px; }
+/* an answer beside the chat */
+.ai-beside { flex: 1 1 0; min-width: 0; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; background: var(--paper); border-left: 1px solid var(--line-soft); }
+.ai-beside-head { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line-soft); }
+.ai-beside-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--t) var(--sans); }
+.ai-beside-text { flex: 1; min-height: 0; overflow: auto; padding: var(--s5); }
+.ai-beside-text > pre { margin: 0; }
+.ai-beside-foot { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--line-soft); }
+/* no room for two: over the chat, which stays as it is under it */
+@media (max-width: 1100px) { .ai-page.two { position: relative; } .ai-page.two .ai-beside { position: absolute; inset: 0; z-index: 2; border-left: 0; } .ai-page.two > :not(.ai-beside) { visibility: hidden; } }
 .ai-answer { margin-left: -6px; padding-left: 6px; } /* its buttons' signs stand under its text */
 .ai-answer c-notice { margin-top: var(--s2); }
 .ai-wait { width: 10px; height: 10px; margin: 8px 0; border-radius: 5px; background: var(--green); animation: ai-wait 1.2s ease-in-out infinite; }
