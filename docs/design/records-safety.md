@@ -630,6 +630,7 @@ Each was red before its mend.
 | 130 | C1 | A later self of the folder had sent another batch under a number, which a checkpoint counted and the box let go. Put back, the folder sent a note under that number, and as the box showed only this one, it was taken for the one that counts: the note was gone. Where the log was closed on another batch, what the box holds proves nothing any more, and all from there is made again |
 | 131 | C3 | A log was closed unheard, and the others stood on the first checkpoint its writer had settled while that one had settled a second: a play the first counts was added to itself once more in the new log. What stands there as in the device's own checkpoint now counts already; where another amount stands there, the person is asked |
 | 132 | C1 | A folder was put back twice from one copy, and each of the two selves before had reached another box, under the same number. One counts; the other, which had synced without an error too, was made again by nobody. It is made again now, or asked about |
+| 133 | C1 | A folder was put back, read its note from the box, and was opened again. A checkpoint of one without the new keys then shut its log out, and as the note was not read in this run nor sent from here, the device did not move to a new log: the note showed on it alone, and nobody was asked |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

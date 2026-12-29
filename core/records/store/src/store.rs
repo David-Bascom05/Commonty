@@ -1053,8 +1053,9 @@ impl Syncing<'_> {
             }
             // what it sent before it had read what is first to be read can never
             // count: made again in a new log, on top of that. So where an earlier
-            // self of this folder sent it
-            let left = self.tried() > 0 || self.signed_to.contains_key(&self.replica.log);
+            // self of this folder sent it, read from the box now or before the last start
+            let from_box = self.replica.batches().any(|(log, n, sealed)| log == self.replica.log && !self.replica.wrote(&log, n, sealed));
+            let left = self.tried() > 0 || from_box || self.signed_to.contains_key(&self.replica.log);
             if let Some(counts) = self.replica.own_shut_out().filter(|_| listed && left) {
                 self.note_fork(counts)?;
             }

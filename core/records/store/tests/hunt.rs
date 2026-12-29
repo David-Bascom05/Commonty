@@ -6287,3 +6287,65 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A device with the new keys joins and sends a note. Its folder is put back from
+/// before, reads the note from the box, and is opened again. One without those
+/// keys has not heard of it, and settles a clean-up the note had not seen. The
+/// note shows to all, or the person is asked
+#[test]
+fn a_note_read_back_and_shut_out_after_that_is_made_again() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 0));
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        sync(&mut b, &boxes, days(0));
+        let gone = add(&mut b, "gone");
+        b.checkpoint(&boxes).unwrap();
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        add(&mut a, "note");
+        if on(0) {
+            add(&mut a, "note too");
+        }
+        sync(&mut a, &boxes, days(0));
+        if on(1) {
+            sync(&mut a, &boxes, days(0));
+        }
+        drop(a);
+        b.edit(&T, |e| e.delete(gone)).unwrap();
+        b.checkpoint(&boxes).unwrap();
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        sync(&mut a, &boxes, days(1));
+        if on(2) {
+            drop(a);
+            a = open_with_keys(&home("a"), 11, 1);
+        }
+        b.checkpoint(&boxes).unwrap();
+        if on(3) {
+            b.checkpoint(&boxes).unwrap();
+        }
+        drop((a, b));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        for _ in 0..4 {
+            let mut all = [&mut a, &mut b];
+            if on(4) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(2));
+            }
+        }
+        let shown = [&a, &b].map(|db| db_has(db, "note"));
+        if shown != [true; 2] && !a.unsent().iter().any(|u| u.value.as_deref() == Some(b"note")) {
+            wrong.push(format!("way {way:05b}: the note shows to a and b {shown:?}, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
