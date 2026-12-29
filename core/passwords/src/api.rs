@@ -659,7 +659,7 @@ impl Api {
                     }
                     None => {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
-                            return Err("this login is saved already".into());
+                            return Err(if user.trim().is_empty() { "this login is saved already" } else { "there is a login for this user name already: look at it in Commonty" }.into());
                         }
                         let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
                         // one deleted since it was named: saved all the same, in none

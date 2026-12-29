@@ -770,11 +770,18 @@ test("a new login typed in the popup", async () => {
   // one that is there is not written over, nor twice
   await p.goto("https://library.test/");
   const two = await popupOver(p);
-  for (const [password, says] of [["made-up-ana", /saved already/], ["made-up-other", /user name already/]]) {
+  for (const [password, says] of [["made-up-ana", /user name already\. Look at it/], ["made-up-other", /user name already\. Change it/]]) {
     if (await two.locator("#add").isHidden()) await two.click("#login");
     await two.fill("#user", "ana.moreno"); await two.fill("#secret", password); await two.locator("#secret").press("Enter");
     await until(async () => says.test(await two.locator("#why").textContent()), String(says));
   }
+  // one that asks for the PIN: never that this password is saved, and what was typed stays
+  await p.goto("https://safe.test/");
+  const safe = await popupOver(p);
+  await safe.click("#login"); await safe.fill("#user", "sam"); await safe.fill("#secret", "made-up-changed"); await safe.click("#save");
+  await until(async () => (await safe.locator("#why").textContent()) === "There is a login for this user name already. Look at it in Commonty", "where to look");
+  assert.equal(await safe.locator("#secret").inputValue(), "made-up-changed");
+  await safe.close();
   assert.equal(kept().length, 1);
   // over no site there is none to save for
   const none = await ctx.newPage(); await none.goto("about:blank");
@@ -1251,8 +1258,13 @@ test("the right-click menu", async () => {
   assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
   // known as it is: said, and gone by itself
   await choose(p, "#p", "save");
-  await until(async () => /Already saved/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
-  await until(() => !barOf(p), "the note gone");
+  await until(async () => /for this user name already\. Look at it/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
+  await wait(1500); await until(() => !barOf(p), "the note gone"); // it stays four seconds, to be read
+  // one that asks for the PIN, with another password: the same words, and nothing of it being saved
+  const q = await visit("/", "safe.test"); await type(q, "sam", "made-up-changed");
+  await choose(q, "#p", "save");
+  await until(async () => /for this user name already\. Look at it/.test(await barOf(q)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "where to look, said");
+  await q.close(); await p.bringToFront();
   // from the user name's field too, and only after a press
   await type(p, "ria", "made-up-ria");
   seen = [];

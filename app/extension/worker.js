@@ -343,7 +343,7 @@ async function popup(p) {
       if (!site) return;
       const it = { user: String(m.user).trim(), password: String(m.password) };
       const is = await ask({ do: "passwords.known", origin: site, ...it });
-      const no = is.ok?.state === "same" ? "This login is saved already" : is.ok?.state === "changed" && it.user ? "There is a login for this user name already. Change it in Commonty" : null;
+      const no = is.ok?.state === "same" ? (it.user ? "There is a login for this user name already. Look at it in Commonty" : "This login is saved already") : is.ok?.state === "changed" && it.user ? "There is a login for this user name already. Change it in Commonty" : null;
       if (!is.ok || no) return say({ ...is, ok: undefined, ...(no && { error: no }), add: "saved" });
       const v = await ask({ do: "passwords.keep", origin: site, ...it, name: String(m.name), id: null });
       if (v.why || v.error) return say({ ...v, add: "saved" });
@@ -538,7 +538,7 @@ function keep(p, token) {
   const page = (m) => chrome.tabs.sendMessage(tab, { token, ...m }, { documentId: s.document }).catch(() => {});
   p.onDisconnect.addListener(() => { if (s.port === p) s.port = s.putting = null; });
   // nothing left to ask: gone by itself
-  const say = (v) => { if (v.ok?.state === "same") setTimeout(() => { if (sent.get(tab) === s) end(); }, 1800); s.first = v; if (s.port === p) p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
+  const say = (v) => { if (v.ok?.state === "same") setTimeout(() => { if (sent.get(tab) === s) end(); }, s.user ? 4000 : 1800); s.first = v; if (s.port === p) p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
   const end = () => { forget(tab); page({ do: "close" }); };
   const look = async (person) => { const v = await known(s, person); if (v.ok?.state === "same" && !s.asked) end(); else say(v); };
   p.onMessage.addListener(async (m) => {
