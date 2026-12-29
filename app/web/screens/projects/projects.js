@@ -530,6 +530,7 @@ const copies = (id) => [{ label: "Make a copy", icon: "copy", onpick: () => copy
 // told of an issue again at a time of the person's own choosing
 const atNine = (d) => { const [y, m, day] = d.split("-").map(Number); return Math.floor(new Date(y, m - 1, day, 9) / 1000); };
 const timeWord = (at) => { const d = new Date(at * 1000); return `${nearDay(dayFrom(0, d))} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; };
+const REMINDER = { hot: "Shift H", mark: () => icon("clock", 16), word: (m, at) => timeWord(at) };
 async function remind(id) {
   const r = shownRow(id);
   if (!r) return;
@@ -2224,7 +2225,7 @@ function drawIssue() {
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
     line("Cycle", r.carried ? sign("redo", "Carried over") : null),
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
-    v.reminder ? el("div", { className: "pj-prop sym", dataset: { name: "Reminder" } }, act(timeWord(v.reminder), () => remind(r.id), { cls: "pj-remind", ic: "clock", title: "Reminder", variant: "quiet" })) : null,
+    v.reminder ? el("div", { className: "pj-prop sym", dataset: { name: "Reminder" } }, symbol("Reminder", m, v.reminder, { p: REMINDER, words: "always", cls: "pj-remind", onclick: () => remind(r.id) })) : null,
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: v.came ? `${v.came.name}, ${when(v.came.at)}` : `${v.creatorName}, ${when(r.created)}` })),
     // (where the person cannot follow it)

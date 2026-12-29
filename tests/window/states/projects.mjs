@@ -1138,9 +1138,9 @@ async function reminded(p) {
     no("its times are not offered: " + options().map((o) => o.textContent), options().length === 4); await pick("Tomorrow morning");
     const at = new Date(window.__remind * 1000), then = new Date(); then.setDate(then.getDate() + 1); no("not nine tomorrow: " + at, at.getHours() === 9 && at.getDate() === then.getDate());
     no("not among the properties: " + $(".pj-remind")?.textContent, $(".pj-remind")?.textContent.includes("Tomorrow"));
-    $(".pj-remind button").click(); await wait(); await pick("Another day"); no("no day is asked for", $(".c-popup input[type=date]")); $(".c-popup input[type=date]").value = "2099-05-04"; $(".c-popup-foot button").click(); await wait();
+    $(".pj-remind").click(); await wait(); await pick("Another day"); no("no day is asked for", $(".c-popup input[type=date]")); $(".c-popup input[type=date]").value = "2099-05-04"; $(".c-popup-foot button").click(); await wait();
     no("another day is not set: " + window.__remind, new Date(window.__remind * 1000).getFullYear() === 2099);
-    $(".pj-remind button").click(); await wait(); await pick("No reminder"); no("it is not taken back", window.__remind === null && !$(".pj-remind"));
+    $(".pj-remind").click(); await wait(); await pick("No reminder"); no("it is not taken back", window.__remind === null && !$(".pj-remind"));
     window.__more = [{ id: "r1", issue: "i1", key: "HM-1", title: "Paint the door", kind: "due", what: "reminder", teamName: "House", detail: "", byName: "Ann", at: Math.floor(Date.now() / 1000), read: false }]; await go({ kind: "inbox" });
     const row = $('.pj-note-row[data-note="r1"]'); no("the inbox says it as another's: " + row?.querySelector(".what").textContent, row?.querySelector(".what").textContent === "Reminder" && !row.title.includes("Ann"));
     window.__more = undefined; window.__remind = undefined; await go({ kind: "mine" });
