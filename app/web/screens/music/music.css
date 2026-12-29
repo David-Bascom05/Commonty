@@ -60,6 +60,9 @@
 .mu-ask { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .mu-ask b { display: block; font-size: var(--t-sm); font-weight: 600; }
 .mu-ask small { color: var(--mu-muted); font-size: 13px; }
+.mu-ask.line { flex-wrap: wrap; gap: 8px 12px; margin: 16px 28px 0; }
+.mu-ask.line p { flex: 1 1 280px; margin: 0; }
+.mu-ask.line b { display: inline; }
 .mu-start p { margin: 0; color: var(--mu-muted); max-width: 52ch; }
 .mu-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 20px; }
 .mu-qt { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0; border: 0; border-radius: 6px; background: var(--mu-lift); color: var(--mu-ink); overflow: hidden; cursor: pointer; font: 700 var(--t-sm) var(--sans); text-align: left; }
@@ -257,6 +260,8 @@ button.mu-hubcover { cursor: pointer; }
   /* a phone's bar opens the player wherever it is pressed: its names are links in the player */
   .mu-bar:not(.open) .mu-lead { z-index: 0; }
   .mu-bar:not(.open) .mu-from-line { display: none; }
+  /* the title first: what is for later is in the open player */
+  .mu-bar:not(.open) .mu-keep, .mu-bar:not(.open) c-iconbutton:has([aria-label="Previous"]) { display: none; }
   /* the bar in two rows: what plays and its controls, then the position */
   .mu-bar { height: auto; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; }
   .mu-now { flex: 1 1 0; }

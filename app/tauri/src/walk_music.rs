@@ -29,6 +29,10 @@ static COMING: AtomicU64 = AtomicU64::new(3);
 // the searches made before, the newest first
 static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LOOKUPS: AtomicBool = AtomicBool::new(false);
+// covers: 0 never asked, 1 no, 2 yes; and what the page last showed (`catalogueWarm`)
+static COVERS: AtomicU64 = AtomicU64::new(0);
+static SHOWN: Mutex<Value> = Mutex::new(Value::Null);
+fn covers() -> Option<bool> { [None, Some(false), Some(true)][COVERS.load(Ordering::SeqCst) as usize % 3] }
 
 pub fn set(value: &Value) {
     if let Some(on) = value["musicEmpty"].as_bool() {
@@ -186,6 +190,7 @@ fn library() -> Value {
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": (*album == "Small Hours").then_some("mr/made/r5"), "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
         "token": "walk",
+        "covers": covers(),
         "listened": true,
         "songs": songs,
         "free": free(&LISTS.lock().unwrap_or_else(|e| e.into_inner()).0),
@@ -296,7 +301,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "catalogueWarm" => {
             static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
             let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-            if action["tell"] == true { return Ok(json!({ "asked": *asked })); }
+            if action["tell"] == true { return Ok(json!({ "asked": *asked, "shown": *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) })); }
+            if action["shown"].is_array() { *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = action["shown"].clone(); return Ok(json!({ "ok": true })); }
             asked.push(if action["next"] == true { "next".into() } else { format!("{} {}", action["id"].as_str().unwrap_or_default(), action["song"].as_str().unwrap_or("first")) });
             Ok(json!({ "ok": true }))
         }
@@ -463,7 +469,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
         }
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
-            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "folders": true, "songs": SONGS.len(), "trash": 3 }))
+            if let Some(on) = action["covers"].as_bool() { COVERS.store(1 + u64::from(on), Ordering::SeqCst); }
+            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "covers": covers(), "folders": true, "songs": SONGS.len(), "trash": 3 }))
         }
         _ => Err("no such action".into()),
     }

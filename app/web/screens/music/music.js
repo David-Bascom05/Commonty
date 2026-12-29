@@ -252,6 +252,8 @@ export const music = {
       if (!more) return;
       more(row?.querySelector(".mu-more") ?? card);
     });
+    page.addEventListener("scroll", readyShown, { capture: true, passive: true });
+    shownLast = "";
     page.__t0 = t0;
     draw(lib ? whole(lib) : { ...nothing(), pending: true });
     load();
@@ -262,7 +264,7 @@ export const music = {
     liftToasts(true);
     return page;
   },
-  leave() { stopPolling(); clearTimeout(askAgain); sugs.close(); open = false; liftToasts(false); },
+  leave() { stopPolling(); clearTimeout(askAgain); clearTimeout(showing); sugs.close(); open = false; liftToasts(false); },
   onSearch(text) { if (text.trim()) searchFor(text.trim()); },
   // another device changed the library (the change feed)
   changed(services) {
@@ -325,7 +327,7 @@ function shown(then) {
 function behind() {
   ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
   ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
-  ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
+  ask({ do: "prefs" }).then((p) => { lookups = p.lookups && p.covers === true; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
   // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
   if (!spaceId()) ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
   // what other devices added, behind the first screen
@@ -472,10 +474,13 @@ let looking = false;
 function followLookup(s) {
   if (looking || !s?.running) return;
   looking = true;
+  let covers = 0;
+  const anew = () => reread().then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
   const step = () => ask({ do: "lookupState" }).then((n) => {
-    if (n.running) return setTimeout(step, 3000);
+    // each cover as it comes
+    if (n.running) { if (n.covers > covers) { covers = n.covers; anew().catch(() => {}); } return setTimeout(step, 3000); } // drawn with the next one, or at the end
     looking = false;
-    if (n.lyrics || n.covers) return reread().then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
+    if (n.lyrics || n.covers) return anew();
   }).catch(() => { looking = false; }); // what it found is drawn at the next opening
   setTimeout(step, 3000);
 }
@@ -694,6 +699,7 @@ function tile(item, onclick, round, onplay, soon) {
   const n = el("div", { className: "mu-card plays", ...(soon ? ahead(soon) : {}) }, el("button", { type: "button", className: "mu-open", onclick: onclick === onplay ? press : onclick }, ...inside),
     el("button", { type: "button", className: "mu-go", dataset: { label: item.name }, ariaLabel: `Play ${item.name}`, onclick: press, onfocus: soon ?? null }, icon("play"), icon("pause")));
   n.__is = item.is;
+  n.__soon = soon;
   return n;
 }
 
@@ -747,7 +753,7 @@ function lookupChoice() {
   const label = "Look up covers and lyrics online";
   const t = el("c-toggle", { label, checked: lookups });
   t.addEventListener("change", (e) => {
-    ask({ do: "prefs", lookups: e.detail }).then((p) => { t.checked = lookups = p.lookups; }, (x) => { t.checked = lookups; fail(x); });
+    ask({ do: "prefs", lookups: e.detail, covers: e.detail }).then((p) => { t.checked = lookups = p.lookups && p.covers === true; }, (x) => { t.checked = lookups; fail(x); });
   });
   return el("div", { className: "mu-ask" }, t, el("span", {}, el("b", { text: label }), el("small", { text: "MusicBrainz, Cover Art Archive, LRCLIB" })));
 }
@@ -765,16 +771,17 @@ function homeParts(l, played, now) {
   const own = l.songs.length > 0 || played.length > 0;
   const listen = !own && !makers.length ? [] : [card("mix", { name: "Your mix", sub: own ? "From what you played" : "From what is popular", art: makers.map((r) => ({ name: r.by, art: r.art })) }, playMix, false, playMix),
     l.listened && card("most", { name: "Your listening", sub: "What you played most", art: l.songs.length ? artsOf(l, l.songs.map((x) => x.id)) : played[0]?.art }, () => show(LISTENING.to), false, playMost),
-    ...makers.map((r) => card(`radio:${r.source}/${r.id}`, { name: `${r.by} radio`, sub: "Radio", art: r.art }, () => radioRecord(r), false, () => radioRecord(r), null, () => warmRecord(r))),
+    ...makers.map((r) => card(`radio:${r.source}/${r.id}`, { name: `${r.by} radio`, sub: "Radio", art: r.art }, () => radioRecord(r), false, () => radioRecord(r), null, soonOf(r))),
     ...l.artists.slice(0, 6).map((a) => card(`radio:${a.id}`, { name: `${a.name} radio`, sub: "Radio", art: artOf(l, a.tracks) }, () => radioOwn(oneOf(a.tracks)), false, () => radioOwn(oneOf(a.tracks)), a.tracks))].filter(Boolean);
   const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);
   return [
     // nothing of one's own and no row either: the songs of this computer are what there is
     l.space.shared && !l.space.ready ? { name: "family", of: l.space.canSetUp, draw: familyCard }
       : !l.songs.length && !rows.length && !asking && !l.pending && l.space.write && { name: "start", of: lookups, draw: startCard },
+    !l.space.shared && l.covers === null && l.albums.some((a) => !a.art) && { name: "covers", draw: coversAsk },
     quick.length > 0 && { name: "quick", draw: () => el("div", { className: "mu-quick" }), again: (n) => fill(n, quick.map((q) => ({ name: `${q.to.kind}:${q.to.id}`, of: [q.name, q.art], draw: () => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })) }))) },
     shelfPart("Mixes and radio", listen) || coming("listen", false),
-    shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, () => warmRecord(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))) || coming("songs", false),
+    shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, soonOf(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))) || coming("songs", false),
     shelfPart("Played lately", played.slice(0, 20).map(recordCard)),
     shelfPart("Saved", l.saved.slice(0, 20).map(recordCard)),
     ...rows.slice(0, 2).map(row),
@@ -784,6 +791,19 @@ function homeParts(l, played, now) {
     shelfPart("Playlists", l.playlists.map((p) => listCard(p.id, { name: p.name, sub: plural(p.tracks.length, "song"), art: artsOf(l, p.tracks) }, p.tracks, { kind: "playlist", id: p.id }))),
     shelfPart("Songs", l.songs.slice(0, 12).map((x) => { const go = () => play(lib.songs.map((y) => y.id), lib.songs.findIndex((y) => y.id === x.id), ALL); return card(x.id, { name: x.title, sub: x.artist || "Unknown artist", art: x.art, is: among([x.id]) }, go, false, go); }), () => show({ kind: "songs" })),
     ...rows.slice(2).map(row)];
+}
+
+// asked once, when the first albums without a picture are there; the answer is kept, and changed in Music's settings
+function coversAsk() {
+  const answer = (on) => ask({ do: "prefs", covers: on }).then((p) => {
+    lookups = p.lookups && p.covers === true;
+    if (lib) lib = { ...lib, covers: on };
+    if (page?.isConnected && lib && view.kind === "home") drawHome();
+    if (on) return ask({ do: "lookup" }).then(followLookup);
+  }).catch(fail);
+  return el("div", { className: "mu-ask line", role: "group", ariaLabel: "Look up missing covers?" },
+    el("p", {}, el("b", { text: "Look up missing covers?" }), " ", el("small", { text: "MusicBrainz and the Cover Art Archive learn which albums they are." })),
+    el("c-button", { size: "small", label: "Yes", onclick: () => answer(true) }), el("c-button", { size: "small", variant: "secondary", label: "No", onclick: () => answer(false) }));
 }
 
 // the place of a row that is on its way, as high as the row
@@ -836,10 +856,35 @@ function drawHome() { page.querySelector(".mu-home")?.__again(whole(lib)); markN
 
 // ---- records of the catalogues
 
-const recordTile = (r) => { const n = tile({ name: r.title, sub: r.by, art: r.art, is: ofRecord(r) }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r), () => warmRecord(r)); n.__more = (b) => menu(b, queueing({ source: r.source, id: r.id }, r.title)); return n; };
+const recordTile = (r) => { const n = tile({ name: r.title, sub: r.by, art: r.art, is: ofRecord(r) }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r), soonOf(r)); n.__more = (b) => menu(b, queueing({ source: r.source, id: r.id }, r.title)); return n; };
 
 const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.art], draw: () => recordTile(r) });
 
+// the same as a card or a row holds it, with what it is for `readyShown`
+const soonOf = (r, song) => Object.assign(() => warmRecord(r, song), { what: { source: r.source, id: r.id, song: song?.id } });
+// What is on the screen is made ready behind what plays, from the top, once the page stands still; what the
+// pointer rests on is asked for at once (`ahead`). The next page's take the place of this one's
+let showing = 0, shownLast = "";
+const MOST_SHOWN = 8;
+function readyShown() {
+  clearTimeout(showing);
+  showing = setTimeout(() => {
+    const main = page?.isConnected && !open && !document.hidden && page.querySelector(".mu-main");
+    if (!main) return;
+    const box = main.getBoundingClientRect(), seen = [];
+    for (const n of main.querySelectorAll(".mu-card.plays, .mu-table tbody tr")) {
+      const what = (n.__soon ?? n.__song?.soon)?.what;
+      if (!what) continue;
+      const r = n.getBoundingClientRect();
+      if (r.top >= box.bottom || seen.length === MOST_SHOWN) break;
+      if (r.bottom > box.top && r.left < box.right && r.right > box.left) seen.push(what);
+    }
+    const now = JSON.stringify(seen);
+    if (!seen.length || now === shownLast) return;
+    shownLast = now;
+    ask({ do: "catalogueWarm", shown: seen }).catch(() => { shownLast = ""; }); // a press asks for it then
+  }, 400);
+}
 function warmRecord(r, song) {
   warmOnce(`${r.source}\n${r.id}\n${song?.id ?? ""}`, { do: "catalogueWarm", source: r.source, id: r.id, song: song?.id });
 }
@@ -934,7 +979,7 @@ function recordView() {
       { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, bigPlay(ofRecord(r), () => playRecord(r)), saveButton(r), radioButton(() => radioRecord(r)),
         round(`Add ${r.title} to a playlist`, "plus", (e) => { const all = now.songs ?? []; if (all.length) lists.addTo(e.currentTarget, all.map((x) => x.id), all); }),
         round(`More for ${r.title}`, "more", (e) => menu(e.currentTarget, queueing({ source, id }, r.title)))) },
-      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x), more: (b) => songMenu(b, r, x) }))),
+      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: soonOf(r, x), more: (b) => songMenu(b, r, x) }))),
       songs && r.licence && { name: "from", of: [r.licence, r.link], draw: () => el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) },
       { name: "more", draw: () => more }]);
     markNow();
@@ -1063,7 +1108,7 @@ function listed({ kind, title, by, facts, art_, ids, list, keep: kept, parts = [
       return n;
     }, again: press },
     ...parts,
-    tablePart(rows.map((s, i) => ({ at: list ? s.at : undefined, list, key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i, here_()), soon: s.record ? () => warmRecord(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
+    tablePart(rows.map((s, i) => ({ at: list ? s.at : undefined, list, key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i, here_()), soon: s.record ? soonOf(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
     !rows.length && { name: "none", draw: () => el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." }) }];
 }
 
@@ -1359,7 +1404,7 @@ function listeningView() {
         ids.length ? round("Add these songs to a playlist", "plus", (e) => lists.addTo(e.currentTarget, ids, ids.map((t) => all.get(t)).filter((s) => s.record))) : null) },
       shelfPart("Artists", artists),
       ids.length > 0 && headPart("Songs"),
-      ids.length > 0 && tablePart(top.map(([t, n], i) => { const s = all.get(t); return { key: t, title: s.title, sub: `${s.artist || "Unknown artist"} · ${plural(n, "time")}`, art: s.art, ms: s.ms, play: () => play(ids, i, LISTENING), soon: s.record ? () => warmRecord(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, t) }; })),
+      ids.length > 0 && tablePart(top.map(([t, n], i) => { const s = all.get(t); return { key: t, title: s.title, sub: `${s.artist || "Unknown artist"} · ${plural(n, "time")}`, art: s.art, ms: s.ms, play: () => play(ids, i, LISTENING), soon: s.record ? soonOf(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, t) }; })),
       r && !ids.length && { name: "none", of: r.paused, draw: () => el("p", { className: "mu-empty", text: r.paused ? "What you listen to is not kept: turn it on in Music's settings." : "Nothing here yet: a song counts once you heard half of it." }) }]);
   };
   body.__again = draw;
@@ -1543,6 +1588,7 @@ function markNow() {
     if (b.ariaLabel !== label) b.ariaLabel = label;
   }
   page?.querySelector(".mu-actions .mu-play")?.__mark();
+  readyShown();
 }
 
 // left of every song: its number and a play button, on the song that sounds a pause button;
