@@ -10,6 +10,7 @@ import { around, seen } from "./around.js";
 import { carry } from "../../kit/carry.js";
 import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import "../../shared/kit/tones.js";
@@ -665,7 +666,7 @@ function viewTabs({ page, state, keep, draw }) {
     if (tab?.width && tab.right > b.right - 8) box.scrollLeft += tab.right - b.right + 48;
     else if (tab?.width && tab.left < b.left) box.scrollLeft += tab.left - b.left - 8;
   };
-  new ResizeObserver(seen).observe(box);
+  watchSizes(seen).observe(box);
   return () => { requestAnimationFrame(seen); return box.replaceChildren(...state.views.map((v, i) => {
     const on = v.id === state.view, tab = el("button", { type: "button", className: "plain-btn", ariaPressed: String(on), ...(on ? { ariaHasPopup: "menu", title: "Change this view" } : {}), // a tab, which the kit has not
       onclick: () => (on ? openMenu(tab, items(v, i, tab), { label: nameOf(v) }) : go(v.id)) }, nameOf(v), on ? icon("down", 12) : null);
@@ -892,7 +893,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
       }
     }
   };
-  const sizes = new ResizeObserver(settle);
+  const sizes = watchSizes(settle);
   const tabs = viewTabs({ page, state, keep, draw });
   const rowsOn = ticked({ el, page, state, send, ask, redraw: draw, menu: openMenu, popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), cellInput: (c, r, s) => cellInput(page, c, r, s), saveCell, toast, fail, area: () => area,
     gone: (rows) => { if (rows.some((r) => beside?.row === r.id)) shutBeside(false); } });

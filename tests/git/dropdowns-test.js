@@ -81,7 +81,7 @@ try {
   await page(to.pull("david", "garden", 2));
   is(named("How to merge").value, "merge", "how to merge");
   await pick(named("How to merge"), "squash");
-  work.querySelector(".tside.merge .gbtn").click();
+  work.querySelector(".tside.merge c-button button").click();
   await settle();
   is(called.join("; "), "watch ignore; onFailure stop; newBranch peas beans; newRelease v1; newForkPull theirs main; merge garden 2 squash", "what was asked for");
 } catch (e) { bad.push(String(e.stack ?? e)); }

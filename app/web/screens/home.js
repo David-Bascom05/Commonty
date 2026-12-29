@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../kit/dom.js";
+import { watchSizes } from "../kit/sizes.js";
 import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
 import { currentSpace, inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, inSpace, SPACE_APPS } from "../apps.js";
@@ -159,7 +160,7 @@ export const home = {
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
     rows?.disconnect();
-    rows = new ResizeObserver(() => evenRows(apps));
+    rows = watchSizes(() => evenRows(apps));
     // told by a line as wide as the page, whose size the rows never change
     const across = el("div", { className: "home-across" });
     drawn.append(across);

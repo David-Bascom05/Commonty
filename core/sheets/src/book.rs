@@ -1,10 +1,10 @@
 //! An open workbook: its cells, what is typed into them, and back again
-use crate::follow::{self, Move, Sheets};
+use crate::follow::{self, Move, Sheets, To};
 use crate::formula::{self, Area, Expr, Uses, COLUMNS, ROWS};
 use crate::graph::{Around, Graph};
 use crate::load::{self, Loaded};
 use crate::package::Package;
-use crate::styles::{Shape, Styles};
+use crate::styles::{Look, Made, Numbers, Shape, Styles};
 use crate::work::{year, Run};
 use crate::{functions, typed, Order, Refused, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -113,13 +113,19 @@ pub(crate) struct Sheet {
     pub(crate) pivots: Vec<Area>,
     pub(crate) locked: bool,
     pub(crate) hidden: BTreeSet<u32>,
+    /// what is filtered, its headings with it, and whether a column of it is
+    pub(crate) filter: Option<(Area, bool)>,
     /// the looks a new cell gets: of its row, or of its column (from, to, style)
     pub(crate) row_looks: HashMap<u32, u32>,
     pub(crate) column_looks: Vec<(u32, u32, u32)>,
 }
 impl Sheet {
     pub(crate) fn style(&self, r: u32, c: u32) -> u32 {
-        self.get(r, c).map(|c| c.style).or_else(|| self.row_looks.get(&r).copied()).or_else(|| self.column_looks.iter().find(|(a, b, _)| (*a..=*b).contains(&c)).map(|x| x.2)).unwrap_or(0)
+        self.get(r, c).map_or_else(|| self.bare(r, c), |c| c.style)
+    }
+    /// the look of a place without a cell
+    pub(crate) fn bare(&self, r: u32, c: u32) -> u32 {
+        self.row_looks.get(&r).copied().or_else(|| self.column_looks.iter().find(|(a, b, _)| (*a..=*b).contains(&c)).map(|x| x.2)).unwrap_or(0)
     }
     pub(crate) fn column(&mut self, c: u32) -> &mut Column {
         let c = c as usize;
@@ -141,6 +147,7 @@ pub(crate) struct Table {
     pub(crate) head: u32,
     pub(crate) foot: u32,
     pub(crate) columns: Vec<String>,
+    pub(crate) filter: Option<(Area, bool)>,
 }
 
 /// A cell as it is now
@@ -163,8 +170,8 @@ pub struct Shown {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changed {
     pub cells: Vec<Shown>,
-    /// styles that are new: the number, the one of the file it is like, and the number of its format
-    pub styles: Vec<(u32, u32, u32)>,
+    /// styles that are new
+    pub styles: Vec<Made>,
     /// the first cell the person changed: sheet, row and column
     pub at: Option<(usize, u32, u32)>,
     pub undo: bool,
@@ -175,6 +182,8 @@ pub struct Changed {
     pub stale: usize,
     /// those of them that show what was last saved
     pub kept: usize,
+    /// rows or columns came or went: the file to be shown anew, before `cells`
+    pub file: Option<Vec<u8>>,
 }
 
 /// A cell as it is typed
@@ -183,6 +192,8 @@ pub struct Said {
     pub text: String,
     /// why it can't be changed
     pub fixed: Option<Refused>,
+    /// the number of its look, or of the row's or column's it would have
+    pub style: u32,
 }
 
 struct Step {
@@ -228,6 +239,11 @@ pub struct Book {
     again: Vec<Key>,
     /// what was copied: how many rows and columns, and its cells
     held: Option<Held>,
+    /// the book before rows or columns last came or went, each with what was
+    /// done to it; and those taken back
+    earlier: Vec<Book>,
+    began: Option<Key>,
+    later: Vec<Book>,
 }
 
 struct Held {
@@ -265,7 +281,7 @@ impl Book {
                 }
             }
         }
-        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None })
+        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None, began: None, earlier: Vec::new(), later: Vec::new() })
     }
 
     /// The sheet of this name
@@ -292,14 +308,12 @@ impl Book {
 
     /// What stands in the line a cell is typed in, and whether it may be
     pub fn said(&self, sheet: usize, row: u32, column: u32, order: Order, now: f64) -> Said {
+        let style = self.sheets.get(sheet).map_or(0, |s| s.style(row, column));
         let text = match self.formula(sheet, row, column) {
             Some(f) => format!("={}", formula::shown(&f)),
-            None => {
-                let style = self.sheets.get(sheet).map_or(0, |s| s.style(row, column));
-                typed::said(&self.value(sheet, row, column), self.styles.get(style).shape, order, year(now), self.from_1904)
-            }
+            None => typed::said(&self.value(sheet, row, column), self.styles.get(style).shape, order, year(now), self.from_1904),
         };
-        Said { text, fixed: self.fixed(sheet, row, column) }
+        Said { text, fixed: self.fixed(sheet, row, column), style }
     }
 
     fn fixed(&self, sheet: usize, r: u32, c: u32) -> Option<Refused> {
@@ -528,10 +542,12 @@ impl Book {
 
     fn followed(&self, text: &str, sheets: (usize, usize), by: Option<&Move>) -> Option<String> {
         let find = |n: &str| self.sheets.iter().position(|s| s.low == n);
-        follow::followed(text, sheets, &Sheets { find: &find, name: &|s| follow::before(&self.sheets[s].name) }, by)
+        // (whole columns and rows stay where they are)
+        let to = |s: usize, a: Area, whole: bool| by.filter(|_| !whole).and_then(|m| m.after(s, a)).map_or(To::Same, |(s, a)| To::Now(s, a));
+        follow::followed(text, sheets, &Sheets { find: &find, name: &|s| follow::before(&self.sheets[s].name) }, &to)
     }
     // a formula in place of another, trusted as much
-    fn like(&mut self, old: u32, text: String, at: Key) -> u32 {
+    pub(crate) fn like(&mut self, old: u32, text: String, at: Key) -> u32 {
         let tree = formula::read(&text, at.1, at.2);
         self.formulas.push(Formula::of(text.into(), (at.1, at.2), tree));
         let new = self.formulas.len() as u32 - 1;
@@ -604,14 +620,20 @@ impl Book {
         self.kept = self.kept + new.1 - was.1;
     }
 
+    pub(crate) fn steps_made(&self) -> u64 {
+        self.steps_made
+    }
+
     // these cells as they are to be, then every result they reach. `quiet`:
     // formulas nobody typed, never a reason to refuse it
-    fn apply(&mut self, mut after: BTreeMap<Key, Option<Cell>>, now: f64, quiet: &HashSet<Key>) -> Result<Changed, Refused> {
+    pub(crate) fn apply(&mut self, mut after: BTreeMap<Key, Option<Cell>>, now: f64, quiet: &HashSet<Key>) -> Result<Changed, Refused> {
         // typed as it was: nothing changed
         after.retain(|(s, r, c), new| {
             let old = self.sheets[*s].get(*r, *c);
             match (old, new.as_ref()) {
-                (Some(o), Some(n)) if n.formula != 0 && o.formula != 0 => o.style != n.style || self.text_of(o.formula, *r, *c) != self.text_of(n.formula, *r, *c),
+                (Some(o), Some(n)) if n.formula != 0 && o.formula != 0 => o.style != n.style || self.text_of(o.formula, *r, *c) != self.text_of(n.formula, *r, *c)
+                    // (its last result came along, and is of other cells)
+                    || (self.formulas[n.formula as usize].strange && o.value != n.value),
                 (o, n) => o != n,
             }
         });
@@ -644,19 +666,70 @@ impl Book {
             return Err(why);
         }
         before.retain(|(s, r, c), old| self.sheets[*s].get(*r, *c) != old.as_ref());
-        let after: Vec<(Key, Option<Cell>)> = before.keys().map(|(s, r, c)| ((*s, *r, *c), self.sheets[*s].get(*r, *c).cloned())).collect();
-        self.steps.truncate(self.done);
-        self.steps_made += 1;
         // (those still without a result are told too: until now they looked empty)
-        let keys: BTreeSet<Key> = after.iter().map(|(k, _)| *k).chain(pending.into_iter().filter(|(s, r, c)| self.sheets[*s].get(*r, *c).is_some_and(|x| x.stale))).collect();
-        self.steps.push(Step { id: self.steps_made, at, before: before.into_iter().collect(), after });
+        let keys: BTreeSet<Key> = before.keys().copied().chain(pending.into_iter().filter(|(s, r, c)| self.sheets[*s].get(*r, *c).is_some_and(|x| x.stale))).collect();
+        self.stepped(at, before.into_iter().collect());
+        let keys: Vec<Key> = keys.into_iter().collect();
+        Ok(Changed { at: Some(at), ..self.told(&keys) })
+    }
+
+    // a change made, from what was there before: what undo takes back
+    fn stepped(&mut self, at: Key, before: Vec<(Key, Option<Cell>)>) {
+        let after = before.iter().map(|((s, r, c), _)| ((*s, *r, *c), self.sheets[*s].get(*r, *c).cloned())).collect();
+        self.steps.truncate(self.done);
+        self.later.clear();
+        self.steps_made += 1;
+        self.steps.push(Step { id: self.steps_made, at, before, after });
         self.done += 1;
         while self.steps.len() > 1 && self.steps.iter().map(|s| s.after.len()).sum::<usize>() > KEPT {
             self.base = self.steps.remove(0).id;
             self.done -= 1;
+            // what was before it can't be come back to
+            self.earlier.clear();
         }
-        let keys: Vec<Key> = keys.into_iter().collect();
-        Ok(Changed { at: Some(at), ..self.told(&keys) })
+    }
+
+    /// Cells given a look: what they hold stays, and nothing is worked out
+    pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>) -> Result<Changed, Refused> {
+        let s = self.sheets.get(sheet).filter(|s| s.file.is_some() && a.is_real()).ok_or(NONE)?;
+        if s.locked {
+            return Err(Refused("The sheet is protected in Excel, so how it looks can't be changed here."));
+        }
+        if u64::from(a.bottom - a.top + 1) * u64::from(a.right - a.left + 1) > AT_ONCE as u64 {
+            return Err(MANY);
+        }
+        // as many digits as the first cell shows
+        let shown = match s.get(a.top, a.left).map(|c| &c.value) {
+            Some(Value::Number(n)) => format!("{:.10e}", n.abs()).parse::<f64>().map_or(0, |n| n.to_string().split_once('.').map_or(0, |x| x.1.len().min(9))),
+            _ => 0,
+        };
+        let (mut same, mut new) = (HashMap::new(), Vec::new());
+        for r in a.top..=a.bottom {
+            for c in a.left..=a.right {
+                let old = self.sheets[sheet].style(r, c);
+                let to = match same.get(&old) {
+                    Some(n) => *n,
+                    None => {
+                        let format = numbers.and_then(|to| self.styles.numbers(old, to, shown)).or(look.format);
+                        let n = self.styles.dressed(old, Look { format, ..look }).ok_or(Refused("This file has no list of looks, or it is full. Open it in Excel to change how it looks."))?;
+                        same.insert(old, n);
+                        n
+                    }
+                };
+                if to != old {
+                    let there = self.sheets[sheet].get(r, c).cloned().unwrap_or_default();
+                    new.push(((sheet, r, c), Some(Cell { style: to, ..there })));
+                }
+            }
+        }
+        if new.is_empty() {
+            return Ok(self.told(&[]));
+        }
+        let before: Vec<_> = new.iter().map(|(k, _)| (*k, self.sheets[k.0].get(k.1, k.2).cloned())).collect();
+        self.put(&new);
+        self.stepped((sheet, a.top, a.left), before);
+        let keys: Vec<Key> = new.iter().map(|(k, _)| *k).collect();
+        Ok(Changed { at: Some((sheet, a.top, a.left)), ..self.told(&keys) })
     }
 
     // what depends on what, with the formulas that are new
@@ -695,10 +768,80 @@ impl Book {
     }
 
     pub fn undo(&mut self) -> Changed {
+        if self.done == 0 { if let Some(b) = self.earlier.pop() { return self.other(b, false) } }
         self.step(false)
     }
     pub fn redo(&mut self) -> Changed {
+        if self.done == self.steps.len() { if let Some(b) = self.later.pop() { return self.other(b, true) } }
         self.step(true)
+    }
+
+    // another book in place of this one, which is held on the other side
+    fn other(&mut self, mut b: Book, on: bool) -> Changed {
+        let at = if on { b.began } else { self.began };
+        (b.saved, b.steps_made) = (self.saved, self.steps_made);
+        (b.earlier, b.later) = (std::mem::take(&mut self.earlier), std::mem::take(&mut self.later));
+        let was = std::mem::replace(self, b);
+        if on { self.earlier.push(was) } else { self.later.push(was) }
+        self.whole(at)
+    }
+    /// This book as `new`, and back with undo
+    pub(crate) fn became(&mut self, mut new: Book, at: Key) {
+        self.steps.truncate(self.done);
+        self.later.clear();
+        self.steps_made += 1;
+        (new.base, new.steps_made, new.saved, new.began) = (self.steps_made, self.steps_made, self.saved, Some(at));
+        new.earlier = std::mem::take(&mut self.earlier);
+        let was = std::mem::replace(self, new);
+        self.earlier.push(was);
+    }
+    /// The first book held goes, but the last one
+    pub(crate) fn forget(&mut self) -> bool {
+        let more = self.earlier.len() > 1;
+        if more {
+            self.earlier.remove(0);
+        }
+        more
+    }
+    pub(crate) fn held_cells(&self) -> usize {
+        self.earlier.iter().flat_map(|b| &b.sheets).flat_map(|s| &s.columns).map(|c| c.rows.len()).sum()
+    }
+    /// All a page needs that reads the file anew: what differs from it since
+    pub(crate) fn whole(&self, at: Option<Key>) -> Changed {
+        let mut keys: BTreeSet<Key> = self.first.iter().filter(|((s, r, c), was)| self.sheets[*s].get(*r, *c) != was.as_ref()).map(|(k, _)| *k).collect();
+        keys.extend(self.formulas_in().filter(|(_, x)| x.stale).map(|(k, _)| k));
+        let keys: Vec<Key> = keys.into_iter().collect();
+        Changed { at, file: Some(self.package.bytes().to_vec()), ..self.told(&keys) }
+    }
+    pub(crate) fn formulas_in(&self) -> impl Iterator<Item = (Key, &Cell)> {
+        self.sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.columns.iter().enumerate().flat_map(move |(c, column)| column.rows.iter().zip(&column.cells).filter(|(_, x)| x.formula != 0).map(move |(r, x)| ((s, *r, c as u32), x))))
+    }
+    pub(crate) fn pending(&self) -> Vec<Key> {
+        self.pending.clone()
+    }
+    pub(crate) fn set_stale(&mut self, (s, r, c): Key, on: bool) {
+        let Some(was) = self.sheets[s].get(r, c).filter(|x| x.formula != 0 && x.stale != on).cloned() else { return };
+        let new = Cell { stale: on, ..was.clone() };
+        self.counted(Some(&was), Some(&new));
+        if let Some(x) = self.sheets[s].column(c).get_mut(r) {
+            *x = new;
+        }
+    }
+    /// These results and all they reach, worked out with no step made
+    pub(crate) fn rework(&mut self, from: Vec<Key>, now: f64) -> Result<(), Refused> {
+        self.pending.clear();
+        self.draw(&HashSet::new(), &BTreeMap::new());
+        let mut todo = self.graph.as_mut().map_or_else(Vec::new, |g| g.reached(&from));
+        todo.extend(from);
+        todo.retain(|(s, r, c)| self.sheets[*s].get(*r, *c).is_some_and(|x| x.formula != 0));
+        todo.sort_unstable();
+        todo.dedup();
+        self.work(&todo, &HashSet::new(), &Run::new(now))
+    }
+    /// The last step undone, and not to be done again
+    pub(crate) fn taken_back(&mut self) {
+        self.step(false);
+        self.steps.truncate(self.done);
     }
     fn step(&mut self, on: bool) -> Changed {
         let Some(i) = (if on { Some(self.done).filter(|n| *n < self.steps.len()) } else { self.done.checked_sub(1) }) else { return self.told(&[]) };
@@ -710,7 +853,7 @@ impl Book {
         Changed { at: Some(self.steps[i].at), ..self.told(&keys) }
     }
 
-    fn told(&self, keys: &[Key]) -> Changed {
+    pub(crate) fn told(&self, keys: &[Key]) -> Changed {
         let cells: Vec<Shown> = keys.iter().map(|(s, r, c)| {
             let cell = self.sheets[*s].get(*r, *c).cloned().unwrap_or_default();
             let kept = self.keeps(&cell);
@@ -719,8 +862,8 @@ impl Book {
         let mut new: Vec<u32> = cells.iter().map(|c| c.style).collect();
         new.sort_unstable();
         new.dedup();
-        let styles = new.into_iter().filter_map(|n| self.styles.made(n).map(|(like, id)| (n, like, id))).collect();
-        Changed { cells, styles, at: None, undo: self.done > 0, redo: self.done < self.steps.len(), unsaved: self.unsaved(), stale: self.stale, kept: self.kept }
+        let styles = new.into_iter().filter_map(|n| self.styles.told(n)).collect();
+        Changed { cells, styles, at: None, undo: self.done > 0 || !self.earlier.is_empty(), redo: self.done < self.steps.len() || !self.later.is_empty(), unsaved: self.unsaved(), stale: self.stale, kept: self.kept, file: None }
     }
 
     /// Differs from what was last saved
