@@ -1310,7 +1310,7 @@ Asked for by David, 2026-12-26. None of this is built.
 3. Devices of the home that cannot run Commonty: built, not released
    ([Devices at home](#devices-at-home)); needs a box release, then the app's.
 4. Internet through home, a box one owns as the way out for a device's
-   traffic, has no design yet.
+   traffic: designed, not decided ([network-way-out.md](network-way-out.md)).
 5. The guide has no page on the network.
 6. A NAS cannot be used with Commonty. The design, for an app on the NAS and
    for one through a box: [nas.md](nas.md).
