@@ -219,7 +219,7 @@ function make([m, s], list) {
       ...look(),
     });
     this.map = map;
-    const seen = watchSizes(() => { if (box.isConnected && !this.away) this.size(); });
+    const seen = watchSizes(() => { if (box.isConnected && !this.away) this.size(); }, { press: true });
     seen.observe(box);
     map.once("remove", () => seen.disconnect());
     map.on("zoomend", () => { box.dataset.zoom = map.getZoom().toFixed(2); });
