@@ -265,6 +265,35 @@ fn a_record_that_is_elsewhere_is_changed_with_no_box_asked() {
     }
 }
 
+// While the phone's newer record is only on a silent box, many changes, each in
+// storage before the next, are one copy beside it and not many, and all of them
+// are there once joined
+#[test]
+fn many_changes_beside_a_silent_box_are_one_copy() {
+    crate::example_app::register_mail();
+    for held in [false, true] {
+        let (tmp, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, slow) = with_slow_box(tmp.path());
+        d.saves("mail").put_stamped(N, b"x").unwrap();
+        crate::testing::until_whole(&d);
+        let mut phone = second(&d, &other.path().join("phone"), &slow);
+        phone.put(N, b"theirs x").unwrap();
+        phone.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+        let_go(&d.dir);
+        slow.hold();
+        for word in ["a", "b", "b", "c"] {
+            let sync = held.then(|| hold_client(&d));
+            note(&d.saves("mail"), word);
+            drop(sync);
+            d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+            assert_eq!(d.with_client(|c| Ok(c.heads_of(N).len())).unwrap(), 2, "held {held}, after {word}");
+        }
+        slow.release();
+        assert_eq!(said(&record(&d.saves("mail"))), "a b c theirs x", "held {held}");
+    }
+}
+
 // One removed on the phone, or here with storage not told yet, is no longer
 // changed, and does not come back
 #[test]
