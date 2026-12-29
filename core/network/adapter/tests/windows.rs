@@ -67,6 +67,19 @@ async fn nobody_but_the_system_opens_the_services_door() {
     assert_eq!((e.kind(), e.raw_os_error()), (std::io::ErrorKind::PermissionDenied, None));
 }
 
+// what tests/real.rs asks with
+#[test]
+fn a_token_made_without_an_administrators_rights_has_none() {
+    let own = Token::own();
+    assert_eq!(administrator(Some(&own)), administrator(None));
+    if wine() {
+        eprintln!("skipped: Wine lets nobody say whose a token's things are");
+        return;
+    }
+    assert!(!administrator(Some(&own.ordinary())));
+    assert!(!administrator(Some(&own.ordinary().at(people::LOW))));
+}
+
 // both ways at once, as a network is used: a pipe opened for one at a time
 // would stand still here
 #[tokio::test(flavor = "multi_thread")]

@@ -147,17 +147,19 @@ impl Token {
     }
 }
 
-/// Whether an administrator's rights are in it, in force; None: this program's
+/// Whether an administrator's rights are in it, in force; None: this program's.
+/// Asked of a copy from outside: a program may not look into a token it only
+/// acts with, unless it is its own
 pub fn administrator(t: Option<&Token>) -> bool {
     let (admins, mut is) = (Sid::of(ADMINISTRATORS), windows::core::BOOL::default());
-    let ask = |is: &mut windows::core::BOOL| {
-        // SAFETY: this thread's own token, and room for the answer
-        unsafe { CheckTokenMembership(None, admins.0, is) }.unwrap();
-    };
-    match t {
-        None => ask(&mut is),
-        Some(t) => return t.acts(|| administrator(None)),
-    }
+    let copy = t.map(|t| {
+        let mut c = HANDLE::default();
+        // SAFETY: a token, and room for the other
+        unsafe { DuplicateToken(t.0, SecurityIdentification, &mut c) }.unwrap();
+        Token(c)
+    });
+    // SAFETY: a token or none, which is this program's, and room for the answer
+    unsafe { CheckTokenMembership(copy.as_ref().map(|c| c.0), admins.0, &mut is) }.unwrap();
     is.as_bool()
 }
 
