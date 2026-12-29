@@ -115,6 +115,34 @@ impl Folder {
         self.dir.open_with(p, OpenOptions::new().read(true).append(append))
     }
 
+    /// A file's bytes, unless it is larger than `most`: then nothing of it is
+    /// read. Empty if there is none
+    pub fn read_small(&self, rel: &str, most: u64) -> std::io::Result<Vec<u8>> {
+        let f = match self.open_file(rel, false) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            f => f?,
+        };
+        let large = || std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{rel} is too large"));
+        if f.metadata()?.len() > most {
+            return Err(large());
+        }
+        let mut out = Vec::new();
+        f.take(most + 1).read_to_end(&mut out)?;
+        if out.len() as u64 > most { Err(large()) } else { Ok(out) }
+    }
+
+    /// A file copied into another folder a piece at a time, whatever its size;
+    /// empty there if there is none here
+    pub fn copy_to(&self, rel: &str, to: &Folder, at: &str) -> std::io::Result<()> {
+        let mut from = match self.open_file(rel, false) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return to.write(at, b""),
+            f => f?,
+        };
+        let mut out = to.create(at)?;
+        std::io::copy(&mut from, &mut out)?;
+        out.sync_all()
+    }
+
     pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
         let (f, t) = (check(from)?, check(to)?);
         if let Some(d) = t.parent().filter(|d| !d.as_os_str().is_empty()) {

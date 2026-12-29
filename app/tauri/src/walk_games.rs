@@ -375,6 +375,10 @@ impl Source for Stand {
             }
             // it comes in pieces; the last says the whole's hash
             "mod-write" => {
+                // one laid in its folder by hand is asked about
+                if req["end"] == true && req["name"] == "Laid.pak" && req["over"] != true {
+                    return Err(format!("Laid.pak {}", commonty_games_core::catalogue::NOT_OURS));
+                }
                 if req["end"] == true {
                     let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
                     s.mods.retain(|m| m["name"] != name);
@@ -486,6 +490,8 @@ impl Source for Stand {
 
     fn rebuilds(&self) -> bool { true }
     fn dropped(&self) -> Vec<std::path::PathBuf> { std::mem::take(&mut world().dropped) }
+    fn ask_first(&self, _: &str, paths: Vec<std::path::PathBuf>) { world().dropped = paths; }
+    fn asked(&self, _: &str) -> Vec<std::path::PathBuf> { self.dropped() }
     fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": 108600, "title": "Better Towing", "description": "Mod ID: BetterTowing\nMod ID: BetterTowingTrailers" }] } }).to_string().into_bytes())
     }

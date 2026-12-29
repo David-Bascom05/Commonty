@@ -5,7 +5,7 @@ use crate::games::{Games, Source};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_games_core::catalogue::{Lies, ModSource};
+use commonty_games_core::catalogue::{Lies, ModSource, NOT_OURS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,10 +13,26 @@ use std::time::{Duration, Instant};
 const MOST: u64 = 256 << 20;
 const MOST_FILES: usize = 10_000;
 const DROP_KEPT: Duration = Duration::from_secs(60);
+// while the person is asked
+const ASKED_KEPT: Duration = Duration::from_secs(600);
 
-/// Files dropped on the window, until the page asks for them or the app locks
+/// What a mod may take the place of
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Over {
+    None,
+    /// an older one that was added here
+    Added,
+    /// one a person laid in the server's folder too: they said so
+    Laid,
+}
+
+/// Files dropped on the window, until the page asks for them, and those that
+/// wait for the person's answer about one server; till the app locks
 #[derive(Default)]
-pub struct Dropped(Option<(Vec<PathBuf>, Instant)>);
+pub struct Dropped {
+    new: Option<(Vec<PathBuf>, Instant)>,
+    asked: Option<(String, Vec<PathBuf>, Instant)>,
+}
 impl OfSitting for Dropped {
     const APP: &'static str = "games";
 }
@@ -24,11 +40,20 @@ impl OfSitting for Dropped {
 /// Files dropped on the window: the page asks for them (`modDropped`) and is
 /// never told their paths
 pub fn dropped(device: &Device, paths: Vec<PathBuf>) {
-    device.this_sitting().and_then(|s| s.memory(|d: &mut Dropped| d.0 = Some((paths, Instant::now()))));
+    device.this_sitting().and_then(|s| s.memory(|d: &mut Dropped| d.new = Some((paths, Instant::now()))));
+}
+
+pub(crate) fn keep_asked(device: &Device, id: &str, paths: Vec<PathBuf>) {
+    device.this_sitting().and_then(|s| s.memory(|d: &mut Dropped| d.asked = Some((id.to_string(), paths, Instant::now()))));
+}
+
+pub(crate) fn take_asked(device: &Device, id: &str) -> Vec<PathBuf> {
+    let d = device.this_sitting().and_then(|s| s.memory(|d: &mut Dropped| d.asked.take_if(|a| a.0 == id))).flatten();
+    d.filter(|(_, _, at)| at.elapsed() < ASKED_KEPT).map(|(_, p, _)| p).unwrap_or_default()
 }
 
 pub(crate) fn take_dropped(device: &Device) -> Vec<PathBuf> {
-    let d = device.this_sitting().and_then(|s| s.memory(|d: &mut Dropped| d.0.take())).flatten();
+    let d = device.this_sitting().and_then(|s| s.memory(|d: &mut Dropped| d.new.take())).flatten();
     d.filter(|(_, at)| at.elapsed() < DROP_KEPT).map(|(p, _)| p).unwrap_or_default()
 }
 
@@ -79,9 +104,14 @@ fn read(path: &Path, folders: bool) -> Result<(String, Vec<u8>), String> {
 
 impl Games {
     /// The files and folders into the server's mods, one that is there
-    /// already replaced
-    pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf]) -> Result<Value, String> {
+    /// already replaced. One a person laid in the server's folder themselves
+    /// is not without `over`: the answer names it (`ask`), and it waits, with
+    /// those after it, for the page to come back with the person's yes
+    pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf], over: bool) -> Result<Value, String> {
         if paths.is_empty() {
+            if over {
+                return Err("add the file again: this waited too long".into());
+            }
             return Ok(json!({}));
         }
         let (k, m, on) = self.mods_open(src, id)?;
@@ -94,8 +124,16 @@ impl Games {
             whole.push(read(p, m.kind != Lies::Whole)?);
         }
         let mut left_out = 0;
-        for (name, bytes) in &whole {
-            let r = self.mod_send(src, &k, name, bytes, on["pieces"] == true, true).map_err(|e| format!("{name}: {e}"));
+        for (i, (name, bytes)) in whole.iter().enumerate() {
+            // the yes was for the one asked about
+            let may = if over && i == 0 { Over::Laid } else { Over::Added };
+            let r = self.mod_send(src, &k, name, bytes, on["pieces"] == true, may);
+            if let Some(which) = r.as_ref().err().and_then(|e| e.split_once(NOT_OURS)).map(|(w, _)| w.trim().to_string()) {
+                src.ask_first(id, paths[i..].to_vec());
+                self.look_soon(src, id)?;
+                return Ok(json!({ "restart": i > 0, "leftOut": left_out, "ask": which }));
+            }
+            let r = r.map_err(|e| format!("{name}: {e}"));
             if r.is_err() {
                 self.look_soon(src, id)?;
             }

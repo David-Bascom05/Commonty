@@ -38,6 +38,7 @@ crate::allowance: pub fn may_start_elsewhere(running_elsewhere: u32, per_member:
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Files
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Package
+crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Packs
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Whole
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: None
@@ -173,6 +174,7 @@ crate::catalogue: impl Tell
 crate::catalogue: impl Tell :: pub fn file(&self) -> Option<&str>
 crate::catalogue: impl std::fmt::Display for Invalid
 crate::catalogue: pub const BUNDLED: &str
+crate::catalogue: pub const NOT_OURS: &str
 crate::catalogue: pub fn bundled() -> Catalogue
 crate::catalogue: pub fn check_game(g: &Game) -> Result<(), Invalid>
 crate::catalogue: pub fn is_id(s: &str) -> bool

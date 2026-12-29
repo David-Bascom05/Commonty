@@ -9,6 +9,7 @@
 //! the words come from is a `Source`: the device's own (`Live`), or the
 //! walk's stand-in (walk_games.rs).
 #[allow(unused_imports)]
+use crate::games_mods::Over;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
@@ -121,6 +122,9 @@ pub trait Source: Send + Sync {
     fn rebuilds(&self) -> bool { false }
     /// what was just dropped on the window, taken once
     fn dropped(&self) -> Vec<std::path::PathBuf> { vec![] }
+    /// what waits for the person's answer about this server, and once it came
+    fn ask_first(&self, _id: &str, _paths: Vec<std::path::PathBuf>) {}
+    fn asked(&self, _id: &str) -> Vec<std::path::PathBuf> { vec![] }
     /// the last answers as kept on this device, readable to it alone and only
     /// while unlocked; None: none, or kept in memory only
     fn kept(&self) -> Result<Option<Vec<u8>>, String>;
@@ -1198,7 +1202,8 @@ impl Games {
             "modInstall" => self.mod_install(&*src, id, a["mod"]["project"].as_str().unwrap_or_default()),
             "modAdd" => self.mod_add(&*src, id, a["mod"].as_str().unwrap_or_default()),
             "modCode" => self.mod_code(&*src, id),
-            "modDropped" => self.mods_put(&*src, id, &src.dropped()),
+            "modDropped" if a["over"] == true => self.mods_put(&*src, id, &src.asked(id), true),
+            "modDropped" => self.mods_put(&*src, id, &src.dropped(), false),
             what @ ("modSwitch" | "modRemove" | "modOrder") => {
                 let k = self.known(&*src, id)?;
                 let name = a["name"].as_str().unwrap_or_default();
@@ -1667,7 +1672,7 @@ impl Games {
         let mut installed = vec![];
         for (f, bytes) in files.iter().zip(&whole) {
             // only ficsit.app's take the place of an older one of their name
-            if let Err(e) = self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, m.source == ModSource::Ficsit) {
+            if let Err(e) = self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, if m.source == ModSource::Ficsit { Over::Added } else { Over::None }) {
                 // what came along for one the box refuses does not stay alone
                 for name in installed.iter().map(|n: &String| n.trim_end_matches(".zip")).filter(|n| !on["mods"].as_array().into_iter().flatten().any(|m| m["name"] == *n)) {
                     let _ = self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-remove", "name": name })), LOOK_WAIT);
@@ -1721,7 +1726,7 @@ impl Games {
     }
 
     /// One mod file to the server's box, in pieces where it takes them
-    pub(crate) fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, replace: bool) -> Result<Value, String> {
+    pub(crate) fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, over: Over) -> Result<Value, String> {
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         if !pieces {
             if bytes.len() > MOD_MOST {
@@ -1735,7 +1740,10 @@ impl Games {
         for n in 0..=last {
             let at = n * MOD_PIECE;
             let piece = &bytes[at..bytes.len().min(at + MOD_PIECE)];
-            let ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": replace });
+            let mut ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": over != Over::None });
+            if over == Over::Laid {
+                ask["over"] = json!(true);
+            }
             said = self.ask(src, k, node_ask(&k.node, ask), CHANGE_WAIT)?;
         }
         Ok(said)
@@ -2058,6 +2066,16 @@ impl Source for Live {
         self.on().map(crate::games_mods::take_dropped).unwrap_or_default()
     }
 
+    fn ask_first(&self, id: &str, paths: Vec<std::path::PathBuf>) {
+        if let Ok(d) = self.on() {
+            crate::games_mods::keep_asked(d, id, paths);
+        }
+    }
+
+    fn asked(&self, id: &str) -> Vec<std::path::PathBuf> {
+        self.on().map(|d| crate::games_mods::take_asked(d, id)).unwrap_or_default()
+    }
+
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
         self.on()?;
         commonty_games_mods::fetch(url).map_err(|e| e.to_string())
@@ -2195,6 +2213,7 @@ mod tests {
         sent: Mutex<Vec<Value>>,
         // the lists of mods given to Thunderstore
         shared: Mutex<Vec<String>>,
+        waits: Mutex<Option<(String, Vec<std::path::PathBuf>)>>,
         over: std::sync::atomic::AtomicBool,
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
@@ -2253,6 +2272,8 @@ mod tests {
     }
 
     impl Source for Fake {
+        fn ask_first(&self, id: &str, paths: Vec<std::path::PathBuf>) { *self.waits.lock().unwrap() = Some((id.into(), paths)); }
+        fn asked(&self, id: &str) -> Vec<std::path::PathBuf> { self.waits.lock().unwrap().take_if(|w| w.0 == id).map(|w| w.1).unwrap_or_default() }
         fn me(&self) -> Result<(String, [u8; 32]), String> { Ok(("ann".into(), [1; 32])) }
         fn controller(&self, _: &str, p: &Value) -> Result<Value, String> {
             if let Some(n) = p["name"].as_str() {
@@ -2278,6 +2299,9 @@ mod tests {
                 self.did.lock().unwrap().push(format!("game {what}"));
                 if what == "mods" {
                     if let Some(m) = self.mods.lock().unwrap().clone() { return m; }
+                }
+                if what == "mod-write" && ask["req"]["name"].as_str().is_some_and(|n| n.starts_with("laid")) && ask["req"]["over"] != true {
+                    return Err(format!("mine {}", commonty_games_core::catalogue::NOT_OURS));
                 }
                 if ["mod-write", "mod-install", "mod-id"].contains(&what) { self.sent.lock().unwrap().push(ask["req"].clone()); }
                 if what == "stop" {
@@ -2575,6 +2599,27 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_laid_by_hand_is_replaced_only_after_a_yes() {
+        let (g, f, src) = fake(1);
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "bed", "game": "minecraft-bedrock", "boxKey": hex::encode([2u8; 32]) }] })));
+        *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": [], "pieces": true, "files": true })));
+        let tmp = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ["a.mcpack", "laid.mcpack", "b.mcpack"].iter().map(|n| tmp.path().join(n)).collect();
+        for p in &paths { std::fs::write(p, "x").unwrap(); }
+        let sent = || std::mem::take(&mut *f.sent.lock().unwrap()).iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["over"] == true)).collect::<Vec<_>>();
+        let r = g.mods_put(&*src, "00000000000000a1", &paths, false).unwrap();
+        assert_eq!((&r["ask"], &r["restart"]), (&json!("mine"), &json!(true)));
+        assert_eq!(sent(), [("a.mcpack".to_string(), false)]);
+        // another server's yes is not this one's
+        assert!(src.asked("00000000000000b2").is_empty());
+        let r = g.mods_put(&*src, "00000000000000a1", &src.asked("00000000000000a1"), true).unwrap();
+        assert!(r["ask"].is_null());
+        assert_eq!(sent(), [("laid.mcpack".to_string(), true), ("b.mcpack".to_string(), false)]);
+        // the yes came too late, or twice
+        assert!(g.mods_put(&*src, "00000000000000a1", &src.asked("00000000000000a1"), true).unwrap_err().contains("again"));
+    }
+
+    #[test]
     fn a_mod_by_file_waits_for_a_box_that_knows_how_it_lies() {
         let (g, f, src) = fake(1);
         g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "days", "game": "7-days-to-die", "boxKey": hex::encode([2u8; 32]) }] })));
@@ -2584,7 +2629,7 @@ mod tests {
         let put = |on: Value, name: &str| {
             *f.mods.lock().unwrap() = Some(Ok(on));
             f.sent.lock().unwrap().clear();
-            let r = g.mods_put(&*src, "00000000000000a1", &[tmp.path().join("Better"), tmp.path().join(name)]);
+            let r = g.mods_put(&*src, "00000000000000a1", &[tmp.path().join("Better"), tmp.path().join(name)], false);
             (r, f.sent.lock().unwrap().len())
         };
         let new = json!({ "mods": [], "build": null, "pieces": true, "files": true });
