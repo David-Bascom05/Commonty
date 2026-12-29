@@ -367,8 +367,8 @@ impl Kept {
     }
 }
 
-// a name of the app's own folder, `<app>/` or `.commonty/<app>/`, or one file
-// beside it, `.commonty/<app>-…`
+// a name of the app's own: in its folder, `<app>/` or `.commonty/<app>/`, which no
+// version shows in Files, or one file beside that, `.commonty/<app>-…`
 fn under(app: &str, name: &str) -> bool {
     let (hidden, rest) = name.strip_prefix(commonty_app_core::apps::FOLDER).map_or((false, name), |r| (true, r));
     rest.strip_prefix(app).is_some_and(|r| r.starts_with('/') || (hidden && r.starts_with('-'))) && commonty_storage::client::safe_name(name.as_bytes())

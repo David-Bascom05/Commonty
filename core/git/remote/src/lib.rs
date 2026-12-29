@@ -37,6 +37,7 @@ pub mod protect;
 pub mod record;
 pub mod releases;
 pub mod rulesets;
+pub mod records;
 pub mod repo;
 pub mod runs;
 pub mod secrets;

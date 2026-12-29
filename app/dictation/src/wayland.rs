@@ -7,7 +7,7 @@
 //! desktop does not say which app has the keyboard, so what is said is typed
 //! as heard: never cleaned up by a model, never with a line break, and the
 //! account's "never dictate into this app" cannot be applied here.
-use super::host::{Hosted, Platform};
+use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
@@ -211,9 +211,13 @@ const HELD_KEY: &str = "In GNOME's settings the shortcut has Ctrl, Alt, Shift or
 
 /// The portal's keyboard after a press of one key alone, on a GNOME that drops what its keyboard map has no key for. It is open only
 /// during a dictation: all that time GNOME shows its orange sign that the screen is shared.
-struct Alone<'a>(&'a Sitting, Result<(Keyboard, Closer), String>);
-
-const NOT_OPEN: &str = "The desktop's keyboard is not open, so nothing was typed: what you said is in your history.";
+struct Alone<'a> {
+    sitting: &'a Sitting,
+    id: String,
+    /// whether it may be opened, or why not
+    may: Result<(), String>,
+    open: Option<(Keyboard, Closer)>,
+}
 
 impl Platform for Alone<'_> {
     fn active_app(&mut self) -> Option<String> {
@@ -229,9 +233,21 @@ impl Platform for Alone<'_> {
         false
     }
 
+    fn ready(&mut self, soon: bool) {
+        match soon {
+            false => self.open = None,
+            true if self.may.is_ok() && self.open.is_none() => self.open = may_type(self.sitting, &self.id, "on").ok(),
+            true => {}
+        }
+    }
+
     fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
         let refused = |why: &str| TypeError::Refused(format!("{why} What you said is in your history."));
-        let (kb, _) = self.1.as_ref().map_err(|why| TypeError::Refused(why.clone()))?;
+        self.may.clone().map_err(TypeError::Refused)?;
+        if self.open.is_none() {
+            self.open = Some(may_type(self.sitting, &self.id, "on").map_err(TypeError::Refused)?);
+        }
+        let Some((kb, _)) = &self.open else { return Err(refused("The desktop's keyboard is not open, so nothing was typed.")) };
         // changed in GNOME's own settings meanwhile
         if !gnome::key(&Gsettings).is_some_and(|k| gnome::alone(&k)) {
             return Err(TypeError::Refused(HELD_KEY.into()));
@@ -247,7 +263,7 @@ impl Platform for Alone<'_> {
                 Action::Return => keys.push(0xff0d),
             }
         }
-        let still = || working(self.0);
+        let still = || working(self.sitting);
         press_all(&keys, &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told)
     }
 
@@ -293,15 +309,21 @@ fn own_key(sitting: &Sitting, id: &str) {
             (_, Some(also)) => also.as_str(),
             _ => "on",
         });
-        // a no is not asked again
-        let may = keyboard.is_ok();
         let mut sign = Sign::new(None, APP_ID).ok();
         let mut show = |title: &str, body: &str, stays: bool| if let Some(s) = &mut sign {
             if title.is_empty() { s.hide() } else { s.show(title, body, stays) }
         };
-        let mut platform = Alone(sitting, keyboard.and(Err(NOT_OPEN.into())));
+        // a no is not asked again
+        let may = keyboard.map(drop);
+        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None };
+        let name = id.to_string();
+        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None }));
         let mut dictator = Dictator::default();
         let mut listening = false;
+        let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();
+        // the last thing that went wrong, once the sign has said it
+        let mut said = told();
+        let mut writing = false;
         let mut hold = Hold::new(gnome::repeats_after(&Gsettings));
         // the key that is held began the recording: it ends when it is let go
         let mut began = false;
@@ -327,43 +349,38 @@ fn own_key(sitting: &Sitting, id: &str) {
                 Err(RecvTimeoutError::Timeout) => {
                     // ended in the window
                     if listening && run.is_none() {
-                        listening = false;
-                        if may {
-                            platform.1 = Err(NOT_OPEN.into());
+                        (listening, writing) = (false, true);
+                        typist.over();
+                    }
+                    if writing && !typist.busy() {
+                        writing = false;
+                        match told().filter(|t| Some(t) != said.as_ref()) {
+                            Some(t) => {
+                                show("Dictation", &t.1, false);
+                                said = Some(t);
+                            }
+                            None => show("", "", false),
                         }
-                        show("", "", false);
                     }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();
-            let before = told();
             if run.is_some() {
                 show("Writing", "", true);
             }
-            let mut host = Hosted { sitting, id, platform: &mut platform };
+            let mut host = Hosted { sitting, id, platform: &mut platform, typist: Some(&typist), spoken: None };
             dictator.edge(&mut host, DEdge::Down);
             dictator.edge(&mut host, DEdge::Up);
             listening = dictator.run().is_some();
             began = listening;
-            match told().filter(|t| Some(t) != before.as_ref()) {
-                Some((_, why)) => show("Dictation", &why, false),
-                None if listening => {
-                    // the person may have changed it in GNOME meanwhile
-                    let key = gnome::key(&Gsettings).unwrap_or_else(|| key.clone()).replace(['<', '_'], " ").replace('>', "+");
-                    show("Listening", &format!("Press {} to stop, or stop talking.", key.trim()), true)
-                }
-                None => show("", "", false),
-            }
-            if may && listening != platform.1.is_ok() {
-                platform.1 = if listening { may_type(sitting, id, "on") } else { Err(NOT_OPEN.into()) };
-            }
-            // pressed while it wrote: nothing listened then
-            if !listening {
-                while let Ok(at) = rx.try_recv() {
-                    hold.passed(at);
-                }
+            // what goes on, or went wrong, is said once nothing is written any more
+            writing = !listening;
+            if listening {
+                typist.begun();
+                // the person may have changed it in GNOME meanwhile
+                let key = gnome::key(&Gsettings).unwrap_or_else(|| key.clone()).replace(['<', '_'], " ").replace('>', "+");
+                show("Listening", &format!("Press {} to stop, or stop talking.", key.trim()), true);
             }
         }
         if let (Some(run), Ok(Some(rec))) = (dictator.run(), sitting.memory(|l: &mut Live| l.recorder.clone()).ok_or(())) {
@@ -419,7 +436,8 @@ fn run(sitting: &Sitting) {
             Ok(_) => "on",
             Err(why) => why.as_str(),
         });
-        let mut platform = Portal { sitting, keyboard };
+        let typist = Typist::new(sitting, &id, move |sitting, work| work.type_all(sitting, &mut Portal { sitting, keyboard }));
+        let mut platform = Portal { sitting, keyboard: Err(String::new()) };
         let mut dictator = Dictator::default();
         while let Some(edge) = shortcut.wait() {
             if !working(sitting) {
@@ -429,7 +447,7 @@ fn run(sitting: &Sitting) {
                 Edge::Down => DEdge::Down,
                 Edge::Up => DEdge::Up,
             };
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
         }
         if let Ok(rec) = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten().ok_or(()) {
             // the desktop took the shortcut back: a meeting, or what the window records, goes on

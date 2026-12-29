@@ -3,10 +3,12 @@
 // whisper struct and a library update cannot silently change a layout.
 #include "whisper.h"
 #include "shim_dev.h"
+#include "shim_eight.h"
 #include "shim_log.h"
 #include <cstring>
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 extern "C" {
 
@@ -24,7 +26,10 @@ ce_whisper * ce_whisper_open(const char * path, int use_gpu) {
         int ordinal = -1;
         if (ce_pick_gpu(&ordinal, nullptr)) p.gpu_device = ordinal; else p.use_gpu = false;
     }
-    whisper_context * c = whisper_init_from_file_with_params(path, p);
+    // on the processor eight bits a weight are quicker than the five of the file; a graphics card has no trouble with five
+    bool five = false;
+    whisper_context * c = p.use_gpu ? nullptr : ce_whisper_eight(path, p, (int) std::thread::hardware_concurrency(), five);
+    if (!c && !five) c = whisper_init_from_file_with_params(path, p);
     if (!c) return nullptr;
     ce_whisper * w = new (std::nothrow) ce_whisper{c};
     if (!w) whisper_free(c);

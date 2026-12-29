@@ -60,7 +60,7 @@ impl Pass {
     pub fn new(account: Bytes32, id: Bytes32, shelf: Thing, key: &str, public: &Bytes32, now: u64) -> Result<Pass, Refused> {
         let grant = Grant {
             name: "tv".into(),
-            reach: vec![Reach { service: Tv::SERVICE.id.into(), thing: shelf, parts: vec!["*".into()] }],
+            reach: vec![Reach { service: Tv::SERVICE.id.into(), thing: shelf, parts: vec!["*".into()], level: None }],
             actions: vec![Tv::Note.def().id.into(), Tv::Play.def().id.into()],
             level: Level::All,
             no_asking: true,

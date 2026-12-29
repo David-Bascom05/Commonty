@@ -4,7 +4,7 @@
 import { el, icon } from "../../kit/dom.js";
 
 // items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
-// { note, icon } for a line that only says something, "-" for a rule. With `on()` a line is on
+// { note, icon } for a line that only says something (`note` a function: as it is when the menu opens), "-" for a rule. With `on()` a line is on
 // or off, and the menu stays as it is pressed unless it `shuts`. { choice, of: [[value, name]],
 // now(), pick(value) }: one of a few, side by side
 export function pageMenu(items) {
@@ -26,7 +26,11 @@ export function pageMenu(items) {
       looks.push(() => { const now = i(); b.replaceChildren(icon(now.icon, 16), now.label); });
       return b;
     }
-    if (i.note) return el("p", { className: "pmenu-note" }, icon(i.icon, 16), i.note);
+    if (i.note) {
+      const p = el("p", { className: "pmenu-note" }, icon(i.icon, 16), typeof i.note === "string" ? i.note : "");
+      if (typeof i.note === "function") looks.push(() => { p.lastChild.data = i.note(); });
+      return p;
+    }
     if (i.choice) return el("div", { className: "pmenu-choice", role: "group", ariaLabel: i.choice }, ...i.of.map(([v, name]) => {
       const b = el("button", { type: "button", role: "menuitemradio", tabIndex: -1, className: v ? `as-${v}` : "", onclick: () => { i.pick(v); fresh(); } }, el("b", { text: "Ag", ariaHidden: "true" }), name); // drawn in its font
       looks.push(() => { b.ariaChecked = String(i.now() === v); });

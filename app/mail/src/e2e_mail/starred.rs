@@ -19,6 +19,19 @@ fn a_star_is_listed_and_is_no_label_to_pick() {
     star(&[ids[0].clone(), "gone".into()], true).unwrap();
     star(&ids[..1], true).unwrap();
     assert!(star(&["gone".into()], true).is_err());
+    // so with marks and labels
+    let label = |ids: &[String], on| ann.mail(&Mail::Label { ids: ids.to_vec(), label: "house".into(), on });
+    let read = |ids: &[String], on| ann.mail(&Mail::MarkAll { ids: ids.to_vec(), read: Some(on), spam: None, archived: None, trashed: None });
+    let with_gone = ["gone".to_string(), ids[0].clone(), ids[0].clone()];
+    let is_read = || list(MailFilter::default())["entries"].as_array().unwrap().iter().find(|e| e["id"] == json!(ids[0])).unwrap()["read"].clone();
+    let was = is_read() == json!(true);
+    read(&with_gone, !was).unwrap();
+    assert_eq!(is_read(), json!(!was));
+    read(&with_gone, was).unwrap();
+    label(&with_gone, true).unwrap();
+    assert_eq!(list(MailFilter { label: Some("house".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(), 1);
+    label(&with_gone, false).unwrap();
+    assert!(read(&["gone".into()], true).is_err() && label(&["gone".into()], true).is_err());
     let one = stars();
     assert_eq!((one.as_array().unwrap().len(), &one[0]["id"], &one[0]["starred"]), (1, &json!(ids[0]), &json!(true)));
     assert_eq!(ann.mail(&Mail::Open { id: ids[0].clone(), quietly: true }).unwrap()["entry"]["starred"], true);

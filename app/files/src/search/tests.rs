@@ -159,3 +159,31 @@ fn how_long_a_search_of_many_files_takes() {
         println!("{q:16} {n:4} files in {:?}", began.elapsed());
     }
 }
+
+#[test]
+fn a_question_is_given_the_files_texts_as_they_are_named_now() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = opened(tmp.path());
+    save(&d, "notes.txt", "The Garden wall\n");
+    save(&d, "plans/budget.csv", "paint,12\n");
+    save(&d, "gone.txt", "an old secret");
+    read_all(&d);
+    d.with_client_mut(|c| c.delete("gone.txt").map(drop).map_err(|e| e.to_string())).unwrap();
+    let given = |wanted: Option<&HashSet<String>>, most: usize| {
+        let mut all = vec![];
+        texts(&d, wanted, &mut |t| {
+            all.push((t.id.to_string(), t.title.to_string(), t.text.trim().to_string()));
+            all.len() < most
+        })
+        .unwrap();
+        all.sort();
+        all
+    };
+    let of = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    let (notes, budget) = (of("notes.txt", "notes.txt", "The Garden wall"), of("plans/budget.csv", "budget.csv", "paint,12"));
+    assert_eq!(given(None, 9), [notes, budget.clone()], "a deleted file says nothing more");
+    assert_eq!(given(Some(&["plans/budget.csv".to_string()].into()), 9), [budget]);
+    assert_eq!(given(None, 1).len(), 1, "no more once it is enough");
+    d.lock(Why::Asked);
+    assert!(texts(&d, None, &mut |_| panic!("locked")).is_err());
+}

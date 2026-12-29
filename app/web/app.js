@@ -267,7 +267,7 @@ let on = "";
 function nowOn(name) {
   if (!status?.unlocked || name === on) return;
   on = name;
-  invoke("notices", { action: { do: "screen", app: name } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
+  invoke("notices", { action: { do: "screen", app: name, ahead: -new Date().getTimezoneOffset() } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
 }
 async function openNote() {
   if (!status?.unlocked) return;
@@ -686,11 +686,10 @@ export function size(n) {
 // a second later, for a device that is moved to another time zone
 let written = null;
 function write(kind, d) {
-  if (!written) {
+  if (!written || performance.now() - written.at >= 1000) {
     const as = (o) => new Intl.DateTimeFormat([], o);
     written = { time: as({ hour: "numeric", minute: "2-digit" }), weekday: as({ weekday: "short" }), day: as({ month: "short", day: "numeric" }),
-      date: as({ year: "numeric", month: "short", day: "numeric" }) };
-    setTimeout(() => { written = null; }, 1000);
+      date: as({ year: "numeric", month: "short", day: "numeric" }), at: performance.now() };
   }
   return written[kind].format(d);
 }

@@ -70,6 +70,12 @@ const APP = `(() => {
       const lit = (e) => [e, ...older.filter((o) => e.conversation?.includes(o.id))].some((x) => x.starred);
       if (a.filter.label === " starred") return { ...l, folders: [], entries: some(all).filter(lit).map((e) => ({ ...e, starred: true })) };
       l.entries = l.entries.map((e) => ({ ...e, starred: lit(e) }));
+      // a mailbox longer than the first page
+      if (window.__mailbox && !a.filter.text) {
+        const from = Number(a.filter.after ?? 0), to = a.filter.limit ? from + a.filter.limit : window.__mailbox;
+        const many = Array.from({ length: window.__mailbox }, (_, i) => ({ ...one("2", { read: window.__allRead ?? false }), id: "long-" + i, received: now - 60 * i })).slice(from, to);
+        return { ...l, folders: [], entries: many, next: to < window.__mailbox ? String(to) : null };
+      }
       // put off, and come back since
       const clock = Date.now() / 1000, plain = !(a.filter.spam || a.filter.sent || a.filter.archived || a.filter.trash || a.filter.folder || a.filter.label || a.filter.to || a.filter.text);
       if (plain && all.some((e) => e.snoozed)) {
@@ -717,7 +723,19 @@ await look({
       await see(`${said} === "3 selected"`, "a sent message is not picked");
       if (await acts() !== "Clear selection,Delete,Label,More") found.push(`with a sent one the selected are offered ${await acts()}`);
       await sentToo();
-      if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
+      const tooWide = `(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`;
+      if (await p.run(tooWide)) found.push("the bar over picked messages is wider than the list");
+      // the smallest window, and a long number beside All
+      if (width === 1280) {
+        await p.resize(800, 600);
+        const past = `(() => { const b = document.querySelector(".pick-bar"), at = b.getBoundingClientRect().right + 1, all = [...b.children].map((x) => x.getBoundingClientRect().right); return Math.max(...all) > at; })()`;
+        if (await p.run(past)) found.push("the bar over picked messages is wider than the list at 800 px");
+        await p.run(`document.querySelector(".pick-bar b").firstChild.data = "1,234"`);
+        if (await p.run(past)) found.push("a long number makes the bar wider than the list at 800 px");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-800.png`, await p.shot());
+        await p.run(`document.querySelector(".pick-bar b").firstChild.data = "2"`);
+        await p.resize(1280, 720);
+      }
       // labelled at once, by a label there is and by a new one
       const pickMenu = async (l) => {
         const item = `[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${l}")`;
@@ -743,6 +761,62 @@ await look({
       await pause();
       await see(`${there("1")} && ${there("2")}`, "Undo does not bring both back");
       // deleted: into the Trash, with Undo, and put back from there
+      // more than were read: all of them only when that is pressed, and as one
+      const n = Number(process.env.LONG ?? 3000);
+      await p.run(`window.__mailbox = ${n}`);
+      await mail();
+      await see(there("long-0"), "a long mailbox is not listed");
+      const rest = `document.querySelector(".pick-rest")?.checkVisibility()`;
+      await p.run(`document.querySelector('.msg[data-id="long-0"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "1 selected"`, "a message of a long mailbox is not picked");
+      if (await p.run(rest)) found.push("one is picked and all are offered");
+      const allOf = (sel) => p.run(`[...document.querySelectorAll("${sel} c-button")].find((b) => /^(All|Select all in Inbox)$/.test(b.textContent.trim())).querySelector("button").click()`);
+      await allOf(".pick-bar");
+      await see(`${rest} && document.querySelector(".pick-rest").textContent === "Select all in Inbox" && Number(document.querySelector(".pick-bar b").textContent.match(/\\d+/)[0]) < 1000`, "All picks more than is listed, or the rest is not offered");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-rest-${width}.png`, await p.shot());
+      if (await p.run(tooWide)) found.push("the bar over a hundred picked messages is wider than the list");
+      // read in vain: it says so, and what was picked stays
+      const few = await p.run(`document.querySelector(".pick-bar b").textContent`);
+      await p.run('window.__why = "the disk does not answer"; window.__fails = "list"');
+      await allOf(".pick-rest");
+      await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the disk does not answer")) && ${rest} && ${said} === "${few}" && !document.querySelector(".pick-rest button").disabled`, "all could not be read, and it does not say so or offers it no more");
+      // let go of while they are read: nothing is picked when they come
+      await p.run('window.__fails = null; window.__held = "list"');
+      await allOf(".pick-rest");
+      await see(`document.querySelector(".pick-rest button").disabled`, "nothing shows that all are being read");
+      await act("Clear selection");
+      await p.run("window.__held = null; window.__answer()");
+      await pause();
+      if (await p.run(`document.querySelectorAll(".msg.picked").length || document.querySelector(".pick-bar").checkVisibility()`)) found.push("let go of while all are read, they are picked all the same");
+      await mail();
+      await p.run(`document.querySelector('.msg[data-id="long-0"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "1 selected"`, "a message of a long mailbox is not picked again");
+      await allOf(".pick-bar");
+      await see(rest, "the rest is not offered again");
+      const began = Date.now();
+      await allOf(".pick-rest");
+      await see(`${said} === "${n.toLocaleString("en-US")} selected" && !${rest}`, "Select all in Inbox does not pick all of them");
+      if (process.env.TIMES) console.log(`${width}: all ${n} picked in ${Date.now() - began} ms`);
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-whole-${width}.png`, await p.shot());
+      if (await p.run(tooWide)) found.push("the bar over thousands of picked messages is wider than the list");
+      // those further down are drawn as the person gets there, picked
+      const made = `document.querySelectorAll(".items .msg").length`, were = await p.run(made);
+      if (were > 1000) found.push(`${were} rows are drawn to pick them`);
+      await p.run(`(() => { const i = document.querySelector(".items"); i.scrollTop = i.scrollHeight; })()`);
+      await see(`${made} > ${were} && !document.querySelector(".items .msg:not(.picked)")`, "a row further down is not drawn, or not picked");
+      await act("More");
+      await see(`document.querySelector(".c-menu")`, "More opens no menu");
+      if ((await offered()).includes("Spam")) found.push("a whole mailbox can be marked as spam");
+      await choose("Mark read");
+      await see(`window.__mail.some((a) => a.do === "markAll" && a.read && a.ids.length === ${n})`, "they are not marked as one");
+      await see(`${said} === "${n.toLocaleString("en-US")} selected"`, "marked read, they are picked no more");
+      const pressed = Date.now();
+      await act("Archive");
+      await see(`window.__mail.some((a) => a.do === "markAll" && a.archived && a.ids.length === ${n}) && ${`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("${n.toLocaleString("en-US")} archived"))`}`, "they are not archived as one");
+      if (process.env.TIMES) console.log(`${width}: archived in ${Date.now() - pressed} ms`);
+      await p.run("window.__mailbox = 0; document.querySelectorAll('.c-toast').forEach((t) => t.remove())");
+      await mail();
+      await see(there("1"), "the first message is not listed");
       const pickTwo = async () => { for (const id of ["1", "2"]) await p.run(`document.querySelector('.msg[data-id="${id}"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`); await see(`${said} === "2 selected"`, "two messages are not picked"); };
       const toast = (t) => `[...document.querySelectorAll(".c-toast")].some((x) => x.textContent.includes("${t}"))`;
       await pickTwo();
@@ -1056,7 +1130,10 @@ await look({
       await see(`document.querySelector(".c-menu")?.innerText.includes("Tomorrow")`, "Send later offers no times");
       await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Tomorrow")).click()`);
       await see(`(() => { const d = new Date(), a = window.__mail.slice(window.__from).find((x) => x.do === "sendLater"); return a?.when === new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8) / 1000; })() && [...document.querySelectorAll(".c-toast")].some((t) => /Sends tomorrow.*when one of your devices is open/u.test(t.textContent))`, "a mail sent later does not say when, and from where");
-      if (await p.run(`window.__mail.slice(window.__from).some((a) => a.do === "send")`)) found.push("a mail sent later goes at once");
+      // every held mail goes now, so a send of this one would be seen; only this mail
+      // counts, as the forward before it may go out after its Undo too
+      await p.run(`window.dispatchEvent(new CustomEvent("commonty-finish", { detail: [] }))`);
+      if (await p.run(`window.__mail.slice(window.__from).some((a) => a.do === "send" && a.body?.includes("for tomorrow"))`)) found.push("a mail sent later goes at once");
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-${width}.png`, await p.shot());
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       await mail();

@@ -13,6 +13,7 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
+mod asked;
 pub mod attach;
 pub mod pages;
 pub mod pages_boxes;
@@ -55,6 +56,10 @@ impl Drop for Docs {
     fn drop(&mut self) {
         if let Some(o) = self.0.take() { close(o); }
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
 }
 
 fn read_prefs(p: &mut Pages, b: &Boxes) {
@@ -261,6 +266,7 @@ impl commonty_app_device::hooks::Service for PagesService {
         shared::changed(device, ns)
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> { pages_here::kept_files(device, id) }
+    fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> { asked::texts(device, wanted, take) }
     // the member's own space changed (a feed signal): read at once when it was
     // a page of the open documents
     fn records_changed(&self, device: &Device) {
