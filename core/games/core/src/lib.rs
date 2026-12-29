@@ -2,6 +2,7 @@
 //! app, the runner in a server's VM and the placement all read these.
 pub mod allowance;
 pub mod catalogue;
+pub mod egg;
 pub mod idle;
 pub mod render;
 pub mod settings;

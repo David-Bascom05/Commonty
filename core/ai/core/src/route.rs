@@ -87,7 +87,7 @@ impl ServiceRoutes {
 }
 
 /// The services whose data chat may read; Passwords is never one
-pub const SERVICES: &[&str] = &["files", "mail", "photos", "calendar", "contacts", "git", "movies"];
+pub const SERVICES: &[&str] = &["files", "pages", "mail", "photos", "calendar", "contacts", "git", "movies"];
 
 /// The account's AI settings, sealed in its space (`ai/settings`)
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -5,7 +5,23 @@ crate: pub mod mail
 crate: pub mod prelude
 crate::arrived: impl OfSitting for Arrived
 crate::arrived: impl Seen
+crate::asked: impl Asked
+crate::asked: impl Asked :: pub fn bits(&self, is: impl Fn(&str) -> bool) -> u32
+crate::asked: impl Asked :: pub fn left(&self, e: &Entry) -> Option<u32>
+crate::asked: impl Asked :: pub fn of(text: &str) -> Asked
+crate::drafts: impl Going<'_>
 crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
+crate::folders: impl Folders
+crate::folders: impl Mergeable for Folders
+crate::folders: impl OfSitting for Last
+crate::folders: pub const FOLDERS: &str
+crate::labels: impl Labels
+crate::labels: impl Mergeable for Labels
+crate::labels: impl<T: Clone + Default + Ord> Set<T>
+crate::labels: pub const LABELS: &str
+crate::later: impl Later
+crate::later: impl Mergeable for Later
+crate::later: pub const LATER: &str
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
 crate::lists: impl OfSitting for Copied
@@ -13,15 +29,18 @@ crate::lists: impl OfSitting for SeenThrough
 crate::lists: impl OfSitting for Writing
 crate::lists: impl SeenThrough
 crate::lists: impl<'a> Threads<'a>
+crate::mail: #[derive(Default)] pub struct Marks
+crate::mail: #[derive(Default)] pub struct Marks :: pub archived: Option<bool>
+crate::mail: #[derive(Default)] pub struct Marks :: pub read: Option<bool>
+crate::mail: #[derive(Default)] pub struct Marks :: pub spam: Option<bool>
+crate::mail: #[derive(Default)] pub struct Marks :: pub trashed: Option<bool>
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
 crate::mail: impl commonty_app_device::sitting::OfSitting for Looked
+crate::mail: impl commonty_app_device::sitting::OfSitting for NotOpened
 crate::mail: pub const FILTER: &str
 crate::mail: pub const INDEX: &str
-crate::mail: pub enum Sent
-crate::mail: pub enum Sent :: AliasOf(String)
-crate::mail: pub enum Sent :: Done(Option<String>)
-crate::mail: pub struct Signer(Arc<dyn DeviceKey>)
+crate::mail: pub struct Signer(pub(crate) Arc<dyn DeviceKey>)
 crate::mail: pub trait MailExt
 crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>
 crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>
@@ -32,26 +51,50 @@ crate::mail: pub trait MailExt :: fn alias_call(&self, key: Arc<dyn DeviceKey>, 
 crate::mail: pub trait MailExt :: fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>
 crate::mail: pub trait MailExt :: fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>
-crate::mail: pub trait MailExt :: fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>
+crate::mail: pub trait MailExt :: fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>
+crate::mail: pub trait MailExt :: fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>
 crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
-crate::mail: pub trait MailExt :: fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail(&self, op: &Mail) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>
 crate::mail: pub trait MailExt :: fn mail_link(&self, id: &str, index: usize) -> Result<String, String>
-crate::mail: pub trait MailExt :: fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String>
+crate::mail: pub trait MailExt :: fn mark(&self, ids: &[String], marks: &Marks) -> Result<Vec<String>, String>
 crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
-crate::mail: pub trait MailExt :: fn send_member_mail(&self, account: &Key, key: Arc<dyn DeviceKey>, to: &str, subject: &str, body: &str, confirm: Option<&str>, files: &[Attached], draft: Option<&DraftRef>) -> Result<Sent, String>
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
+crate::mail: pub trait MailExt :: fn to_say(&self) -> Option<(u64, Value)>
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
 crate::mail: pub use crate::words::WORDS
+crate::old: impl From<String> for End
+crate::old: impl OfSitting for Bringing
+crate::old: impl<'a> New<'a>
+crate::old: impl<R: Read> Read for Counted<R>
+crate::opened: impl OfSitting for Opened
+crate::opened: impl Shelf
+crate::outside: impl OfSitting for Found
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
+crate::rules: impl Mergeable for Rules
+crate::rules: impl Now
+crate::rules: impl OfSitting for Last
+crate::rules: impl Ready
+crate::rules: pub const RULES: &str
+crate::send: impl Person
+crate::send: impl Post<'_>
+crate::send: impl commonty_app_device::sitting::OfSitting for Hears
+crate::send: impl commonty_app_device::sitting::OfSitting for Trying
+crate::server: impl From<End> for Broke
+crate::server: impl From<String> for Broke
+crate::server: impl Read for Heard
+crate::server: impl Work<'_, '_>
+crate::server: impl Write for Heard
+crate::server: impl<T: Read + Write> Line for T
+crate::signature: impl Mergeable for Signature
+crate::signature: impl Signature
+crate::signature: pub const SIGNATURE: &str
 crate::texts: impl OfSitting for Last
-crate::texts: impl OfSitting for Opened
 crate::texts: impl Search
-crate::texts: impl Shelf
+crate::texts: impl Shelved for Mail
 crate::words: impl Looking
 crate::words: impl Mergeable for Words
 crate::words: impl OfSitting for Last

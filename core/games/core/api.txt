@@ -1,6 +1,7 @@
 # commonty-games-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod allowance
 crate: pub mod catalogue
+crate: pub mod egg
 crate: pub mod idle
 crate: pub mod render
 crate: pub mod settings
@@ -179,6 +180,11 @@ crate::catalogue: pub fn is_id(s: &str) -> bool
 crate::catalogue: pub fn is_inside(p: &str) -> bool
 crate::catalogue: pub fn is_var(s: &str) -> bool
 crate::catalogue: pub fn parse(json: &str) -> Result<Catalogue, Invalid>
+crate::egg: #[derive(Clone, Debug, PartialEq)] pub struct Egg
+crate::egg: #[derive(Clone, Debug, PartialEq)] pub struct Egg :: pub author: String
+crate::egg: #[derive(Clone, Debug, PartialEq)] pub struct Egg :: pub game: Game
+crate::egg: pub const EGG_MOST: usize
+crate::egg: pub fn read(bytes: &[u8]) -> Result<Egg, String>
 crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch
 crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch :: pub since: u64
 crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop
