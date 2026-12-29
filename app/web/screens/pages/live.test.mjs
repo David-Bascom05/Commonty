@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 globalThis.window = { addEventListener(kind, fn, down) { this.heard = { kind, fn, down }; } };
 const frames = { __tauri_isolation__: { contentWindow: { of: "the app's" } }, "mail-html": { contentWindow: { of: "mail" } } };
 globalThis.document = { getElementById: (id) => frames[id] ?? null, createElement: (tag) => ({ tag, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) };
-const { mayShow, showing, shapeOf } = await import("./live.js");
+const { mayShow, showing, showsHere, shapeOf } = await import("./live.js");
 const { liveFrame } = await import("../../shared/live.js");
 
 test("only a website by its name over https is shown", () => {
