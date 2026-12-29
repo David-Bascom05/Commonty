@@ -197,7 +197,7 @@ impl Games {
             return Err("this device has not seen its settings. Start a new server, set it as the old one was, and put the backup on it under Worlds".into());
         }
         let settings = carried(g, &seen)?;
-        let made = self.make(src, g, settings, "any")?;
+        let made = self.make(src, g, settings, "any", "")?;
         let new = made["id"].as_str().unwrap_or_default().to_string();
         self.put_kept(&**src, &new, Some((id.to_string(), version)));
         self.put_later(src, &new);

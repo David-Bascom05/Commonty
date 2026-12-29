@@ -267,7 +267,9 @@ const RUNS_ON = {
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
 function ribbon(g, close) {
-  const fields = el("div", { className: "fields" }, ...settingsFields(g));
+  const name = el("c-field", { label: "Name", className: "own-name", maxlength: 33, placeholder: g.id, autocomplete: "off",
+    line: "What you and your friends see, in letters a to z and digits. Six characters of its own are put after it." });
+  const fields = el("div", { className: "fields" }, el("div", { className: "c-fields" }, name), ...settingsFields(g));
   const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
     options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   // what the choice means, by what is chosen
@@ -282,7 +284,7 @@ function ribbon(g, close) {
     start.disabled = true;
     refusal.hidden = true;
     try {
-      const s = await ask({ do: "create", game: g.id, settings: formValues(fields), placement: where.value });
+      const s = await ask({ do: "create", game: g.id, name: name.value, settings: formValues(fields), placement: where.value });
       servers = null;
       go("gameServer", { id: s.id });
     } catch (err) { refusal.textContent = String(err?.message ?? err); refusal.hidden = false; start.disabled = false; }

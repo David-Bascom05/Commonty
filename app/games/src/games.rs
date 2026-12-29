@@ -360,14 +360,17 @@ pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Val
 /// device can know it holds every record ever made for a plain name, so none
 /// is taken twice
 pub fn new_name(g: &Game, ending: [u8; 3]) -> String {
-    let mut base = label(&g.id);
-    base.truncate(33);
-    while base.ends_with('-') {
-        base.pop();
-    }
-    if base.is_empty() {
-        base = "server".into();
-    }
+    named(g, "", ending)
+}
+
+/// The same with the name its owner asked for, as an address has it
+fn named(g: &Game, asked: &str, ending: [u8; 3]) -> String {
+    let base = [asked, &g.id, "server"].into_iter().find_map(|n| {
+        let mut base = label(n);
+        base.truncate(33);
+        let base = base.trim_matches('-');
+        (!base.is_empty()).then(|| base.to_string())
+    }).unwrap_or_default();
     format!("{base}-{}", hex::encode(ending))
 }
 
@@ -1504,10 +1507,10 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         let g = catalogue().game(a["game"].as_str().unwrap_or_default()).ok_or("a game from the library")?;
-        self.make(src, g, settings_ask(&g.id, a)?, a["placement"].as_str().unwrap_or("any"))
+        self.make(src, g, settings_ask(&g.id, a)?, a["placement"].as_str().unwrap_or("any"), a["name"].as_str().unwrap_or_default())
     }
 
-    pub(crate) fn make(&'static self, src: &Arc<dyn Source>, g: &Game, settings: Value, place: &str) -> Result<Value, String> {
+    pub(crate) fn make(&'static self, src: &Arc<dyn Source>, g: &Game, settings: Value, place: &str, name: &str) -> Result<Value, String> {
         let key = src.ssh_key()?;
         let mut id = [0u8; 8];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
@@ -1516,7 +1519,7 @@ impl Games {
         let c = loop {
             let mut ending = [0u8; 3];
             getrandom::getrandom(&mut ending).map_err(|e| e.to_string())?;
-            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, place, &key)) {
+            match src.controller("game-create", &create_ask(&id, &named(g, name, ending), g, place, &key)) {
                 // a computer of theirs has that very name
                 Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
                 Ok(c) => break c,
@@ -3591,6 +3594,10 @@ mod tests {
         assert_eq!(disk_gib(g("terraria")), 20);
         assert_eq!(new_name(v, [0x3f, 0xa9, 0xc1]), "valheim-3fa9c1");
         assert_eq!(new_name(g("minecraft"), [0, 0, 1]), "minecraft-000001");
+        // a chosen one, as an address can have it, and never without the ending
+        assert_eq!(named(v, " Friday Night! ", [0, 0, 1]), "friday-night-000001");
+        assert_eq!(named(v, "🎲", [0, 0, 1]), "valheim-000001");
+        assert_eq!(named(v, &"a".repeat(80), [0, 0, 1]).len(), 40);
         assert_eq!(port(v, &json!({})), 2456);
         assert_eq!(port(g("minecraft"), &json!({ "SERVER_PORT": "25570" })), 25570);
     }

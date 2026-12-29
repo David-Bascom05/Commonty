@@ -85,8 +85,9 @@ opened on any router.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
   (test: `the_page_is_never_given_the_list_of_members`).
-- A new server starts with its owner alone: its name is the game's with a
-  random ending (`terraria-3fa9c1`), so no invite list or guest's grant made
+- A new server starts with its owner alone: its name is the one its owner
+  types when making it, else the game's, with a random ending
+  (`friday-night-3fa9c1`), so no invite list or guest's grant made
   before can be its own, whether or not this device holds it yet (tests:
   `with_no_lists_a_new_server_has_its_owner_alone` and the three by it).
 - An organisation's servers use the organisation's grants (decided
