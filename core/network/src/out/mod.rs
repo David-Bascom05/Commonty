@@ -1,6 +1,10 @@
 //! Internet through home (docs/design/network-way-out.md): a box as the way
 //! out for its owner's devices. Not switched on anywhere yet.
 
+#[cfg(target_os = "linux")]
+pub mod closed;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod device;
 pub mod frames;
 pub mod link;
 pub mod share;

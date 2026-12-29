@@ -4,6 +4,9 @@
 //   privnet way kernel <bind> <tun>       the box: an interface, for its system
 //   privnet way out <bind> <site>         the box: as the way out does it, with its limit
 //   privnet way device <bind> <box> <tun> [out]
+//   privnet way home <bind> <name server> a box that carries a device as Commonty does, to anywhere
+//   privnet way close <uid>                as root: that user's traffic nowhere but there (tests/network/way-out-device.py)
+//   privnet way through <bind> <box>       that device's own part; "off" on its input ends it
 //   privnet way far <ms> <netns> <tun> <netns> <tun>   a line this long, between two interfaces
 // IPv4 alone, so that it runs on a kernel without IPv6.
 // The box's own names and rules are left out: only how fast it goes is asked.
@@ -113,6 +116,69 @@ async fn whole(conn: Conn, fd: std::os::fd::OwnedFd) {
     loop {
         let n = fd.async_io(tokio::io::Interest::READABLE, |f| (&*f).read(&mut b)).await.unwrap();
         let _ = out.send(b[..n].to_vec().into()).await;
+    }
+}
+
+/// The box of `through`
+pub async fn home(args: &[String]) {
+    let names: SocketAddr = args[1].parse().unwrap();
+    let t = node("2", &args[0]).await;
+    println!("there");
+    while let Some(conn) = t.accept().await {
+        let (from_device, rx) = mpsc::channel(link::QUEUE);
+        let (tx, to_device) = mpsc::channel(link::QUEUE);
+        tokio::spawn(link::carry(conn, to_device, from_device));
+        let reach = Arc::new(move |a: SocketAddr| Some(if commonty_network::out::NAMES.contains(&a.ip()) { names } else { a }));
+        tokio::spawn(way::carry(commonty_network::out::DEVICE, rx, tx, Arc::new(Share::default()), reach, way::MOST));
+    }
+}
+
+struct Known(NodeKey);
+
+impl commonty_transport::Trust for Known {
+    fn check<'a>(&'a self, key: &'a NodeKey) -> futures_util::future::BoxFuture<'a, Option<commonty_transport::Peer>> {
+        let p = (*key == self.0).then(|| commonty_transport::Peer { kind: commonty_transport::Kind::Device, name: "it".into(), owner: String::new() });
+        Box::pin(async move { p })
+    }
+}
+
+async fn node(seed: &str, bind: &str) -> Arc<IrohTransport> {
+    let other = if seed == "2" { "1" } else { "2" };
+    let mut c = Config::new(seed_key(seed).to_bytes(), Arc::new(Known(NodeKey(public(&seed_key(other))))));
+    c.alpns = vec![link::ALPN.to_vec()];
+    c.bind = vec![bind.parse().unwrap()];
+    IrohTransport::bind(c).await.unwrap()
+}
+
+/// The device, as the person's own program with no rights
+pub async fn through(args: &[String]) {
+    use commonty_network::out::{closed, device};
+    let t = node("1", &args[0]).await;
+    // SAFETY: asks who runs this, no pointers
+    let fd = closed::open(unsafe { libc::getuid() }).unwrap();
+    let last = fd.try_clone().unwrap();
+    let at = NodeAddr { direct: vec![args[1].parse().unwrap()], ..NodeAddr::new(NodeKey(public(&seed_key("2")))) };
+    let (tell, mut is) = tokio::sync::watch::channel(device::Is::Trying);
+    let carried = tokio::spawn(device::carry(t, tokio::sync::watch::channel(at).1, fd, tell));
+    let off = tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new()).is_ok_and(|n| n > 0));
+    let says = async {
+        loop {
+            println!("{:?}", *is.borrow_and_update());
+            if is.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    tokio::select! {
+        off = off => if off.unwrap() {
+            carried.abort();
+            closed::open_again(last).unwrap();
+            println!("off");
+            std::process::exit(0);
+        } else {
+            std::future::pending::<()>().await
+        },
+        _ = says => {}
     }
 }
 

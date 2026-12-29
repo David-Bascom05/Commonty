@@ -38,6 +38,7 @@
  "network-mixed-feed": [186, 455],
  "network-vm": [165, 474],
  "network-way-out": [300, 450],
+ "network-way-out-device": [150, 450],
  "private-ci-vm": [30, 432],
  "public-ci-vm": [32, 740],
  "releases-now": [404, 389],

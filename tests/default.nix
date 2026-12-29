@@ -1454,6 +1454,9 @@ in
   # firewall and the home, the box and port 25 refused behind it; what else on
   # the box its program may not reach, and the most it can be made to hold
   network-way-out = vm "network" "way-out" { timeout = 1200; };
+  # the same from the device's side: everything that leaves it recorded, while
+  # the box, the app or the network goes away
+  network-way-out-device = vm "network" "way-out-device" { timeout = 900; };
   # the network that stays on while Commonty is locked, in a person's real
   # systemd session with a TPM: lock, close, sign out, restart, removal
   network-locked = vm "network" "locked" { timeout = 1800; };

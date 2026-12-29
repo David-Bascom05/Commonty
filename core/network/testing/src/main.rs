@@ -649,6 +649,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("vm") => return run_vm(&args[1..]),
         Some("way") if args[1] == "far" => return way::far(&args[2..]),
+        Some("way") if args[1] == "close" => return commonty_network::out::closed::close(args[2].parse().unwrap()).unwrap(),
         Some("issue") => return run_issue(&args[1..]),
         Some("tell-early") => return run_tell_early(&args[1]),
         _ => {}
@@ -659,6 +660,8 @@ fn main() {
         Some("box") => rt.block_on(run_box(&args[1..])),
         Some("device") => rt.block_on(run_device(&args[1..])),
         Some("forward") => rt.block_on(run_forward(&args[1..])),
+        Some("way") if args[1] == "home" => rt.block_on(way::home(&args[2..])),
+        Some("way") if args[1] == "through" => rt.block_on(way::through(&args[2..])),
         Some("way") => rt.block_on(way::run(&args[1..])),
         _ => eprintln!("privnet relay|issue|box|device|forward|vm|way ..."),
     }
