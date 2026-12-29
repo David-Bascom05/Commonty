@@ -24,6 +24,8 @@ struct Server {
     asleep: bool,
     // its runner is of box release 0.48
     old: bool,
+    // its system never answered since its start
+    stuck: bool,
     // its game gave up; a runner up to 0.49 starts one only after a stop
     failed: bool,
     console: Vec<String>,
@@ -56,6 +58,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
         vm: true,
         asleep: false,
         old: false,
+        stuck: false,
         failed: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
@@ -189,6 +192,13 @@ pub fn set(value: &Value) {
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
+    // Midgard started, and its system never answering (`gamesStuck`)
+    if value["gamesStuck"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
+        // as after any start, what was heard of it before is gone
+        let _ = games(&json!({ "do": "start", "id": "00000000000000a1" }));
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
+    }
     if value["gamesPlan"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.plan = Some(json!({ "restarts": [], "down": [], "warn": [30, 10, 1], "zone": [] })); }
     }
@@ -276,6 +286,7 @@ impl Source for Stand {
                 let node = format!("{}.david", e["name"].as_str().unwrap_or_default());
                 if let Some(s) = w.boxes.get_mut(&node) {
                     s.vm = e["running"] == true;
+                    s.stuck = false;
                     s.asleep = false;
                 }
                 Ok(e)
@@ -312,6 +323,14 @@ impl Source for Stand {
         let s = w.boxes.get_mut(&node).ok_or("no game server by that node on this box")?;
         if !s.vm && ask["req"].is_object() && ask["req"]["do"] != "status" {
             return Err(if s.asleep { "the server is asleep" } else { "the server is not running" }.into());
+        }
+        // the box's own answers for one that has not come up
+        if s.stuck && ask["req"].is_object() {
+            return match ask["req"]["do"].as_str() {
+                Some("status") => Ok(json!({ "vm": true, "spec": false, "status": null, "want_running": true, "asleep": false, "silent": 312, "game": s.game })),
+                Some("console") => Ok(json!({ "lines": [[0, "[\u{1b}[0;1;31mFAILED\u{1b}[0m] Failed to mount /home."], [1, "You are in emergency mode."]], "next": 2, "boot": true })),
+                _ => Err("the server has not come up yet".into()),
+            };
         }
         if let Some(v) = ask.get("box") {
             return match v["do"].as_str() {

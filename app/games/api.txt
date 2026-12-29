@@ -10,11 +10,13 @@ crate: pub mod prelude
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub at: u64
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub backups: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub came_up: bool
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub error: Option<String>
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub mods: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub plan: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub players: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub settings: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub silent_since: Option<u64>
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub status: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub worlds: Value
 crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited

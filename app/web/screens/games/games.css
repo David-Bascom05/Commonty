@@ -163,6 +163,7 @@
 .games-page .term .screen { height: clamp(200px, 45vh, 420px); }
 .games-page .term-note { margin: 0; padding: 4px 10px; color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
+.games-page .cmdline[hidden] { display: none; }
 .games-page .cmdline c-field { flex: 1; min-width: 0; }
 .games-page .term .c-term { border-radius: 0; outline: 0; } /* the whole screen shows the focus */
 .games-page .term .cmdline { margin: 0; padding: 4px 10px 10px; font: inherit; font-weight: 500; }

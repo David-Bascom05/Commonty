@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 // events or stale answers passed over before an answer, at most
@@ -30,6 +30,17 @@ impl Drop for Line {
         let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
         let _ = c.kill();
         let _ = c.wait();
+    }
+}
+
+/// Ends its line when dropped: a read waiting on it ends too
+pub struct Ends(Weak<Mutex<Child>>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        if let Some(c) = self.0.upgrade() {
+            let _ = c.lock().unwrap_or_else(|p| p.into_inner()).kill();
+        }
     }
 }
 
@@ -79,6 +90,11 @@ pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
 }
 
 impl Line {
+    /// What ends this line from another thread
+    pub fn ends(&self) -> Ends {
+        Ends(Arc::downgrade(&self.child))
+    }
+
     /// Why the line went quiet: what the pipe said when it ended (a
     /// refused connection, say), else that the VM did not answer in time
     fn quiet(&mut self) -> String {
