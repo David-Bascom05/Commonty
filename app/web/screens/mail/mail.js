@@ -435,8 +435,8 @@ async function read() {
   if (!now()) return;
   screen.shown = of;
   screen.next = l.next ?? null;
-  screen.entries = l.entries.slice(0, mine.want);
-  screen.ahead = l.entries.slice(mine.want);
+  screen.entries = deep ? l.entries.slice(0, mine.want) : l.entries;
+  screen.ahead = deep ? l.entries.slice(mine.want) : [];
   // (of the messages, so not over the drafts)
   screen.protection.hidden = !l.protectionWarning || view.folder === "drafts";
   screen.protection.text = l.protectionWarning || "";
