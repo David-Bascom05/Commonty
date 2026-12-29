@@ -62,3 +62,8 @@ test("a site's address for being shown", () => {
   assert.equal(showing("https://youtu.be/%22%3E"), "https://youtu.be/%22%3E");
   assert.equal(shapeOf(showing("https://youtu.be/dQw4w9WgXcQ")), "film");
 });
+
+test("no website is shown in a page on Android, whatever its address", () => {
+  assert.equal(showsHere("Mozilla/5.0 (Linux; Android 15; Pixel 8; wv) AppleWebKit/537.36"), false);
+  for (const agent of ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"]) assert.equal(showsHere(agent), true);
+});

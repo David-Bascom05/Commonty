@@ -1124,8 +1124,12 @@ A video, a map or another website shown in the page itself, as Notion's Embed
 - YouTube asks for a referrer and shows an error without one, so its videos may
   not play here; "Open in the browser" does.
 
-- Not run yet on Windows, Android or a Mac: the test needs xdotool. On Windows
-  (and in part on Android) the engine gives the framework's start scripts to
+- **Not on Android** until the frame test passes there: its engine runs the
+  framework's start scripts in every frame. The card has "Open in the browser"
+  instead of "Show here", the app refuses the command and serves nothing, and
+  the window's policy names no frame for it (`HERE` in `live.rs`).
+- Not run yet on Windows or a Mac: the test needs xdotool. **It must run once on
+  Windows before a release has this.** There the engine gives the framework's start scripts to
   frames too, so a website may learn the key the door asks for. What holds there
   is the rest: the door goes by the origin, no capability names a remote one,
   and what a command is given is sealed with a key that never leaves the
