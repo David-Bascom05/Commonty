@@ -144,7 +144,7 @@ export const files = {
     let holders = null; // { of, list, all }: who has the one picked, in a shared space
     let naming = null; // { name, fresh }: a name typed in its row
     let moving = null; // { list, at }: picking where to
-    let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
+    let drawnAs = "", drawnFor = "", drawn = 0; // how the body was last drawn whole, and with how many
     let busy = false; // the pointer holds something: nothing is drawn under it
     let shown = [];
     // what the files say inside, of the person's own (docs/design/search.md)
@@ -540,10 +540,12 @@ export const files = {
       // the same rows in the same order: each that says something else is
       // made again where it is
       const ids = [...now.keys()], before = [...was.keys()], how = JSON.stringify([look.grid, look.by, look.down]);
+      // a letter in the search changes thousands of rows: the list draws those in turns
+      const typed = drawnFor !== (drawnFor = `${view} ${p.query ?? ""}`) && ids.filter((n) => !was.has(n)).length + before.filter((n) => !now.has(n)).length > 200;
       const there = how === drawnAs && body.querySelector("[data-id]");
       const same = there && before.length === ids.length && ids.every((n, i) => n === before[i]);
       // in a list, new ones go in between and the others stay where they are
-      if (same || (there && !look.grid && ids.length < 2 * drawn + 50 && !filling() && weave(before, ids, was, make))) {
+      if (same || (there && !typed && !look.grid && ids.length < 2 * drawn + 50 && !filling() && weave(before, ids, was, make))) {
         for (const t of shown) {
           const e = made.get(idOf(t))?.e;
           if (!e) continue;

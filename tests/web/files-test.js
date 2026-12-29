@@ -1143,6 +1143,24 @@ tests["the grid is sorted from a menu"] = async () => {
   } finally { files.look({ grid: false, by: "name", down: false }); }
 };
 
+// counted in rows, not in time: what one letter makes before the page draws
+tests["a letter that changes thousands of rows makes only those near the view at once"] = async () => {
+  await fresh(Array.from({ length: 4000 }, (_, i) => `${i % 4 ? "plan" : "plan a"} ${String(i).padStart(4, "0")}.txt`));
+  const field = document.querySelector("c-header .search input"), here = () => all(".fs-list [data-id]");
+  const type = (q) => { field.value = q; field.dispatchEvent(new Event("input", { bubbles: true })); };
+  try {
+    type("plan a"); await until("the 1000 of them, all made", () => here().length === 1000);
+    const had = new Set(here());
+    type("plan");
+    const made = here().filter((r) => !had.has(r)).length;
+    check(`one letter less made ${made} rows at once`, made < 400);
+    await until("the rest in turns", () => here().length === 4000);
+    type("plan a");
+    check("one letter more leaves the others' rows to the turns", here().length < 400, here().length);
+    await until("the 1000 again", () => here().length === 1000);
+  } finally { type(""); }
+};
+
 async function run() {
   await until("the app", () => document.querySelector(".home-page, .apps"));
   for (const [name, test] of Object.entries(tests)) {
