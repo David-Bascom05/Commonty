@@ -269,12 +269,15 @@ mod files {
     fn a_large_file_is_attached_while_a_sync_holds_the_storage() {
         let tmp = tempfile::tempdir().unwrap();
         let d = unlocked(tmp.path());
-        let bytes: Vec<u8> = (0..MOST_BYTES + 5).map(|i| (i / 997) as u8).collect();
-        let sync = commonty_app_device::testing::hold_client(&d);
+        let bytes: Vec<u8> = (0..commonty_app_device::saves::MOST_BYTES + 5).map(|i| (i / 997) as u8).collect();
+        let mut sync = Some(commonty_app_device::testing::hold_client(&d));
         let (told, done) = std::sync::mpsc::channel();
         let files = std::thread::scope(|t| {
             t.spawn(|| told.send(["a.txt", "b.txt"].map(|n| keep_file(&d, n, &bytes).unwrap())).unwrap());
-            done.recv_timeout(std::time::Duration::from_secs(15)).expect("it waited for the sync")
+            done.recv_timeout(std::time::Duration::from_secs(15)).unwrap_or_else(|_| {
+                sync = None;
+                panic!("it waited for the sync")
+            })
         });
         let (one, two) = ("1".repeat(32), "2".repeat(32));
         let first = with_file(&d, &one, &files[0]);

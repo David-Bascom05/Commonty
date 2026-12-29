@@ -1221,7 +1221,7 @@ mod tests {
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
         let store = DeviceStore::new(Arc::new(OneDevice(d.clone())));
         let large: Vec<u8> = (0..MOST_BYTES + 5).map(|i| (i / 997) as u8).collect();
-        let sync = commonty_app_device::testing::hold_client(&d);
+        let mut sync = Some(commonty_app_device::testing::hold_client(&d));
         let (told, done) = std::sync::mpsc::channel();
         std::thread::scope(|t| {
             t.spawn(|| {
@@ -1229,7 +1229,10 @@ mod tests {
                 store.put_from("files/x/gone", 3, &mut &b"one"[..]).unwrap();
                 told.send(()).unwrap();
             });
-            done.recv_timeout(std::time::Duration::from_secs(15)).expect("it waited for the sync");
+            done.recv_timeout(std::time::Duration::from_secs(15)).unwrap_or_else(|_| {
+                sync = None;
+                panic!("it waited for the sync")
+            });
         });
         let there = || {
             assert!(store.has("files/x/large"));
