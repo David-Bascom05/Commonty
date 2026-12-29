@@ -182,9 +182,14 @@ fn open(d: &Device, name: &str, sum: u32) -> Result<Value, String> {
         return Err("This spreadsheet is too large to be changed here.".into());
     }
     // what was not saved when the app ended or was locked is done again
+    let fresh = |bytes| Ok::<_, String>(One { shown: at.clone(), journal: Journal::new(&at, base), name: at.clone(), base, book: Book::open(bytes).map_err(|e| e.0)? });
     let (mut one, back) = match kept::find(d, &at)? {
-        Some(found) => again(d, &at, base, bytes, found)?,
-        None => (One { shown: at.clone(), journal: Journal::new(&at, base), name: at, base, book: Book::open(bytes).map_err(|e| e.0)? }, Value::Null),
+        Some(found) => match again(d, &at, base, &bytes, found)? {
+            Some(back) => back,
+            // it stays where it is; what is done now is kept beside it
+            None => (fresh(bytes)?, json!({ "waits": true })),
+        },
+        None => (fresh(bytes)?, Value::Null),
     };
     one.shown = name.into();
     let one = Arc::new(Mutex::new(one));
@@ -225,26 +230,29 @@ fn placed(d: &Device, name: &str) -> Result<(String, Option<VersionId>), String>
 }
 
 // The steps kept, on the version they were made on: so each does what it did.
-// Where that can't be had any more, those since the last save on what is there
-// now, which the person is told
-fn again(d: &Device, name: &str, now: Option<VersionId>, bytes: Vec<u8>, found: kept::Found) -> Result<(One, Value), String> {
+// Where that is gone for good, those since the last save on what is there now,
+// which the person is told. None where it is only out of reach: nothing is changed
+fn again(d: &Device, name: &str, now: Option<VersionId>, bytes: &[u8], found: kept::Found) -> Result<Option<(One, Value)>, String> {
     let follow = |name: &str, base: Option<VersionId>| -> Result<_, String> { Ok(match base {
         Some(b) => d.read_copy()?.followed(name, b),
         None => (name.to_string(), None),
     }) };
     // (renamed and else as it was, its bytes are those that are there)
     let same = found.lines.is_empty() || now.is_some() && follow(&found.name, found.base)?.1 == now;
-    let first = if same { None } else { found.base.and_then(|v| version(d, &found.name, v)) };
+    let first = match found.base.filter(|_| !same).map(|v| version(d, &found.name, v)).transpose()? {
+        Some(Old::Away) => return Ok(None),
+        Some(Old::Here(b)) => Some(b),
+        Some(Old::Gone) | None => None,
+    };
     let moved = !same && first.is_none();
     // where what the file is based on was, and which version that is
     let (mut at, mut base) = if moved { (name.to_string(), now) } else { (found.name.clone(), found.base) };
     let mut lines = &found.lines[..];
-    let mut journal = Journal::new(&at, base);
     if moved {
         lines = &lines[lines.iter().rposition(|l| matches!(l, Line::Saved(..))).map_or(0, |i| i + 1)..];
-        kept::drop_of(d, &found.name, found.base)?;
     }
-    let mut book = Book::open(first.unwrap_or_else(|| bytes.clone())).map_err(|e| e.0)?;
+    let mut done = 0;
+    let mut book = Book::open(first.unwrap_or_else(|| bytes.to_vec())).map_err(|e| e.0)?;
     let mut short = found.short;
     for line in lines {
         match line {
@@ -256,7 +264,11 @@ fn again(d: &Device, name: &str, now: Option<VersionId>, bytes: Vec<u8>, found: 
             // nothing after it is what it was then
             Line::Did(_) => { short = true; break }
         }
-        journal.add(line);
+        done += 1;
+    }
+    let mut journal = if moved { Journal::new(&at, base) } else { Journal::again(&found, done) };
+    if moved {
+        lines[..done].iter().for_each(|l| journal.add(l));
     }
     if !(same && base.is_none()) {
         base = follow(&at, base)?.1;
@@ -267,16 +279,22 @@ fn again(d: &Device, name: &str, now: Option<VersionId>, bytes: Vec<u8>, found: 
         base = now;
         journal.add(&Line::Saved(name.into(), now.as_ref().map(show_version).unwrap_or_default()));
     }
-    let mut unkept = journal.keep(d, book.unsaved()).err();
-    if let Some(t) = &found.typing {
-        unkept = unkept.or(journal.typed(d, Some(t.clone())).err());
-    }
+    let unkept = if moved {
+        let kept = journal.keep(d, book.unsaved()).and_then(|()| found.typing.as_ref().map_or(Ok(()), |t| journal.typed(d, Some(t.clone()))));
+        // the old ones go once the new ones are on the disk, and not before
+        if kept.is_ok() && (&found.name, found.base) != (&at, now) {
+            kept::drop_of(d, &found.name, found.base)?;
+        }
+        kept.err()
+    } else {
+        journal.stands(d, book.unsaved(), short, found.typing.clone()).err()
+    };
     let mut back = back(&book, json!(found.typing));
     back["short"] = json!(short);
     back["moved"] = json!(moved);
     back["beside"] = json!(base != now);
     back["unkept"] = json!(unkept);
-    Ok((One { name: name.into(), shown: name.into(), base, book, journal }, back))
+    Ok(Some((One { name: name.into(), shown: name.into(), base, book, journal }, back)))
 }
 
 /// What a page is told of a book that comes back not saved, and of the cell
@@ -291,11 +309,19 @@ pub fn back(book: &Book, typing: Value) -> Value {
     out
 }
 
-fn version(d: &Device, name: &str, id: VersionId) -> Option<Vec<u8>> {
-    let (c, name) = (d.read_copy().ok()?, name.to_string());
-    let v = c.versions_of(&name).into_iter().find(|v| v.id == id && !c.is_forgotten(id))?;
+enum Old {
+    Here(Vec<u8>),
+    /// let go of, or none that is known: it won't be had again
+    Gone,
+    /// on no box that answers now
+    Away,
+}
+
+fn version(d: &Device, name: &str, id: VersionId) -> Result<Old, String> {
+    let (c, name) = (d.read_copy()?, name.to_string());
+    let Some(v) = c.versions_of(&name).into_iter().find(|v| v.id == id && !c.is_forgotten(id)) else { return Ok(Old::Gone) };
     // (a file on no box that answers is not waited for)
-    commonty_app_device::reads::within(commonty_app_device::reads::READ_DEADLINE, move || c.read_version(&v).map_err(|e| e.to_string())).ok()
+    Ok(commonty_app_device::reads::within(commonty_app_device::reads::READ_DEADLINE, move || c.read_version(&v).map_err(|e| e.to_string())).map_or(Old::Away, Old::Here))
 }
 
 // one of those open, worked on outside the sitting's memory

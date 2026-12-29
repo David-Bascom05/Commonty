@@ -329,3 +329,123 @@ fn what_the_first_version_kept_is_still_read() {
     assert_eq!((&out["short"], &out["typing"]["text"]), (&json!(false), &json!("4")));
     assert_eq!([(202, 0), (203, 0), (201, 1), (202, 1)].map(|(r, c)| look(&d, s, r, c)), [json!("a"), json!("b"), json!("c"), json!("Name")]);
 }
+
+fn base(d: &Device) -> String {
+    d.with_client(|c| Ok(show_version(&c.heads_of(N)[0].id))).unwrap()
+}
+
+#[test]
+fn changes_of_a_version_that_is_gone_stay_until_the_file_is_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[200, 0, "typed"]])).unwrap();
+    ask(&d, json!({ "do": "typing", "session": s, "sheet": "Budget", "row": 7, "column": 2, "text": "half" })).unwrap();
+    // as it was opened, and of a version nobody has any more
+    let (is, gone) = (base(&d), "987654321:9");
+    assert!(parse_version(gone).is_some());
+    let saves = d.saves(APP);
+    for part in ["0", "cell"] {
+        let b = saves.read_here(&format!("files/typed/{part}/{is}/{N}")).unwrap().unwrap();
+        saves.keep_here(&format!("files/typed/{part}/{gone}/{N}"), &b).unwrap();
+        saves.let_go_here(&format!("files/typed/{part}/{is}/{N}")).unwrap();
+    }
+    saves.keep_here("files/typed", json!([[N, gone]]).to_string().as_bytes()).unwrap();
+    // what is there now does not open: once and again
+    d.save_file(N, b"no workbook at all").unwrap();
+    let d = ended(d, tmp.path());
+    for _ in 0..2 {
+        assert!(ask(&d, json!({ "do": "open", "name": N, "sum": commonty_sheets::sum(b"no workbook at all") })).is_err());
+        assert!(kept(&d) && d.saves(APP).read_here(&format!("files/typed/0/{gone}/{N}")).unwrap().is_some());
+    }
+    // it does again: they are in it, on the disk by its own version, and the old ones gone
+    d.save_file(N, FILE).unwrap();
+    let (s, out) = back(&d);
+    assert_eq!((look(&d, s, 200, 0), &out["moved"], &out["typing"]["text"], &out["unsaved"]), (json!("typed"), &json!(true), &json!("half"), &json!(true)));
+    assert!(d.saves(APP).read_here(&format!("files/typed/0/{gone}/{N}")).unwrap().is_none() && here(&d).len() == 3);
+    let d = ended(d, tmp.path());
+    let (s, out) = back(&d);
+    assert_eq!((look(&d, s, 200, 0), &out["moved"], &out["typing"]["text"]), (json!("typed"), &json!(false), &json!("half")));
+}
+
+#[test]
+fn changes_of_a_version_out_of_reach_wait_for_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    // (what is saved goes behind what is there, in the one file)
+    let bytes = |d: &Device| std::fs::read_dir(d.storage_dir().join("cache")).unwrap().next().unwrap().unwrap().path();
+    let first = std::fs::metadata(bytes(&d)).unwrap().len() as usize;
+    let s = opened(&d);
+    set(&d, s, json!([[200, 0, "typed"]])).unwrap();
+    let is = base(&d);
+    let mut other = Book::open(FILE.to_vec()).unwrap();
+    other.set(0, &[(210, 0, "theirs".into())], Order::Mdy, 46382.5).unwrap();
+    d.save_file(N, &other.save().unwrap()).unwrap();
+    let d = ended(d, tmp.path());
+    // the bytes of the first version can't be read now, and no box has them
+    let turn = |d: &Device| {
+        let mut b = std::fs::read(bytes(d)).unwrap();
+        b[first / 2..first].iter_mut().for_each(|b| *b ^= 0xff);
+        std::fs::write(bytes(d), b).unwrap();
+    };
+    turn(&d);
+    assert!(matches!(version(&d, N, parse_version(&is).unwrap()), Ok(Old::Away)));
+    let (s, out) = back(&d);
+    assert_eq!((&out, look(&d, s, 210, 0), look(&d, s, 200, 0)), (&json!({ "waits": true }), json!("theirs"), json!("")));
+    assert!(kept(&d) && d.saves(APP).read_here(&format!("files/typed/0/{is}/{N}")).unwrap().is_some());
+    // what is done meanwhile is kept beside it, and saved
+    set(&d, s, json!([[211, 0, "meanwhile"]])).unwrap();
+    let d = ended(d, tmp.path());
+    let (s, out) = back(&d);
+    assert_eq!((look(&d, s, 211, 0), &out["unsaved"]), (json!("meanwhile"), &json!(true)));
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert!(kept(&d));
+    // within reach again: it is back
+    turn(&d);
+    let (s, out) = back(&d);
+    assert_eq!((look(&d, s, 200, 0), &out["unsaved"], &out["beside"], &out["short"]), (json!("typed"), &json!(true), &json!(true), &json!(false)));
+}
+
+// at any moment of an opening: what is kept is as whole as before
+#[test]
+fn a_lock_while_the_file_opens_loses_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[200, 0, "typed"]])).unwrap();
+    ask(&d, json!({ "do": "typing", "session": s, "sheet": "Budget", "row": 7, "column": 2, "text": "half" })).unwrap();
+    let at = std::time::Instant::now();
+    back(&d);
+    let whole = at.elapsed();
+    for i in 0..60 {
+        std::thread::scope(|t| {
+            t.spawn(|| { let _ = ask(&d, json!({ "do": "open", "name": N, "sum": commonty_sheets::sum(FILE) })); });
+            std::thread::sleep(whole * i / 60);
+            d.lock(Why::Asked);
+        });
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(here(&d).len(), 3, "{i}: nothing is put aside or gone: {:?}", here(&d));
+    }
+    let (s, out) = back(&d);
+    assert_eq!((look(&d, s, 200, 0), &out["typing"]["text"], &out["short"]), (json!("typed"), &json!("half"), &json!(false)));
+}
+
+#[test]
+fn one_of_a_newer_version_is_left_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[200, 0, "typed"]])).unwrap();
+    let steps = here(&d).into_iter().max_by_key(|p| std::fs::metadata(p).unwrap().len()).unwrap();
+    let was = std::fs::read(&steps).unwrap();
+    let mut newer = was.clone();
+    newer[7] += 1;
+    std::fs::write(&steps, &newer).unwrap();
+    let d = ended(d, tmp.path());
+    let e = ask(&d, json!({ "do": "open", "name": N, "sum": commonty_sheets::sum(FILE) })).unwrap_err();
+    assert!(e.contains("newer version") && kept(&d), "{e}");
+    assert_eq!(std::fs::read(&steps).unwrap(), newer);
+    std::fs::write(&steps, &was).unwrap();
+    let (s, _) = back(&d);
+    assert_eq!(look(&d, s, 200, 0), json!("typed"));
+}
