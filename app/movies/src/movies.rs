@@ -1040,6 +1040,54 @@ fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the person's own library here is as the last sync left it: a link
+/// says what a film is also on a device that never showed Movies. And the turn
+/// of who reads: a second one waits for what the first reads.
+#[derive(Default)]
+struct UpToDate(bool, Arc<Mutex<()>>);
+impl OfSitting for UpToDate {
+    const APP: &'static str = "movies";
+}
+pub(crate) fn read_later(device: &Device) {
+    if let Some(s) = device.this_sitting() { s.memory(|u: &mut UpToDate| u.0 = false); }
+}
+/// The person's own library with what their other devices wrote in it.
+pub(crate) fn library_now(device: &Device) -> Result<Arc<RwLock<Movies>>, String> {
+    let sitting = device.this_sitting().ok_or("Commonty is locked")?;
+    let o = opened(device, ME)?;
+    let turn = sitting.memory(|u: &mut UpToDate| u.1.clone()).ok_or("Commonty is locked")?;
+    let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
+    // set before it is read: what comes meanwhile is read again
+    if !sitting.memory(|u: &mut UpToDate| std::mem::replace(&mut u.0, true)).ok_or("Commonty is locked")? {
+        let store = Store(device);
+        if let Err(e) = refresh(&o, &store, &Mine(&store)) {
+            sitting.memory(|u: &mut UpToDate| u.0 = false);
+            return Err(e);
+        }
+    }
+    Ok(o.lib)
+}
+/// Part of a film for its link, while the film still is those bytes.
+pub(crate) fn part_of(device: &Device, video: &str, content: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
+    let o = opened(device, ME)?;
+    if o.lib.read().unwrap_or_else(|e| e.into_inner()).library().videos.get(video).is_none_or(|v| v.content != content) { return Err("it changed meanwhile".into()); }
+    Ok(range(&o, &Store(device), video, start, len)?.0)
+}
+/// A picture of the library, read with the library free.
+pub(crate) fn picture_of(device: &Device, name: &str) -> Result<Vec<u8>, String> {
+    let lib = opened(device, ME)?.lib;
+    if let Some(a) = lib.read().unwrap_or_else(|e| e.into_inner()).art_local(name) { return Ok(a.to_vec()); }
+    let bytes = Store(device).get(&Movies::art_object(name)?)?;
+    let kept = lib.read().unwrap_or_else(|e| e.into_inner()).keep_art(name, bytes);
+    Ok(kept.to_vec())
+}
+/// A film's subtitles, by the name they are stored under.
+pub(crate) fn subtitle_of(device: &Device, stored: &str) -> Result<Vec<u8>, String> {
+    let text = Store(device).get(stored)?;
+    if text.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("a subtitle too large".into()); }
+    Ok(text)
+}
+
 // Every picture the screens draw, kept on this device, read with the library free
 fn fetch_art(o: &Opened, b: &dyn Blobs) {
     let missing = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_missing();

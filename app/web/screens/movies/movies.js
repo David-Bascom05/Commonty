@@ -10,7 +10,8 @@ import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, size } from "../../app.js";
+import { invoke, go, fail, toast, size, when } from "../../app.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
 import { currentSpace } from "../../space.js";
 
@@ -22,6 +23,8 @@ const scheme = (() => {
 const spaceId = () => currentSpace()?.id ?? null;
 const ask = (action) => invoke("movies", { action: { space: spaceId(), ...action } });
 
+// a link to a film of one's own, for people without Commonty, once one would open
+let linking = false;
 // the last answer, drawn at once on the next visit; the session's token
 let lib = null;
 let libSpace;
@@ -200,6 +203,8 @@ export const movies = {
   frame: "app",
   service: "Movies",
   render(p) {
+    linksWith({ invoke, fail, size, when, go });
+    offered().then(({ on }) => { linking = on; });
     // a place can open the Films or Shows tab (`tab`); anything else keeps the person's own
     if (["all", "films", "shows"].includes(p?.tab)) tab = p.tab;
     if (typeof p?.title === "string" && p.title) wantTitle = p.title;
@@ -328,6 +333,7 @@ async function openTitle(id, at, quiet = false) {
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
+    linking && !show && next && !lib?.space?.shared ? outline("Copy link", () => { linksWith({ invoke, fail, size, when, go }); linkPopup("movies", [`film/${t.id}`]); }) : null,
     may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),

@@ -21,7 +21,7 @@ export const links = {
       drawn = now;
       if (!view.links.length) { body.replaceChildren(el("c-empty", { icon: "link", title: "No links", line: "Copy link on a file, a folder or an album lets anyone open it in a browser." })); return; }
       body.replaceChildren(el("div", { className: "card rows" }, ...view.links.map((l) => {
-        const row = el("c-row", { icon: { photos: "photos", music: "list", pages: "pages", passwords: "lock" }[l.app] ?? (l.from[0]?.endsWith("/") ? "folder" : "file"), title: l.title, meta: about(l),
+        const row = el("c-row", { icon: { photos: "photos", music: "list", pages: "pages", passwords: "lock", movies: "film" }[l.app] ?? (l.from[0]?.endsWith("/") ? "folder" : "file"), title: l.title, meta: about(l),
           ...(l.state === "ending" || l.state === "opened" ? {} : { action: "End", action2: "Copy" }) });
         row.onaction = async () => { endLink(l, draw); };
         row.onaction2 = async () => { if (!await copyLink(l)) toast("The link could not be copied", { tone: "error" }); };

@@ -20,7 +20,8 @@ what is shown and how its page draws it.
 | Passwords: Sends made in a Bitwarden app (passwords.md) | to do |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
 | Pages: a page, alone or with the pages inside (`app/pages/src/pages_shown.rs`) | built |
-| Movies: a film | to do |
+| Movies: a film of one's own (`app/movies/src/movies_links.rs`) | built |
+| Movies: a season; a film of an organisation's library; a copy every browser plays | to do |
 
 ## How it works
 
@@ -230,6 +231,26 @@ What waits whole is never dropped for its age.
 | --- | --- |
 | A link shows a page inside that was not chosen, or a comment | the two tests named in pages.md, T13 |
 | A page's words are run by a stranger's browser | `tests/links/page.mjs`, `written` |
+
+## Movies
+
+- A film is given as it was added, byte for byte, called by its title and year
+  and not by its file's name. Its subtitles go beside it, each a file of its
+  own, so one that is added later does not send the film again.
+- The page starts no film by itself, shows a picture out of the film before it
+  plays and offers the subtitles by their language. TMDB's posters and words are
+  not in a link: they are not the person's to give.
+- Nothing of what the person did with the film is in it: not whether or how far
+  it was watched, no stars, no list.
+- **Not every browser plays every film.** The page says when this one has no
+  such sound, as Chrome has none for AC-3, or cannot play it, and always offers
+  the download. Making a copy that plays anywhere is Later.
+- The link follows the film. One in Trash is shown to nobody.
+
+| Threat | Test |
+| --- | --- |
+| A link tells what its owner watched, or of films beside it; gives what is TMDB's | `a_film_opens_as_it_was_added_and_tells_nothing_of_who_watched_it` |
+| A film's name, subtitles or kind are run by a stranger's browser | `tests/links/page.mjs`, `movies` |
 
 ## Passwords
 

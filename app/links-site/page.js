@@ -60,6 +60,7 @@ function shown(got) {
   // photos are shown by their pictures, in the order they were taken
   list.photos = got.kind === "photos";
   for (const i of list.items) for (const small of ["tile", "screen", "songs", "lines", "rows"]) if (!sound(i.parts[small])) delete i.parts[small];
+  list.film = got.kind === "movies" ? list.items.find((i) => kindOf(i.name) === "video") ?? null : null;
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
@@ -71,6 +72,7 @@ function shown(got) {
   if (list.opens && list.items.length && !list.coming) once();
   else if (got.kind === "music" && list.items[0]?.parts.songs) songs(list.items[0]);
   else if (got.kind === "pages" && list.items[0]?.parts.lines) written(list.items[0]);
+  else if (list.film && !list.coming && !list.adds) one([list.film], 0);
   else if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
   if (list.coming) more(opened);
 }
@@ -274,10 +276,14 @@ function plays() {
 
 const blob = async (part, type, signal) => URL.createObjectURL(new Blob(await opened.whole(part, signal), { type }));
 
+// a language's own name in the reader's, or its letters as they came
+const language = (l) => { try { return new Intl.DisplayNames(undefined, { type: "language" }).of(l); } catch { return l; } };
+
 function one(among, n) {
   const item = among[n], part = item.parts.whole, kind = kindOf(item.name), type = TYPES[endOf(item.name)];
   const left = new AbortController(), { signal } = left;
   let url = null, token = null;
+  const urls = [];
   const stage = el("div", { className: "lk-stage" }, el("span", { className: "c-spin" }));
   const none = (said) => { if (!signal.aborted) stage.replaceChildren(el("div", { className: "lk-none" }, icon(iconOf(item.name), 40), el("b", { text: base(item.name) }), el("span", { text: said ?? size(part.size) }))); };
   const act = (label, ic, onclick, cls = "") => el("c-iconbutton", { icon: ic, label, onclick, className: cls });
@@ -303,8 +309,22 @@ function one(among, n) {
     from = null;
     if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y) && (window.visualViewport?.scale ?? 1) < 1.05) step(x < 0 ? 1 : -1);
   }, { passive: true });
-  close = () => { left.abort(); removeEventListener("keydown", keys); playing.delete(token); if (url) URL.revokeObjectURL(url); };
+  close = () => { left.abort(); removeEventListener("keydown", keys); playing.delete(token); for (const u of url ? [url, ...urls] : urls) URL.revokeObjectURL(u); };
 
+  // a film: its subtitles, a picture before it plays, and what this browser cannot do with it
+  const film = async (e) => {
+    const { about, parts: { tile } } = item, codec = typeof about?.sound === "string" && /^[\w.-]{1,40}$/.test(about.sound) ? about.sound : "";
+    const silent = typeof about?.sound === "string" && !["mp4", "webm"].some((c) => codec && e.canPlayType(`audio/${c}; codecs="${codec}"`));
+    const words = list.items.filter((i) => endOf(i.name) === "vtt" && typeof i.about?.language === "string" && i.parts.whole.size <= MOST_TEXT);
+    e.addEventListener("loadedmetadata", () => { if (!e.videoWidth) none("This browser can't play it. Download it to watch it."); }, { once: true });
+    const told = el("p", { className: "lk-silent", role: "status" });
+    const say = (what) => { told.textContent = [told.textContent, what].filter(Boolean).join(" "); if (!told.isConnected) stage.append(told); };
+    if (silent) say("This browser plays it without sound. Download it to hear it.");
+    const own = (u) => { if (signal.aborted) URL.revokeObjectURL(u); else urls.push(u); return u; };
+    if (tile) blob(tile, "image/jpeg", signal).then((u) => { e.poster = own(u); }).catch(() => {}); // only the picture before it plays
+    for (const w of words) blob(w.parts.whole, "text/vtt", signal).then((u) => { e.append(el("track", { kind: "subtitles", src: own(u), srclang: w.about.language, label: language(w.about.language) })); })
+      .catch(() => { if (!signal.aborted) say(`The subtitles (${language(w.about.language)}) could not be loaded.`); });
+  };
   const put = (e, src) => { e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(e); };
   const text = async () => {
     const got = new TextDecoder("utf-8", { fatal: true });
@@ -320,9 +340,11 @@ function one(among, n) {
         token = crypto.randomUUID();
         playing.set(token, { part, type, signal });
         put(e, `/_/play/${token}`);
+        if (item === list.film) film(e);
       } else if (part.size <= MOST_SHOWN) {
         url = await blob(part, type, signal);
         put(e, url);
+        if (item === list.film) film(e);
       } else none();
     } else if (kind === "picture" && item.parts.screen) {
       // made to be looked at, and shown where the browser has no HEIC
