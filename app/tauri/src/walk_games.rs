@@ -135,6 +135,8 @@ pub struct Stand;
 static SILENT: AtomicBool = AtomicBool::new(false);
 // or nothing to anyone, not even how it is (`gamesMute`)
 static MUTE: AtomicBool = AtomicBool::new(false);
+// quiet's game answers the query: three play, and it names one
+static COUNTED: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
 // the controller answers as those up to 0.48 do (`gamesOld`)
@@ -202,6 +204,7 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesCounted"].as_bool() { COUNTED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesGuestsClosed"].as_bool() { CLOSED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
@@ -357,6 +360,7 @@ impl Source for Stand {
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old && node != "county.david", "planned": s.plan.as_ref().map(planned) }),
             // a game that does not say who is on
+            "players" if node == "quiet.david" && COUNTED.load(Ordering::SeqCst) => json!({ "players": ["ana"], "on": 3 }),
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
             "mods" if s.old => return Err("this game takes no mods".into()),

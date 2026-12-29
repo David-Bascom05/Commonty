@@ -9,6 +9,7 @@ pub mod ids;
 pub mod mods;
 pub mod packs;
 pub mod players;
+pub mod query;
 pub mod rcon;
 pub mod serve;
 pub mod shipped;

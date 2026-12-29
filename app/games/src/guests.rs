@@ -237,7 +237,9 @@ impl GuestsExt for Device {
         s["planned"] = status.as_ref().map(|v| v["planned"].clone()).unwrap_or(Value::Null);
         s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
-            s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map_or(Value::Null, |v| v["players"].clone());
+            let on = self.game_ask(thing, &node, json!({ "do": "players" })).unwrap_or_default();
+            s["online"] = on["players"].clone();
+            s["on"] = on["on"].clone();
             s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| crate::games::mods_shown(game, &v)).unwrap_or(json!([]));
             s["modded"] = json!(game.and_then(|g| g.mods.as_ref()).map(|m| m.players));
         }
