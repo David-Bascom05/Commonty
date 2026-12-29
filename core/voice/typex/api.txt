@@ -29,6 +29,7 @@ crate::clipboard: impl Drop for Clip
 crate::clipboard: pub fn paste(display: Option<&str>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>
 crate::front: impl Typer
 crate::front: impl Typer :: pub fn go_to(&mut self, window: u64, wait: Duration) -> bool
+crate::front: impl Typer :: pub fn rub_out(&mut self, n: usize, still: &dyn Fn() -> bool) -> Result<(), Error>
 crate::front: impl Typer :: pub fn select_back(&mut self, n: usize, still: &dyn Fn() -> bool) -> Result<(), Error>
 crate::front: impl Typer :: pub fn to_the_end(&mut self) -> Result<(), Error>
 crate::front: impl Typer :: pub fn window(&self) -> Option<u64>

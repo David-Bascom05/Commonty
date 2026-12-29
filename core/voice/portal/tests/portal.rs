@@ -546,3 +546,110 @@ fn the_version_of_kde_s_window_manager_is_read_and_no_other_desktop_has_one() {
     });
     assert_eq!([kwin(Some(&bus.1)), kwin(Some(&bus.1)), kwin(Some(&bus.1))], [Some((6, 6)), Some((7, 0)), None]);
 }
+
+/// One thing on the accessibility bus: its role, its states, what hangs on it, and a text with a cursor
+#[derive(Default, Clone)]
+struct Node {
+    role: u32,
+    states: Vec<u32>,
+    on_it: Vec<&'static str>,
+    text: &'static str,
+    caret: i32,
+    selected: Option<(i32, i32)>,
+}
+
+const ACTIVE: u32 = 1;
+const EDITABLE: u32 = 7;
+const FOCUSED: u32 = 12;
+const SHOWING: u32 = 25;
+
+/// Answers for the registry and every app; "/hangs" takes a question and never answers it
+fn accessibility(bus: &Bus, nodes: Vec<(&'static str, Node)>) -> Arc<Mutex<HashMap<&'static str, Node>>> {
+    let nodes = Arc::new(Mutex::new(HashMap::from_iter(nodes)));
+    let conn = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().name("org.a11y.Bus").unwrap().name("org.a11y.atspi.Registry").unwrap().build().unwrap();
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::MethodCall).build();
+    let calls = MessageIterator::for_match_rule(rule, &conn, Some(256)).unwrap();
+    let (address, here) = (bus.1.clone(), nodes.clone());
+    std::thread::spawn(move || for m in calls.flatten() {
+        let (h, me) = (m.header(), conn.unique_name().unwrap().to_string());
+        let (Some(path), Some(member)) = (h.path().map(|p| p.to_string()), h.member().map(|m| m.to_string())) else { continue };
+        if path == "/hangs" {
+            continue;
+        }
+        let known = here.lock().unwrap().get(path.as_str()).cloned();
+        let _ = match (member.as_str(), known) {
+            ("GetAddress", _) => conn.reply(&h, &address),
+            ("GetChildren", Some(n)) => conn.reply(&h, &n.on_it.iter().map(|p| (me.clone(), ObjectPath::try_from(*p).unwrap())).collect::<Vec<_>>()),
+            ("GetState", Some(n)) => {
+                let mut bits = vec![0u32; 2];
+                n.states.iter().for_each(|s| bits[(s / 32) as usize] |= 1 << (s % 32));
+                conn.reply(&h, &bits)
+            }
+            ("GetRole", Some(n)) => conn.reply(&h, &n.role),
+            ("Get", Some(n)) => {
+                let (_, what): (String, String) = m.body().deserialize().unwrap();
+                conn.reply(&h, &if what == "Name" { Value::from(path.trim_start_matches('/').replace('_', "-")) } else { Value::from(n.caret) })
+            }
+            ("GetNSelections", Some(n)) => conn.reply(&h, &i32::from(n.selected.is_some())),
+            ("GetSelection", Some(n)) => conn.reply(&h, &n.selected.unwrap()),
+            ("GetText", Some(n)) => {
+                let (from, to): (i32, i32) = m.body().deserialize().unwrap();
+                conn.reply(&h, &n.text.chars().skip(from as usize).take((to - from) as usize).collect::<String>())
+            }
+            _ => continue,
+        };
+    });
+    nodes
+}
+
+#[test]
+fn the_app_in_front_and_its_field_are_what_the_app_says() {
+    use commonty_voice_portal::front::{front, secret, Kind};
+    let long = std::time::Duration::from_secs(2);
+    let bus = bus();
+    let at = Some(bus.1.as_str());
+    assert!(front(at, long).is_none(), "nothing answers");
+    let on = |on_it: &[&'static str], states: &[u32]| Node { on_it: on_it.to_vec(), states: states.to_vec(), ..Node::default() };
+    let field = |role, states: &[u32]| Node { role, states: [states, &[FOCUSED, SHOWING]].concat(), text: "Good day", caret: 4, ..Node::default() };
+    let nodes = accessibility(&bus, vec![
+        ("/org/a11y/atspi/accessible/root", on(&["/hangs", "/behind", "/soffice"], &[])),
+        ("/behind", on(&["/behind/window"], &[])),
+        ("/behind/window", on(&["/behind/secret"], &[SHOWING])),
+        ("/behind/secret", field(40, &[EDITABLE])),
+        ("/soffice", on(&["/window"], &[])),
+        ("/window", on(&["/hidden", "/frame"], &[ACTIVE, SHOWING])),
+        // what is not shown is not looked into; what says nothing of itself is (a browser's page); a frame says it has the keyboard too
+        ("/hidden", on(&["/behind/secret"], &[EDITABLE])),
+        ("/frame", on(&["/silent"], &[FOCUSED, SHOWING])),
+        ("/silent", on(&["/field"], &[])),
+        ("/field", field(61, &[EDITABLE])),
+    ]);
+    let set = |path, node| drop(nodes.lock().unwrap().insert(path, node));
+    let f = front(at, long).unwrap();
+    assert_eq!(f.app, "soffice");
+    let there = f.field(long).unwrap();
+    assert_eq!((there.kind, there.before(1).as_deref(), there.before(99).as_deref()), (Kind::Text, Some("d"), Some("Good")));
+    // a text that is selected goes when something is typed; LibreOffice says of a cursor that it selects nothing
+    set("/field", Node { selected: Some((0, 4)), ..field(61, &[EDITABLE]) });
+    assert_eq!(there.before(1), None);
+    set("/field", Node { selected: Some((4, 4)), ..field(61, &[EDITABLE]) });
+    assert_eq!(there.before(1).as_deref(), Some("d"));
+    assert!(!secret(at)());
+    for (role, states, kind) in [(40, vec![EDITABLE], Some(Kind::Password)), (60, vec![], Some(Kind::Terminal)), (43, vec![], Some(Kind::Other)), (95, vec![], Some(Kind::Other)), (61, vec![], Some(Kind::Other)), (95, vec![EDITABLE], Some(Kind::Text)), (39, vec![], None)] {
+        set("/field", field(role, &states));
+        let there = f.field(long);
+        assert_eq!(there.as_ref().map(|f| f.kind), kind, "{role}");
+        assert!(kind == Some(Kind::Text) || there.is_none_or(|f| f.before(1).is_none()), "nothing is read of it");
+        assert_eq!(secret(at)(), kind == Some(Kind::Password));
+    }
+    // two that say they are in front; none; an X program's frame, which another draws
+    set("/behind/window", on(&[], &[ACTIVE]));
+    assert!(front(at, long).is_none());
+    set("/behind/window", on(&[], &[]));
+    set("/window", on(&[], &[]));
+    assert!(front(at, long).is_none());
+    set("/org/a11y/atspi/accessible/root", on(&["/mutter_x11_frames"], &[]));
+    set("/mutter_x11_frames", on(&["/behind/window"], &[]));
+    set("/behind/window", on(&[], &[ACTIVE]));
+    assert!(front(at, long).is_none());
+}

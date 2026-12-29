@@ -76,7 +76,7 @@ const TAKES_LINES: &[&str] = &[
     // Linux: window classes and desktop file names
     "thunderbird", "thunderbird_thunderbird", "org.mozilla.Thunderbird", "net.thunderbird.Thunderbird", "Evolution", "org.gnome.Evolution", "Geary",
     "org.gnome.Geary", "kmail", "org.kde.kmail2", "libreoffice", "libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-draw", "soffice",
-    "ONLYOFFICE", "org.onlyoffice.desktopeditors",
+    "ONLYOFFICE", "org.onlyoffice.desktopeditors", "gnome-text-editor", "org.gnome.TextEditor", "gedit",
     // Windows: the program, without ".exe"
     "WINWORD", "OUTLOOK", "olk", "EXCEL", "POWERPNT", "ONENOTE", "soffice.bin", "wordpad",
     // Macs: as `mac_app` names them

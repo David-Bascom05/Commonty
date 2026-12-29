@@ -233,7 +233,7 @@ fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Re
     let run = rec.start(Kind::Dictation, None).unwrap();
     drop(rec);
     let s = sitting(d).unwrap();
-    let mut host = host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere, typist: None, spoken: None, secret: false, later: None };
+    let mut host = host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false };
     host.finish(run, None)
 }
 
@@ -348,7 +348,7 @@ fn the_shortcut_neither_ends_nor_types_a_meeting() {
     let (mut types, mut chord) = (Types(vec![]), Dictator::default());
     let s = std::time::Duration::from_secs;
     for (edge, at) in [(Edge::Down, s(1)), (Edge::Up, s(3)), (Edge::Down, s(5)), (Edge::Up, s(5)), (Edge::Down, s(7)), (Edge::Up, s(9))] {
-        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types, typist: None, spoken: None, secret: false, later: None }, edge, at);
+        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, edge, at);
     }
     assert!(types.0.is_empty(), "{:?}", types.0);
     assert_eq!(recorder(&d).unwrap().recording().map(|r| r.0), Some(Kind::Meeting), "it goes on");
@@ -411,7 +411,7 @@ fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
         // as the shortcut begins one
         let run = begin_as(&d, Kind::Dictation);
         let (mut p, mut chord) = (Waits(&d, what, false, vec![]), Dictator::holding(run, Some("Firefox".into())));
-        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p, typist: None, spoken: None, secret: false, later: None }, Edge::Up, std::time::Duration::from_secs(3));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, Edge::Up, std::time::Duration::from_secs(3));
         assert!(p.2, "it waited");
         assert_eq!(p.3.len(), typed, "{what}: {:?}", p.3);
         if !s.now() && d.this_sitting().is_none() {
@@ -440,7 +440,7 @@ fn the_shortcuts_thread_of_a_sitting_that_is_over_leaves_the_next_ones_recording
     windows::run(&before);
     // nor does a key let go that late end it, though both are the first of their sitting
     let mut chord = Dictator::holding(run, None);
-    chord.edge_at(&mut host::Hosted { sitting: &before, id: &id, platform: &mut Nowhere, typist: None, spoken: None, secret: false, later: None }, Edge::Up, std::time::Duration::from_secs(2));
+    chord.edge_at(&mut host::Hosted { sitting: &before, id: &id, platform: &mut Nowhere, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, Edge::Up, std::time::Duration::from_secs(2));
     assert_eq!(ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().map(|t| t.contains("Good morning.")), Some(true));
 }
 
@@ -618,7 +618,7 @@ fn what_is_said_into_a_password_field_is_typed_and_kept_nowhere() {
             let sitting = sitting(&d).unwrap();
             let (mut field, mut chord) = (Field(vec![press, end], types, vec![]), Dictator::default());
             let mut at = |field: &mut Field, edge, at| {
-                chord.edge_at(&mut host::Hosted { sitting: &sitting, id: &id, platform: field, typist: None, spoken: None, secret: false, later: None }, edge, at)
+                chord.edge_at(&mut host::Hosted { sitting: &sitting, id: &id, platform: field, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, edge, at)
             };
             at(&mut field, Edge::Down, s(1));
             at(&mut field, Edge::Up, s(3));
@@ -672,7 +672,7 @@ fn a_password_field_that_gets_the_keyboard_after_the_press_ends_the_recording_an
     let kept = || Own::new(&d).list(commonty_voice::api::HISTORY).names.len();
     let notice = || ask(&d, json!({ "do": "status" })).unwrap()["notice"].as_str().unwrap_or("").to_string();
     let mut at = |there: &mut Changes, edge, at| {
-        chord.edge_at(&mut host::Hosted { sitting: &sitting, id: &id, platform: there, typist: None, spoken: None, secret: false, later: None }, edge, at)
+        chord.edge_at(&mut host::Hosted { sitting: &sitting, id: &id, platform: there, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, edge, at)
     };
     // tapped in an ordinary field, then clicked into the other one: the second tap may never be heard of
     at(&mut there, Edge::Down, s(1));
@@ -726,7 +726,7 @@ fn where_no_field_answers_a_text_is_kept_unless_the_app_refuses_it() {
         let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
         let run = begin_as(&d, Kind::Dictation);
         let (mut there, mut chord) = (Silent(&d, typing, 9), Dictator::holding(run, Some("Firefox".into())));
-        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut there, typist: None, spoken: None, secret: false, later: None }, Edge::Up, std::time::Duration::from_secs(3));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut there, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, Edge::Up, std::time::Duration::from_secs(3));
         assert_eq!(there.2, 0, "{what}: not before it is known");
         assert_eq!(Own::new(&d).list(commonty_voice::api::HISTORY).names.len(), kept, "{what}");
         let told = ask(&d, json!({ "do": "status" })).unwrap()["notice"].as_str().unwrap_or("").to_string();
@@ -760,7 +760,7 @@ fn where_the_system_lets_nothing_be_typed_nothing_is_recorded() {
     has_a_model(&d);
     let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
     let mut chord = Dictator::default();
-    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut Refuses, typist: None, spoken: None, secret: false, later: None }, Edge::Down, std::time::Duration::from_secs(1));
+    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut Refuses, typist: None, spoken: None, secret: false, later: None, scratches: false, stop: false }, Edge::Down, std::time::Duration::from_secs(1));
     assert!(recorder(&d).unwrap().recording().is_none() && chord.run().is_none());
     assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["notice"], "Nothing was recorded: a password field");
 }
@@ -1123,7 +1123,7 @@ fn what_is_said_while_the_last_text_is_still_worked_out_is_heard_from_its_first_
             free.store(false, Ordering::SeqCst);
         }
         held.store(false, Ordering::SeqCst);
-        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, Edge::Up, std::time::Duration::from_secs(2));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None, scratches: false, stop: false }, Edge::Up, std::time::Duration::from_secs(2));
         assert!(began.elapsed().as_secs() < 10, "the shortcut waits for nothing");
         assert!(!open.load(Ordering::SeqCst), "and closed when they are let go");
     }
@@ -1173,7 +1173,7 @@ fn a_lock_closes_the_microphone_while_an_earlier_recording_is_still_worked_out()
     let typist = host::Typist::new(&s, &id, move |sitting, work| work.type_all(sitting, &mut Lists(to, Default::default())));
     let mut platform = Lists(typed.clone(), Default::default());
     let mut chord = Dictator::holding(begin_as(&d, Kind::Dictation), Some("Firefox".into()));
-    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, Edge::Up, std::time::Duration::from_secs(2));
+    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None, scratches: false, stop: false }, Edge::Up, std::time::Duration::from_secs(2));
     begin_as(&d, Kind::Dictation);
     assert!(open.load(Ordering::SeqCst));
     d.lock(commonty_app_core::lock::Why::Asked);

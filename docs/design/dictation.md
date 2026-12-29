@@ -125,10 +125,10 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | | Built | Not built |
 |---|---|---|
 | Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Flow notices by itself when a word is typed over in another app. Here the person says so: after a correction in the history, or with the corrected word selected in another app and "learn this", it asks whether to always write it so |
-| Tone per app | Full sentences, no full stop at the end, or small letters as well: one choice for all apps, and one of its own for each app dictated into lately (A tone per app). Also per app: cleaned up, as heard, code, or never | By kind of app (Flow: personal, work, email), small letters in other languages than English, and a tone on Android. On Wayland only the one choice for all apps holds |
-| "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
+| Tone per app | Full sentences, no full stop at the end, or small letters as well: one choice for all apps, and one of its own for each app dictated into lately (A tone per app). Also per app: cleaned up, as heard, code, or never | By kind of app (Flow: personal, work, email), small letters in other languages than English, and a tone on Android. On GNOME an app that does not say it is in front (Firefox, Chrome) gets the choice for all apps; on KDE every app does |
+| "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese; "scratch that" said alone takes the last dictation away again (X11, GNOME) | Other languages; "press enter" to send a message |
 | "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
-| Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
+| Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not where the app is not known, which may be a terminal (KDE; on GNOME Firefox and Chrome) | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
 | Text by a short cue (Flow: snippets) | A correction does it for a short phrase: heard "my address", written the address, up to 80 characters | Longer texts, with line breaks |
@@ -451,7 +451,11 @@ all of them.
   (`core/voice/typex/src/since.rs`): from the end of a text to the first press, the X server says when any key, button or finger goes
   down. If that was not the shortcut, or another window has the keyboard, there is no space. Which key it was is not kept. Elsewhere it is
   typed as said: Wayland tells no app of a press or of the window in front, and on Windows a click could only be known by hearing every
-  move of the mouse.
+  move of the mouse. On GNOME the field itself is asked (The app and its field, on GNOME): behind the text typed last, or another word or
+  the end of a sentence, comes a space.
+- "Scratch that", said alone, takes the text typed last away with as many presses of the backspace key, only where it is known to stand
+  right before the cursor still (X11, GNOME) and each press takes one character: not over a line break, an accent that joins or an emoji.
+  Otherwise nothing is taken back, and a notice says so. It is not in the history.
 - A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
   a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
 - A tab in the text is typed as a space.
@@ -527,8 +531,8 @@ all of them.
   one ends the part or the same word follows it. In doubt every word is typed as
   said ("Wednesday, no, Thursday at five" is): one too many is easier for a
   person than one that is lost. History keeps both. English only; not in a
-  terminal, not where clean-up is off, and not on Wayland, which does not say
-  which app it is: it may be a terminal.
+  terminal, not where clean-up is off, and not where the app is not known (KDE,
+  and some on GNOME): it may be a terminal.
 - Commands: a dictation that starts with a known phrase ("make this an
   email", "as a list", "shorter", "fix the grammar", "把这个改成邮件") is an
   instruction for the rest of it, or, with the command hotkey, for the
@@ -550,12 +554,44 @@ and for each app dictated into lately. Kept in the account's settings, beside th
 - By rule, on this device, before the text is typed: no model is asked, so it is the same with none on the device, costs no
   wait, and the text goes to nobody. No word is changed; the history has the text as it was typed, and as it was heard.
 - Only the full stop at the very end goes, never "?", "!", "..." or the dot of "p.m." and "etc.". Where the next dictation is
-  known to follow right behind (X11), the stop comes back between the two.
+  known to follow right behind (X11, GNOME), a stop that the tone left out comes back between the two; half a sentence had none.
 - Small letters in English only (German writes its nouns with capitals), and only for everyday words at the beginning of a
   sentence. "I", what may be a name ("Will", "New York"), the person's own words, and any word not known here keep theirs.
-- Never in a terminal, where it is known for one. Wayland does not say which app it is: the choice for all other apps holds there,
+- Never in a terminal, where it is known for one. Where the app is not known (KDE, and some on GNOME) the choice for all other apps holds,
   a terminal included, since no word changes and nothing is run by it.
 - Only for text typed into other apps: not for the Record page, notes, meetings, or what is spoken to AI and Monty.
+
+## The app and its field, on GNOME
+
+Wayland tells no app which other one has the keyboard. Many programs say it of themselves, to the desktop's accessibility bus, which screen
+readers use and GNOME has running (`core/voice/portal/src/front.rs`). GNOME's own programs, LibreOffice and GTK's do; Firefox, and what is
+made with Chrome, only once accessibility is switched on for them, which Dictation does not do: it would make them slower. An X program's
+name comes from the X server that GNOME runs for it.
+
+- Asked when a dictation begins (a quarter of a second at most) and when its text is typed. Exactly one window must say it is in front.
+- Known: cleaned up, spoken marks, "no wait", its own tone, "never dictate into this app", all as on X11. Not known: typed as heard, on one
+  line, since it may be a terminal.
+- A password field: typed, and kept in no history. Settings says that Firefox, Chrome and some others do not tell.
+- Where a letter would press something (a button, a list, a mail that can only be read) nothing is typed, and a notice says so. Only where
+  the field says that it takes no text; in doubt it is typed.
+- Of the text, only the piece before the cursor as long as the text typed last is read, compared and forgotten; nothing of a password field.
+- A character that the keyboard's layout lacks is pasted where the field is known to take text.
+- The text selected for a command may still be of a window behind: it is shown first and sent after a press, and no app is named with it.
+
+A day of dictating in a real GNOME 46, with a machine's voice, Whisper small on four cores:
+
+| What | Before | Now |
+|---|---|---|
+| Mail in GNOME Web: "new line", "no wait, Thursday" | the words, on one line | lines, Thursday; as before in Firefox |
+| Chat, document, text editor: two in a row | no space between | a space; none in Firefox |
+| "Scratch that", said alone | the words | the last dictation is gone, or a notice why not; the words in Firefox |
+| Password field | kept in the history | not kept; kept in Firefox |
+| A button or a page has the keyboard | letters pressed things | nothing typed, a notice |
+| Terminal | nothing runs before Return | the same; "Git status." comes with its capital and full stop, often heard as "Get" |
+| 45 s of speech, 884 characters | whole, 2 s after the end | the same |
+| Another window at the end | typed there | in the history, a notice; typed if neither app is known |
+| Undo (Ctrl+Z) | the app's own steps: a word or a letter at a time | the same; "scratch that" takes all |
+| Network off | the same | the same |
 
 ## Languages
 
@@ -999,7 +1035,7 @@ Dictation: the ggml engine linked into the app, `core/voice`).
 | Text typed into the wrong app | Typed only into the window that had the focus at the hotkey; if focus changed, shown in the pill instead | Focus moved during recognition (scripted on each system): nothing typed |
 | Another local program starts a dictation to listen | The local socket only from the same user; start shows the pill and the system's microphone indicator; the text never goes back to the caller | A second program calls start: the pill shows, Esc cancels, the caller gets no text |
 | Another local program reads the text | Clipboard used only as a fallback, with the systems' concealed marks, and restored; no file, no server | Clipboard manager test on KDE and Windows: the concealed text is not in its history |
-| Dictating into a password field | Refused on Android and macOS, kept nowhere on Windows, said in the settings on Linux; per-app "never dictate here" | Android password field: button disabled; `kept_tests`: where typing is refused nothing is recorded, and what is said into a password field is in no history |
+| Dictating into a password field | Refused on Android and macOS, kept nowhere on Windows, nor on GNOME where the app names it; said in the settings on Linux; per-app "never dictate here" | Android password field: button disabled; `kept_tests`: where typing is refused nothing is recorded, and what is said into a password field is in no history |
 | History kept longer than the member chose | Every device deletes expired records at sync; written without storage history | A record older than the period is gone from every device and from storage's listings after one sync of any device |
 | A lost phone reveals history | History sealed like every file; device revoked as for any device (storage.md, Revoking) | The existing revocation tests cover the folder |
 | A model change makes recognition worse silently | The list changes only by a signed, logged entry; the benchmark set runs in CI on CPU with the listed models | The accuracy check fails when error rises more than a point on the fixed set |
@@ -1182,9 +1218,9 @@ The first text stood in another program 1.6 to 1.7 s after the last word of a 5 
 
    KDE since 6.6: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
    the shortcut's question and before anything is said. Dictation keeps the token the desktop gives back (in the member's
-   saves, for this device), so the next start does not ask again. A Wayland desktop does not say which app has the keyboard,
+   saves, for this device), so the next start does not ask again. KDE does not say which app has the keyboard,
    so the text is typed as heard (no clean-up model, no line break) and "never dictate into this app" cannot be applied: it is
-   on the Record page's list of what Wayland cannot do.
+   on the Record page's list of what KDE cannot do.
 
 If the desktop refuses (each message is shown beside the shortcut in Settings and on the Record page; the Record button
 works in every case):

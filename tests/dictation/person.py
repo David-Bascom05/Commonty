@@ -206,6 +206,36 @@ def main():
     half = len(words(read("/root/sp/05-0.txt")))
     one, two = words(typed)[:half], words(typed)[half:]
     check(early and near(" ".join(one), "05-0") and near(" ".join(two), "05-1"), f"said while the last was still written: {typed!r}")
+    check(all(a.isspace() or b.isspace() or not b.isupper() or a not in ".?!" for a, b in zip(typed, typed[1:])) and typed[:1] == " ", "and a space goes between two")
+
+    # "scratch that", said alone, takes the last one away again and nothing else; and nothing where it no longer stands before the cursor
+    def scratch():
+        me.tap(F9)
+        d.until("the recording", lambda s: not s["level"], 8)
+        speak("scratch")
+        me.tap(F9)
+        time.sleep(3)
+    whole = read("/tmp/field")
+    spoken(me, d, "05-3", True)
+    time.sleep(1.5)
+    there = read("/tmp/field")
+    scratch()
+    check(len(there) > len(whole) and read("/tmp/field") == whole, f"scratch that: {there[len(whole):]!r} is gone, {read('/tmp/field')[len(whole):]!r} is left")
+    scratch()
+    check(read("/tmp/field") == whole and "Nothing was taken back" in (d.now["status"]["notice"] or ""), f"a second time nothing goes: {d.now['status']['notice']}")
+
+    # into a password: typed, and in no history
+    secret = subprocess.Popen(["python3", "/root/field.py", "secret"])
+    time.sleep(2)
+    records = len(d.now["history"]["records"])
+    me.tap(F9)
+    d.until("the recording", lambda s: not s["level"], 8)
+    speak("05-1")
+    me.tap(F9)
+    time.sleep(4)
+    check(len(read("/tmp/secret")) > 20 and len(d.now["history"]["records"]) == records, f"a password was typed ({len(read('/tmp/secret'))} letters) and not kept")
+    secret.terminate()
+    time.sleep(1)
 
     # the second shortcut: the text selected in the other program, what is said of it, and the answer put there by the same key
     d.tell({"do": "setShortcut", "key": "F8", "of": "command"})
@@ -283,6 +313,9 @@ def main():
     time.sleep(4)
     now = d.ask(do="taken")
     check(taken["text"] == "it are late" and now["copy"] and not now["armed"] and not os.path.exists("/tmp/mail-did"), f"a mail that can only be read gets no letters, and that is said: {now}")
+    spoken(me, d, "05-1", True)
+    time.sleep(1)
+    check(not os.path.exists("/tmp/mail-did") and "No text field" in (d.now["status"]["notice"] or ""), f"nor does a dictation: {d.now['status']['notice']}")
     mail.terminate()
 
     # a terminal: nothing runs

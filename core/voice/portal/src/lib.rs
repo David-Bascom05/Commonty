@@ -6,6 +6,7 @@
 //! apart from the one shortcut the desktop reports. A connection is ended by
 //! its `Closer`, so a thread waiting on it ends when the sitting does.
 pub mod clipboard;
+pub mod front;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

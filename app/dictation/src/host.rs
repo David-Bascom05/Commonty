@@ -2,7 +2,7 @@
 //! of the app, over the device's recorder and saves, with the system's own part (the
 //! app in front, typing, pasting) given by a `Platform`.
 use super::*;
-use commonty_voice::dictator::{Host, Said, TypeError};
+use commonty_voice::dictator::{Before, Host, Said, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::settings::Account;
 use std::sync::atomic::AtomicUsize;
@@ -47,9 +47,16 @@ pub(crate) trait Platform {
         false
     }
     /// As `Host::typed` and `Host::before`; no answer where the system cannot say what was pressed since
-    fn typed(&mut self, _text: &str) {}
-    fn before(&mut self) -> Option<String> {
+    fn typed(&mut self, _text: &str, _stop: bool) {}
+    fn before(&mut self) -> Option<Before> {
         None
+    }
+    /// As `Host::take_back` and `Host::names_all`
+    fn take_back(&mut self, _n: usize) -> Result<(), TypeError> {
+        Err(TypeError::Unsuitable)
+    }
+    fn names_all(&self) -> bool {
+        true
     }
     /// A dictation has begun whose text will be typed (`Typist::begun`), or none is left to type
     fn ready(&mut self, _soon: bool) {}
@@ -136,7 +143,7 @@ impl Queue {
                 #[cfg(target_os = "linux")]
                 Work::Over => {}
                 Work::Said(said, spoken) => {
-                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken), secret: false, later: None });
+                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken), secret: false, later: None, scratches: false, stop: false });
                     self.left.fetch_sub(1, Ordering::SeqCst);
                 }
             }
@@ -161,6 +168,10 @@ pub(crate) struct Hosted<'a, P: Platform> {
     pub secret: bool,
     /// what is kept of it unless the app refuses the text
     pub later: Option<Later>,
+    /// nothing was said but "scratch that"
+    pub scratches: bool,
+    /// the tone left out the full stop at the text's end
+    pub stop: bool,
 }
 
 impl<P: Platform> Drop for Hosted<'_, P> {
@@ -236,6 +247,8 @@ impl<P: Platform> Host for Hosted<'_, P> {
         })?;
         self.secret = done["secret"] == true;
         self.later = later;
+        self.stop = done["stop"] == true;
+        self.scratches = done["raw"].as_str().is_some_and(commonty_voice::spoken::only_scratches);
         // locked or turned off while the engine was at it: what was said is in history, and nothing is typed any more
         if let Err(e) = self.still() {
             self.keep_later();
@@ -253,12 +266,29 @@ impl<P: Platform> Host for Hosted<'_, P> {
         }
     }
 
-    fn typed(&mut self, text: &str) {
-        self.platform.typed(text);
+    fn typed(&mut self, text: &str, stop: bool) {
+        self.platform.typed(text, stop);
     }
 
-    fn before(&mut self) -> Option<String> {
+    fn before(&mut self) -> Option<Before> {
         self.platform.before()
+    }
+
+    fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
+        self.still().map_err(TypeError::Refused)?;
+        self.platform.take_back(n)
+    }
+
+    fn scratches(&self) -> bool {
+        self.scratches
+    }
+
+    fn stop_left_out(&self) -> bool {
+        self.stop
+    }
+
+    fn names_all(&self) -> bool {
+        self.platform.names_all()
     }
 
     fn talking(&self) -> bool {
