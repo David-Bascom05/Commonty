@@ -6,7 +6,11 @@
 //!
 //! What was last read is kept on this device, sealed to its key, so the
 //! folders are there at once and without a network. It goes with the grant,
-//! with Passwords turned off and with the account on this device
+//! with Passwords turned off and with the account on this device.
+//!
+//! A change is kept first, in the device's saves on this device alone, and shown
+//! as made; behind the window it goes into the folder, after a lock or a restart
+//! too. One the folder refuses comes back as an unfinished entry
 use commonty_accounts_core::access::{allows, same_where, Rung, Where};
 use commonty_accounts_keys::content::Content;
 use commonty_accounts_worker::content::Namespace;
@@ -38,11 +42,26 @@ const MOST_BYTES: u64 = 1 << 20;
 /// it is, what this account may do, and its entries' files
 type Kept = Value;
 
-// None: not read from this device's copy yet in this sitting
+/// A change on its way into its folder: `folder` and the entry's `id`, the
+/// `record` (null: deleted for good), `seen` (the dates of the versions it was
+/// made on: the folder's, then this device's own still on their way), `beside` (the
+/// id it takes next to what somebody else wrote), and `why` once it was refused
+type Waiting = Value;
+
+// the folders, and what waits; None: not read from this device yet in this sitting
 #[derive(Default)]
-struct Mem(Option<Vec<Kept>>);
+struct Mem(Option<Vec<Kept>>, Option<Vec<Waiting>>);
 impl OfSitting for Mem {
     const APP: &'static str = "passwords";
+}
+
+const WAITING: &str = ".commonty/passwords-shared/waiting";
+// one change to what waits at a time
+static WAITS: Mutex<()> = Mutex::new(());
+// one going out at a time
+static CARRYING: Mutex<()> = Mutex::new(());
+fn turn(of: &'static Mutex<()>) -> std::sync::MutexGuard<'static, ()> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 // one reading at a time: two would each keep what the other did not see
@@ -308,62 +327,335 @@ fn change(d: &Device, ns: &Namespace, f: &dyn Fn(&mut Content<'_>) -> Result<(),
 }
 
 // what is in a file now, for a change that is made on it: one that cannot be read
-// is not written over, nor taken out
+// is not written over, nor taken out; null where it is no entry this app understands
 fn there(c: &Content<'_>, file: &str) -> Result<Option<Value>, String> {
     if !c.entries().iter().any(|e| e.name == file) {
         return Ok(None);
     }
     let bytes = c.get(file).map_err(|e| format!("what is there now could not be read, so nothing was changed: {e}"))?;
-    entry(file, &bytes).map(Some).map_err(|_| "what is there now is not an entry this app understands, so nothing was changed".into())
+    Ok(Some(entry(file, &bytes).unwrap_or(Value::Null)))
 }
 
 fn full() -> String {
     format!("this folder is full: it takes up to {TAKES} entries, those in its Trash too")
 }
 
-fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
-    let ns = space_of(folder)?;
-    let id = record["id"].as_str().ok_or("an item has an id")?;
-    let file = file_of(id)?;
-    // where somebody else changed it since it was opened, theirs stays, and this one
-    // goes beside it under a name that says so
-    let mut beside = record.clone();
-    let id = commonty_passwords::keys::uuid();
-    beside["name"] = format!("{} (changed at the same time)", record["name"].as_str().unwrap_or("Item")).into();
-    let beside_file = file_of(&id)?;
-    beside["id"] = id.into();
-    // what nobody would be shown afterwards is not written: the one it is moved from is still there
-    if record.to_string().len().max(beside.to_string().len()) as u64 > MOST_BYTES {
+const NOT_ONE: &str = "what is there now is not an entry this app understands, so nothing was changed";
+
+// a write that is not for want of a connection: the space has no room for it
+fn no_room(e: &str) -> Option<String> {
+    if e.contains("shared manifest is full") {
+        return Some(full());
+    }
+    e.contains(commonty_storage::client::ALLOWANCE_FULL).then(|| "there is no room left for it where this folder is kept".into())
+}
+
+// into the space, where there is room for one more
+fn write(c: &mut Content<'_>, file: &str, r: &Value) -> Result<(), String> {
+    let items = c.entries();
+    if items.iter().filter(|e| e.name.starts_with(ITEMS)).count() >= TAKES && !items.iter().any(|e| e.name == file) {
+        return Err(full());
+    }
+    c.put(file, r.to_string().as_bytes(), now())
+}
+
+// next to what somebody else wrote, under an id and a name that says so
+fn aside(record: &Value, id: &str) -> Value {
+    let mut r = record.clone();
+    r["name"] = format!("{} (changed at the same time)", record["name"].as_str().unwrap_or("Item")).into();
+    r["id"] = id.into();
+    r
+}
+
+// what nobody would be shown afterwards is not taken
+fn fits(record: &Value) -> Result<(), String> {
+    if aside(record, &commonty_passwords::keys::uuid()).to_string().len() as u64 > MOST_BYTES {
         return Err("this entry is too large for a shared folder, which takes up to 1 MB of text in one: shorten its notes first".into());
     }
-    let aside = std::cell::Cell::new(false);
-    change(d, &ns, &|c| {
-        aside.set(there(c, &file)?.is_some_and(|t| opened != Some(&t["revisionDate"]) && t != *record));
-        let (file, r) = if aside.get() { (&beside_file, &beside) } else { (&file, record) };
-        let items = c.entries();
-        if items.iter().filter(|e| e.name.starts_with(ITEMS)).count() >= TAKES && !items.iter().any(|e| e.name == *file) {
-            return Err(full());
-        }
-        c.put(file, r.to_string().as_bytes(), now())
-    })
-    // that list full sooner, by large entries: nothing was written
-    .map_err(|e| if e.contains("shared manifest is full") { full() } else { e })?;
-    // written: what cannot be read back now is not its failure
-    if let Err(e) = refresh_one(d, &ns) {
-        eprintln!("passwords: a shared folder was changed and not read again: {e}");
+    Ok(())
+}
+
+// What waits, from memory or this device. What does not read is an error, never none: it would be written over
+fn waiting(d: &Device) -> Result<Vec<Waiting>, String> {
+    let s = d.this_sitting().ok_or("locked")?;
+    if let Some(Some(v)) = s.memory(|m: &mut Mem| m.1.clone()) {
+        return Ok(v);
     }
-    Ok(if aside.get() { beside } else { record.clone() })
+    let v: Vec<Waiting> = match d.saves("passwords").read_here(WAITING)? {
+        Some(b) => serde_json::from_slice(&Zeroizing::new(b)).map_err(|e| e.to_string())?,
+        None => vec![],
+    };
+    s.memory(|m: &mut Mem| m.1.get_or_insert(v).clone()).ok_or("locked".into())
+}
+
+// on the disk first, then as shown; with `WAITS` held
+pub(crate) fn keep_waiting(d: &Device, list: Vec<Waiting>) -> Result<(), String> {
+    let s = d.this_sitting().ok_or("locked")?;
+    let plain = Zeroizing::new(serde_json::to_vec(&list).map_err(|e| e.to_string())?);
+    d.saves("passwords").keep_here(WAITING, &plain).map_err(|e| e.to_string())?;
+    // locked meanwhile: it is kept, and read again after the unlock
+    s.memory(|m: &mut Mem| m.1 = Some(list));
+    Ok(())
+}
+
+/// Whether a change is still to go into its folder
+pub fn any_waiting(d: &Device) -> bool {
+    waiting(d).is_ok_and(|l| l.iter().any(|w| w["why"].is_null()))
+}
+
+/// The folders as last read, with this device's own changes made in them
+pub fn shown(d: &Device) -> Vec<Kept> {
+    let mut all = kept(d);
+    for w in waiting(d).unwrap_or_default().iter().filter(|w| w["why"].is_null()) {
+        let Some(items) = all.iter_mut().find(|f| f["id"] == w["folder"]).and_then(|f| f["items"].as_array_mut()) else { continue };
+        items.retain(|i| i["item"]["id"] != w["id"]);
+        if !w["record"].is_null() {
+            items.push(json!({ "item": w["record"] }));
+        }
+    }
+    all
+}
+
+// The folder a change is for, as it is shown, if this account may change it and
+// the entry there is one this app understands
+fn to_change(d: &Device, folder: &str, item: &str) -> Result<Kept, String> {
+    space_of(folder)?;
+    let file = file_of(item)?;
+    let f = shown(d).into_iter().find(|f| f["id"] == folder).ok_or("no such folder")?;
+    if f["write"] != true {
+        return Err("this folder is shared to view only".into());
+    }
+    if f["bad"].as_array().is_some_and(|l| l.iter().any(|b| b["file"] == file.as_str())) {
+        return Err(NOT_ONE.into());
+    }
+    Ok(f)
+}
+
+fn item_in<'a>(f: &'a Kept, id: &str) -> Option<&'a Value> {
+    f["items"].as_array()?.iter().map(|i| &i["item"]).find(|i| i["id"] == id)
+}
+
+// One more change waits, in the place of an earlier one to the same entry: that one's
+// date is among those it was made on, for it may be in the folder already
+fn wait_for(d: &Device, folder: &str, id: &str, record: Value, opened: Option<&Value>) -> Result<(), String> {
+    let mut list = waiting(d)?;
+    let at = list.iter().position(|w| w["folder"] == folder && w["id"] == id && w["why"].is_null());
+    let seen = match at.map(|i| list.remove(i)) {
+        Some(mut w) => {
+            let mut seen = w["seen"].take().as_array().cloned().unwrap_or_default();
+            seen.extend(w["record"].get("revisionDate").cloned());
+            seen
+        }
+        None => opened.into_iter().cloned().collect(),
+    };
+    list.push(json!({ "folder": folder, "id": id, "record": record, "seen": seen, "beside": commonty_passwords::keys::uuid(), "why": null }));
+    keep_waiting(d, list)
+}
+
+// an entry made or changed: kept here, shown at once, in its folder when it can
+fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
+    let id = record["id"].as_str().ok_or("an item has an id")?;
+    fits(record)?;
+    let _one = turn(&WAITS);
+    let f = to_change(d, folder, id)?;
+    let old = item_in(&f, id);
+    // where somebody else changed it since it was opened, theirs stays, and this one goes beside it
+    let r = match old {
+        Some(o) if opened != Some(&o["revisionDate"]) && o != record => aside(record, &commonty_passwords::keys::uuid()),
+        _ => record.clone(),
+    };
+    let new = r["id"].as_str().unwrap_or(id);
+    let held = |list: &str| f[list].as_array().map_or(0, Vec::len);
+    if item_in(&f, new).is_none() && held("items") + held("bad") >= TAKES {
+        return Err(full());
+    }
+    wait_for(d, folder, new, r.clone(), if new == id { opened } else { None })?;
+    Ok(r)
 }
 
 // an entry taken out of its folder, as a person asked
 fn take_out(d: &Device, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
-    let (ns, file) = (space_of(folder)?, file_of(item)?);
-    change(d, &ns, &|c| match there(c, &file)? {
-        Some(t) if t["revisionDate"] != *opened => Err("somebody else changed it meanwhile: look at it again first".into()),
-        Some(_) => c.remove(&file),
+    let _one = turn(&WAITS);
+    let f = to_change(d, folder, item)?;
+    match item_in(&f, item) {
+        Some(o) if o["revisionDate"] != *opened => Err("somebody else changed it meanwhile: look at it again first".into()),
+        Some(_) => wait_for(d, folder, item, Value::Null, Some(opened)),
         None => Ok(()),
-    })?;
-    refresh_one(d, &ns).map(|_| ())
+    }
+}
+
+// One of the member's own put into a folder: only once it is there may the own one
+// go, so this waits for it
+fn move_in(d: &Device, folder: &str, record: &Value) -> Result<Value, String> {
+    let ns = space_of(folder)?;
+    let file = file_of(record["id"].as_str().ok_or("an item has an id")?)?;
+    fits(record)?;
+    let id = commonty_passwords::keys::uuid();
+    let (beside, beside_file) = (aside(record, &id), file_of(&id)?);
+    let other = std::cell::Cell::new(false);
+    change(d, &ns, &|c| {
+        let old = there(c, &file)?;
+        if old.as_ref().is_some_and(Value::is_null) {
+            return Err(NOT_ONE.into());
+        }
+        other.set(old.is_some_and(|t| t != *record));
+        if other.get() { write(c, &beside_file, &beside) } else { write(c, &file, record) }
+    })
+    .map_err(|e| no_room(&e).unwrap_or(e))?;
+    // written: what cannot be read back now is not its failure
+    if let Err(e) = refresh_one(d, &ns) {
+        eprintln!("passwords: a shared folder was changed and not read again: {e}");
+    }
+    Ok(if other.get() { beside } else { record.clone() })
+}
+
+// Whether this account may no longer change the folder, by a record that was read;
+// one that cannot be read now says nothing
+fn taken_off(d: &Device, ns: &Namespace) -> bool {
+    if let (Ok((access, me, _)), Ok((_, _, thing))) = (d.thing_access(ns), ns.parsed()) {
+        return !allows(&access, &me, &Where::Thing(PASSWORDS, thing), Rung::Write);
+    }
+    let Ok(orgs) = d.org(&Org::List) else { return false };
+    match orgs.as_array().and_then(|l| l.iter().find(|o| o["id"] == ns.record.as_str())) {
+        None => orgs.is_array(),
+        Some(o) => o["error"].is_null() && d.shared_namespaces(&ns.record, PASSWORDS).is_ok_and(|l| !l.contains(ns)),
+    }
+}
+
+// one folder's changes in one write: which of them were refused, and which wait on
+#[allow(clippy::type_complexity)]
+fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting]) -> Result<(Vec<(Waiting, String)>, Vec<Waiting>), String> {
+    let out = std::cell::RefCell::new((Vec::new(), Vec::new()));
+    let done = change(d, ns, &|c| {
+        let (mut refused, mut later) = (Vec::new(), Vec::new());
+        for w in list {
+            let file = file_of(w["id"].as_str().unwrap_or_default())?;
+            let old = match there(c, &file) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("passwords: a change to a shared folder waits: {e}");
+                    later.push((*w).clone());
+                    continue;
+                }
+            };
+            let (r, seen) = (&w["record"], w["seen"].as_array());
+            let theirs = old.as_ref().is_some_and(|t| t.is_null() || (t != r && !seen.is_some_and(|s| s.contains(&t["revisionDate"]))));
+            let done = match (r.is_null(), theirs) {
+                (true, true) => Err("Not deleted: somebody else changed it meanwhile. Look at it again first.".to_string()),
+                (true, false) => {
+                    if old.is_some() { c.remove(&file)? }
+                    Ok(())
+                }
+                (false, true) => {
+                    let id = w["beside"].as_str().unwrap_or_default();
+                    write(c, &file_of(id)?, &aside(r, id))
+                }
+                (false, false) => write(c, &file, r),
+            };
+            match done {
+                Err(e) if r.is_null() || e == full() => refused.push(((*w).clone(), e)),
+                e => e?,
+            }
+        }
+        out.replace((refused, later));
+        Ok(())
+    });
+    match done {
+        Ok(()) => Ok(out.into_inner()),
+        Err(e) => match no_room(&e) {
+            // the one that has no room is found by itself: the others go
+            Some(why) if list.len() == 1 => Ok((vec![(list[0].clone(), why)], vec![])),
+            Some(_) => {
+                let mut all = (Vec::new(), Vec::new());
+                for w in list {
+                    let (r, l) = carry_one(d, ns, &[*w])?;
+                    all.0.extend(r);
+                    all.1.extend(l);
+                }
+                Ok(all)
+            }
+            None => Err(e),
+        },
+    }
+}
+
+/// What waits goes into its folders, as far as it can now; the rest waits for the next
+/// time. Whether anything is different for the person
+pub fn carry(d: &Device) -> Result<bool, String> {
+    let _one = turn(&CARRYING);
+    let list: Vec<Waiting> = waiting(d)?.into_iter().filter(|w| w["why"].is_null()).collect();
+    let folders: std::collections::BTreeSet<&str> = list.iter().filter_map(|w| w["folder"].as_str()).collect();
+    let (mut came, mut out) = (false, Ok(()));
+    for id in folders {
+        let ns = space_of(id)?;
+        let its: Vec<&Waiting> = list.iter().filter(|w| w["folder"] == id).collect();
+        let went = carry_one(d, &ns, &its).and_then(|(refused, later)| {
+            // what is in the folder is shown from it before it stops waiting here
+            refresh_one(d, &ns).map(|new| {
+                came |= new;
+                (refused, later)
+            })
+        });
+        let (refused, later) = match went {
+            Ok(x) => x,
+            Err(_) if taken_off(d, &ns) => (its.iter().map(|w| ((*w).clone(), "You can no longer change the shared folder this was typed in.".to_string())).collect(), vec![]),
+            Err(e) => {
+                out = Err(e);
+                continue;
+            }
+        };
+        came |= !refused.is_empty();
+        let _one = turn(&WAITS);
+        let mut now = waiting(d)?;
+        // one changed again meanwhile waits on, made on what just went
+        now.retain(|w| !its.contains(&w) || later.contains(w) || refused.iter().any(|(r, _)| r == w));
+        for w in &mut now {
+            if let Some((_, why)) = refused.iter().find(|(r, _)| r == w) {
+                w["why"] = why.clone().into();
+            }
+        }
+        keep_waiting(d, now)?;
+    }
+    out.map(|()| came)
+}
+
+/// The changes a folder refused, each given back once: `take` has the name and the entry
+/// for an unfinished one (none for a delete), and says whether it is kept there; then it
+/// waits here no more. Why, for each
+pub fn give_back(d: &Device, mut take: impl FnMut(Option<(&str, Value)>) -> bool) -> Result<Vec<String>, String> {
+    // (`take` has the server's own turn, in which a write takes `WAITS`: never both here)
+    let (mut given, mut said) = (Vec::new(), Vec::new());
+    for w in waiting(d)? {
+        let Some(why) = w["why"].as_str() else { continue };
+        let name = w["beside"].as_str().unwrap_or_default();
+        let entry = w["record"].is_object().then(|| {
+            let mut r = w["record"].clone();
+            r["_shared"] = json!({ "folder": w["folder"] });
+            r["_why"] = why.into();
+            // as the form had it: the version it was opened on, or a new one
+            match w["seen"].get(0) {
+                Some(v) => r["revisionDate"] = v.clone(),
+                None => {
+                    if let Some(m) = r.as_object_mut() {
+                        m.remove("id");
+                        m.remove("revisionDate");
+                    }
+                }
+            }
+            (name, r)
+        });
+        if take(entry) {
+            said.push(why.to_string());
+            given.push(w);
+        }
+    }
+    if !given.is_empty() {
+        let _one = turn(&WAITS);
+        let mut now = waiting(d)?;
+        now.retain(|w| !given.contains(w));
+        keep_waiting(d, now)?;
+    }
+    Ok(said)
 }
 
 /// The screen's requests about folders as such; their entries go through the
@@ -401,7 +693,7 @@ impl Folders {
 
 impl Shared for Folders {
     fn folders(&self) -> Vec<Folder> {
-        self.with(kept).unwrap_or_default().iter().map(|f| Folder {
+        self.with(shown).unwrap_or_default().iter().map(|f| Folder {
             id: f["id"].as_str().unwrap_or_default().into(),
             name: f["name"].as_str().unwrap_or_default().into(),
             account: f["account"].as_str().unwrap_or_default().into(),
@@ -412,9 +704,12 @@ impl Shared for Folders {
         }).collect()
     }
     fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
-        self.with(|d| put(d, folder, record, opened)).unwrap_or(Err("locked".into()))
+        self.with(|d| put(d, folder, record, opened).inspect(|_| crate::passwords::carry_shared(d))).unwrap_or(Err("locked".into()))
+    }
+    fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String> {
+        self.with(|d| move_in(d, folder, record)).unwrap_or(Err("locked".into()))
     }
     fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
-        self.with(|d| take_out(d, folder, item, opened)).unwrap_or(Err("locked".into()))
+        self.with(|d| take_out(d, folder, item, opened).inspect(|()| crate::passwords::carry_shared(d))).unwrap_or(Err("locked".into()))
     }
 }

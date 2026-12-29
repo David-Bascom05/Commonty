@@ -468,8 +468,8 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
-    // The screen's writes into the shared folders, which wait for a box: nothing
-    // else of Passwords waits with them
+    // The screen's writes into the shared folders. A move waits for a box: nothing
+    // else of Passwords waits with it
     fn shared_screen(&self, action: &Value) -> Result<Value, String> {
         let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
         let sh = self.host.shared().ok_or("no folders are shared with you")?;
@@ -533,7 +533,7 @@ impl Api {
                 r["folderId"] = Value::Null;
                 r["favorite"] = false.into();
                 crate::sharing::check(&r)?;
-                let there = sh.put(&f.id, &r, None)?;
+                let there = sh.move_in(&f.id, &r)?;
                 let mut i = self.inner();
                 let o = i.open.as_mut().ok_or("Passwords is closed")?;
                 if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
@@ -1648,7 +1648,7 @@ impl Api {
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
                     crate::sharing::check(&r).map_err(|e| error(400, &e))?;
-                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
+                    let r = sh.move_in(&f.id, &r).map_err(|e| error(503, &e))?;
                     o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)

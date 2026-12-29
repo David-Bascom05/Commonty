@@ -494,10 +494,21 @@ Commonty decides; Bitwarden displays.
   Passwords is turned off. A folder or an entry that cannot be read just now
   stays as it was read last, and so do the folders of an organisation whose
   record does not read; only what is really gone goes.
+- An entry made, changed, put into Trash or deleted for good in a folder is kept
+  first and shown at once: in the device's saves, on this device alone
+  (`Saves::keep_here`), sealed like the copy of the folder it stands in. It is not
+  sent to the account's other devices or its storage, and like that copy it opens
+  with Commonty's unlock. Behind the window it goes into the folder: at once,
+  after each sync, after an unlock or a restart, with Passwords closed or turned
+  off too. Nobody waits for it, and nothing is said while it is on its way. What a
+  folder refuses (the person may no longer change it, or there is no room) comes
+  back once as an unfinished entry that says why. Only moving an entry of one's
+  own into a folder waits for the folder: the own one goes when it is there.
 - A change says which version it was made on (`revisionDate`, as with one's own
   entries). Where somebody else changed the entry since, theirs stays and this
-  one goes beside it, named "(changed at the same time)"; into Trash, out of it
-  and deleted for good are refused then, to be looked at again.
+  one goes beside it, named "(changed at the same time)"; deleted for good is
+  refused then, to be looked at again. Several changes made here before the first
+  is in the folder are one change to it.
 - An entry in a folder is written by other people's devices, so its shape is
   checked when it is read as when it is written (`sharing::check`). One that does
   not pass is left out alone, the folder says how many are, and a save never
