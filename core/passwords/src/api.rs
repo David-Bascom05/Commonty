@@ -1556,6 +1556,12 @@ impl Api {
                         return Err(error(400, "an item never carries keys"));
                     }
                     let old = o.vault.items.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    // what the app has not seen would go with the member's own
+                    let known = body.get("cipher").unwrap_or(&body).get("lastKnownRevisionDate").and_then(Value::as_str);
+                    Vault::seen_newest(&old, known).map_err(vault_error)?;
+                    if !crate::vault::attachments(&old).is_empty() {
+                        return Err(error(400, "Take its attached files off first: a shared folder keeps none."));
+                    }
                     r["id"] = (*id).into();
                     r["creationDate"] = old["creationDate"].clone();
                     r["deletedDate"] = Value::Null;

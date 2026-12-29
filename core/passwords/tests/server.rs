@@ -2276,3 +2276,49 @@ fn a_search_through_everything_is_asked_about() {
     assert_eq!(went, 30);
     assert!(find("shop", json!("https://a/b")).is_err());
 }
+
+// Moved into a shared folder by a connected app that has not seen the newest
+// version, or of an entry with a file: refused, and the person's own stays
+#[test]
+fn a_move_by_a_connected_app_loses_nothing() {
+    use base64::Engine;
+    use commonty_passwords::crypto::RsaKey;
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    let rsa = RsaKey::from_pkcs8(&user.decrypt_str(answer["PrivateKey"].as_str().unwrap()).unwrap()).unwrap();
+    let ben = sync["profile"]["organizations"].as_array().unwrap().iter().find(|o| o["name"] == "ben").unwrap().clone();
+    let key = SymKey::from_bytes(&rsa.decrypt(&ben["key"].as_str().unwrap().parse().unwrap()).unwrap()).unwrap();
+    let mut bad = vec![];
+    for with_file in [false, true] {
+        let item = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "older" } } })).unwrap();
+        let id = item["id"].as_str().unwrap().to_string();
+        let seen = item["revisionDate"].clone();
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        if with_file {
+            api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "deed.pdf", "data": base64::engine::general_purpose::STANDARD.encode(b"%PDF deed") })).unwrap();
+        } else {
+            let mut newer = item.clone();
+            newer["login"]["password"] = "newer".into();
+            api.screen(&json!({ "do": "save", "item": newer })).unwrap();
+        }
+        let mut moved = cipher::seal(&json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "older" } }), &key).unwrap();
+        moved["lastKnownRevisionDate"] = seen;
+        let (s, _) = put_json(&d, &format!("/api/ciphers/{id}/share"), &token, &json!({ "cipher": moved, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] }));
+        let mine = d.host.store.0.lock().unwrap().contains_key(&format!("items/{id}.json"));
+        let there = d.host.shared.0.lock().unwrap()[0].items.iter().any(|r| r["id"] == id.as_str());
+        if !mine || there || s != 400 { bad.push((with_file, s, mine, there)); }
+    }
+    assert!(bad.is_empty(), "with a file, answer, still mine, in the folder: {bad:?}");
+    // one that is the newest and has no file moves
+    let item = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "newest" } } })).unwrap();
+    let id = item["id"].as_str().unwrap();
+    let mut moved = cipher::seal(&json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "newest" } }), &key).unwrap();
+    moved["lastKnownRevisionDate"] = item["revisionDate"].clone();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}/share"), &token, &json!({ "cipher": moved, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] })).0, 200);
+    assert!(!d.host.store.0.lock().unwrap().contains_key(&format!("items/{id}.json")));
+}
