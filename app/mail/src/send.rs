@@ -29,6 +29,9 @@ pub(crate) enum Sent {
     // the mail service gave no answer: the draft waits, and goes by itself
     // (send_waiting). Sent twice, it arrives once
     Later,
+    // it waits as well, for a member who has too much waiting: the service
+    // answers, and other mail goes meanwhile
+    Full,
     // it was discarded or changed before it went: nothing more goes
     Stopped,
 }
@@ -138,6 +141,9 @@ fn id_for(what: &str, draft: &DraftRef, whom: &[&str]) -> Id {
 enum Went {
     Arrived,
     Refused(String),
+    // too many of this person's mails wait for them already, until one of
+    // their devices takes some: it goes later
+    Full(String),
     // no answer was heard: it may have arrived
     Unknown(String),
 }
@@ -202,6 +208,9 @@ impl Post<'_> {
             return Went::Arrived;
         }
         let why = format!("the mail service refused it: {answer}");
+        if status == 429 {
+            return Went::Full(why);
+        }
         // a server's own failure may be after it took the message
         if (400..500).contains(&status) { Went::Refused(why) } else { Went::Unknown(why) }
     }
@@ -219,7 +228,7 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     }
     let went = go(d, l, Some((&of, false)), Some(draft), false);
     // what is kept says something else: that never goes by itself
-    if matches!(went, Ok(Sent::Later)) && matches!(drafts::says(d, &draft.id, &of), Ok(false)) {
+    if matches!(went, Ok(Sent::Later | Sent::Full)) && matches!(drafts::says(d, &draft.id, &of), Ok(false)) {
         drafts::settled(d, &draft.id, &of);
         return Err("The mail service did not answer: not sent".into());
     }
@@ -229,7 +238,7 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
 
 fn settle(d: &Device, draft: &DraftRef, of: &str, went: &Result<Sent, String>) {
     // locked meanwhile, it waits on
-    if !matches!(went, Ok(Sent::Later | Sent::Stopped)) && d.account_key().is_ok() {
+    if !matches!(went, Ok(Sent::Later | Sent::Full | Sent::Stopped)) && d.account_key().is_ok() {
         drafts::settled(d, &draft.id, of);
     }
 }
@@ -357,6 +366,7 @@ fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
                 heard = false;
                 waiting += 1;
             }
+            Ok(Sent::Full) => waiting += 1,
             Ok(Sent::Aliases(whose)) => say(format!("Not sent: {}", whose.iter().map(|(a, who)| format!("{a} reaches {who}")).collect::<Vec<_>>().join(", "))),
             Err(why) => say(why),
         }
@@ -463,7 +473,7 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
         let raw = compose(&named(d, &all, &p.name), &named_here(random()?))?;
         return match post.deliver(p, random()?, false, &summary, &raw) {
             Went::Arrived => Ok(Sent::Done(keep(random()?, &all))),
-            Went::Refused(why) | Went::Unknown(why) => Err(why),
+            Went::Refused(why) | Went::Full(why) | Went::Unknown(why) => Err(why),
         };
     };
 
@@ -507,7 +517,7 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
     // cut off before that the last time: the same copy, before more have it
     copied(&mut on)?;
     let mut missing: Vec<(&str, String)> = Vec::new();
-    let (mut unknown, mut stopped) = (false, false);
+    let (mut unknown, mut full, mut stopped) = (false, false, false);
     for p in &people {
         // no answer from the service: the others would wait for none either
         if unknown {
@@ -551,6 +561,10 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
                 }
             }
             Went::Refused(why) => missing.push((&p.name, why)),
+            Went::Full(why) => {
+                full = true;
+                missing.push((&p.name, why));
+            }
             Went::Unknown(why) => {
                 unknown = true;
                 missing.push((&p.name, why));
@@ -567,6 +581,10 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
     if unknown {
         eprintln!("mail: waits, no answer: {}", missing[0].1);
         return Ok(Sent::Later);
+    }
+    if full && !stopped {
+        eprintln!("mail: waits, too many wait there: {}", missing[0].1);
+        return Ok(Sent::Full);
     }
     drafts::not_sent(d, &on.draft.id);
     // nobody has it: it can be changed again
