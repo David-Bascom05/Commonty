@@ -425,7 +425,7 @@ function veil(count) {
 }
 
 function hiddenAsk(nav) {
-  const show = el("button", { type: "button", className: "ph-btn primary", text: "Unlock", onclick: async () => {
+  const show = el("c-button", { full: true, label: "Unlock", onclick: async () => {
     show.disabled = true;
     try {
       await invoke("photos", { action: { do: "openHidden" }, pin: take("hidden-pin") });
@@ -437,7 +437,7 @@ function hiddenAsk(nav) {
     el("span", { className: "ph-ask-lock" }, icon("lock", 22)),
     el("h2", { id: "hidden-title", text: "Hidden photos" }),
     el("c-pin", { id: "hidden-pin", label: "Device PIN" }), show);
-  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.click(); });
+  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.button.click(); });
   // a device whose check needs no PIN typed here opens at once
   invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => {});
   setTimeout(() => ask.querySelector("c-pin")?.focus(), 0);
@@ -479,10 +479,10 @@ export const photos = {
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
     const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view] : `“${typed}”`; };
-    const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
+    const add = el("c-button", { size: "small", label: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
-    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
+    const empty = view === "trash" ? el("c-button", { variant: "secondary", size: "small", label: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
         text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
         onyes: async () => {
@@ -959,7 +959,7 @@ export const photoAlbums = {
     const grid = el("div", { className: "ph-albums" });
     const shared = el("div", { className: "ph-albums" });
     const nameField = el("input", { type: "text", className: "ph-input", placeholder: "New album's name", ariaLabel: "New album's name" });
-    const make = el("button", { type: "button", className: "ph-btn", text: "New album", onclick: async () => {
+    const make = el("c-button", { variant: "secondary", size: "small", label: "New album", onclick: async () => {
       const name = nameField.value.trim();
       if (!name) { nameField.focus(); return; }
       const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -967,8 +967,8 @@ export const photoAlbums = {
     } });
     // sharing one: a name and the organisation whose members see it
     const shareName = el("input", { type: "text", className: "ph-input", placeholder: "Shared album's name", ariaLabel: "Shared album's name" });
-    const shareOrg = el("select", { className: "ph-select", ariaLabel: "Shared with" });
-    const shareGo = el("button", { type: "button", className: "ph-btn primary", text: "Share", onclick: async () => {
+    const shareOrg = el("c-select", { bare: true, size: "small", label: "Shared with", options: [] });
+    const shareGo = el("c-button", { size: "small", label: "Share", onclick: async () => {
       const name = shareName.value.trim();
       if (!name) { shareName.focus(); return; }
       shareGo.disabled = true;
@@ -981,13 +981,14 @@ export const photoAlbums = {
       } catch (e) { fail(e); shareGo.disabled = false; }
     } });
     const shareRow = el("div", { className: "ph-share-new", hidden: true }, shareName, shareOrg, shareGo);
-    const share = el("button", { type: "button", className: "ph-btn primary", text: "Share an album", onclick: () => {
+    const share = el("c-button", { size: "small", label: "Share an album", onclick: () => {
       shareRow.hidden = !shareRow.hidden;
       if (!shareRow.hidden) shareName.focus();
     } });
     invoke("org", { action: { do: "list" } }).then((orgs) => {
       const usable = orgs.filter((o) => !o.error && o.sections?.includes("photos"));
-      shareOrg.replaceChildren(...usable.map((o) => el("option", { value: o.id, text: o.title })));
+      shareOrg.options = usable.map((o) => ({ value: o.id, label: o.title }));
+      if (usable.length) shareOrg.value = usable[0].id;
       share.hidden = !usable.length;
     }, () => { share.hidden = true; });
     const card = (a) => {
@@ -1047,7 +1048,7 @@ export const photoShared = {
     let at = -1;
     // the stop of the video playing now, if one is
     let stopVideo = null;
-    const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
+    const act = (label, onclick, primary = false) => el("c-button", { variant: primary ? "primary" : "secondary", size: "small", label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       squarePicture(sharedThumbs, b, sharedTile(album, e.id, e.tile), (img) => {
@@ -1103,7 +1104,7 @@ export const photoShared = {
         b.addEventListener("pointerdown", soon, { once: true });
         return b;
       })));
-      drawGrid.tools = () => { tools.firstChild.textContent = picked.size ? `Remove ${picked.size} from album` : "Remove from album"; };
+      drawGrid.tools = () => { tools.firstChild.label = picked.size ? `Remove ${picked.size} from album` : "Remove from album"; };
     }
 
     // one photo, its screen picture, or a video playing as the viewer
@@ -1162,8 +1163,8 @@ export const photoShared = {
       };
       const invite = () => {
         if (!m.canManage || !m.others.length) return null;
-        const who = el("select", { className: "ph-select", ariaLabel: "Person" }, ...m.others.map((o) => el("option", { value: o.key, text: o.username })));
-        const rung = el("select", { className: "ph-select", ariaLabel: "What they may do" }, el("option", { value: "read", text: "Can view" }), el("option", { value: "write", text: "Can add photos" }));
+        const who = el("c-select", { bare: true, size: "small", label: "Person", options: m.others.map((o) => ({ value: o.key, label: o.username })) });
+        const rung = el("c-select", { bare: true, size: "small", label: "What they may do", options: [{ value: "read", label: "Can view" }, { value: "write", label: "Can add photos" }] });
         return el("div", { className: "ph-invite" }, el("h2", { text: "Add someone" }), el("div", { className: "ph-line" }, who, rung,
           ...(status.needsPin ? [el("c-pin", { id: "album-pin", label: "Device PIN" })] : []),
           act("Add", async () => {
@@ -1190,7 +1191,7 @@ export const photoShared = {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick: () => {
           if (chosen.has(e.id)) chosen.delete(e.id); else chosen.add(e.id);
           b.classList.toggle("picked", chosen.has(e.id));
-          go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
+          go_.label = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
         squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
         return b;
@@ -1236,7 +1237,7 @@ export const photoShared = {
     }).catch(fail);
     return el("div", { className: "ph-page" }, side("albums"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" },
-        el("button", { type: "button", className: "ph-act", ariaLabel: "Albums", onclick: () => go("photoAlbums") }, icon("back", 20)),
+        el("c-iconbutton", { icon: "back", label: "Albums", size: "large", onclick: () => go("photoAlbums") }),
         title, meta, el("span", { className: "grow" }), tools),
       body));
   },
@@ -1248,12 +1249,12 @@ export const photoSettings = {
   render() {
     // nothing is chosen until this device has said what is set
     let kept = 0;
-    const days = el("select", { id: "trash-days", disabled: true, onchange: async () => {
+    const days = el("c-select", { id: "trash-days", bare: true, size: "small", label: "Keep photos in Trash for", disabled: true, onchange: async () => {
       try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); kept = Number(days.value); toast("Saved"); } catch (e) { days.value = kept; fail(e); }
     } });
     ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
       kept = k.days;
-      days.append(...[...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => el("option", { value: d, text: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days`, selected: d === kept })));
+      days.update({ value: String(kept), options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })) });
       days.disabled = false;
     }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
@@ -1263,7 +1264,7 @@ export const photoSettings = {
     let polling = 0;
     const show = (b) => {
       folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
-        el("button", { type: "button", className: "ph-btn", text: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
+        el("c-button", { variant: "secondary", size: "small", label: "Stop", says: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
         : [el("p", { className: "ph-status", text: "No folders yet" })]));
       state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
         : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
@@ -1275,8 +1276,8 @@ export const photoSettings = {
     photoSettings.leave = () => clearTimeout(polling);
     const backup = card("Backup from this computer", folders, state,
       el("div", { className: "ph-tools" },
-        el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
-        el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
+        el("c-button", { size: "small", label: "Add a folder", onclick: () => ask("backupAdd") }),
+        el("c-button", { variant: "secondary", size: "small", label: "Back up now", onclick: () => ask("backupNow") })));
     backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
@@ -1286,7 +1287,7 @@ export const photoSettings = {
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
-        card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
+        card("Trash", el("div", { className: "ph-line" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
   },
@@ -1331,7 +1332,7 @@ export const photoImport = {
       ask({ do: "importStart", source }, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
     };
     const row = (label, value, ...acts) => el("div", { className: "ph-line" }, el("span", { text: label }), value, ...acts);
-    const btn = (text, onclick, primary) => el("button", { type: "button", className: `ph-btn${primary ? " primary" : ""}`, text, onclick });
+    const btn = (label, onclick, primary) => el("c-button", { variant: primary ? "primary" : "secondary", size: "small", label, onclick });
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     ready().then(refresh, fail);
     photoImport.leave = () => clearTimeout(polling);
