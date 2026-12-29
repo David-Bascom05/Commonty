@@ -6,7 +6,7 @@
 use crate::lists::{self, List};
 use crate::mail::{message_file, INDEX};
 use crate::texts;
-use commonty_app_core::message;
+use commonty_app_core::message::{self, FILES};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_mail::index::Entry;
@@ -64,6 +64,8 @@ pub(crate) fn of_text(text: &str) -> String {
         !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
             && (!c.is_control() || c.is_whitespace())
     };
+    // (not what its files are called)
+    let text = text.split(FILES).next().unwrap_or_default();
     let (mut out, mut n) = (String::new(), 0);
     for word in text.lines().filter(|l| !l.starts_with('>')).flat_map(str::split_whitespace) {
         let word: String = word.chars().filter(unseen).collect();
@@ -298,7 +300,7 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
 fn text_here(c: &Client, e: &Entry) -> Option<String> {
     let file = message_file(e);
     let raw = c.is_here(&file).then(|| c.get(&file).ok()).flatten()?;
-    (blake3::hash(&raw).to_hex().as_str() == e.hash).then(|| message::text_of(&raw))
+    (blake3::hash(&raw).to_hex().as_str() == e.hash).then(|| message::searched(&raw))
 }
 
 fn save(d: &Device, found: BTreeMap<String, String>, deleted: &BTreeSet<String>) -> Result<(), String> {
