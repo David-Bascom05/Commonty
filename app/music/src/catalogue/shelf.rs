@@ -157,20 +157,25 @@ impl Shelf {
     // ---- Home ----------------------------------------------------------
 
     /// Home from this device alone: no source is asked. A row not here yet,
-    /// or with too little in it, is not in the list. `old`: worth a `refresh`.
+    /// or with too little in it, is not in the list. `old`: worth a `refresh`;
+    /// `again`: in how many seconds it is, for what a source left alone still owes.
     pub fn home(&self) -> Value {
-        let (mut rows, mut old, mut shown) = (Vec::new(), false, HashSet::new());
+        let (mut rows, mut old, mut shown, mut again) = (Vec::new(), false, HashSet::new(), None::<u64>);
         for (at, s) in self.sources.iter().enumerate() {
-            let resting = self.resting(s.key(), self.now());
+            let now = self.now();
+            let rest = held(&self.rest).get(s.key()).map_or(0, |(until, _)| until.saturating_sub(now));
+            let (resting, mut owes) = (rest > 0, false);
             for (key, title) in s.rows() {
                 let (items, o) = self.row_of(at, key, true, &|| false).unwrap_or((None, true));
                 old |= o && !resting;
+                owes |= o;
                 // a record is in the first row that has it, and in no other
                 let items: Vec<Found> = items.unwrap_or_default().into_iter().filter(|f| !shown.contains(&(f.source.clone(), f.id.clone()))).take(MOST_ROW).collect();
                 if items.len() >= LEAST_ROW { shown.extend(items.iter().map(|f| (f.source.clone(), f.id.clone()))); rows.push(json!({ "source": s.key(), "key": key, "title": title, "items": list(&items) })); }
             }
+            if resting && (owes || self.popular(at, true).iter().take(SONGS).any(|f| !matches!(self.page_of(s.key(), &f.id, true), Ok((Some(_), _))))) { again = Some(again.map_or(rest, |a| a.min(rest))); }
         }
-        json!({ "played": list(&self.played().unwrap_or_default()), "rows": rows, "old": old })
+        json!({ "played": list(&self.played().unwrap_or_default()), "rows": rows, "old": old, "again": again })
     }
 
     /// Home is being filled until what this gives is dropped: a row not there
@@ -678,6 +683,7 @@ mod tests {
         let s = set(&FULL[2..]);
         s.shelf.refresh(&|| true, &|| {});
         assert_eq!(titles(&s.shelf.home()), ["Nine"], "the other source's rows, and not a word of the one that is down");
+        assert_eq!(s.shelf.home()["again"], REST, "when it is worth asking again: the page does so by itself");
         // the first of its rows was asked, not the second
         assert_eq!(s.table.asked().iter().filter(|u| u.contains("a.test")).count(), 1);
         s.shelf.refresh(&|| true, &|| {});
@@ -687,10 +693,12 @@ mod tests {
         s.table.set("a.test/new", Ok("Five,Six,Seven,Eight".into()));
         s.clock.fetch_add(REST + 1, SeqCst);
         s.shelf.refresh(&|| true, &|| {});
+        assert_eq!((&s.shelf.home()["old"], &s.shelf.home()["again"]), (&json!(false), &Value::Null), "all is here");
         s.table.set("a.test/popular", Err(Trouble::Wait(Duration::from_secs(900))));
         s.clock.fetch_add(ROW_OLD + 1, SeqCst);
         s.shelf.refresh(&|| true, &|| {});
         assert_eq!(titles(&s.shelf.home()), ["One", "Five", "Nine"]);
+        assert_eq!(s.shelf.home()["again"], 900);
         // it said how long to wait, and is not asked before
         let before = s.table.asked().len();
         s.clock.fetch_add(800, SeqCst);
