@@ -356,6 +356,103 @@ no reverse DNS, residential blocklists). The options, for when it is decided:
 - Cloudflare's `reply()` answers only the sender, once, within seconds of a
   message arriving: auto-replies at most.
 
+## What Gmail, Proton and Fastmail have and Commonty has not yet
+
+Compared 2026-12-26. In the order they are built, as far as nobody has to
+decide something first. A line goes once the feature is in main and described
+in its place.
+
+| | What it does for a person | Stands on | State on 2026-12-26 |
+|---|---|---|---|
+| 1 | **Old mail comes along**: from a Google Takeout file or any mbox file | Files on this device, storage; the `zip` crate Games has | Built, being landed. Below |
+| 2 | **Search in all mail**, whole and at once on every device | The texts each device keeps for its search (A large mailbox) | Works: words, phrases, `from:` and the rest, over everything but spam, which has its own. A device that has not read a message yet reads it from a box for a search, 300 a page. Missing: what attached files say, and dates (`before:`, `after:`). Text out of files comes from Files' search, being built |
+| 3 | **Folders of a person's own**: make, rename, delete, one within another; mail moved there by the menu, by dragging, several at once | Labels and the archive: a message in a folder is archived under the folder's name, so an older app shows it there; one small synced file says which labels are folders | Built, being landed. Labels stay beside them, without colours or an order of their own |
+| 3a | **Filters**: mail from here goes to that folder, gets that label, is marked read, is no spam | One synced file of its own; done once, on the device that takes the mail in | Built, being landed. Made from an open message too, with a look at the mail it takes |
+| 4 | **Deleting a message**, and a Trash | A label of Mail's own, as the archive has | Built, being landed. Nothing empties the Trash |
+| 5 | **Contacts**: people with their addresses, birthdays, a picture | Records (`core/records`); vCard files to bring them in and take them out | Not built. To and Cc offer whom the person wrote with. An app of its own: Mail, Calendar and shared things all ask it |
+| 6 | **Calendar**: events, invitations that come by mail | Records; iCalendar files; notifications | Not built. An app of its own. Pages and Projects show dates of theirs as a calendar, which is no calendar of the person's |
+| 7 | **Notifications on the phone** | Push and the notify-only key ([feed.md](feed.md)) | Built: a locked phone says who wrote and the subject, or only "New mail" with previews off. Missing: Archive and Reply in the notification, and a choice of whose mail is told |
+| 8 | **Writing to people outside Commonty** | A way out for mail, below | Not built, waits for David: each way costs money or an account |
+| 9 | **An own domain** (`anna@example.org`) | 8 for sending; receiving, below | Not built, waits for 8 |
+| 10 | **Old mail straight from the other mailbox**, over IMAP | 1 | Not built. Below |
+
+Smaller ones, not planned yet: putting a message off until later, sending at a
+set time, a signature, an answer while away, printing, taking all mail out as an
+mbox file.
+
+### Old mail
+
+A file the person has, read on the device. Nothing is sent anywhere but, sealed,
+to the person's own boxes, as every message.
+
+- **What it takes:** an mbox file, or the zip Google Takeout makes with one in
+  it. Read piece by piece, never whole in memory. On a computer; a phone's
+  picker holds a whole file in memory (files.md), so not there yet.
+- **Where a message goes:** Takeout writes Gmail's labels in each message
+  (`X-Gmail-Labels`). Inbox, Sent and Unread stay what they were, and the
+  person's own labels become their folders ("Clients/Acme" is Acme in
+  Clients); of several, the first by name is the folder and the others stay as
+  labels; what is not in the inbox goes to the archive; Spam, Trash, drafts
+  and chats are left out, and said to be. Google writes its own labels in the
+  account's language. A file with no such labels is a folder, as in Thunderbird:
+  its name says whether it is the inbox or sent mail, else it is the folder.
+- **Twice is once:** a message's id is made from its bytes. The same file chosen
+  again, or another with some of the same mail, adds only what is missing. That
+  is also how an import goes on that a lock or the end of the app stopped.
+- **Nobody vouches for it:** a message out of a file is shown unverified, never
+  as passed or as from a member, whatever its headers say.
+- It does not train the spam filter and tells no phone.
+
+**From the other mailbox itself.** IMAP needs the other account's password on
+this device, and a program that speaks it (a library, or a small part of our
+own). Gmail takes only an app password, which needs two-step verification and is
+not offered to every account, or Google's own sign-in. That one asks for a scope
+Google restricts: the app has to be verified with an account of ours at Google,
+and assessed each year if the data can pass a server. So: a file first; then
+IMAP with an app password, asked and used on the device alone; Google's sign-in
+only if David wants that account.
+
+### Writing to people outside
+
+What any way out needs:
+
+- **A sender others trust.** Gmail asks every sender for SPF or DKIM, a name in
+  DNS that fits the sending address both ways, and TLS; from 5,000 messages a day
+  for both, DMARC, and fewer than 3 in 1,000 marked as spam. A box at home has
+  none of it: its address has no such name, providers often close port 25, and
+  home addresses are on blocklists. So the boxes cannot send by themselves; they
+  stay where the mail waits and is kept.
+- **Records** for the domain: SPF and DKIM of whoever sends, DMARC, and an
+  address that takes the bounces.
+- **One reputation for all.** Everybody at `commonty.org` shares it, and one
+  person sending spam spoils it for the rest. So: few messages a day for a new
+  account, more with time; a limit for each member and one for all; a member can
+  be stopped; bounces and complaints are read and acted on.
+- **Said plainly:** such mail is not end to end. The way out reads it, as does
+  the other side's mail provider. The app says so before the first one, and a
+  message to a member never takes that way. A message that has to stay sealed
+  goes as a link with a password, once links for people outside are there.
+- **On the device:** answers that come back join the conversation; a refused
+  message is said where it was written.
+
+The ways are in Sending to outside addresses. Cloudflare's own sending asks for
+no new company beside the one that receives already: with the 5 dollar plan,
+3,000 messages a month and 0.35 dollars for each 1,000 after them (its price page,
+December 2026), with a daily limit that begins low. It is what is
+recommended, if any. Nothing of it is set up.
+
+### An own domain
+
+- **Receiving** needs the domain's MX records to point at whoever receives.
+  Cloudflare's Email Routing does it for domains that are in a Cloudflare account,
+  so either the member's own (the mail Worker then runs there too), or an account
+  of ours that holds the domain. Neither is tried.
+- **Proof** that the domain is the member's: one DNS record, checked before the
+  first message and again from time to time, as for sites (compute.md).
+- **Names:** `anna@` and what to do with an address nobody has. Today's rules
+  (Addresses) are for one domain; the directory has to know more than one.
+- **Sending** needs the domain's own SPF, DKIM and DMARC, on top of all above.
+
 ## What is proved
 
 1. Every address delivers to at most one account, through renames and aliases
