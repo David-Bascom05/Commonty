@@ -172,6 +172,8 @@ pub struct Content<'a> {
     recovery_work_budget: u64,
     recovery_scrub: bool,
     store_first: bool,
+    /// how a second version is called (set_second)
+    second: Option<String>,
     recovery_known:BTreeSet<String>,
     recovery_frontier:BTreeSet<String>,
     recovery_sources:BTreeMap<String,String>,
@@ -184,6 +186,14 @@ fn digest(bytes: &[u8]) -> Key { *blake3::hash(bytes).as_bytes() }
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4096 && !name.contains(['\\', '\0'])
         && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+/// `plan.txt` as `plan (note).txt`: the note before the ending, in the name's
+/// last part alone
+pub fn with_note(name: &str, note: &str) -> String {
+    let start = name.rfind('/').map_or(0, |i| i + 1);
+    // a name that begins with its only dot has no ending
+    let dot = name[start..].rfind('.').filter(|i| *i > 0).map_or(name.len(), |i| start + i);
+    format!("{} ({note}){}", &name[..dot], &name[dot..])
 }
 fn derived(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Key {
     let mut context = b"commonty shared content data v1\0".to_vec();
@@ -424,7 +434,7 @@ impl<'a> Content<'a> {
             }
         }
         Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, reader_keys, current, key,
-            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,store_first:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
+            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,store_first:false,second:None,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
     }
 
     pub fn authorize_creation(&mut self,creation:&Creation)->Result<(),String>{
@@ -435,6 +445,22 @@ impl<'a> Content<'a> {
     /// The app's: a write is stored as best it can be and protected after
     /// (maintain_recovery), never refused for want of protection
     pub fn set_store_first(&mut self){self.store_first=true;}
+    /// What stands in the name of a file saved over one that somebody else
+    /// changed meanwhile: "Ann's version, 26 Dec 16.20". Without it the name
+    /// is the edit's number
+    pub fn set_second(&mut self, note: &str) { self.second = Some(note.into()); }
+    // The name such a file is kept under: the one it has already, by `same`,
+    // as when the answer to its first commit was lost; else one that is free
+    fn second_name(&self, name: &str, id: &Key, same: impl Fn(&str) -> bool) -> String {
+        let numbered = format!("{name}.conflict-{}", hex::encode(id));
+        let Some(note) = self.second.as_ref().filter(|_| !same(&numbered)) else { return numbered };
+        let mut n = 1u64;
+        loop {
+            let at = if n == 1 { with_note(name, note) } else { with_note(name, &format!("{note}, {n}")) };
+            if same(&at) || !self.manifest.logical.files.contains_key(&at) { return at; }
+            n += 1;
+        }
+    }
     pub fn recovery_protected(&self)->bool{commonty_storage::protection::ON && self.recovery_protected_somewhere()}
     fn recovery_protected_somewhere(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
@@ -1076,7 +1102,7 @@ impl Content<'_> {
         let name = if self.file_fingerprint(&edit.name)? == edit.base {
             edit.name.clone()
         } else {
-            format!("{}.conflict-{}", edit.name, hex::encode(edit.id))
+            self.second_name(&edit.name, &edit.id, |n| self.contains_edit(n, edit))
         };
         if self.contains_edit(&name, edit) { return Ok(name); }
         // Never overwrite even a malicious/conflicting file at the reserved

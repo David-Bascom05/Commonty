@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 pub const FOLDER: &str = "saves";
 /// What an app keeps on this device alone (`Saves::keep_here`): never sent
-const HERE: &str = "here";
+pub(crate) const HERE: &str = "here";
 const MAGIC: &[u8; 8] = b"CTYSAVE1";
 /// One save at most
 pub const MOST_BYTES: usize = 1 << 20;
@@ -134,7 +134,8 @@ enum Kind {
     Text,
     // let go, storage not told
     Removed,
-    // in this device's storage, on its way to the boxes
+    // in this device's storage, on its way to the boxes; what is here goes
+    // once they have it
     Sent,
     // on the boxes: which version the last save became
     Done,
@@ -147,7 +148,8 @@ struct Kept {
     kind: Kind,
     app: String,
     at: u64,
-    // the first save storage has nothing of
+    // the first save storage has nothing of. 0 in one that is `Sent`: its
+    // text is still here, for a device set up again before the boxes have it
     since: u64,
     size: u64,
     base: Option<VersionId>,
@@ -314,7 +316,79 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
         .clone()
 }
 
+/// When a file kept here was written; none for one that is not one of ours or
+/// is damaged
+pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
+    Ok(kept::read(path)?.and_then(|b| Kept::decode(&b).ok()).map(|k| k.at))
+}
+
+/// The saves in `old`, a storage folder this one replaced (again.rs), go into
+/// storage, each on the version it was typed on; a file is let go once its
+/// text reads there. One that cannot be read stays. The first error, after
+/// trying all
+pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
+    let text = |e: Error| e.to_string();
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|e| e.to_string())?,
+    };
+    let mut done = Ok(());
+    for e in rd {
+        let mut one = || -> Result<(), String> {
+            let path = e.as_ref().map_err(|e| e.to_string())?.path();
+            let Some(b) = kept::read(&path).map_err(|e| e.to_string())? else { return Ok(()) };
+            let k = Kept::decode(&b).map_err(text)?;
+            // one the storage before this had taken in has its text too
+            let text_here = k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+            if text_here || k.kind == Kind::Removed {
+                let (name, bytes) = k.open(c.ring()).map_err(text)?;
+                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
+                for v in &k.gone {
+                    c.delete_version(&name, *v).map_err(text)?;
+                }
+                c.save().map_err(text)?;
+                if let Some(v) = version {
+                    let there = c.versions_of(&name).into_iter().find(|x| x.id == v).ok_or("not in storage")?;
+                    if c.read_version(&there).map_err(text)? != bytes {
+                        return Err("it reads otherwise in storage".into());
+                    }
+                }
+            }
+            crate::again::step();
+            std::fs::remove_file(&path).map_err(|e| e.to_string())
+        };
+        done = done.and(one().map_err(|e| format!("a save from before this device was set up again waits: {e}")));
+    }
+    done
+}
+
+/// The saves in `old`, a storage folder being replaced, that its storage took
+/// in and whose text is still there wait again: the storage that takes its
+/// place may not have them
+pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for e in rd {
+        let path = e?.path();
+        // one that cannot be read is carried as it is
+        let Some(k) = kept::read(&path)?.and_then(|b| Kept::decode(&b).ok()) else { continue };
+        if k.kind == Kind::Sent && k.since == 0 {
+            crate::again::writes(&path)?;
+            kept::write(&path, &Kept { kind: Kind::Text, since: k.at, given: None, ..k }.encode())?;
+        }
+    }
+    Ok(())
+}
+
 impl Folder {
+    /// The versions storage made of saves whose text is still here
+    pub(crate) fn carried(&self) -> std::collections::BTreeSet<VersionId> {
+        let here = |k: &&Kept| k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+        self.heads(|all| all.values().filter(here).filter_map(|k| k.given).map(|g| g.1).collect())
+    }
+
     fn slot(&self, file: &str) -> Arc<Slot> {
         guard(&self.slots).entry(file.to_string()).or_default().clone()
     }
@@ -732,8 +806,14 @@ impl Folder {
             return Err("a save under another's name".into());
         }
         if k.kind == Kind::Sent {
-            if c.on_boxes(&name) {
-                k.kind = Kind::Done;
+            let there = match k.given {
+                Some((_, v)) => c.told_of(&name, v),
+                None => c.on_boxes(&name),
+            };
+            if there {
+                // the name alone stays
+                let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
+                k = Kept { kind: Kind::Done, since: k.at, gen, sealed, ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
             }
             return Ok(0);
@@ -750,11 +830,9 @@ impl Folder {
         c.save().map_err(text)?;
         match version {
             Some(v) => {
-                k = Kept { kind: Kind::Sent, given: Some((k.at, v)), gone: vec![], ..k };
-                // the text is storage's now: the name alone stays
-                let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
-                (k.gen, k.sealed) = (gen, sealed);
+                k = Kept { kind: Kind::Sent, since: 0, given: Some((k.at, v)), gone: vec![], ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
+                c.carried(&name, v);
             }
             None => {
                 std::fs::remove_file(self.dir.join(file)).map_err(|e| e.to_string())?;
