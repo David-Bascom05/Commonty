@@ -49,6 +49,8 @@
     "allow-git-keys",
     "allow-git-save",
     "allow-git-add",
+    "allow-open-git-pdf",
+    "allow-file-token",
     "allow-projects",
     "allow-passwords",
     "allow-people",

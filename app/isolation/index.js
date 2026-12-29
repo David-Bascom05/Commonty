@@ -7,6 +7,8 @@ const allowed = new Set([
   "open_thing",
   "open_pdf",
   "open_mail_pdf",
+  "open_git_pdf",
+  "file_token",
   "unlock",
   "lock",
   "leave",

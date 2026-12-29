@@ -92,6 +92,8 @@ crate::gitworld: impl World :: pub fn run_with(&self, local: commonty_git::app::
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
 crate::gitworld: impl commonty_git::talk::Counter for Counter
+crate::gitworld: pub fn part(post: Option<f32>) -> String
+crate::gitworld: pub fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String
 crate::gitworld: pub static BOX_GATE: Gate
 crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub static BOX_RATE: std::sync::atomic::AtomicU64
