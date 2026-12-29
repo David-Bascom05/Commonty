@@ -358,6 +358,9 @@ pub struct Parts {
     pub privnet: crate::privnet::Privnet,
     /// a guest's game servers (my_servers.rs)
     pub my_servers: crate::my_servers::MyServers,
+    /// the link the app was opened with, until the window takes it: it may
+    /// come while locked, and waits for the unlock
+    pub opened: Mutex<Option<commonty_app_core::commands::Opened>>,
     /// guests taken off a server whose box has not heard (taken_off.rs)
     pub taken_off: crate::taken_off::TakenOff,
     /// signing in another way to set this device up again (a forgotten PIN,
@@ -758,6 +761,7 @@ impl Device {
             privnet: Default::default(),
             my_servers: Default::default(),
             taken_off: Default::default(),
+            opened: Default::default(),
             again: Default::default(),
             mail_key_due: Default::default(),
             setting_up: Default::default(),

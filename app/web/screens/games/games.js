@@ -290,7 +290,7 @@ function ribbon(g, close) {
 // a guest's Games: the servers they were invited to, and a link to open
 // another (docs/design/games.md, Guests)
 let guestList = null;
-function guestGames() {
+function guestGames(p) {
   const page = el("div", { className: "games-page" });
   const list = el("div", { className: "servers" });
   const card = (s) => el("button", { type: "button", className: "server", onclick: () => go("guestServer", { thing: s.thing }) },
@@ -302,6 +302,7 @@ function guestGames() {
     if (!l.length) list.replaceChildren(el("c-empty", { icon: "game", title: "No servers yet" }));
   };
   const link = el("c-field", { bare: true, label: "Invite link", placeholder: "Paste an invite link" });
+  link.value = p?.link ?? "";
   const add = el("form", { className: "row", onsubmit: async (e) => {
     e.preventDefault();
     if (!link.value.trim()) return;
@@ -318,7 +319,7 @@ export const games = {
   service: "Games",
   search: false,
   render(p) {
-    if (status?.guest) return guestGames();
+    if (status?.guest) return guestGames(p);
     const page = el("div", { className: "games-page" });
     const q = el("c-search", { className: "gsearch", label: library ? `Search ${library.length} games` : "Search games", autofocus: true });
     const grid = el("ul", { className: "ggrid" });

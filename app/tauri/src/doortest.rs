@@ -266,7 +266,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("try_now", json!({})),
         ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
         ("scan_code", json!({})),
-        ("opened_code", json!({})),
+        ("opened_link", json!({})),
         ("opened_note", json!({})),
     ];
     let ways = [
@@ -624,7 +624,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
 }
 
 /// Open calls whose whole answer while locked is fixed
-const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
+const ANSWERS: &[(&str, &str, &str)] = &[("opened_link", "", "null")];
 
 /// A command in `WHILE_LOCKED` runs while locked, and may refuse for a
 /// reason of its own. A new reason is read and added by hand, so no row

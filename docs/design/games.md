@@ -384,11 +384,16 @@ open port of a server that grants it now, and none after a revoke
 grants it something, and after a sweep serves none it does not
 (`Transport/Trust.lean`, in place of the pass).
 
-The invite link: `https://<domain>/guest#<code>` and the add-device link
-open the app by themselves (Android, Linux, Windows, macOS), and the web
-page has a button that does. Opening fills the link in on the right screen;
-the person presses the button. The page never sends what is after the `#`,
-and the app takes exactly these paths, so a repository's address
+The invite link, the friend link and the add-device link
+(`https://<domain>/guest#`, `/friend#` and `/add#<code>`) open the app: on
+Android by themselves, on Linux and Windows by the button of the web page
+they lead to (`commonty://guest#<code>`, which the installed package takes;
+an AppImage installs nothing, so there the link is pasted). macOS: with the
+Mac app. Opening fills the link in on the right screen; the person presses
+the button. A running app is handed the link by the second start
+(`instance.rs`), and one that comes while the app is locked waits for the
+unlock. The page never sends what is after the `#`, and the app takes
+exactly these three (core's `opened`), so a repository's address
 (`commonty://<user>/<repo>`) stays what it is.
 
 Order: the ports rule (a box part); the ledger a server; "my servers" and

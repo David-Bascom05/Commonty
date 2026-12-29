@@ -53,20 +53,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- a code read by a camera app (accounts.md, Adding a device); the
+            <!-- a code read by a camera app (accounts.md, Adding a device), a
+                 guest's invite (games.md) and a friend link (people.md); the
                  code is after the #, which no server is sent -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="commonty.org" android:path="/add" />
+                <data android:path="/guest" />
+                <data android:path="/friend" />
             </intent-filter>
-            <!-- the same from the /add page, where the link did not open the app -->
+            <!-- the same from their pages, where the link did not open the app -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="commonty" android:host="add" />
+                <data android:host="guest" />
+                <data android:host="friend" />
             </intent-filter>
         </activity>
         <service

@@ -205,7 +205,8 @@ let
       (makeDesktopItem {
         name = "org.commonty.app";
         desktopName = "Commonty";
-        exec = "commonty-app";
+        exec = "commonty-app %u";
+        mimeTypes = [ "x-scheme-handler/commonty" ];
         icon = "org.commonty.app";
         startupWMClass = "commonty-app";
       })
