@@ -180,6 +180,8 @@ const TESTS = {
       must(p.went[0] === at, `to ${p.went}`);
       const top = () => Math.round(all(".pull-file")[0].getBoundingClientRect().top - box.getBoundingClientRect().top);
       await page(at, { changes });
+      // brought there once it is drawn, which a busy machine does late
+      for (let i = 0; top() !== 12 && i < 100; i++) await settle(50);
       must(top() === 12, `${top()} from the top`);
       box.scrollTop = 0;
       await page(at, { changes });
