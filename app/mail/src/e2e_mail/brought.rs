@@ -104,7 +104,9 @@ fn stopped_and_chosen_again_all_of_it_is_there_once() {
     assert_eq!(folder(d, "Trips").len(), 3000);
 }
 
-// how long a large one takes, and what else is asked meanwhile: by hand
+// how long a large one takes, and what else is asked meanwhile: by hand, with
+// COMMONTY_MAIL_SCALE messages (20,000), each with an attachment of
+// COMMONTY_MAIL_OLD_KB (none)
 #[test]
 #[ignore = "a measurement"]
 fn twenty_thousand_old_messages() {
@@ -114,18 +116,46 @@ fn twenty_thousand_old_messages() {
     let mbox = tmp.path().join("Inbox.mbox");
     let words = "the quick brown fox and a lazy dog went over the hill to see the sea ".repeat(60);
     let mut f = std::io::BufWriter::new(std::fs::File::create(&mbox).unwrap());
-    for n in 0..20_000 {
-        write!(f, "From - Mon Apr 30 16:24:43 2018\nMessage-ID: <{n}@x>\nFrom: a{}@x.example\nSubject: s {n}\n\n{n} {words}\n\n", n % 500).unwrap();
+    let set = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (many, kb) = (set("COMMONTY_MAIL_SCALE", 20_000), set("COMMONTY_MAIL_OLD_KB", 0));
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut line = || -> String {
+        (0..76).map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            char::from(b'a' + (x % 26) as u8)
+        }).collect()
+    };
+    for n in 0..many {
+        write!(f, "From - Mon Apr 30 16:24:43 2018\nMessage-ID: <{n}@x>\nFrom: a{}@x.example\nSubject: s {n}\n", n % 500).unwrap();
+        if kb == 0 {
+            write!(f, "\n{n} {words}\n\n").unwrap();
+            continue;
+        }
+        write!(f, "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\n\n{n} {words}\n--b\nContent-Type: application/pdf; name=bill.pdf\nContent-Transfer-Encoding: base64\n\n").unwrap();
+        for _ in 0..kb * 1024 / 77 {
+            writeln!(f, "{}", line()).unwrap();
+        }
+        write!(f, "--b--\n\n").unwrap();
     }
     f.flush().unwrap();
+    println!("{} MB in the file", std::fs::metadata(&mbox).unwrap().len() >> 20);
     let t = std::time::Instant::now();
     d.bring_old(vec![mbox]).unwrap();
-    let mut slowest = std::time::Duration::ZERO;
+    let (mut slowest, mut quarter) = (std::time::Duration::ZERO, 25);
     while d.mail(&Mail::OldState).unwrap()["running"] == true {
+        let s = d.mail(&Mail::OldState).unwrap();
+        if s["percent"].as_u64().unwrap() >= quarter {
+            println!("{quarter}% after {:?}, {} in the list", t.elapsed(), s["new"]);
+            quarter += 25;
+        }
         let asked = std::time::Instant::now();
         d.mail(&Mail::List { filter: MailFilter { limit: Some(100), ..MailFilter::default() } }).unwrap();
         slowest = slowest.max(asked.elapsed());
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    println!("20,000 in {:?}; the list took at most {slowest:?}; {}", t.elapsed(), d.mail(&Mail::OldState).unwrap());
+    let memory = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    println!("{}", memory.lines().find(|l| l.starts_with("VmHWM")).unwrap_or_default());
+    println!("{many} in {:?}; the list took at most {slowest:?}; {}", t.elapsed(), d.mail(&Mail::OldState).unwrap());
 }
