@@ -449,7 +449,9 @@ fn a_rename_to_a_name_still_being_deleted_keeps_the_two_apart() {
     let mut c = synced(&w, "laptop");
     let seen = commonty_git::device::Settings::seen(&w.p("laptop").join("agent-git"), "beans").unwrap();
     let fresh = commonty_git::repo::Fresh::sync(&mut c, seen);
-    commonty_git::repo::rename(&mut c, "beans", "garden", &fresh).unwrap();
+    // box2 may hold what no other box has: only when told to go on without it
+    assert!(commonty_git::repo::rename(&mut c, "beans", "garden", &fresh).unwrap_err().contains("nothing was changed"));
+    commonty_git::repo::rename_with(&mut c, "beans", "garden", &fresh, true).unwrap();
     drop(c);
 
     let more = noise(48 * 1024, 11);

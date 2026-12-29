@@ -65,7 +65,7 @@ Each has a test of that name before the part ships: in
 | A login that asks for its PIN is given without it | It is listed and marked. A press brings Commonty's own window with the PIN question, which names the login and the site; the PIN gives that login to that site, once. The browser never sees a PIN, and is never told whether a password it sends is that login's | `a_pin_login_asks_in_the_app`, `a_pin_login_is_given_once_after_the_pin`, `a_pin_logins_password_is_never_compared` |
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
-| Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
+| Hidden fields and frames | A login, a code or a new password goes only into a field that a person can see or scroll to: not faded (less than two fifths left), clipped, masked, moved away or cut off by what it is in, as it is at that moment. Not looked at: what lies over the field, as many a site draws its label there, and its colours; so a field under something else, or in the colour of what is behind it, is filled. In a frame of another site no login | `a password goes into no field that nobody sees`, `hidden_and_foreign_frames` |
 | Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in Commonty's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box after a person's press in a field, and from whether it stays and how high it is, whether there is a login for this site and about how many; not whose, nor any word of them | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
@@ -279,6 +279,13 @@ roots, frames, changing pages, codes in six boxes, cards in parts, traps,
 other languages. Every threat above is a page there too. They run in real
 browsers without a window or sound; a form that fails in life is added.
 
+CI runs a small set of them (`fill.mjs --quick`, the check `extension-window`)
+when the extension or these tests have changed: each part of the extension
+once, in under two minutes and without any network. The app's side of it is
+the tests' own (`stand-in.mjs`), as building the real one takes longer than all
+of them. The whole set, through the real command and the real door, is run by
+hand before a change to the extension is ready.
+
 ## Proved
 
 On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
@@ -293,7 +300,7 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   81), and 94 ms (most 95) when the browser had put the extension to sleep.
   With a stand-in app: the real one adds its own time.
 - A login's whole life (saved, offered, filled, sent, its password changed) on
-  thirty pages of our own shaped like real ones (`real.mjs`), and nothing
+  thirty-two pages of our own shaped like real ones (`real.mjs`), and nothing
   offered or filled there on another site or without encryption. A field in a
   closed shadow root is found as well; the menu goes into a window the page
   has opened over itself, as nothing outside it can be pressed. A field that
