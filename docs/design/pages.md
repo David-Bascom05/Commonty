@@ -1291,6 +1291,8 @@ thread, as in Notion, or only its writer and the page's writers?
   - A database opened by itself goes out as CSV, or as its table in a PDF or HTML
     file: every row and column, in the first view's order, with the words its
     cells show. Brought in again, numbers and checkboxes are those once more.
+    Words that begin with =, +, -, @ or a tab get a ' before them, so that no
+    spreadsheet works them out as a formula; it goes again when they come in.
   - The system's own dialog asks where to save, each time, in the folder of
     the last one or the person's documents; closed, the choice is still
     there. Then the file is made and written whole or not at all, with a
