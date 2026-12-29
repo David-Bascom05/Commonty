@@ -82,6 +82,16 @@ fn waiting(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Reply, Stri
     Ok(Reply::Json(v))
 }
 
+// What may take back, or say otherwise, what waits: that is then not written
+// before the request is heard, but at the next one (later.rs)
+fn may_take_back(req: &Request) -> bool {
+    match req {
+        Request::GitPublic { .. } | Request::GitPrivate { .. } | Request::GitDescribe { .. } | Request::GitDelete { .. } => true,
+        Request::GitTalk { action } => matches!(action["do"].as_str(), Some("visibility" | "rename" | "describe" | "delete")),
+        _ => false,
+    }
+}
+
 /// One git request from a program
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     // waits with nothing held: no storage, no copy
@@ -101,11 +111,17 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
     }
     // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
     let _use = crate::mirrors::using();
+    // before it waits for the storage: what is taken back is not begun meanwhile
+    if let Request::GitPrivate { repo, .. } = &req {
+        later::replaced(local, repo, &Later { public: Some(false), ..Default::default() })?;
+    }
     // a purge a box away missed goes now that it may be back
     // (locked: tried on a later request)
     let _ = run(with, |c| {
         crate::repo::retry_purges(c, &|r| Settings::seen(&local.dir, r));
-        later::finish(c, local);
+        if !may_take_back(&req) {
+            later::finish(c, local);
+        }
         Ok(())
     });
     match req {
@@ -175,6 +191,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Json(card(local, &m)))
         }),
         Request::GitDelete { repo } => run(with, |c| {
+            later::ended(&local.dir, &repo)?;
             let deleted = repo::delete(c, &repo)?;
             crate::dispatch::Queue::at(&local.dir).runs().gone(&repo);
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
@@ -402,6 +419,7 @@ fn run_card(r: &crate::record::RunRecord) -> Value {
 
 fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {
     run(with, |c| {
+        later::replaced(local, repo, &Later { public: Some(public), ..Default::default() })?;
         let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         commonty_agent::server::require_authorized()?;
         if later::keep(c, local, repo, Later { public: Some(public), ..Default::default() })? {

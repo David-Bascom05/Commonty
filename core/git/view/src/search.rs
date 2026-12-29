@@ -57,6 +57,12 @@ pub struct Coming {
     pub name: Option<String>,
     pub public: bool,
     pub said: Option<String>,
+    // going public waited too long to be done unasked: it is asked again, with
+    // the commits added since, where they can be counted
+    #[serde(default)]
+    pub again: bool,
+    #[serde(default)]
+    pub commits: Option<u64>,
 }
 
 impl Card {

@@ -1321,6 +1321,13 @@ pub fn awaited(c: &mut dyn Storage, repo: &str) -> bool {
     matches!(locate(c, repo).0, Some((_, m)) if !m.public && !followed(c, &m))
 }
 
+/// The commits the public copy of an awaited repository was left at: what
+/// this device showed of it
+pub(crate) fn left_public(c: &mut dyn Storage, repo: &str) -> Vec<String> {
+    let (owner, signers) = (c.owner(), c.signers());
+    targets(&Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers))
+}
+
 /// Said by a function here that would write on top of such a record; a
 /// person's change is kept instead (later.rs)
 pub(crate) const AWAITED: &str = "another device is still sending this repository";

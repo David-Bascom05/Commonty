@@ -178,6 +178,7 @@ crate::app: impl Local :: pub fn order_all(&self, c: &mut dyn Storage) -> Result
 crate::app: impl Local :: pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String>
 crate::app: impl Local :: pub fn public_file(&self, owner: &str, repo: &str, oid: &str, out: &mut dyn std::io::Write) -> Result<(), String>
 crate::app: impl Local :: pub fn quick(&self, a: &Action) -> Option<Result<Value, String>>
+crate::app: impl Local :: pub fn replaced(&self, a: &Action) -> Result<(), String>
 crate::app: impl Local :: pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String>
 crate::app: impl Local :: pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String>
 crate::app: impl Local :: pub fn uncopied(&self) -> Vec<String>
@@ -557,15 +558,21 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Again
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Again :: pub commits: Option<u64>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub again: Option<Again>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub asked: u64
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub default_branch: Option<String>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub description: Option<String>
+crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub from: Vec<String>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub name: Option<String>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub public: Option<bool>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub rid: Option<[u8; 16]>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub said: Option<String>
 crate::later: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Later :: pub topics: Option<Vec<String>>
 crate::later: impl Later
+crate::later: pub const ASKED_AGAIN: u64
 crate::left_out: #[derive(Default)] pub struct Held
 crate::left_out: impl Area for Over<'_>
 crate::left_out: impl At<'_>

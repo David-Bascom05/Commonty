@@ -1402,6 +1402,17 @@ impl Local {
         (card, conflicts)
     }
 
+    /// What an action says otherwise than what waits (later.rs), forgotten
+    /// before the action waits for anything itself
+    pub fn replaced(&self, a: &Action) -> Result<(), String> {
+        match a {
+            Action::Rename { repo, to, .. } => later::replaced(self, repo, &Later { name: Some(to.clone()), ..Default::default() }),
+            Action::Visibility { repo, public, .. } => later::replaced(self, repo, &Later { public: Some(*public), ..Default::default() }),
+            Action::Delete { repo } => later::ended(&self.dir, repo),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn renamed(&self, c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<(), String> {
         let m = repo::rename_with(c, repo, to, fresh, lose_missing)?;
         self.forget(repo);
@@ -1584,6 +1595,7 @@ impl Local {
     pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
         // no copy is taken away while it is read (mirrors.rs)
         let _use = crate::mirrors::using();
+        self.replaced(&a)?;
         // written in someone else's repository: replies there are heard
         let wrote_in = match &a {
             Action::NewIssue { owner: Some(o), repo, .. }
@@ -1740,8 +1752,8 @@ impl Local {
                 to_json(ix.code(&q, page.unwrap_or(1), &opener))
             }
             Action::Describe { repo, description, topics, default_branch } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let what = Later { description: description.clone(), topics: topics.clone(), default_branch: default_branch.clone(), ..Default::default() };
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 if later::keep(c, self, &repo, what)? {
                     return to_json(self.mirror(c, &repo)?.0);
                 }
@@ -1783,7 +1795,6 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
-                later::gone(&self.dir, &repo);
                 // filed under its id, which no later repository of the name has.
                 // Not inside `delete`: a rename deletes the old name too
                 let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);

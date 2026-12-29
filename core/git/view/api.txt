@@ -128,6 +128,8 @@ crate: pub struct Files<'a> :: pub commit: String
 crate: pub struct Repo
 crate: pub use gix::ObjectId
 crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub again: bool
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub commits: Option<u64>
 crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub name: Option<String>
 crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub public: bool
 crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub said: Option<String>
