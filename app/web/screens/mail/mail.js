@@ -17,7 +17,7 @@ import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
 import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
-import { times, until } from "./snooze.js";
+import { times, until, within } from "./snooze.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -637,7 +637,7 @@ function drawDrafts() {
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
       d.had?.length ? el("span", { className: "versions", text: `${d.had.join(", ")} ${d.had.length > 1 ? "have" : "has"} it, not everyone` })
-        : d.waits ? el("span", { className: "versions", text: "Waiting to send" }) : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
+        : d.waits || (d.sends && d.sends * 1000 < Date.now()) ? el("span", { className: "versions", text: "Waiting to send" }) : d.sends ? el("span", { className: "versions", text: `Sends ${within(d.sends)}` }) : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
     row.dataset.id = d.id;
     return row;
@@ -1008,7 +1008,7 @@ function drawMessage() {
       el("span", { className: "time", text: moment(e.received) })),
   ];
   // a display name dressed as another address: the real one, first
-  if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${until(e.snoozed)}` }));
+  if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${within(e.snoozed)}` }));
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
   if (removed) parts.push(el("c-notice", { tone: "warn", text: "Sent from a device that has since been removed" }));
   // what became of it, for each outside whom it did not reach yet
@@ -1107,7 +1107,7 @@ function putAway(...list) {
 const sleeps = (...list) => [...times((until) => snooze(list, until), "Snooze until", "Snooze"),
   ...(list.some((e) => e.snoozed) ? ["-", { label: "Back to the inbox now", icon: "inbox", onpick: () => snooze(list, null) }] : [])];
 const sleepMany = () => own.opens(screen.moreMany, sleeps(...pickedOnes()), { label: "Snooze until", align: "end" });
-const snooze = (list, to) => move(list, { until: to }, to ? `${several(list, "Snoozed", "snoozed")} until ${until(to)}` : several(list, "Back in the inbox", "back in the inbox"));
+const snooze = (list, to) => move(list, { until: to }, to ? `${several(list, "Snoozed", "snoozed")} until ${within(to)}` : several(list, "Back in the inbox", "back in the inbox"));
 function asSpam(...list) {
   const good = list.filter((e) => !e.spam);
   return good.length ? move(good, { spam: true }, several(good, "Marked as spam", "marked as spam")) : move(list, { spam: false }, several(list, "Back in the inbox", "back in the inbox"));
@@ -1499,10 +1499,12 @@ function sendSoon(message) {
 // after an unlock and once the app is online again, then ever more seldom
 const FIRST = 15000, SELDOM = 5 * 60000;
 let trying = null, pause = FIRST;
-function later(ms) {
+function later(ms, next) {
   clearTimeout(trying);
   pause = ms;
-  trying = setTimeout(sendWaiting, ms);
+  // sooner for one that goes by itself then; its time may come from another
+  // device, so it is looked for as long as the app is open
+  trying = setTimeout(sendWaiting, next ? Math.min(ms, Math.max(next * 1000 - Date.now(), 0) + 500) : ms);
 }
 async function sendWaiting() {
   clearTimeout(trying);
@@ -1522,8 +1524,7 @@ async function sendWaiting() {
   if (sent) toast(sent > 1 ? `Sent ${sent} emails` : "Sent");
   for (const p of problems) toast(p.why, "error", [["Open", () => go("compose", { draft: p.id })]]);
   if (screen && (sent || problems.length)) readDrafts(screen);
-  if (!r) later(SELDOM);
-  else if (r.waiting) later(Math.min(pause * 2, SELDOM));
+  later(r?.waiting ? Math.min(pause * 2, SELDOM) : SELDOM, r?.next);
 }
 window.addEventListener("commonty-reach", (e) => { if (!e.detail?.offline) later(FIRST / 15); });
 window.addEventListener("commonty-opened", () => later(FIRST / 3));
@@ -1606,6 +1607,8 @@ function writer(p, over, under = null) {
     let filesOf = null;
     // kept with the draft once it began to go: who has it already
     let begun = null;
+    // when it goes by itself
+    let sends = null;
     // the message it answers
     let answers = p.answers ?? null;
 
@@ -1658,7 +1661,7 @@ function writer(p, over, under = null) {
       mine.hurry = true;
       return keeper.now();
     };
-    const changed = () => keeper.changed();
+    const changed = () => { if (sends) notThen(); keeper.changed(); };
     for (const f of [to, cc, bcc, subject, body]) f.addEventListener("input", changed);
     // what was said of the people before is not so of these
     for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
@@ -1688,6 +1691,17 @@ function writer(p, over, under = null) {
       el("c-notice", { text: "The files of the forwarded email are not in this mail." }),
       el("c-button", { label: "Add them", size: "tiny", variant: "secondary", onclick: () => { problem.hidden = true; addFiles("forward", filesOf); } }),
       el("c-button", { label: "Leave them out", size: "tiny", variant: "secondary", onclick: () => { filesOf = null; problem.hidden = true; drawAttached(); changed(); keeper.now(); } }));
+    const timed = el("div", { className: "missing", hidden: true });
+    const drawTimed = () => {
+      timed.hidden = !sends;
+      if (sends) timed.replaceChildren(el("c-notice", { tone: "wait", text: `Sends ${within(sends)}, when one of your devices is open.` }), el("c-button", { label: "Do not send then", size: "tiny", variant: "secondary", onclick: () => notThen() }));
+    };
+    // taken back, or changed: it waits for the person again
+    const notThen = () => {
+      sends = null;
+      drawTimed();
+      return mailDo({ do: "sendLater", id, when: null }).catch((e) => say(String(e)));
+    };
     // under a message: whom the reply goes to
     const whom = el("span");
     // some have it: its words stand, and it goes to the rest
@@ -1716,6 +1730,7 @@ function writer(p, over, under = null) {
       for (const f of [to, cc, bcc]) f.readOnly = busy;
       subject.readOnly = body.readOnly = stands;
       attach.disabled = emoji.disabled = stands;
+      timing.disabled = busy;
       quoting.disabled = stands || quoted;
       discard.disabled = busy;
       went.hidden = !begun;
@@ -1749,6 +1764,8 @@ function writer(p, over, under = null) {
       begun = d.begun ?? null;
       filesOf = d.filesOf ?? null;
       answers = d.answers ?? null;
+      sends = d.waits ? null : d.sends ?? null;
+      drawTimed();
       drawAttached();
       drawCopies(!copies[0].hidden);
       drawBegun();
@@ -1789,7 +1806,8 @@ function writer(p, over, under = null) {
     };
 
     const send = btn("Send", undefined, { className: "send", variant: "primary" });
-    const sendAs = async (confirmed = {}) => {
+    // `then`: not now, but by itself from that time on
+    const sendAs = async (confirmed = {}, then = null) => {
       problem.hidden = true;
       confirm.hidden = true;
       // a slow line: it says that it is sending, and what is being sent stands
@@ -1802,6 +1820,7 @@ function writer(p, over, under = null) {
         const message = { do: "send", to: to.value.trim(), cc: cc.value.trim(), bcc: bcc.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         // a draft that is kept goes after its Undo; what is wrong with it is said here
         const held = Boolean(message.draft) && !mine.failed;
+        if (then && !held) return; // it is not saved: that is said already
         const asked = mailDo(held ? { ...message, do: "checkSend" } : message);
         // a slow line, or none: it goes on, and the send itself says what is wrong
         const sent = await (held ? Promise.race([asked, new Promise((r) => { setTimeout(r, SOON, { ok: true }); })]) : asked);
@@ -1810,11 +1829,20 @@ function writer(p, over, under = null) {
         if (sent.ok === false && sent.aliases) {
           const whose = Object.values(sent.aliases);
           say(whose.length > 1 ? `The mail service says that ${reaches(sent.aliases, "reaches")}.` : `${Object.keys(sent.aliases)[0]} is an alias. The mail service says it reaches ${whose[0]}.`, "wait");
-          confirm.replaceChildren(el("c-button", { label: `Send to ${whose.join(", ")}`, size: "tiny", onclick: () => sendAs({ ...confirmed, ...sent.aliases }) }));
+          confirm.replaceChildren(el("c-button", { label: `Send to ${whose.join(", ")}`, size: "tiny", onclick: () => sendAs({ ...confirmed, ...sent.aliases }, then) }));
           confirm.hidden = false;
           return;
         }
-        if (sent.ok && held) {
+        if (sent.ok && then) {
+          await mailDo({ do: "sendLater", id, when: then, confirm: confirmed });
+          await done();
+          later(FIRST / 15);
+          toast(`Sends ${within(then)}, when one of your devices is open`, "", async () => {
+            try { await mailDo({ do: "sendLater", id, when: null }); } catch (e) { fail(e); return; }
+            go("compose", { draft: id });
+          });
+          if (screen) readDrafts(screen);
+        } else if (sent.ok && held) {
           await done();
           sendSoon(message);
         } else if (sent.ok) {
@@ -1829,7 +1857,7 @@ function writer(p, over, under = null) {
         problem.hidden = false;
       } finally { still(false); }
     };
-    send.addEventListener("click", () => {
+    const press = (then = null) => {
       const all = [to, cc, bcc].flatMap((f) => namesIn(f.value));
       if (!all.length) { say(outward.on ? "Who is it to? A member's username or an address." : "Who is it to? A member's username."); to.focus(); return; }
       if (all.length > 50) { say("A mail goes to at most 50 people."); to.focus(); return; }
@@ -1839,12 +1867,14 @@ function writer(p, over, under = null) {
       // said once, before the first such mail
       if (outside.length && !outward.known) {
         say(`${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside Commonty. Mail to other providers can be read on its way, and by them.`, "wait");
-        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; sendAs(); } }));
+        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; sendAs({}, then); } }));
         confirm.hidden = false;
         return;
       }
-      sendAs();
-    });
+      sendAs({}, then);
+    };
+    send.addEventListener("click", () => press());
+    const timing = withMenu(btn("Send later", undefined, { icon: "clock", className: "sign" }), () => times(press, "Send later", "Send later"), { label: "Send later" });
     const byKey = (ev) => {
       if (ev.key !== "Enter" || !(ev.ctrlKey || ev.metaKey) || ev.isComposing) return;
       ev.preventDefault();
@@ -1960,20 +1990,20 @@ function writer(p, over, under = null) {
       mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
         el("div", { className: "reply-to" }, icon("reply", 16), whom, el("span", { className: "grow" }),
           btn("Full page", whole)),
-        body, pictured, attached, missing, went, problem, confirm, others,
-        el("div", { className: "reply-acts" }, send, attach, emoji, quoting, el("span", { className: "grow" }), discard));
+        body, pictured, attached, missing, timed, went, problem, confirm, others,
+        el("div", { className: "reply-acts" }, send, timing, attach, emoji, quoting, el("span", { className: "grow" }), discard));
       mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
       return mine;
     }
     mine.el = el("div", { className: "compose" },
       el("div", { className: "compose-bar" }, el("h1", { text: p.title ? p.title : p.to ? "Reply" : p.draft ? "Draft" : "New email" }),
-        el("div", { className: "buttons" }, closing, attach, discard, send)),
+        el("div", { className: "buttons" }, closing, attach, discard, timing, send)),
       el("div", { className: "compose-form" },
         el("label", { className: "line" }, el("span", { text: "To" }), to, more),
         ...copies,
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, missing, went, problem, confirm, others, body,
+        attached, missing, timed, went, problem, confirm, others, body,
         el("div", { className: "foot" }, emoji, pictured)));
     mine.el.addEventListener("keydown", byKey);
     return mine;

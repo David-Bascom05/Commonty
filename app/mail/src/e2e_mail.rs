@@ -54,6 +54,7 @@ mod labelled;
 mod signed;
 // mail put off until a time
 mod snoozed;
+mod timed;
 // the person's own folders
 mod filed;
 // what is done with mail as it comes in

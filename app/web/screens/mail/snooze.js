@@ -19,6 +19,9 @@ export function until(s) {
   return `${days < 7 ? d.toLocaleDateString(undefined, { weekday: "short" }) : when(s)}, ${time}`;
 }
 
+// the same inside a sentence
+export const within = (s) => until(s).replace("Tomorrow", "tomorrow");
+
 function ask(title, yes, then) {
   const first = at(1, 8), two = (n) => String(n).padStart(2, "0");
   const day = el("c-field", { label: "Day", type: "date", required: true, value: `${first.getFullYear()}-${two(first.getMonth() + 1)}-${two(first.getDate())}` });

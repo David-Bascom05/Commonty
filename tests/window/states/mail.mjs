@@ -22,7 +22,7 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
-      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits, waits: window.__waits }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends ?? null }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
@@ -43,6 +43,7 @@ const APP = `(() => {
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
         answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
       send: a.do === "send" && ((window.__waits = Boolean(window.__away)) ? { ok: true, waits: true } : { ok: true }),
+      sendLater: a.do === "sendLater" && ((window.__sends = a.when), { ok: true }),
       sendWaiting: a.do === "sendWaiting" && (a.but.includes("d1") ? { sent: 0, waiting: 1, problems: [] } : { sent: window.__waits && !window.__away ? 1 : 0, waiting: 0, problems: [], done: (window.__waits = Boolean(window.__waits && window.__away)) }),
       forward: a.do === "forward" && files.map((f) => ({ ...f, hash: "" })) })[a.do],
   };
@@ -100,7 +101,7 @@ const APP = `(() => {
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
-    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };
+    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
   })(answers.mail);
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "mail") {
@@ -909,6 +910,28 @@ await look({
         await p.run(`(() => { const i = document.activeElement; i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
         await see(`document.querySelector(".list-head").innerText.includes("Inbox")`, "an emptied search does not end");
       }
+      // sent later: it says when and from where, stands under Drafts with that,
+      // and does not go once it is changed
+      await mail();
+      await open1();
+      await answer();
+      await writes("for tomorrow");
+      await p.run(`window.__from = window.__mail.length; [...document.querySelectorAll(".reply-acts button")].find((b) => b.textContent.includes("Send later")).click()`);
+      await see(`document.querySelector(".c-menu")?.innerText.includes("Tomorrow")`, "Send later offers no times");
+      await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Tomorrow")).click()`);
+      await see(`(() => { const d = new Date(), a = window.__mail.slice(window.__from).find((x) => x.do === "sendLater"); return a?.when === new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8) / 1000; })() && [...document.querySelectorAll(".c-toast")].some((t) => /Sends tomorrow.*when one of your devices is open/u.test(t.textContent))`, "a mail sent later does not say when, and from where");
+      if (await p.run(`window.__mail.slice(window.__from).some((a) => a.do === "send")`)) found.push("a mail sent later goes at once");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-${width}.png`, await p.shot());
+      await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
+      await mail();
+      await press("Drafts");
+      await see(`document.querySelector(".items").innerText.includes("Sends tomorrow, 8:00 AM")`, "Drafts does not say when a mail goes");
+      await p.run(`import("./app.js").then((m) => m.go("compose", { draft: window.__mail.findLast((a) => a.do === "draftSave").id }))`);
+      const notes = `[...document.querySelectorAll(".compose .missing")].some((m) => m.checkVisibility() && m.textContent.includes("when one of your devices is open"))`;
+      await see(notes, "a mail sent later does not say so when it is opened");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-open-${width}.png`, await p.shot());
+      await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value += " or not"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await see(`!${notes} && window.__sends === null`, "a mail that was changed still goes by itself");
       // nothing answers: it waits, says so under Drafts, and goes by itself
       await mail();
       await open1();
@@ -939,6 +962,7 @@ await look({
       await press("Drafts");
       await pause();
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
+      if (await p.run(`document.querySelector(".items").innerText.includes("Waiting to send")`)) found.push("a draft nobody sent says that it waits");
       // no key acts on the inbox behind the drafts
       const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
       const before = await p.run("window.__mail.length");
@@ -1061,11 +1085,11 @@ await look({
       await see(listsNames("carol"), "To does not offer a name again");
       await pressesIn("Escape");
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
-      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
       // where mail to people outside can be sent: said once that it can be read on its way, then sent
       await p.run(`window.__outside = { on: true, stopped: null, most: 2, known: false, mails: [] }`);
-      const sends = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`;
+      const sends = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`;
       await p.run(sends);
       await pause();
       await p.run(`document.querySelector("#compose-to").value = "a@x.example b@x.example c@x.example"; ${sends}`);
@@ -1095,7 +1119,7 @@ await look({
       if (await p.run(`${linesOf} !== 2`)) found.push("Cc and Bcc stand there unasked");
       await p.run(`document.querySelector(".compose .ccs button").click()`);
       await see(`${linesOf} === 4 && document.activeElement?.id === "compose-cc"`, "Cc and Bcc do not open");
-      await p.run(`document.querySelector("#compose-to").value = Array.from({ length: 51 }, (_, i) => "p" + i).join(); [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
+      await p.run(`document.querySelector("#compose-to").value = Array.from({ length: 51 }, (_, i) => "p" + i).join(); [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("at most 50")`, "too many people are not said at once");
       await p.run(`for (const [f, v] of [["to", "bob, carol"], ["cc", "jacob"], ["bcc", "dora"]]) { const i = document.querySelector("#compose-" + f); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); }`);
       await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.to === "bob, carol" && a.text.cc === "jacob" && a.text.bcc === "dora")`, "Cc and Bcc are not saved");
