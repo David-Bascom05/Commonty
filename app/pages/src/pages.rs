@@ -234,6 +234,7 @@ impl Pages {
             Some("open_row") => self.open_row(action),
             Some("form_add") => self.form_add(action),
             Some("form_set") => self.form_set(action),
+            Some("unsync") => self.unsync(action),
             Some("own_form") => self.own_form(action),
             Some("from_form") => self.filled_from(action),
             Some("db_read") => self.db_read(action),
@@ -499,6 +500,8 @@ impl Pages {
             }
             b
         }).collect::<Vec<_>>();
+        let mut blocks = blocks;
+        for b in blocks.iter_mut() { self.synced_shown(b); }
         self.last = Some(page.to_string());
         let mut out = json!({ "title": node.title, "icon": node.icon, "own": own_icon(&node.own), "look": look::shown(&node.look), "blocks": blocks });
         if let Some(db) = self.form_of(page) { out["form"] = json!({ "db": db }); }
@@ -556,6 +559,7 @@ impl Pages {
             // reading those is not looking at them
             self.last = Some(page.to_string());
         }
+        blocks = self.synced_whole(blocks, &mut vec![])?;
         // a table that stands in the page is one there too
         let mut at = 0;
         while at < blocks.len() {
@@ -1029,7 +1033,7 @@ impl Pages {
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 if key == "language" && !of(pictures::a_language) { return Err("not a language".into()); }
@@ -1037,6 +1041,8 @@ impl Pages {
                 if key == button::BUTTON && !of(button::may) { return Err("not a button's lines".into()); }
                 if key == web::PREVIEW && !of(web::may) { return Err("not what a page says".into()); }
                 if key == shown::SHOWN && !of(shown::may) { return Err("not a view".into()); }
+                if key == synced::SYNCED && !of(synced::may) { return Err("not a synced block".into()); }
+                let value = if key == synced::SYNCED { self.synced_as(page, &e["value"])? } else { e["value"].clone() };
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
@@ -1044,7 +1050,7 @@ impl Pages {
                     return Err("a name is text".into());
                 }
                 if key == "size" && !e["value"].is_u64() { return Err("a size is a number".into()); }
-                self.page_doc(page)?.set_block_prop(&b, key, &e["value"]).map_err(err)?;
+                self.page_doc(page)?.set_block_prop(&b, key, &value).map_err(err)?;
             }
             Some("add_block") => {
                 let after = e["after"].as_str().map(|x| self.block(page, id, x)).transpose()?;
@@ -1201,6 +1207,8 @@ mod form;
 mod both;
 #[path = "pages_shown.rs"]
 mod shown;
+#[path = "pages_synced.rs"]
+mod synced;
 #[path = "pages_views.rs"]
 mod views;
 #[path = "pages_comments.rs"]
@@ -1348,6 +1356,7 @@ fn drawn_json(b: &Block) -> Value {
     }
     if let Some(x) = button::of(b) { v["type"] = json!(button::BUTTON); v[button::BUTTON] = json!(x); }
     if let Some((db, view)) = shown::of(b) { v["type"] = json!(shown::SHOWN); v["page"] = json!(db); v[shown::SHOWN] = json!(view); }
+    if let Some(x) = synced::of(b) { v["type"] = json!(synced::SYNCED); v[synced::SYNCED] = json!(x); }
     if let Some(x) = web::of(b) { v["type"] = json!(web::PREVIEW); v[web::PREVIEW] = json!(x); }
     v
 }
