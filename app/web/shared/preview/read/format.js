@@ -247,7 +247,7 @@ export function format(code, from1904 = false) {
       if (!s) return { text: "\0#", colour: null };
     } else if (v > 0 || numbers.length === 1 || (v === 0 && numbers.length < 3)) s = numbers[0];
     else if (v < 0) { s = numbers[1]; bare = true; } else s = numbers[2];
-    if (s.date) { const text = dated(s, v, from1904); return text === null ? { text: "\0#", colour: null } : { text, colour: s.colour }; }
+    if (s.date) { const text = dated(s, v, from1904); return text === null ? { text: "\0#", colour: null } : { text, colour: s.colour, day: v >= 1 && s.parts.some((p) => p.is === "clock" && (p.of === "y" || p.of === "d")) }; }
     if (s.parts.length === 1 && s.parts[0].is === "general") return { text: general(v), colour: s.colour, general: true };
     const text = number(s, v);
     if (text === null) return null;

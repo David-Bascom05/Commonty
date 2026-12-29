@@ -513,6 +513,8 @@ fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
     assert_eq!((asked("/3/2/mark5"), asked("/3/photo/1")), (Some((3, Which::Mark(2, 5))), Some((3, Which::Photo(1)))));
     assert_eq!(asked("/3/0/1.5/whole"), Some((3, Which::Whole(0, 1.5))));
+    assert_eq!(asked("/3/0/1.5/bare/4-7"), Some((3, Which::Bare(0, 1.5, vec![4, 7]))));
+    assert_eq!((asked("/3/0/1.5/bare/"), asked("/3/0/1.5/bare/4-x")), (None, None));
     for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole", "/3/0/mark", "/3/0/mark-1", "/3/photo/x", "/3/photo"] {
         assert_eq!(asked(bad), None, "{bad}");
     }

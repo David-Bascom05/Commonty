@@ -16,7 +16,7 @@ export function watched({ title, ask, when, fail, stopping, words = { going: "Ba
     const state = b.running ? `${words.going}: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
       : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} ${words.missed}` : ""}` : "";
     folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("c-row", { icon: "folder", title: f.name,
-      end: button("Stop", () => get("remove", { at: f.at }), { title: stopping(f.name) }) }))
+      end: button("Stop", () => get("remove", { at: f.at }), { says: stopping(f.name) }) }))
       : [el("c-row", { icon: "folder", title: "No folders yet" })]),
     el("c-row", { icon: "again", title: words.now, meta: state, end: button(words.act, () => get("now"), {}) }));
     clearTimeout(again);

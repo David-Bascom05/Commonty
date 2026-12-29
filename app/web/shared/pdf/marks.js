@@ -2,11 +2,14 @@
 // taken off while the person marks, each step undone. Nothing is written
 // before Save, and Save leaves the person here.
 //
-//   pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer })
-//     ->  { load(box, page, size), unload(page), lay(), open(tool, mark), use(tool), tell(comment), holds(), leave(then), close() }
+//   pdfMarks(root, pages, { ask, picture, redraw, onSaved, onDone, onAnswer })
+//     ->  { load(box, page, size), unload(page), lay(), open(tool, mark), use(tool), tell(comment), holds(), leave(then), bare(page), close() }
 //
 // - ask(action): the viewer's way to the `pdf` command
 // - picture(mark): the address of the picture a mark is
+// - redraw(page): the page's own picture is another now, for `bare` says so; done when it is there
+// - bare(page): the places of the marks its picture is to leave out. Marks this window would not draw alike (kept) are in
+//   the page's picture as the file has them, and only one taken off, moved or made larger is left out of it
 // - load, unload: a page comes near and goes; lay: the pages are others now
 // - onSaved(session): the PDF saved is another session, its pages the same
 // - onDone: the person goes back to reading
@@ -61,7 +64,7 @@ const cornered = (kind) => kind === "shape" || kind === "picture";
 const spans = (kind) => kind === "highlight" || kind in LINES;
 const NONE = { gone: [], fresh: [], said: [] };
 
-export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer = null }) {
+export function pdfMarks(root, pages, { ask, picture, redraw, onSaved, onDone, onAnswer = null }) {
   const near = new Map();    // page near the screen -> { layer, size, saved, words }
   // what is to change: marks and answers of the file taken off, marks put on, answers said ({ page, to, text }). A value; undo is the one before
   let now = NONE;
@@ -98,10 +101,20 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
     el("div", { className: "pdfv-bar" }, name, said, picks, figures, widths, colors, el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
     wrong);
 
-  const called = (m) => m.kind === "shape" ? FIGURES.find((f) => f.value === m.figure).label : NAMES[m.kind];
+  const called = (m) => m.kind === "shape" ? FIGURES.find((f) => f.value === m.figure).label : m.kind === "kept" ? m.name : NAMES[m.kind];
   // the tools that draw wherever the pointer goes
   const strokes = () => tool === "draw" || tool === "shape";
   const holds = () => now.gone.length + now.fresh.length + now.said.length > 0;
+  // the marks a page's picture leaves out, as they were asked for last. `flat`: all are in it again, being saved
+  const bared = new Map();
+  let flat = false;
+  const bare = (page) => flat ? [] : now.gone.filter((g) => g.page === page && g.kind === "kept").map((g) => g.at).sort((a, b) => a - b);
+  const undress = (page) => {
+    const key = bare(page).join("-");
+    if ((bared.get(page) ?? "") === key) return null;
+    bared.set(page, key);
+    return redraw(page);
+  };
   const off = (page, at) => now.gone.some((g) => g.page === page && g.at === at);
   // a picture as it is shown: the same element however often its page is drawn, so that it does not blink
   function shownAs(m, imgs) {
@@ -126,6 +139,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
   function traced(m) {
     if (m.kind === "draw") return m.lines;
     if (m.kind === "picture") return [[m.from, m.to]];
+    if (m.kind === "kept") return m.lines;
     const [[ax, ay], [bx, by]] = [m.from, m.to], long = Math.hypot(bx - ax, by - ay);
     if (m.figure === "rect") return [[[ax, ay], [bx, ay], [bx, by], [ax, by], [ax, ay]]];
     if (m.figure === "ellipse") return [Array.from({ length: 49 }, (_, i) => { const t = i * Math.PI / 24; return [(ax + bx) / 2 + (bx - ax) / 2 * Math.cos(t), (ay + by) / 2 + (by - ay) / 2 * Math.sin(t)]; })];
@@ -203,6 +217,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       const mark = el("div", { className: `pdfv-mark${says ? " pdfv-says" : ""}${carried(m) ? " pdfv-held" : ""}${looked ? " pdfv-told" : ""}` }, m.kind === "note"
         ? el("i", { className: "pdfv-sign", style: `${place(area(m)[0], p.size)};background:${m.color}` }, icon("comment"))
         : m.kind === "picture" ? el("i", { className: "pdfv-framed", style: place(area(m)[0], p.size) }, shownAs(m, p.imgs))
+        : m.kind === "kept" ? el("i", { className: m.mixed ? "" : "pdfv-framed", style: place(area(m)[0], p.size) }, m.was || p.moved?.of === of ? shownAs(m, p.imgs) : null)
         : !spans(m.kind) ? [lines(m, p.size), el("i", { style: place(area(m)[0], p.size) })]
         : m.boxes.map((b) => strip(m.kind, b, p.size, m.color)), of === picked ? ends(m).map(([x, y]) => el("b", { className: "pdfv-end", style: `left:${x / p.size.w * 100}%;top:${y / p.size.h * 100}%` })) : null);
       if (says && !marking) mark.addEventListener("click", () => write(of));
@@ -227,7 +242,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
   }
 
   function show() {
-    near.forEach((_, page) => draw(page));
+    near.forEach((_, page) => { draw(page); undress(page); });
     undoes.disabled = saving || !before.length;
     saves.disabled = saving || !holds();
     leaves.disabled = saving;
@@ -235,12 +250,13 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
     if (leaves.label !== label) leaves.label = label;
     name.textContent = TOOLS.find((t) => t.key === tool).label;
     picks.hidden = !picked;
+    deletes.hidden = Boolean(picked?.stays);
     const kind = picked?.kind ?? kindOf(tool), inks = kind === "highlight" || kind === "note" ? COLORS : INKS;
-    colors.hidden = kind === "picture";
+    colors.hidden = kind === "picture" || kind === "kept" || Boolean(picked?.stays);
     if (colors.tabs !== inks) colors.tabs = inks;
     if (colors.active !== chosen[kind]) colors.active = chosen[kind];
-    figures.hidden = tool !== "shape";
-    widths.hidden = !(kind in wide);
+    figures.hidden = tool !== "shape" || picked?.kind === "kept" || Boolean(picked?.stays);
+    widths.hidden = !(kind in wide) || Boolean(picked?.stays);
     if (figures.value !== figure) figures.value = figure;
     // another program's line can be of any width
     const line = String(picked?.width ?? wide[kind]);
@@ -249,11 +265,14 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       widths.value = line;
     }
     writes.hidden = worded(picked ?? {}) && !talk(picked).length;
-    said.textContent = saving ? "Saving…" : picked ? picked.text || `${called(picked)} picked` : HOW[tool];
+    said.textContent = saving ? "Saving…" : picked ? about(picked) || picked.text || `${called(picked)} picked` : HOW[tool];
     pages.classList.toggle("pdfv-draws", marking);
     pages.classList.toggle("pdfv-inks", marking && strokes());
     pages.inert = saving;
   }
+
+  // what a person cannot do with a mark of another program, and why
+  const about = (m) => m.stays ? `${called(m)}: ${m.stays}` : m.kind === "kept" ? `${called(m)}, from another program: drag it to move it${m.grows ? ", or a corner to change its size" : ""}. Its look stays as it is.` : "";
 
   function change(next, pickedNow = null) {
     before.push(now);
@@ -266,6 +285,8 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
   function pick(m) {
     picked = m;
     if (m?.kind === "shape") figure = m.figure;
+    // its picture is at hand when it is dragged
+    if (m?.kind === "kept" && !m.stays && near.has(m.page)) shownAs(m, near.get(m.page).imgs);
     if (m && [...COLORS, ...INKS].some((c) => c.key === m.color)) chosen[m.kind] = m.color;
     show();
   }
@@ -288,6 +309,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
   function area(m) {
     if (m.kind === "note") return [[m.spot[0], m.spot[1], m.spot[0] + SIGN, m.spot[1] + SIGN]];
     if (worded(m)) return [[m.spot[0], m.spot[1], m.spot[0] + m.wide, m.spot[1] + m.tall]];
+    if (m.kind === "kept") return [[...m.from, ...m.to]];
     if (m.kind !== "draw" && !cornered(m.kind)) return m.boxes;
     const b = [Infinity, Infinity, -Infinity, -Infinity], by = (m.width ?? 0) / 2;
     for (const [x, y] of traced(m).flat()) { b[0] = Math.min(b[0], x - by); b[1] = Math.min(b[1], y - by); b[2] = Math.max(b[2], x + by); b[3] = Math.max(b[3], y + by); }
@@ -298,17 +320,17 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
 
   // whether a place is on a mark: near a line of a drawing, or in its boxes
   function hits(m, [x, y], near) {
-    if (m.kind !== "draw" && m.kind !== "shape") return within(m, [x, y]);
+    if (m.kind !== "draw" && m.kind !== "shape" && !m.lines?.length) return within(m, [x, y]);
     return traced(m).some((line) => line.some(([ax, ay], i) => {
       const [bx, by] = line[i + 1] ?? [ax, ay];
       const long = (bx - ax) ** 2 + (by - ay) ** 2;
       const on = long ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / long)) : 0;
-      return Math.hypot(x - ax - on * (bx - ax), y - ay - on * (by - ay)) <= m.width / 2 + near;
+      return Math.hypot(x - ax - on * (bx - ax), y - ay - on * (by - ay)) <= (m.width ?? 2) / 2 + near;
     }));
   }
 
   // the places a picked shape is held by, the last of them the end the keys move
-  const ends = ({ kind, figure: of, from, to }) => !cornered(kind) ? [] : of === "line" || of === "arrow" ? [from, to] : [from, [to[0], from[1]], [from[0], to[1]], to];
+  const ends = ({ kind, figure: of, from, to, grows, stays }) => stays || !(cornered(kind) || grows) ? [] : of === "line" || of === "arrow" ? [from, to] : [from, [to[0], from[1]], [from[0], to[1]], to];
   // a picture with a corner elsewhere, as wide for its height as it was, on the page
   function larger(m, end, [x, y], { w, h }) {
     const [ax, ay] = ends(m)[3 - end], right = end & 1, down = end & 2;
@@ -341,34 +363,35 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
   }
 
   // what the tool in hand drags about
-  const carried = (m) => cornered(tool) ? m.kind === tool : tool === "sign" ? m.kind === "draw" : held(m) && m.kind === tool;
+  const carried = (m) => m.stays ? false : m.kind === "kept" ? m === picked : cornered(tool) ? m.kind === tool : tool === "sign" ? m.kind === "draw" : held(m) && m.kind === tool;
   const held = (m) => m.kind === "note" || worded(m);
   // its words stand on the page itself
-  const worded = (m) => m.kind === "text" || m.kind === "stamp";
+  const worded = (m) => m.kind === "text" || m.kind === "stamp" || m.worded;
   function open1(m) {
-    if (!marking || held(m)) write(m); else pick(m === picked ? null : m);
+    if (!marking || (held(m) && m.kind !== "kept" && !m.stays)) write(m); else pick(m === picked ? null : m);
   }
 
   // a mark's words, to read, and while the person marks to write. `fresh`: it is not on the page yet
   // `replies`: to answer it
   function write(m, fresh = false, replies = false) {
-    if (marking && m.kind === "stamp") { press(m, fresh); return; }
-    const field = marking ? el("c-field", { label: "Text", lines: 5, maxlength: 20000, value: m.text }) : null;
-    const sizes = marking && m.kind === "text" ? el("c-tabs", { tabs: SIZES, active: m.size, ariaLabel: "Size" }) : null;
-    const paints = marking && held(m) ? el("c-tabs", { tabs: m.kind === "text" ? INKS : COLORS, active: m.color, ariaLabel: "Colour" }) : null;
+    const locked = Boolean(m.stays);
+    if (marking && m.kind === "stamp" && !locked) { press(m, fresh); return; }
+    const field = marking && !locked ? el("c-field", { label: "Text", lines: 5, maxlength: 20000, value: m.text }) : null;
+    const sizes = marking && !locked && m.kind === "text" ? el("c-tabs", { tabs: SIZES, active: m.size, ariaLabel: "Size" }) : null;
+    const paints = marking && !locked && m.kind !== "kept" && held(m) ? el("c-tabs", { tabs: m.kind === "text" ? INKS : COLORS, active: m.color, ariaLabel: "Colour" }) : null;
     // one of the file can be answered, unless its words are the page's own
     const reply = marking && !fresh && !worded(m) && placeOf(m) !== undefined ? el("c-field", { label: "Answer", lines: 3, maxlength: 20000 }) : null;
     const dropped = new Set();
     const line = (by, text) => el("p", { className: "c-popup-text pdfv-line" }, by ? el("b", { text: `${by}: ` }) : null, text);
     const answers = talk(m).map((a) => {
       const row = el("div", { className: "pdfv-answer" }, line(a.by, a.text));
-      if (reply) row.append(el("c-iconbutton", { label: "Delete this answer", icon: "trash", size: "small", onclick: () => { dropped.add(a); row.remove(); (reply ?? p.el).focus(); } }));
+      if (reply && !locked) row.append(el("c-iconbutton", { label: "Delete this answer", icon: "trash", size: "small", onclick: () => { dropped.add(a); row.remove(); (reply ?? p.el).focus(); } }));
       return row;
     });
     const talked = (next) => ({ ...next, gone: [...next.gone, ...[...dropped].filter((a) => a.at !== undefined).map((a) => ({ page: m.page, at: a.at }))],
       said: [...next.said.filter((a) => !dropped.has(a)), ...(reply?.value.trim() ? [{ page: m.page, to: placeOf(m), text: reply.value.trim() }] : [])] });
     const done = async () => {
-      const text = m.kind === "text" ? field.value.trimEnd() : field.value.trim();
+      const text = !field ? m.text : m.kind === "text" ? field.value.trimEnd() : field.value.trim();
       const color = paints?.active ?? m.color;
       if (paints) chosen[m.kind] = color;
       if (sizes && text.trim()) {
@@ -391,13 +414,13 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       else if (dropped.size || reply?.value.trim()) change(talked(now), picked);
     };
     const acts = marking ? [
-      ...(fresh ? [] : [button("Delete", () => { p.close(); change(without(m)); })]),
+      ...(fresh || locked ? [] : [button("Delete", () => { p.close(); change(without(m)); })]),
       button("Cancel", () => p.close()),
-      button(fresh ? "Add" : "Change", done, "primary")]
+      button(fresh ? "Add" : locked ? "Answer" : "Change", done, "primary")]
       : onAnswer && !worded(m) ? [button("Answer", () => { p.close(); onAnswer(m); }, "primary")] : null;
     const p = popup({ title: held(m) ? called(m) : "Comment", className: "small",
       body: el("div", {}, field ?? line(m.by, m.text), sizes, paints, answers, reply), foot: acts });
-    (replies && reply || field)?.focus();
+    (replies && reply || field || reply)?.focus();
   }
 
   // a stamp's words, its size and colour. A new one goes with its middle where the click was
@@ -497,6 +520,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
     const inside = (by, from, to, most) => Math.max(-from, Math.min(by, most - to));
     const x = inside(dx, l, r, w), y = inside(dy, t, b, h);
     const on = ([px, py]) => [Math.round((px + x) * 100) / 100, Math.round((py + y) * 100) / 100];
+    if (m.kind === "kept") return { from: on(m.from), to: on(m.to), lines: m.lines.map((line) => line.map(on)) };
     if (cornered(m.kind)) return { from: on(m.from), to: on(m.to) };
     return m.kind === "draw" ? { lines: m.lines.map((line) => line.map(on)) } : { spot: on(m.spot) };
   }
@@ -517,7 +541,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
   }
 
   function remove() {
-    if (!saving && picked) change(without(picked));
+    if (!saving && picked && !picked.stays) change(without(picked));
   }
 
   function undo() {
@@ -585,8 +609,8 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       const from = at(e);
       // what holds words is dragged elsewhere
       const reach = 8 * size.w / layer.clientWidth;
-      const end = cornered(tool) && picked?.kind === tool && picked.page === page ? ends(picked).findLastIndex(([x, y]) => Math.hypot(x - from[0], y - from[1]) <= reach) : -1;
-      const moves = end >= 0 ? picked : on(page).findLast((m) => carried(m) && (m.kind === "shape" ? hits(m, from, 4) : within(m, from)));
+      const end = picked?.page === page && (picked.kind === "kept" || (cornered(tool) && picked.kind === tool)) ? ends(picked).findLastIndex(([x, y]) => Math.hypot(x - from[0], y - from[1]) <= reach) : -1;
+      const moves = end >= 0 ? picked : on(page).findLast((m) => carried(m) && (m.kind === "shape" || m.lines?.length ? hits(m, from, 4) : within(m, from)));
       down = { x: e.clientX, y: e.clientY, from, draws: false, moves, end };
       p.cursor = null;
       layer.setPointerCapture(e.pointerId);
@@ -598,7 +622,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
         [down.x, down.y] = [e.clientX, e.clientY];
         return;
       }
-      if (tool === "draw") {
+      if (tool === "draw" && !down.moves) {
         [down.lastX, down.lastY] = [e.clientX, e.clientY];
         down.line ??= [point(down.from)];
         // the moves the browser took together; some say none
@@ -619,7 +643,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
         [down.lastX, down.lastY] = [e.clientX, e.clientY];
         if (down.end >= 0) {
           const { moves: m, end } = down, across = ends(m)[ends(m).length - 1 - end], to = point([x, y]);
-          p.moved = { of: m, to: m.kind === "picture" ? larger(m, end, to, size) : drawnOut(m, end, e.shiftKey ? even(m.figure, across, to, size) : to) };
+          p.moved = { of: m, to: m.kind === "picture" || m.kind === "kept" ? larger(m, end, to, size) : drawnOut(m, end, e.shiftKey ? even(m.figure, across, to, size) : to) };
         } else p.moved = { of: down.moves, to: shifted(down.moves, x - down.from[0], y - down.from[1], size) };
         draw(page);
         return;
@@ -640,7 +664,7 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       const { from, draws, line, scrolls } = down, { moved, making } = p;
       end();
       // both ends in one place, as off the page's edge, are no shape
-      const one = making ?? (moved && cornered(moved.of.kind) ? moved.to : null);
+      const one = making ?? (moved && moved.to.from ? moved.to : null);
       if (one?.from.every((v, i) => Math.abs(v - one.to[i]) < 0.5)) { draw(page); return; }
       if (making) { shape(making); return; }
       if (one) picked = moved.of;
@@ -656,10 +680,11 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       tapped = null;
       if (!from || !marking || saving) return;
       const hit = on(page).findLast((m) => tool === "draw" ? m.kind === "draw" && hits(m, from, 1) : cornered(tool) ? hits(m, from, 4) : carried(m) ? within(m, from) : hits(m, from, 4));
-      if (hit && cornered(tool)) { pick(hit); return; }
+      // one that can only be moved is picked for that, whatever is in hand
+      if (hit && (cornered(tool) || hit.kind === "kept")) { pick(hit); return; }
       // beside the one picked: it is let go, and nothing is put there yet
       if (tool === "picture" && picked) { pick(null); return; }
-      if (hit) { if (held(hit)) pick(null); open1(hit); return; }
+      if (hit) { if (held(hit) && !hit.stays) pick(null); open1(hit); return; }
       if (held({ kind: tool }) || tool === "sign" || tool === "picture") { begin(page, ...from); return; }
       // a dot, as on an i
       if (tool === "draw") { add([point(from)]); return; }
@@ -670,19 +695,21 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
     // the page scrolled under a finger instead
     layer.addEventListener("pointercancel", () => { end(); draw(page); });
     layer.addEventListener("keydown", (e) => {
-      if (!marking || saving || !cornered(tool)) return;
+      const kept = picked?.kind === "kept" && picked.page === page && !picked.stays;
+      if (!marking || saving || !(cornered(tool) || kept)) return;
       const by = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (by && picked?.kind === tool && picked.page === page) {
+      if (by && kept && e.shiftKey && !picked.grows) return;
+      if (by && (kept || (picked?.kind === tool && !picked.stays && picked.page === page))) {
         const [dx, dy] = by.map((v) => v * 5);
-        const next = e.shiftKey && tool === "picture" ? larger(picked, 3, [picked.to[0] + dx + dy, -Infinity], size) : e.shiftKey ? { to: point([picked.to[0] + dx, picked.to[1] + dy]) } : shifted(picked, dx, dy, size);
+        const next = e.shiftKey && (kept || tool === "picture") ? larger(picked, 3, [picked.to[0] + dx + dy, -Infinity], size) : e.shiftKey ? { to: point([picked.to[0] + dx, picked.to[1] + dy]) } : shifted(picked, dx, dy, size);
         if (!next.to.every((v, i) => v === (next.from ?? picked.from)[i])) alter(picked, next);
-      } else if (e.key === "Enter" && e.target === layer) {
+      } else if (e.key === "Enter" && e.target === layer && cornered(tool)) {
         const [x, y] = [size.w / 2, Math.min(size.h, Math.max(0, seen()))];
         if (tool === "picture") begin(page, x, y);
         else shape(shaped(point([x - 50, y - 25]), point([x + 50, y + 25])));
       } else return;
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
     });
     // the middle of what is seen of the page, from its top
     const seen = () => {
@@ -737,12 +764,14 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       p.saved = marks.map((m) => now.gone.find((g) => g.page === page && g.at === m.at) ?? m);
       draw(page);
     }).catch(() => {}); // only a session that is gone has none, and then the page itself says so
+    bared.set(page, bare(page).join("-"));
     if (marking) { words(page); draw(page); }
   }
 
   function unload(page) {
     near.get(page)?.layer.remove();
     near.delete(page);
+    bared.delete(page);
     if (picked?.page === page) { picked = null; show(); }
   }
 
@@ -794,6 +823,9 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
         answers: now.said.filter((a) => !off(a.page, a.to) || now.fresh.some((m) => m.page === a.page && m.was?.at === a.to)).map((a) => [a.page, a.to, a.text]) } });
       if (closed) return;
       onSaved(session);
+      // the pages' own pictures with what was moved in its place, before it goes from over them
+      flat = true;
+      await Promise.all([...near.keys()].map(undress));
       // the marks as the file has them now, all at once: nothing blinks
       const fresh = await Promise.all([...near.keys()].map(async (page) => [page, await read(page).catch(() => null)])); // the same: the session is gone
       // pictures too have other addresses now
@@ -809,10 +841,10 @@ export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer 
       if (closed) return;
       wrong.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }));
     }
-    saving = false;
+    saving = flat = false;
     show();
     if (word) said.textContent = word;
   }
 
-  return { load, unload, open, use, tell, holds, leave, lay() { near.clear(); }, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
+  return { bare, load, unload, open, use, tell, holds, leave, lay() { near.clear(); }, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
 }

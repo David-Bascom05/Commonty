@@ -1147,6 +1147,12 @@ in
     cat log
     mv log $out
   '';
+  # sizes watched without an error of the page, on a slowed processor too
+  sizes-window = inBrowser "sizes-window" [ ] ''
+    node ${./window}/sizes.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner = inBrowser "monty-corner" [ ] ''

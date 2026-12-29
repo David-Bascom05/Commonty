@@ -124,11 +124,11 @@ function secretsCard(p, host) {
   const branches = text({ ariaLabel: "Branches", placeholder: "any branch" });
   const workflows = text({ ariaLabel: "Workflows", placeholder: "any workflow" });
   const said = el("span", { className: "said", role: "alert" });
-  const save = el("button", { type: "submit", className: "gbtn primary", text: "Save secret" });
+  const save = el("c-button", { type: "submit", size: "tiny", label: "Save secret" });
   let all = [];
   const draw = () => rows.replaceChildren(...(all.length ? all.map((s) => {
-    const remove = el("button", { type: "button", className: "gbtn", text: "Delete", onclick: async () => {
-      if (remove.textContent === "Delete") { remove.textContent = `Delete ${s.name}?`; remove.classList.add("danger"); return; }
+    const remove = el("c-button", { variant: "secondary", size: "tiny", label: "Delete", onclick: async () => {
+      if (remove.label === "Delete") { remove.label = `Delete ${s.name}?`; remove.variant = "danger"; remove.focus(); return; }
       remove.disabled = true;
       try { await host.data.deleteSecret(p.repo, s.name); all = all.filter((x) => x !== s); host.toast("Secret deleted"); draw(); }
       catch (e) { host.fail(e); remove.disabled = false; }

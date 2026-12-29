@@ -1,11 +1,11 @@
 {
   "colour": {
-    "app/web/monty/monty.css": 11
+    "app/web/monty/monty.css": 10
   },
   "made": {
-    "app/web/monty/monty.js": 10
+    "app/web/monty/monty.js": 4
   },
   "size": {
-    "app/web/monty/monty.css": 10
+    "app/web/monty/monty.css": 8
   }
 }

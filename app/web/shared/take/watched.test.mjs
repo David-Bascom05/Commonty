@@ -24,7 +24,7 @@ test("the folders, each stopped by its place, and what the last look found", asy
     ask: async (what, more) => { asked.push([what, more]); return what === "now" ? { ok: true } : now; } });
   const find = (text) => all(w.section).filter((e) => [e.label, e.title, e.meta].includes(text));
   await w.start();
-  assert.deepEqual(find("Stop").map((b) => b.title), ["Stop watching DCIM", "Stop watching Camera"]);
+  assert.deepEqual(find("Stop").map((b) => b.says), ["Stop watching DCIM", "Stop watching Camera"]);
   assert.equal(find(`Last looked at 5, ${(1200).toLocaleString()} new, 1 not sent`).length, 1);
   assert.deepEqual(all(w.section).filter((e) => e.tag === "c-row").map((e) => e.title), ["DCIM", "Camera", "Back up now"], "rows of the kit's, the pass last");
   now = none;
