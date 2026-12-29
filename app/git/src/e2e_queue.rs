@@ -617,3 +617,31 @@ fn a_job_with_another_private_repositorys_action_is_told_why() {
     ask(&w, json!({ "do": "visibility", "repo": "kit", "public": true }));
     assert_eq!(why("through", &|_| {}), None);
 }
+
+// an action of the account's own repository is found however its name is
+// written; a tag it does not have is said to be missing from it
+#[test]
+fn an_action_of_ones_own_repository_is_found_there_or_said_to_be_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let tip = main_tip(&w);
+    let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    site.set_nonblocking(true).unwrap();
+    let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+    local.names_key = Some(w.names_key());
+    local.github_api = format!("http://{}", site.local_addr().unwrap());
+    local.github = local.github_api.clone();
+    let mut c = Client::open(&w.storage()).unwrap();
+    for uses in ["david/garden@main", "David/Garden@main"] {
+        assert_eq!(commonty_git::actions::add(&mut c, &local, "garden", uses).unwrap().commit, tip);
+    }
+    for uses in ["david/garden@v9", "David/Garden/sub@v9"] {
+        let why = commonty_git::actions::add(&mut c, &local, "garden", uses).unwrap_err();
+        assert!(why.to_lowercase().contains("your repository garden has no tag or branch v9"), "{why}");
+    }
+    // a branch that is gone since is no update, and no error
+    assert!(commonty_git::actions::updates(&mut c, &local, "garden").unwrap().is_empty());
+    // nobody else was asked
+    assert_eq!(site.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}

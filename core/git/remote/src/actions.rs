@@ -316,16 +316,18 @@ impl Device<'_> {
     }
 }
 
-impl Resolver for Device<'_> {
-    fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<String>, String> {
-        if owner == self.local.username {
-            if locate(self.c, repo).0.is_none() {
-                return Ok(None);
-            }
-            self.local.mirror(self.c, repo)?;
-            if hex40(reference) {
-                return Ok(Some(reference.into()));
-            }
+impl Device<'_> {
+    /// In the member's own repository of that name, the commit `reference`
+    /// names, if any; None when it is another's or there is no such one
+    fn own(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<Option<String>>, String> {
+        // names are not case sensitive, here as on GitHub
+        if !owner.eq_ignore_ascii_case(&self.local.username) || locate(self.c, repo).0.is_none() {
+            return Ok(None);
+        }
+        self.local.mirror(self.c, repo)?;
+        Ok(Some(if hex40(reference) {
+            Some(reference.to_string())
+        } else {
             let git = Git::at(&self.local.bare(repo));
             let peel = |r: String| {
                 git.cmd()
@@ -335,7 +337,15 @@ impl Resolver for Device<'_> {
                     .filter(|o| o.status.success())
                     .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             };
-            return Ok(peel(format!("refs/tags/{reference}")).or_else(|| peel(format!("refs/heads/{reference}"))));
+            peel(format!("refs/tags/{reference}")).or_else(|| peel(format!("refs/heads/{reference}")))
+        }))
+    }
+}
+
+impl Resolver for Device<'_> {
+    fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<String>, String> {
+        if let Some(commit) = self.own(owner, repo, reference)? {
+            return commit.map(Some).ok_or_else(|| format!("your repository {repo} has no tag or branch {reference}"));
         }
         ls_remote(&format!("{}/{owner}/{repo}.git", self.site()), reference)
     }
@@ -407,7 +417,11 @@ pub fn updates(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Vec<Pin
         }
         let latest = match &p.source {
             Source::Core(name) => d.commonty(CORE_OWNER, name, "main")?,
-            Source::Commonty => d.commonty(&p.owner, &p.repo, &p.reference)?,
+            // a ref that is gone from it is no update
+            Source::Commonty => match d.own(&p.owner, &p.repo, &p.reference)? {
+                Some(commit) => commit,
+                None => d.commonty(&p.owner, &p.repo, &p.reference)?,
+            },
             Source::GitHub { .. } => ls_remote(&format!("{}/{}/{}.git", d.local.github, p.owner, p.repo), &p.reference)?,
         };
         if let Some(latest) = latest.filter(|l| *l != p.commit) {
