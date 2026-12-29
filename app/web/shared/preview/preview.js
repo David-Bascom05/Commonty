@@ -102,7 +102,7 @@ class Preview extends HTMLElement {
     this.style.minHeight = `${this.offsetHeight}px`;
     open.delete(this);
     this.leave?.();
-    this.leave = this.view = this.holds = null;
+    this.leave = this.view = this.holds = this.flush = this.discard = null;
     delete this.dataset.state;
     this.replaceChildren(el("div", { className: "pv-wait", text: "Loading…" }));
   }
@@ -122,7 +122,7 @@ class Preview extends HTMLElement {
     if (kept.get(this.key) === this) kept.delete(this.key);
     open.delete(this);
     this.leave?.();
-    this.leave = this.of = this.view = this.holds = null;
+    this.leave = this.of = this.view = this.holds = this.flush = this.discard = null;
     this.replaceChildren();
   }
 }

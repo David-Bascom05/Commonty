@@ -117,9 +117,13 @@ const APP = `() => {
   const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.as ?? v?.kept ?? (v?.stale ? null : v), v?.style ?? 0, v?.kept ? 2 : v?.stale ? 1 : 0]); } return out; };
   const said = (sheets, at) => ({ sheets, at, styles: [[500, 0, { bold: true }], [501, 500, { ground: "#fff2b3" }], [502, 501, { across: "center" }]], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length, kept: [...cells.values()].filter((v) => v?.kept).length });
   window.asked = [];
+  window.back = null;
   window.app = async (ask) => {
     window.asked.push(ask);
-    if (ask.do === "open") return { session: 7 };
+    if (ask.do === "open") return { session: 7, back: window.back ?? null };
+    if (ask.do === "kept") return Boolean(window.back);
+    if (ask.do === "typing") return { unkept: window.full ?? null };
+    if (ask.do === "discard" || ask.do === "close") return null;
     if (ask.do === "look") { const v = get([ask.sheet, ask.row, ask.column].join("|")); return { style: v?.style ?? 0, text: v === null ? "as it was" : String(v?.as ?? v), fixed: ask.row === 0 ? "The headings of a table can't be changed here." : null }; }
     if (ask.do === "set" || ask.do === "paste" || ask.do === "fill") {
       if (ask.do !== "set") ask = { ...ask, cells: [[ask.area[0], ask.area[1], "5"]] };
@@ -381,6 +385,38 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.show("cut.xlsx");
   hold(await p.run("p.innerText") === "This file's package is damaged.\nthe text of cut.xlsx", `a damaged spreadsheet says so ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   });
+  // the app ended with changes not saved, in the middle of a cell: both are here again
+  piece("changes brought back", async (p) => {
+  await p.run(`(${APP})()`);
+  await p.run(`window.back = { file: null, sheets: { Budget: [[4, 1, "brought back", 0, 0]] }, at: null, styles: [], undo: true, redo: false, unsaved: true, stale: 0, kept: 0, short: false, moved: false, beside: false, unkept: null, typing: { sheet: "Budget", row: 2, column: 1, text: "half a wo" } }, window.back.file = window.made["budget.xlsx"], 0`);
+  await p.show("budget.xlsx");
+  await p.until("p.querySelector('.room > textarea') && !p.querySelector('.room > textarea').hidden", "the cell that was being typed in is open");
+  await p.rest();
+  await p.keep(`cell-back-${width}`);
+  hold(await p.run("p.querySelector('.room > textarea').value === 'half a wo' && document.activeElement === p.querySelector('.room > textarea') && p.querySelector('.pv-line .name').textContent") === "B3", `with what was typed ${at}`);
+  hold(await p.run("p.querySelector('.pv-line-said').textContent.startsWith('What you did here last time is back, and not saved yet.')") && await p.run("p.querySelector('.over').textContent.includes('brought back')"), `what was done is there, and it is said ${at}`);
+  // left it is asked about; with the app at its end nothing is lost
+  hold(await p.run("p.holds() && !p.holds(true)"), `it is kept, and not saved ${at}`);
+  await p.key("r", 82, "r");
+  hold(await p.run("p.holds(true)"), `a letter the app does not have yet is waited for ${at}`);
+  await p.run("p.flush()");
+  hold(await p.run("!p.holds(true) && JSON.stringify(window.asked.findLast((a) => a.do === 'typing'))") === '{"do":"typing","sheet":"Budget","row":2,"column":1,"text":"half a wor","session":7}', `and goes at once when the app ends ${at}`);
+  await p.key("d", 68, "d");
+  await p.until("window.asked.findLast((a) => a.do === 'typing').text === 'half a word'", "each goes by itself after a moment");
+  // a disk that is full takes nothing back, and it is said
+  await p.run("window.full = 'no space left on this device', 0");
+  await p.key("s", 83, "s");
+  await p.until("p.querySelector('.pv-line-said').textContent.startsWith('If the app closes now, what is not saved is lost: no space left on this device.')", "that it can't be kept");
+  hold(await p.run("p.holds(true)"), `then the end of the app is asked about ${at}`);
+  await p.run("window.full = null, 0");
+  await p.key("Enter", 13);
+  await p.until("p.view.still && window.asked.at(-1).do === 'look'", "typed");
+  hold(await p.run("JSON.stringify([window.asked.find((a) => a.do === 'set').cells, window.asked.findLast((a) => a.do === 'typing').text])") === '[[[2,1,"half a words"]],null]', `once in the cell it is half typed no more ${at}`);
+  hold(await p.run("p.holds() && !p.holds(true)"), `the change itself is kept ${at}`);
+  await p.run("p.discard(), p.end()");
+  await p.until("window.asked.at(-1).do === 'close'", "left");
+  hold(await p.run("window.asked.slice(-2).map((a) => a.do).join()") === "discard,close", `let go of, it is kept no more ${at}`);
+  });
   piece("cells changed", async (p, tab) => {
   await p.run(`(${APP})()`);
   await p.show("budget.xlsx");
@@ -391,10 +427,11 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const type = async (text) => { for (const l of text) await p.key(l, /\w/.test(l) ? l.toUpperCase().charCodeAt(0) : 0, l); }; // (40 is an arrow, not a bracket)
   const line = () => p.run("p.querySelector('.pv-line textarea').value"), save = "p.querySelector('.pv-tools c-button button')";
   const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, now, session, ...a }) => a))`);
-  hold(await p.run(`window.asked.length === 0 && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
+  await p.until("window.asked.length", "what is kept asked for");
+  hold(await p.run(`window.asked.map((a) => a.do).join() === 'kept' && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
   await press(3, "B");
   await known();
-  hold(await line() === "as it was" && await p.run("window.asked[0].do === 'open' && window.asked[0].sum") === await p.run(`(async () => { const b = Uint8Array.from(atob(window.made["budget.xlsx"]), (c) => c.charCodeAt(0)); let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; })()`), `the app is told which bytes are shown ${at}`);
+  hold(await line() === "as it was" && await p.run("window.asked[1].do === 'open' && window.asked[1].sum") === await p.run(`(async () => { const b = Uint8Array.from(atob(window.made["budget.xlsx"]), (c) => c.charCodeAt(0)); let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; })()`), `the app is told which bytes are shown ${at}`);
   if (coarse) { await p.run("p.querySelector('.pv-line textarea').focus()"); await p.run("p.querySelector('.pv-line textarea').select()"); await type("77"); hold(await p.run("p.holds()") && !(await p.run(`${save}.disabled`)), `what is typed can be saved ${at}`); await p.key("Enter", 13); } else { await type("77"); hold(await p.run("!p.querySelector('.room > textarea').hidden && p.holds()") && await line() === "77", `a letter typed on a cell goes into it ${at}`); await p.keep("typing"); await p.key("Enter", 13); }
   await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B4'", `Enter goes down ${at}`);
   await p.until("p.querySelector('.pv-line-said').textContent", "how many are not worked out");

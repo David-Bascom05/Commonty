@@ -2,12 +2,14 @@
 //! the sitting's memory, so that a lock drops every one. The window names a
 //! file once, to open it; what is saved goes to that file and nowhere else, as
 //! its next version, with the one before kept, under the name it has by then
+use crate::kept::{self, Journal, Line, Typing};
 use crate::APP;
 use commonty_app_device::device::Device;
 use commonty_app_device::files::{Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
 use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Size, Value as Holds};
+use commonty_storage::client::{parse_version, show_version};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -25,12 +27,16 @@ struct One {
     /// the version that was read: a save goes on top of it, or beside what replaced it
     base: Option<VersionId>,
     book: Book,
+    /// what is done and not saved, on the disk (kept.rs)
+    journal: Journal,
 }
 
 #[derive(Default)]
 struct Open {
     last: u64,
     books: BTreeMap<u64, Arc<Mutex<One>>>,
+    /// who changes the list of files with something not saved (kept.rs)
+    listing: Arc<Mutex<()>>,
 }
 impl OfSitting for Open {
     const APP: &'static str = APP;
@@ -40,6 +46,10 @@ fn memory<R>(d: &Device, f: impl FnOnce(&mut Open) -> R) -> Result<R, String> {
     d.this_sitting().and_then(|s| s.memory(f)).ok_or_else(|| "locked".into())
 }
 
+pub(crate) fn listing(d: &Device) -> Result<Arc<Mutex<()>>, String> {
+    memory(d, |o| o.listing.clone())
+}
+
 /// What the window asks of a spreadsheet
 pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
     d.unlocked_here()?;
@@ -47,8 +57,29 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Kept { name } => Ok(json!(kept::any(d, &placed(d, name)?.0)?)),
+        Sheet::Discard { session } => with(d, *session, |one| one.journal.let_go(d).map(|()| Value::Null)),
+        Sheet::Typing { session, sheet, row, column, text } => with(d, *session, |one| {
+            let typing = text.as_ref().map(|text| Typing { sheet: sheet.clone(), row: *row, column: *column, text: text.clone() });
+            Ok(json!({ "unkept": one.journal.typed(d, typing).err() }))
+        }),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
+            let mut out = of_book(&mut one.book, ask)?;
+            if changes(ask) {
+                one.journal.add(&Line::Did(ask.clone()));
+                // (the change is made: a disk that is full takes nothing back)
+                if let Err(why) = if matches!(ask, Sheet::Copy { .. }) { Ok(()) } else { one.journal.keep(d, one.book.unsaved()) } {
+                    out["unkept"] = json!(why);
+                }
+            }
+            Ok(out)
+        }),
     }
+}
+
+// whether it is done again when the file is opened next, a copy for the paste after it
+fn changes(ask: &Sheet) -> bool {
+    !matches!(ask, Sheet::Look { .. } | Sheet::Filtering { .. })
 }
 
 /// What is asked of a book alone, whatever file it came from
@@ -86,7 +117,7 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
         Sheet::Size { sheet, columns, sizes, hidden, now, .. } => book.size(&Size { sheet: place(book, sheet)?, columns: *columns, sizes: sizes.clone(), hidden: *hidden }, *now).map_err(|e| e.0)?,
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
-        Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } => return Err("not of a book".into()),
+        Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } | Sheet::Kept { .. } | Sheet::Typing { .. } | Sheet::Discard { .. } => return Err("not of a book".into()),
     };
     Ok(told(book, &changed))
 }
@@ -94,14 +125,7 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
 fn open(d: &Device, name: &str, sum: u32) -> Result<Value, String> {
     // the version that is read, and first: one newer than it, come between or
     // still on its way, is kept beside the save (app/tauri/src/pdf.rs, open_file)
-    let (at, base) = {
-        let c = d.read_copy()?;
-        match c.resolve(name) {
-            Ok(v) => (name.to_string(), (v.path == name.as_bytes()).then_some(v.id)),
-            // renamed since the window drew it: what was there last, where it is now
-            Err(_) => c.versions_of(name).iter().filter(|v| !v.deleted).max_by_key(|v| (v.time, v.id)).map_or((name.to_string(), None), |v| c.followed(name, v.id)),
-        }
-    };
+    let (at, base) = placed(d, name)?;
     let bytes = d.get_file(&at)?;
     if commonty_sheets::sum(&bytes) != sum {
         return Err("This file has changed since it was opened. Open it again to change it.".into());
@@ -109,16 +133,105 @@ fn open(d: &Device, name: &str, sum: u32) -> Result<Value, String> {
     if bytes.len() > LARGEST {
         return Err("This spreadsheet is too large to be changed here.".into());
     }
-    let book = Book::open(bytes).map_err(|e| e.0)?;
-    let one = Arc::new(Mutex::new(One { name: at, shown: name.into(), base, book }));
+    // what was not saved when the app ended or was locked is done again
+    let (mut one, back) = match kept::find(d, &at)? {
+        Some(found) => again(d, &at, base, bytes, found)?,
+        None => (One { shown: at.clone(), journal: Journal::new(&at, base), name: at, base, book: Book::open(bytes).map_err(|e| e.0)? }, Value::Null),
+    };
+    one.shown = name.into();
+    let one = Arc::new(Mutex::new(one));
     memory(d, |o| {
         o.last += 1;
         o.books.insert(o.last, one);
         while o.books.len() > OPEN {
             o.books.pop_first();
         }
-        json!({ "session": o.last })
+        json!({ "session": o.last, "back": back })
     })
+}
+
+// where the file is that the window has under this name, and its version
+fn placed(d: &Device, name: &str) -> Result<(String, Option<VersionId>), String> {
+    let c = d.read_copy()?;
+    Ok(match c.resolve(name) {
+        Ok(v) => (name.to_string(), (v.path == name.as_bytes()).then_some(v.id)),
+        // renamed since the window drew it: what was there last, where it is now
+        Err(_) => c.versions_of(name).iter().filter(|v| !v.deleted).max_by_key(|v| (v.time, v.id)).map_or((name.to_string(), None), |v| c.followed(name, v.id)),
+    })
+}
+
+// The steps kept, on the version they were made on: so each does what it did.
+// Where that can't be had any more, those since the last save on what is there
+// now, which the person is told
+fn again(d: &Device, name: &str, now: Option<VersionId>, bytes: Vec<u8>, found: kept::Found) -> Result<(One, Value), String> {
+    let follow = |name: &str, base: Option<VersionId>| -> Result<_, String> { Ok(match base {
+        Some(b) => d.read_copy()?.followed(name, b),
+        None => (name.to_string(), None),
+    }) };
+    // (renamed and else as it was, its bytes are those that are there)
+    let same = found.lines.is_empty() || now.is_some() && follow(&found.name, found.base)?.1 == now;
+    let first = if same { None } else { found.base.and_then(|v| version(d, &found.name, v)) };
+    let moved = !same && first.is_none();
+    // where what the file is based on was, and which version that is
+    let (mut at, mut base) = if moved { (name.to_string(), now) } else { (found.name.clone(), found.base) };
+    let mut lines = &found.lines[..];
+    let mut journal = Journal::new(&at, base);
+    if moved {
+        lines = &lines[lines.iter().rposition(|l| matches!(l, Line::Saved(..))).map_or(0, |i| i + 1)..];
+        kept::drop_of(d, &found.name, found.base)?;
+    }
+    let mut book = Book::open(first.unwrap_or_else(|| bytes.clone())).map_err(|e| e.0)?;
+    let mut short = found.short;
+    for line in lines {
+        match line {
+            Line::Did(ask) if changes(ask) && of_book(&mut book, ask).is_ok() => {}
+            Line::Saved(n, v) => {
+                book.kept(book.mark());
+                (at, base) = (n.clone(), parse_version(v).or(base));
+            }
+            // nothing after it is what it was then
+            Line::Did(_) => { short = true; break }
+        }
+        journal.add(line);
+    }
+    if !(same && base.is_none()) {
+        base = follow(&at, base)?.1;
+    }
+    // it was saved, and the app ended before it could say so
+    if base != now && book.unsaved() && book.save().is_ok_and(|b| b == bytes) {
+        book.kept(book.mark());
+        base = now;
+        journal.add(&Line::Saved(name.into(), now.as_ref().map(show_version).unwrap_or_default()));
+    }
+    let mut unkept = journal.keep(d, book.unsaved()).err();
+    if let Some(t) = &found.typing {
+        unkept = unkept.or(journal.typed(d, Some(t.clone())).err());
+    }
+    let mut back = back(&book, json!(found.typing));
+    back["short"] = json!(short);
+    back["moved"] = json!(moved);
+    back["beside"] = json!(base != now);
+    back["unkept"] = json!(unkept);
+    Ok((One { name: name.into(), shown: name.into(), base, book, journal }, back))
+}
+
+/// What a page is told of a book that comes back not saved, and of the cell
+/// that was being typed in
+pub fn back(book: &Book, typing: Value) -> Value {
+    let mut out = told(book, &book.shown());
+    // (typed in a cell alone: the page has the rest)
+    if !book.unsaved() && !out["undo"].as_bool().unwrap_or(false) {
+        out["file"] = Value::Null;
+    }
+    out["typing"] = typing;
+    out
+}
+
+fn version(d: &Device, name: &str, id: VersionId) -> Option<Vec<u8>> {
+    let (c, name) = (d.read_copy().ok()?, name.to_string());
+    let v = c.versions_of(&name).into_iter().find(|v| v.id == id && !c.is_forgotten(id))?;
+    // (a file on no box that answers is not waited for)
+    commonty_app_device::reads::within(commonty_app_device::reads::READ_DEADLINE, move || c.read_version(&v).map_err(|e| e.to_string())).ok()
 }
 
 // one of those open, worked on outside the sitting's memory
@@ -228,6 +341,11 @@ fn save(d: &Device, one: &mut One) -> Result<Value, String> {
     (one.name, one.shown, one.base) = (name.clone(), name, Some(version));
     let mark = one.book.mark();
     one.book.kept(mark);
+    one.journal.add(&Line::Saved(one.name.clone(), show_version(&version)));
+    // (left there it is found to be saved when the file is opened next)
+    if let Err(e) = one.journal.let_go(d) {
+        eprintln!("files: changes that are saved stay on this disk: {e}");
+    }
     let mut out = json!({ "beside": beside });
     if let Some(n) = named {
         out["named"] = json!(n);
@@ -236,5 +354,7 @@ fn save(d: &Device, one: &mut One) -> Result<Value, String> {
 }
 
 // the device they run on is made on Unix alone, as for the other tests here
+#[cfg(all(test, unix))]
+mod kept_tests;
 #[cfg(all(test, unix))]
 mod tests;

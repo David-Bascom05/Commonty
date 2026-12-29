@@ -16,6 +16,12 @@ Type numbers, dates, money and percent as you would in Excel: `1,200`, `12/24/20
 
 **Undo** takes back one step at a time, and **Redo** does it again.
 
+## If you have not saved
+
+What you change is kept on this device until you save it. If the app closes or locks, even in the middle of a cell, open the file again: your changes are back, and you can go on, undo them or choose **Save**.
+
+Until you save, your other devices see the file as it was. If you leave the file and choose **Discard**, the changes are gone.
+
 ## Change several cells
 
 Drag over the cells, or hold Shift and click the last one. Then copy, cut or paste as anywhere else, or press Delete to empty them. You can paste from and to Excel and other programs.

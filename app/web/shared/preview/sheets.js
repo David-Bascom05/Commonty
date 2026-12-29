@@ -106,6 +106,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       const css = fontOf(looks[side].get(look) ?? {});
       return { css, wide: (text) => wide(text, css) };
     },
+    names: () => books[side].names,
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
   const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide)] : [over]), tabs);

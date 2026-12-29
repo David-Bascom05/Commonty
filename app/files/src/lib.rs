@@ -9,6 +9,7 @@ mod fs;
 mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
+mod kept;
 mod search;
 mod sheets;
 #[cfg(all(test, target_os = "linux"))]
@@ -21,7 +22,7 @@ use commonty_app_device::hooks::{self, Service};
 use serde_json::Value;
 
 pub use search::search;
-pub use sheets::{of_book, sheet};
+pub use sheets::{back, of_book, sheet};
 
 pub(crate) const APP: &str = "files";
 
