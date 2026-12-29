@@ -85,12 +85,15 @@ crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str,
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_large(&self, repo: &str, mb: usize, commits: usize, large: usize) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_part(&self, repo: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
 crate::gitworld: impl commonty_git::talk::Counter for Counter
+crate::gitworld: pub fn part(post: Option<f32>) -> String
+crate::gitworld: pub fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String
 crate::gitworld: pub static BOX_GATE: Gate
 crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub static BOX_RATE: std::sync::atomic::AtomicU64

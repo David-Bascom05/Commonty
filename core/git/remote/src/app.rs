@@ -219,8 +219,22 @@ pub enum Action {
         notes: String,
         #[serde(default)]
         prerelease: bool,
+        #[serde(default)]
+        draft: bool,
     },
     ReleaseDelete { repo: String, tag: String },
+    /// files for a release that is there. Never named by the window: the app
+    /// asks the person which, in the system's dialog, and `files` are those;
+    /// `stored`, the ones already kept as the repository's objects
+    ReleaseAdd {
+        repo: String,
+        tag: String,
+        #[serde(skip)]
+        files: Vec<(String, PathBuf)>,
+        #[serde(skip)]
+        stored: Vec<crate::releases::Asset>,
+    },
+    ReleaseRemove { repo: String, tag: String, name: String },
     ReleaseSave { repo: String, tag: String, name: String },
     Packages { repo: String },
     // the image library (docs/design/images.md, images.rs)
@@ -2110,16 +2124,30 @@ impl Local {
                 Ok(json!({ "onFailure": crate::secrets::on_failure(c, &repo) }))
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
-            Action::ReleaseNew { repo, tag, name, notes, prerelease } => {
+            Action::ReleaseNew { repo, tag, name, notes, prerelease, draft } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let keep = crate::releases::list(c, &repo)?.into_iter().find(|r| r.tag == tag).map(|r| r.assets).unwrap_or_default();
                 let r = crate::releases::publish(
                     c,
                     &repo,
-                    crate::releases::New { name: if name.is_empty() { tag.clone() } else { name }, tag, notes, draft: false, prerelease, assets: keep, now: repo::now() },
+                    crate::releases::New { name: if name.is_empty() { tag.clone() } else { name }, tag, notes, draft, prerelease, assets: keep, now: repo::now() },
                     &fresh,
                 )?;
                 to_json(r)
+            }
+            Action::ReleaseAdd { repo, tag, files, mut stored } => {
+                for (name, path) in &files {
+                    stored.push(crate::releases::upload_to(c, &repo, &tag, name, path)?);
+                }
+                if stored.is_empty() {
+                    return Err("only the app's window adds files".into());
+                }
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
+                to_json(crate::releases::add(c, &repo, &tag, stored, repo::now(), &fresh)?)
+            }
+            Action::ReleaseRemove { repo, tag, name } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
+                to_json(crate::releases::remove(c, &repo, &tag, &name, repo::now(), &fresh)?)
             }
             Action::ReleaseDelete { repo, tag } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);

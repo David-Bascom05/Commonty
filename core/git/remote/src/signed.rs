@@ -141,9 +141,22 @@ pub fn for_move<R: Record>(
     to: &str,
     key: &dyn KeySigner,
 ) -> Result<Moved, String> {
+    for_move_of::<R>(a, owner, repo, signers, to, key, |_| true)
+}
+
+/// The same, of the records `which` picks.
+pub fn for_move_of<R: Record>(
+    a: &mut dyn Area,
+    owner: &Key,
+    repo: &str,
+    signers: &Signers,
+    to: &str,
+    key: &dyn KeySigner,
+    which: impl Fn(&R) -> bool,
+) -> Result<Moved, String> {
     let mut files = Vec::new();
     let mut objects = BTreeMap::new();
-    for r in newest::<R>(a, owner, repo, signers).into_values() {
+    for r in newest::<R>(a, owner, repo, signers).into_values().filter(|r| which(r)) {
         let moved = r.renamed(to);
         for (oid, size) in moved.objects() {
             objects.insert(oid, size);

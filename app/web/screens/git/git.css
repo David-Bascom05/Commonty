@@ -251,6 +251,10 @@ c-repohead .forked a { color: var(--link); }
 .git .file-main { display: flex; flex-direction: row; gap: 0; padding: 0; min-height: 0; }
 .git .tree-side { box-sizing: border-box; width: 280px; padding: 12px 8px; flex-shrink: 0; border-right: 1px solid var(--line); background: var(--bar); }
 .git .file-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding: 20px 32px 40px; }
+.git .file-col > * { flex-shrink: 0; }
+/* a file in the viewer every app opens one in */
+.git .opened { height: max(420px, calc(100dvh - 300px)); display: flex; overflow: hidden; }
+.git .opened .fv { min-width: 0; }
 .git .opaque { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px; color: var(--ink-3); }
 .git .opaque .icon { width: 34px; height: 34px; }
 
@@ -320,7 +324,11 @@ c-repohead .forked a { color: var(--link); }
 .git .rrow .del:hover, .git .rel-head .del:hover, .git .tools .del:hover { background: var(--del-bg); }
 .git .rels { display: flex; flex-direction: column; gap: 16px; }
 .git .rel { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
-.git .rel-head { display: flex; align-items: center; gap: 12px; }
+.git .rel-form { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; margin-bottom: 16px; }
+.git .rel .rel-form { padding: 0; margin: 0; border: 0; box-shadow: none; }
+.git .rel-form .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.git .rel .asset .ask { overflow-wrap: anywhere; }
+.git .rel-head { flex-wrap: wrap; display: flex; align-items: center; gap: 12px; }
 .git .rel-head h2 { margin: 0; font-size: 18px; }
 .git .rel-head .tag { color: var(--link); }
 .git .rel-head .when { color: var(--ink-2); }

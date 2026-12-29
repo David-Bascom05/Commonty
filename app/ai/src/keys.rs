@@ -13,7 +13,9 @@ use zeroize::Zeroizing;
 pub const SALTS: &str = "ai/salts/";
 const CONTEXT: &str = "commonty ai provider keys v1";
 
-fn sealing(d: &Device, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
+pub(crate) type Sealing = Zeroizing<[u8; 32]>;
+
+fn sealing(d: &Device, salt: &[u8]) -> Result<Sealing, String> {
     d.with_client(|c| {
         let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
         let both = Zeroizing::new([gen0.data.as_slice(), salt].concat());
@@ -30,7 +32,17 @@ fn about(k: &Key) -> Vec<u8> {
 pub fn seal(d: &Device, k: &Key) -> Result<Key, String> {
     let salt: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
     d.ai_write(&format!("{SALTS}{}", k.id), &salt)?;
-    let sealed = crypto::seal(&*sealing(d, &salt)?, &about(k), k.secret.as_bytes()).map_err(|e| e.to_string())?;
+    seal_with(&sealing(d, &salt)?, k)
+}
+
+/// What `k`, kept already, was sealed with: another secret of it is sealed the same
+pub(crate) fn sealing_of(d: &Device, k: &Key) -> Result<Sealing, String> {
+    let salt = d.saves(APP).read(&format!("{SALTS}{}", k.id))?.ok_or("its salt is not on this device")?.bytes;
+    sealing(d, &salt)
+}
+
+pub(crate) fn seal_with(sealing: &Sealing, k: &Key) -> Result<Key, String> {
+    let sealed = crypto::seal(sealing, &about(k), k.secret.as_bytes()).map_err(|e| e.to_string())?;
     Ok(Key { secret: hex::encode(sealed), ..k.clone() })
 }
 

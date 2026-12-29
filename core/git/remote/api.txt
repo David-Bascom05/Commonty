@@ -128,8 +128,10 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Q
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueueSetting { repo: String, depth: Option<u8>, checks: Vec<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Readme { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Refresh { repo: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseAdd { repo: String, tag: String, files: Vec<(String, PathBuf)>, stored: Vec<crate::releases::Asset>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseDelete { repo: String, tag: String }
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseNew { repo: String, tag: String, name: String, notes: String, prerelease: bool}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseNew { repo: String, tag: String, name: String, notes: String, prerelease: bool, draft: bool}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseRemove { repo: String, tag: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseSave { repo: String, tag: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Releases { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rename { repo: String, to: String, lose_missing: bool}
@@ -591,7 +593,7 @@ crate::lfs: pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, 
 crate::lfs: pub fn install()
 crate::lfs: pub fn run(input: impl BufRead, out: &mut impl Write) -> Result<(), String>
 crate::lfs: pub fn setup(git: &Git)
-crate::lfs: pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String>
+crate::lfs: pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path, draft: bool) -> Result<(), String>
 crate::manual: pub fn start(c: &mut dyn Storage, local: &Local, repo: &str, workflow: &str, asked: Option<&str>, given: &BTreeMap<String, String>) -> Result<Value, String>
 crate::manual: pub fn workflows(c: &mut dyn Storage, local: &Local, repo: &str, asked: Option<&str>) -> Result<Value, String>
 crate::mirrors: pub fn held(dirs: &[PathBuf]) -> u64
@@ -862,12 +864,16 @@ crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Release :: pub repo: String
 crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Release :: pub seq: u64
 crate::releases: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Release :: pub tag: String
+crate::releases: impl Held
 crate::releases: impl Record for Release
+crate::releases: pub fn add(c: &mut dyn Storage, repo: &str, tag: &str, files: Vec<Asset>, now: u64, fresh: &Fresh) -> Result<Release, String>
 crate::releases: pub fn asset(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, dest: &Path) -> Result<u64, String>
 crate::releases: pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Result<(), String>
 crate::releases: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Release>, String>
 crate::releases: pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Result<Release, String>
+crate::releases: pub fn remove(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, now: u64, fresh: &Fresh) -> Result<Release, String>
 crate::releases: pub fn upload(c: &mut dyn Storage, repo: &str, name: &str, path: &Path) -> Result<Asset, String>
+crate::releases: pub fn upload_to(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, path: &Path) -> Result<Asset, String>
 crate::releases: pub struct New
 crate::releases: pub struct New :: pub assets: Vec<Asset>
 crate::releases: pub struct New :: pub draft: bool
@@ -1084,6 +1090,7 @@ crate::signed: pub fn by_its_signer<R: Record>(bytes: &[u8], owner: &Key, repo: 
 crate::signed: pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R>
 crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String>
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
+crate::signed: pub fn for_move_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner, which: impl Fn(&R) -> bool) -> Result<Moved, String>
 crate::signed: pub fn is_signed(bytes: &[u8]) -> bool
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
 crate::signed: pub fn newest_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, R>
