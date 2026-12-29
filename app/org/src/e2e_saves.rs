@@ -776,9 +776,9 @@ fn a_shared_file_kept_here_opens_though_it_never_was() {
         ann.shared_save_file(id, "lake/b.txt", b"more").unwrap();
         within("what is new in the folder follows", || { let _ = ann.things(); has(&ann, 1, 2, 12) });
         ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": of(&ann, "plan.txt"), "from": "plan.txt", "to": "moved.txt" }] })).unwrap()).unwrap();
+        // by the sending alone: no reading of the space comes to its help
         within("it is kept under its new name", || {
             let _ = ann.shared_maintenance();
-            let _ = ann.things();
             has(&ann, 0, 1, 8) && ann.here(&json!({ "do": "list" })).unwrap()["things"][0]["id"].as_str().unwrap().ends_with("/moved.txt")
         });
 
@@ -787,7 +787,7 @@ fn a_shared_file_kept_here_opens_though_it_never_was() {
         let ann = start();
         ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
         for (name, is) in [("moved.txt", "the plan"), ("lake/a.txt", "the lake"), ("lake/b.txt", "more")] {
-            assert_eq!(text(&ann, name).unwrap(), is, "{name}");
+            assert_eq!(text(&ann, name).unwrap_or_else(|e| panic!("{name}: {e}")), is, "{name}");
         }
         assert!(text(&ann, "other.txt").is_err(), "not kept, never opened");
 
