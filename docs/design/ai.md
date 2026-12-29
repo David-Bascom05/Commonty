@@ -609,15 +609,25 @@ asked to have remembered, for every chat.
 ### Files in a chat
 
 The plus in the composer takes PDF, Word (.docx), Excel (.xlsx) and text or
-code of any kind, up to 32 MB each and ten a message. Built
+code of any kind, up to 32 MB each and ten a message; and pictures, below. Built
 (`app/ai/src/files.rs`, `core/ai/core/src/files.rs`):
 
 - **Read on this device.** Only the words of a file go on, never the file:
   a PDF's by the shared PDF reader, page by page; a Word file's with its
   headings, lists and tables; an Excel file's cells sheet by sheet, dates as
   dates. The first 400,000 characters are kept, and the chip says so. A PDF
-  that is only pictures of pages, one with a password, and Office's old
-  formats are said, and not read.
+  with a password and Office's old formats are said, and not read.
+- **Pictures** (PNG, JPEG, WebP, GIF, also pasted) go themselves, and only to
+  a provider asked with a key. The page draws each anew first, at most 2048
+  dots long: where and with what it was taken stays on the device. Of a PDF
+  that is only pictures of pages the first ten go, drawn here. At most twenty
+  pictures and 12 MB a message.
+- **Whom it goes to is said before it is sent**, above the composer: the
+  provider, how many pictures and files, and that they go with later questions
+  too. When another provider is picked for the chat, what was given before is
+  said again, as it goes there with the next question.
+- **ChatGPT, this device's model and a box take no pictures.** A chat that has
+  some goes on with them: they are told only that a picture was there.
 - **Hostile input**: each part of a Word or Excel file is unpacked up to 64
   MB, no entity is looked up, no address in it is followed.
 - **Kept with the message**, sealed as the chat is, in a field beside its
@@ -632,7 +642,8 @@ code of any kind, up to 32 MB each and ten a message. Built
   that fit it. The chat says so under the file.
 - What goes whole is read by this device's model as soon as it is attached.
 - Files are framed as material and cannot end their frame.
-- Not yet: picking one from Files, PowerPoint, text in pictures of pages.
+- Not yet: picking one from Files, PowerPoint, the pictured pages of a PDF
+  that has words too.
 
 ### Web search with citations
 

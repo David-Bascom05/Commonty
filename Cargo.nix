@@ -6882,6 +6882,10 @@ rec {
             packageId = "commonty-pdf";
           }
           {
+            name = "commonty-shared-pdf";
+            packageId = "commonty-shared-pdf";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

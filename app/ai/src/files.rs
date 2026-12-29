@@ -18,6 +18,9 @@ const MOST_PART: u64 = 64 * 1024 * 1024;
 pub const MOST_WORDS: usize = 400_000;
 /// A PDF's pages are read for this long
 const MOST_MS: u64 = 20_000;
+/// Pages of a scan that go as pictures, and dots of their longer side: more is made smaller by who looks at them
+const MOST_PAGES: usize = 10;
+const PAGE_DOTS: f64 = 1568.0;
 /// Columns of a sheet
 const MOST_COLUMNS: usize = 256;
 
@@ -44,6 +47,8 @@ impl Words {
     }
 }
 
+const NO_WORDS: &str = "it has no text in it, only pictures of pages. A provider's model can look at them";
+
 /// The words of `bytes`, and whether they were cut
 pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
     if bytes.len() > MOST_FILE {
@@ -54,7 +59,7 @@ pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
     if bytes[..bytes.len().min(1024)].windows(5).any(|b| b == b"%PDF-") {
         pdf(bytes, &mut w)?;
         if w.text.trim().is_empty() {
-            return Err("it has no text in it, only pictures of pages".into());
+            return Err(NO_WORDS.into());
         }
     } else if bytes.starts_with(b"PK\x03\x04") {
         office(bytes, &mut w)?;
@@ -72,8 +77,27 @@ pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
 /// The file the page gives an action (`name`, and `data` in base64), read
 pub fn read(action: &Value) -> Result<Value, String> {
     use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
     let data = action["data"].as_str().filter(|d| d.len() <= MOST_FILE / 3 * 4 + 8).ok_or("the file is too large")?;
-    view(action["name"].as_str().unwrap_or("File"), &base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the file")?)
+    let (name, bytes) = (action["name"].as_str().unwrap_or("File"), b64.decode(data).map_err(|_| "the file")?);
+    match words(&bytes) {
+        // asked only where the model that answers looks at pictures
+        Err(e) if e == NO_WORDS && action["pictures"] == true => {
+            let (pages, of) = scan(bytes).map_err(|e| format!("{name}: {e}"))?;
+            Ok(json!({ "name": name, "pages": pages.iter().map(|p| b64.encode(p)).collect::<Vec<_>>(), "of": of }))
+        }
+        read => told(name, read),
+    }
+}
+
+/// The first pages of a PDF as JPEG pictures, and how many it has
+fn scan(bytes: Vec<u8>) -> Result<(Vec<Vec<u8>>, usize), String> {
+    let stop = Cancel::new().within(MOST_MS);
+    let odd = |e: Error| format!("it can't be read: {e}");
+    let sizes: Vec<(f64, f64)> = Document::open(bytes.clone(), Limits::default(), &stop).and_then(|d| d.pages(&stop)).map_err(odd)?.iter().map(|p| p.size()).collect();
+    let v = commonty_shared_pdf::Viewer::open(bytes, &stop).map_err(|e| e.to_string())?;
+    let page = |(n, (w, h)): (usize, &(f64, f64))| v.as_picture(n, (PAGE_DOTS * 72.0 / w.max(*h).max(1.0)).clamp(36.0, 600.0), true, &stop).map_err(|e| e.to_string());
+    Ok((sizes.iter().enumerate().take(MOST_PAGES).map(page).collect::<Result<_, _>>()?, sizes.len()))
 }
 
 /// An answer the person keeps, a file at the top of their Files: `name` as it
@@ -96,7 +120,11 @@ pub fn free(name: &str, had: impl Fn(&str) -> bool) -> String {
 }
 
 pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String> {
-    let (text, cut) = words(bytes).map_err(|e| format!("{name}: {e}"))?;
+    told(name, words(bytes))
+}
+
+fn told(name: &str, read: Result<(String, bool), String>) -> Result<Value, String> {
+    let (text, cut) = read.map_err(|e| format!("{name}: {e}"))?;
     Ok(json!({ "name": name, "text": text, "cut": cut }))
 }
 
@@ -475,9 +503,7 @@ mod tests {
         assert_eq!(said(&zipped(&[("word/document.xml", own)])), "one two");
     }
 
-    #[test]
-    fn a_pdf_says_its_pages() {
-        let text = "BT /F1 12 Tf 72 700 Td (The rent is 900) Tj ET";
+    fn a_pdf(text: &str) -> Vec<u8> {
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut at = vec![];
         for (i, o) in [
@@ -497,6 +523,19 @@ mod tests {
         out.extend(b"xref\n0 6\n0000000000 65535 f \n");
         at.iter().for_each(|a| out.extend(format!("{a:010} 00000 n \n").bytes()));
         out.extend(format!("trailer << /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").bytes());
-        assert_eq!(said(&out), "[Page 1]\nThe rent is 900");
+        out
+    }
+
+    #[test]
+    fn a_pdf_says_its_pages_and_one_of_pictures_shows_them_only_where_asked() {
+        use base64::Engine;
+        assert_eq!(said(&a_pdf("BT /F1 12 Tf 72 700 Td (The rent is 900) Tj ET")), "[Page 1]\nThe rent is 900");
+        let data = base64::engine::general_purpose::STANDARD.encode(a_pdf("0 0 1 rg 100 100 300 300 re f"));
+        let ask = |pictures: bool| read(&json!({ "name": "scan.pdf", "data": data, "pictures": pictures }));
+        assert!(ask(false).unwrap_err().starts_with("scan.pdf: it has no text in it"));
+        let r = ask(true).unwrap();
+        assert_eq!((r["of"].as_u64(), r["pages"].as_array().unwrap().len()), (Some(1), 1));
+        let page = base64::engine::general_purpose::STANDARD.decode(r["pages"][0].as_str().unwrap()).unwrap();
+        assert!(page.starts_with(&[0xff, 0xd8, 0xff]) && page.len() < 200_000, "{}", page.len());
     }
 }

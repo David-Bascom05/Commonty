@@ -206,6 +206,23 @@ export const dataOf = (f) => new Promise((yes, no) => { const rd = new FileReade
 export const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("file", 16), el("span", { className: "ai-name", text: f.name, title: f.name }),
   off ? el("c-iconbutton", { icon: "x", label: `Remove ${f.name}`, size: "small", onclick: off }) : f.cut ? el("span", { className: "ai-cut", text: "only its start" }) : null);
 
+// Who is asked with a key looks at pictures; ChatGPT and the person's own hardware take none
+export const looks = (pin) => Boolean(pin?.provider && pin.provider !== CHATGPT);
+// A picture as it goes: drawn anew, so that where and with what it was taken stays here, and no larger than is looked at
+export async function pictureOf(f) {
+  const i = new Image();
+  i.src = `data:${f.type};base64,${await dataOf(f)}`;
+  try { await i.decode(); } catch { throw new Error(`${f.name} can't be opened`); }
+  const by = Math.min(1, 2048 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(i.naturalWidth * by));
+  c.height = Math.max(1, Math.round(i.naturalHeight * by));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; // under what is see-through
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(i, 0, 0, c.width, c.height);
+  return { mime: "image/jpeg", data: c.toDataURL("image/jpeg", 0.9).split(",")[1] };
+}
+
 // The person's own apps a question can be asked of: how a thing of each is opened, and its name where it has none
 export const APPS = {
   files: { name: "Files", icon: "file", none: "File", open: (id) => ["file", { name: id }] },

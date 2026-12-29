@@ -55,7 +55,9 @@ pub const SETTINGS: &str = "ai/settings";
 pub const KEYS: &str = "ai/keys";
 pub const APPS: &str = "ai/apps";
 /// pictures a message may carry, and their size
-const MOST_IMAGES: usize = 8;
+/// two scans' pages, and what a provider takes at once with one record of a chat (`chat::MOST_RECORD`)
+const MOST_IMAGES: usize = 20;
+const MOST_OF_IMAGES: usize = 12 * 1024 * 1024;
 const MOST_IMAGE: usize = 8 * 1024 * 1024;
 const MOST_TEXT: usize = 256 * 1024;
 
@@ -923,7 +925,9 @@ impl AiDevice for Device {
         begun_in(&mut meta, action);
         let settings = self.ai_settings();
         let ch = ch.only(&id, &|app| things::may_go(&settings, &Limit::default(), false, app)).0;
-        local::read(self, Project { remembered: memory::texts(&memory::of(self, &settings, &Limit::default(), &seen(action))?), ..projects::of(self, &meta)? }.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
+        let mut messages = Project { remembered: memory::texts(&memory::of(self, &settings, &Limit::default(), &seen(action))?), ..projects::of(self, &meta)? }.messages(&ch, &id, Some(HERE));
+        unseen(&mut messages);
+        local::read(self, messages, limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
@@ -939,13 +943,17 @@ impl AiDevice for Device {
         if !text.trim().is_empty() {
             parts.push(Part::Text { text: text.to_string() });
         }
-        for img in action["images"].as_array().into_iter().flatten().take(MOST_IMAGES + 1) {
-            if parts.len() > MOST_IMAGES {
-                return Err(format!("at most {MOST_IMAGES} pictures"));
-            }
+        let images = action["images"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if images.len() > MOST_IMAGES {
+            return Err(format!("at most {MOST_IMAGES} pictures"));
+        }
+        for img in images {
             let mime = img["mime"].as_str().filter(|m| ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(m)).ok_or("pictures are PNG, JPEG, WebP or GIF")?;
             let data = img["data"].as_str().filter(|d| d.len() <= MOST_IMAGE * 4 / 3 + 4).ok_or("a picture too large")?;
             parts.push(Part::Image { mime: mime.into(), data: data.into() });
+        }
+        if parts.iter().map(|p| if let Part::Image { data, .. } = p { data.len() } else { 0 }).sum::<usize>() > MOST_OF_IMAGES {
+            return Err("these pictures are too large for one message".into());
         }
         let chat_id = match action["chat"].as_str() {
             Some(c) if chat::id_ok(c) => c.to_string(),
@@ -1058,6 +1066,18 @@ fn room(pin: &Limit) -> Option<usize> {
     pin.provider.is_none().then_some(HERE)
 }
 
+/// Whether pictures go to who answers: to a provider asked with a key
+fn looks(pin: &Limit) -> bool {
+    pin.provider.as_deref().is_some_and(|p| p != api::ID)
+}
+
+/// A chat with pictures gone on with by a model that takes none: they stay here, and it is told that they were there
+fn unseen(messages: &mut [Message]) {
+    for p in messages.iter_mut().flat_map(|m| m.parts.iter_mut()).filter(|p| matches!(p, Part::Image { .. })) {
+        *p = Part::Text { text: "[A picture that you can't see]\n".into() };
+    }
+}
+
 /// The files the page gives with a message, as `readFile` gave them to it
 fn given(action: &Value) -> Result<Vec<File>, String> {
     let all: Vec<File> = action.get("files").filter(|f| !f.is_null()).map_or(Ok(vec![]), |f| serde_json::from_value(f.clone())).map_err(|_| "the files")?;
@@ -1156,6 +1176,9 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
             project.remembered.clear();
         }
         let mut messages: Vec<Message> = project.messages(&ch, &question, room(&pin));
+        if !looks(&pin) {
+            unseen(&mut messages);
+        }
         messages.extend(begun);
         // before anything is asked: an answer cut short holds them too
         for p in passages.iter().filter(|p| allowed(&p.service)) {
@@ -1316,6 +1339,15 @@ fn app_view(k: &AppKey) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_go_only_to_a_provider_asked_with_a_key() {
+        let to = |p: Option<&str>| looks(&Limit { provider: p.map(Into::into), ..Limit::default() });
+        assert_eq!([to(Some("k1")), to(Some(api::ID)), to(None)], [true, false, false]);
+        let mut m = vec![Message { parts: vec![Part::Image { mime: "image/png".into(), data: "AAAA".into() }, Part::Text { text: "what?".into() }], ..Message::text(Role::User, "") }];
+        unseen(&mut m);
+        assert!(!m[0].has_images() && m[0].joined().ends_with("what?"), "{m:?}");
+    }
     use commonty_app_device::testing::{alone, PIN};
 
     // A removal that lands between another change's read and its write stays

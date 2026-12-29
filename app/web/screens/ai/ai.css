@@ -110,7 +110,10 @@
 .ai-file.busy { opacity: .55; }
 .ai-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
 .ai-cut { color: var(--ink-4); font-size: var(--t-sm); }
-.ai-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-sm); }
+.ai-thumb { position: relative; display: inline-flex; }
+.ai-thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--r-sm); }
+.ai-thumb c-iconbutton { position: absolute; top: 2px; right: 2px; border-radius: var(--r-sm); background: var(--paper); }
+.ai-goes { margin: 0; }
 
 /* its settings */
 .ai-form { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
