@@ -38,7 +38,7 @@ pub(super) fn found(d: &Device, name: &str) {
 // yes to every space this person is invited to
 pub(super) fn agrees(d: &Device) {
     for i in org(d, json!({ "do": "spaces" }))["invited"].as_array().unwrap() {
-        org(d, json!({ "do": "answer", "id": i["id"], "yes": true }));
+        org(d, json!({ "do": "answer", "id": i["id"], "shown": i["shown"], "yes": true }));
     }
 }
 
