@@ -87,6 +87,7 @@ MAY = {
         "the boxes have it; not known is no": "sent",
         "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
+        "a write that never got its name: the save it was of is still there, whole": "wait_again",
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},

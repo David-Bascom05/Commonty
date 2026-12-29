@@ -31,7 +31,8 @@ pub(super) enum Base {
 pub struct Saved {
     /// when it was made, in seconds: its version's time
     pub at: u64,
-    /// the version an earlier save of the name became: its own came after
+    /// the version an earlier save of the name became: its own came after.
+    /// Of another device: the save is from a storage this one replaced
     pub after: Option<VersionId>,
 }
 
@@ -39,6 +40,11 @@ impl Saved {
     // whether `v`, made by `device`, can be what this save became
     fn may_be(&self, v: &Version, device: u64) -> bool {
         v.id.device == device && v.time >= self.at && self.after.is_none_or(|a| a.device != device || v.id.seq > a.seq)
+    }
+
+    // the storage it is from may have sent it, as the device it was then
+    fn carried(&self, device: u64) -> bool {
+        self.after.is_some_and(|a| a.device != device)
     }
 }
 
@@ -98,7 +104,8 @@ impl Client {
     // kept. One deleted since is no answer to a new save, and a save given
     // again after a deletion it did not hear of brings the file back: seen
     // again rather than lost. For a `Saved`, only a version that can be its
-    // own: another's with the same bytes is no answer to it
+    // own: another's with the same bytes is no answer to it, unless the save
+    // was carried here from a storage this one replaced
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
         // saved, or renamed or deleted since: that version all the same
         if let Base::Again(_, made) = base {
@@ -113,7 +120,7 @@ impl Client {
         let mut like = all
             .iter()
             .filter(|v| !v.deleted && v.content == content && v.parent == parent && !contains_id(gone, &v.id))
-            .filter(|v| if let Base::Saved(_, s) = base { s.may_be(v, self.cat.device) } else { true })
+            .filter(|v| if let Base::Saved(_, s) = base { s.carried(self.cat.device) || s.may_be(v, self.cat.device) } else { true })
             .peekable();
         like.peek()?;
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();

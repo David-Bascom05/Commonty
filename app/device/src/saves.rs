@@ -597,7 +597,9 @@ pub(crate) fn give_left(old: &Path, live: &Folder, c: &mut Client) -> Result<(),
 /// in and whose text is still there wait again: the storage that takes its
 /// place may not have them. A record's change is the person's own text from
 /// here on: storage without the version it was made from says it was removed
-/// (`removed_since`), and this storage may never have had that one
+/// (`removed_since`), and this storage may never have had that one.
+/// Each text that waits says it was carried here: the boxes may have it from
+/// the storage before, as another device's (`Saved::after`)
 pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
     let rd = match std::fs::read_dir(old.join(FOLDER)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -605,12 +607,19 @@ pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
     };
     for e in rd {
         let path = e?.path();
+        // `kept::write`'s own folder, left by a try that was cut off
+        if path.file_name().is_some_and(|n| n == "tmp") && path.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+            continue;
+        }
         // one that cannot be read is carried as it is
         let Some(k) = kept::read(&path)?.and_then(|b| Kept::decode(&b).ok()) else { continue };
         let taken_in = k.kind == Kind::Sent && k.since == 0;
-        if taken_in || k.kind == Kind::Text && k.how == How::Record {
+        if taken_in || k.kind == Kind::Text && (k.how == How::Record || k.given.is_none_or(|g| g.0 != 0)) {
             crate::again::writes(&path)?;
-            let (since, given) = if taken_in { (k.at, None) } else { (k.since, k.given) };
+            let since = if taken_in { k.at } else { k.since };
+            // no save is of the time 0, and no device has the number 0
+            let given = Some((0, k.given.map_or(VersionId { device: 0, seq: 0 }, |g| g.1)));
             let how = if k.how == How::Record { How::Typed } else { k.how };
             kept::write(&path, &Kept { kind: Kind::Text, how, since, given, ..k }.encode())?;
         }
@@ -1667,9 +1676,9 @@ impl Folder {
                         // made from every version joined in it, not the last alone:
                         // what one of those had, and it has no more, was taken off
                         let made: Vec<_> = k.gone.iter().copied().chain(k.base).collect();
-                        let theirs: Vec<_> = heads.iter().map(|v| v.id).collect();
+                        let beside: Vec<_> = heads.iter().map(|v| v.id).collect();
                         let last = || (rules.decode)(&c.read_version(&c.versions_of(name).into_iter().find(|v| Some(v.id) == k.base)?).ok()?);
-                        let from = merged::base_of(c, name, rules, &made, &theirs).or_else(last);
+                        let from = merged::base_of(c, name, rules, &made, &beside).or_else(last);
                         Some((rules.merge)(from.as_ref(), &mine, &theirs))
                     }
                     (here, stored) => here.map(|h| h.1).or(stored),
@@ -2965,6 +2974,63 @@ mod tests {
         assert_eq!(record(&b).as_deref(), Some("dog house"), "the phone's had the name: {named}");
         assert_eq!(b.heads_of(M).len(), 1);
         named
+    }
+
+    // The boxes have a save, the app ends before it notes that, and the device
+    // is set up again: the save goes into storage that knows it as another
+    // device's, and is there once. `left`: given with the ones left over;
+    // else it waits in the new folder. `noted`: storage had it, and said so
+    #[test]
+    fn a_save_the_boxes_have_is_there_once_after_a_new_set_up() {
+        for (left, noted) in [(true, true), (false, true), (true, false), (false, false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            save(&a, "typed", None).unwrap();
+            let file = a.dir().join(file_of(N));
+            let waits = std::fs::read(&file).unwrap();
+            at(&a).give(&mut a, true);
+            if !noted {
+                std::fs::write(&file, waits).unwrap();
+            }
+            a.sync().unwrap();
+            wait_again(a.dir()).unwrap();
+            // the phone stands for the storage that takes the other's place
+            b.sync().unwrap();
+            if left {
+                give_left(a.dir(), &at(&b), &mut b).unwrap();
+            } else {
+                std::fs::create_dir_all(b.dir().join(file_of(N)).parent().unwrap()).unwrap();
+                std::fs::rename(&file, b.dir().join(file_of(N))).unwrap();
+                at(&b).look_again();
+                at(&b).give(&mut b, true);
+            }
+            assert_eq!(written(&b), ["typed"], "left: {left}, noted: {noted}");
+            assert_eq!(b.heads_of(N).len(), 1, "left: {left}, noted: {noted}");
+        }
+    }
+
+    // The same, and what another device made of the copy was let go: the text
+    // does not go with it
+    #[test]
+    fn a_save_carried_over_is_not_let_go_with_what_its_copy_became() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        save(&a, "typed", None).unwrap();
+        at(&a).give(&mut a, true);
+        a.sync().unwrap();
+        b.sync().unwrap();
+        let sent = b.heads_of(N)[0].id;
+        let more = b.put_on(N, b"typed, and more", Some(sent)).unwrap();
+        wait_again(a.dir()).unwrap();
+        let file = a.dir().join(file_of(N));
+        let k = at(&a).kept(&file_of(N)).unwrap().unwrap();
+        std::fs::create_dir_all(b.dir().join(file_of(N)).parent().unwrap()).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(b.dir().join(file_of(N)), Kept { gone: vec![more], ..k }.encode()).unwrap();
+        at(&b).look_again();
+        at(&b).give(&mut b, true);
+        assert_eq!(written(&b), ["typed"]);
+        assert_eq!(b.heads_of(N).len(), 1);
     }
 
     // Two devices saved the same text, the person let the other's copy go, and
