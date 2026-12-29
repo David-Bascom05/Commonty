@@ -930,6 +930,13 @@ the document model in JavaScript).
   knows no columns shows them one below the other, keeps the property when it
   saves, and loses it only in a page or a line it copies. A line it puts between
   them stands in the column before it (`pages_columns.rs`, with files 0.14 saved).
+- The edge between two columns is drawn with the pointer or moved with the arrow
+  keys; pressed twice, all are alike again. How wide a column is stands on its
+  lines as `colwidth`, a whole number from 5 to 95: its part of a hundred beside
+  the others'. The first line that says one counts, and a column without one has an
+  even part. Two devices that draw one group at once leave widths that need not be
+  a hundred together; they are shared out as they stand. A line that goes to
+  another column leaves its own behind.
 - A line inside a toggle cannot be parted: `/columns` there stands below the
   toggle. On a phone, and in an exported file, columns are one below the other.
 - A heading in a column folds what is in that column; one above columns folds them whole.
@@ -1144,6 +1151,13 @@ For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
   title the page had then, and each drawing says beside them what it is
   called now: a page that is renamed writes in no other. One that is deleted
   is shown as that, and as before once it is back.
+- "Copy link to line" in a line's menu gives `commonty://page/<page>#<line>`, by
+  the line's lasting name. Pasted, it is the same link with a second mark,
+  `pageline`, over the same words: pressing it goes to the page, brings the line
+  into sight, opens what hides it and marks it for a moment. A line that is
+  deleted is said, and the page opens all the same. An older app keeps the second
+  mark and opens the page. In a copy that leads to a copied page the line is left
+  out, since the lines there have names of their own.
 - A page lists the pages that link to it, with the words that do. They are
   found by reading the blocks of every page, as the search does.
 - In a copy, links between the pages copied lead to the copies.
@@ -1164,6 +1178,17 @@ For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
   wherever they are by then. When those letters are gone the words are looked
   for, in their line and then in the page, and count only where they stand once;
   else the thread is the line's. An older app shows it at the line and keeps `on`.
+- Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
+  the owner of a page can delete any comment on it. In a space nobody but the
+  writer can. A thread whose last comment is deleted is shown no more.
+  Each answer stands by itself in the comments' document, under `entries`, by its
+  thread, device and time, with `edited` where it was changed and only `gone`
+  where it was deleted: two people who answer, change or delete at once lose
+  nothing of each other's. The thread is still written as before beside it, so an
+  older app shows the comments and answers them. Who may change what is checked
+  by the app, not by storage. The words of a deleted comment leave the document,
+  but the updates that wrote them stay in storage, sealed, until pages can be
+  deleted for good.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -1492,7 +1517,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 176 are the same, 48 differ, 73 are missing. A pull request that closes
+297 lines: 179 are the same, 48 differ, 70 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1585,7 +1610,7 @@ then the rest from the top.
 | Table of contents as a line | same |  |
 | Table of contents at the page's right edge | missing |  |
 | Columns by dragging | same |  |
-| Width of a column drawn by its edge | missing |  |
+| Width of a column drawn by its edge | same |  |
 | Code | same |  |
 | Language and colours of code, with a search | same |  |
 | Copy, wrap and caption on code | differs | Copy, and lines always wrap; no caption |
@@ -1646,7 +1671,7 @@ then the rest from the top.
 | Turn into, Colour, Duplicate, Move to, Delete, Comment | same |  |
 | Turn into a page | same |  |
 | Turn into a synced block, an equation | differs | a synced block, yes; no equations |
-| Copy link to the line | missing |  |
+| Copy link to the line | same |  |
 | Search field in the menu | missing |  |
 | Count of words and letters of what is selected | same |  |
 | Suggest edits | missing |  |
@@ -1746,7 +1771,7 @@ then the rest from the top.
 | Resolve and reopen | same |  |
 | On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
-| Edit and delete | missing |  |
+| Edit and delete | same |  |
 | Filter: open, resolved, a person | differs | not by a person |
 | Reactions | missing |  |
 | Mention in a comment | missing |  |
