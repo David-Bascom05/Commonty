@@ -8,7 +8,6 @@ crate: pub mod prelude
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn command_here(name: &str) -> Result<std::process::Command, String>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::terminal::Terminals))) -> Result<Value, String>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos", windows))] pub fn started(mut child: std::process::Child, within: std::time::Duration) -> Result<(), String>
-crate::computers: #[cfg(target_os = "linux")] pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::computers: #[cfg(target_os = "linux")] pub fn on_path_in(name: &str, path: &str) -> Option<std::path::PathBuf>
 crate::computers: #[cfg(target_os = "linux")] pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<bool, String>
 crate::computers: #[cfg(target_os = "linux")] pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)>

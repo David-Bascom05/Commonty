@@ -1,4 +1,5 @@
 # commonty-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod desktop
 crate: pub fn mark()
 crate: pub mod browser
 crate: pub mod client
@@ -58,6 +59,7 @@ crate::commands: pub const COMMANDS: &[Command]
 crate::commands: pub fn find(group: &str, verb: &str) -> Option<&'static Command>
 crate::commands: pub fn help(groups: &[&str]) -> String
 crate::commands: pub fn usage() -> String
+crate::desktop: pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: Data(Vec<u8>)
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: End

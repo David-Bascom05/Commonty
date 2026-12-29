@@ -7,6 +7,7 @@
 mod calls;
 
 pub use calls::no_way_to_others;
+use commonty_storage::kept;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -106,7 +107,8 @@ pub fn only(own: &[&Path]) -> io::Result<()> {
 pub fn signed_out() -> bool {
     // SAFETY: asks for this process's user, no pointers
     let me = unsafe { libc::geteuid() };
-    std::fs::read_to_string(Path::new(USERS).join(me.to_string())).is_ok_and(|s| gone(&s))
+    let says = kept::read(&Path::new(USERS).join(me.to_string()));
+    matches!(says, Ok(Some(b)) if gone(&String::from_utf8_lossy(&b)))
 }
 
 fn gone(says: &str) -> bool {

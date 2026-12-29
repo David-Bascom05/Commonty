@@ -149,6 +149,9 @@ crate::given: pub fn records(own: &Own) -> io::Result<PathBuf>
 crate::limits: pub fn hands_nothing_on(c: &mut std::process::Command) -> &mut std::process::Command
 crate::limits: pub fn offered() -> bool
 crate::limits: pub fn only(own: &[&Path]) -> io::Result<()>
+crate::limits: pub fn signed_out() -> bool
+crate::limits: pub use calls::no_way_to_others
+crate::limits::calls: pub fn no_way_to_others() -> io::Result<()>
 crate::own: #[derive(Clone, Debug)] pub struct Own(PathBuf)
 crate::own: impl Own
 crate::own: impl Own :: pub fn file(&self, name: &str) -> io::Result<PathBuf>

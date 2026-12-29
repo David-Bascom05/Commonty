@@ -21,12 +21,14 @@ const NUMBER: u32 = 0;
 const PROCESSOR: u32 = 4;
 const FIRST: u32 = 16;
 
-#[cfg(target_arch = "x86_64")]
-const ARCH: Option<u32> = Some(0xc000_003e);
-#[cfg(target_arch = "aarch64")]
-const ARCH: Option<u32> = Some(0xc000_00b7);
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-const ARCH: Option<u32> = None;
+// as the kernel names this kind of processor; another runs no service
+fn processor() -> Option<u32> {
+    match std::env::consts::ARCH {
+        "x86_64" => Some(0xc000_003e),
+        "aarch64" => Some(0xc000_00b7),
+        _ => None,
+    }
+}
 
 // its second argument
 const SECOND: u32 = 24;
@@ -83,13 +85,13 @@ fn filter(arch: u32) -> Vec<libc::sock_filter> {
 /// Whether this kernel has them
 pub(super) fn offered() -> bool {
     // SAFETY: asks for this thread's own state, no pointers
-    ARCH.is_some() && unsafe { libc::prctl(libc::PR_GET_SECCOMP, 0, 0, 0, 0) } >= 0
+    processor().is_some() && unsafe { libc::prctl(libc::PR_GET_SECCOMP, 0, 0, 0, 0) } >= 0
 }
 
 /// This thread from now on, and every thread it starts: called once its own
 /// socket is open, before there is another thread
 pub fn no_way_to_others() -> io::Result<()> {
-    let f = filter(ARCH.ok_or(io::ErrorKind::Unsupported)?);
+    let f = filter(processor().ok_or(io::ErrorKind::Unsupported)?);
     let program = libc::sock_fprog { len: f.len() as u16, filter: f.as_ptr().cast_mut() };
     // SAFETY: numbers alone; without it the kernel takes no filter from a user
     super::made(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) }.into())?;
