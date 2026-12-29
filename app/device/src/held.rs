@@ -12,7 +12,7 @@ use commonty_storage::keys::Ring;
 use commonty_storage::Error;
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const FOLDER: &str = "held";
 // of the disk, left free when a file is kept here: it is there twice while it
@@ -82,38 +82,49 @@ pub(crate) fn give_soon(d: &Device, app: &'static str) {
     }
 }
 
+// the apps with files kept here; an error is not none
+fn apps(d: &Device) -> std::io::Result<Vec<&'static str>> {
+    let all = match std::fs::read_dir(d.dir.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        all => all?.collect::<std::io::Result<Vec<_>>>()?,
+    };
+    Ok(all.iter().filter_map(|a| crate::hooks::registered(a.file_name().to_str()?)).collect())
+}
+
 /// What an app that ended left goes on, once the device is unlocked, and what
 /// could not go is tried again after each sync
 pub(crate) fn give_all(d: &Device) {
-    let Ok(apps) = std::fs::read_dir(d.dir.join(FOLDER)) else { return };
-    for app in apps.flatten() {
-        if let Some(app) = app.file_name().to_str().and_then(crate::hooks::registered) {
-            let k = of(d, app);
-            k.tidy();
-            if let Err(e) = back(d, &k) {
-                eprintln!("{}: a file kept for a storage made anew waits: {e}", k.app);
-            }
-            // (behind the window, with nothing to give either)
-            if k.all_stored().is_ok_and(|f| !f.is_empty()) {
-                d.behind(app, move |s: &Sitting| {
-                    if let Err(e) = let_stored_go(s, app) {
-                        eprintln!("{app}: a file storage has stays here too: {e}");
-                    }
-                });
-            }
-            give_soon(d, app);
+    let apps = apps(d).unwrap_or_else(|e| {
+        eprintln!("the files kept here wait, not readable now: {e}");
+        vec![]
+    });
+    for app in apps {
+        let k = of(d, app);
+        k.tidy();
+        if let Err(e) = back(d, &k) {
+            eprintln!("{app}: a file kept for a storage made anew waits: {e}");
         }
+        // (behind the window, with nothing to give either)
+        if k.all_stored().is_ok_and(|f| !f.is_empty()) {
+            d.behind(app, move |s: &Sitting| {
+                if let Err(e) = let_stored_go(s, app) {
+                    eprintln!("{app}: a file storage has stays here too: {e}");
+                }
+            });
+        }
+        give_soon(d, app);
     }
 }
 
-/// Whether any app's still is on its way into storage
+/// Whether any app's still is on its way into storage; yes, when that cannot
+/// be read
 pub(crate) fn waits(d: &Device) -> bool {
-    let apps = std::fs::read_dir(d.dir.join(FOLDER)).into_iter().flatten().flatten();
-    let mut apps = apps.filter_map(|a| crate::hooks::registered(a.file_name().to_str()?));
+    let Ok(apps) = apps(d) else { return true };
     // one that does not open (another account's) never goes, so is not waited for
-    apps.any(|app| {
+    apps.into_iter().any(|app| {
         let k = of(d, app);
-        whole(&k).is_ok_and(|f| f.iter().filter_map(|f| f.file_name()?.to_str()).any(|f| account(d).and_then(|a| k.name_of(f, a)).is_ok()))
+        let Ok(files) = whole(&k) else { return true };
+        files.iter().filter_map(|f| f.file_name()?.to_str()).any(|f| account(d).and_then(|a| k.name_of(f, a)).is_ok())
     })
 }
 
