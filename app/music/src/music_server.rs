@@ -282,7 +282,7 @@ fn state_json(device: &Device) -> Value {
     v
 }
 
-/// The server's own actions for the window (Settings, Music): turning it
+/// The server's own actions for the window (Music settings): turning it
 /// on and replacing its login ask the PIN, as Hidden does.
 pub(crate) fn act(device: &Device, app: &tauri::AppHandle, o: &Opened, action: &Value,
     pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {

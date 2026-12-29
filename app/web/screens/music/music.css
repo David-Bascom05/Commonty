@@ -359,8 +359,9 @@ button.mu-hubcover { cursor: pointer; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
 
 /* the watched folders on Music's settings page (shared/take/watched.js) */
-.mu-watched { display: grid; gap: var(--s3); }
+.mu-watched { display: grid; gap: var(--s3); padding: 6px 16px 16px; }
 .mu-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.mu-watched-line .link-back, .mu-watched-tools .link-back { margin: 0; }
 .mu-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mu-watched-status { margin: 0; color: var(--ink-4); }
 .mu-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }

@@ -731,7 +731,7 @@ function drawMain(l = lib ? whole(lib) : nothing(), fresh = false) {
 }
 
 // asked where the first songs are added, off until the person turns it on;
-// later in Settings, Music
+// later in Music settings
 function lookupChoice() {
   const label = "Look up covers and lyrics online";
   const t = el("c-toggle", { label, checked: lookups });
@@ -1072,12 +1072,14 @@ function podcastView() {
     const art_ = s.image ? `pc:${s.feed}` : null;
     if (s.image) images.set(art_, s.image);
     const soon = (e) => warmOnce(`${s.feed}\n${e.id}`, { do: "podcastWarm", url: s.feed, episode: e.id });
+    // the large button's: the newest not heard to its end, from where the person got to
+    const next = s.episodes.find((e) => !e.done) ?? s.episodes[0];
     body.replaceChildren(webHead("Podcast", s.title, art_, [el("b", { text: s.author || "" }), `${s.author ? " · " : ""}${plural(s.episodes.length, "episode")}`]),
-      el("div", { className: "mu-actions" }, followButton(s)),
+      el("div", { className: "mu-actions" }, bigPlay(() => status?.podcast?.feed === s.feed, () => playEpisode(s, next), !next), followButton(s)),
       table(s.episodes.map((e) => ({ key: e.id, title: e.title, of: s.title, art: art_, ms: e.seconds ? e.seconds * 1000 : null, sign: e.done ? "✓" : "",
         sub: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "),
         play: () => playEpisode(s, e), soon: () => soon(e) })), "Episode"));
-    if (s.episodes.length) soon(s.episodes[0]); // as a record's first song
+    if (next) soon(next); // as a record's first song
     markNow();
   }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)); });
   return body;

@@ -48,7 +48,7 @@ function foldersSection() {
     ask: (what, more) => ask({ do: does[what], ...more }) });
   leave = folders.leave;
   folders.start();
-  return block("Folders whose new songs are added", el("div", { className: "mu-watched" }, ...folders.parts));
+  return block("Folders whose new songs are added", el("div", { className: "card mu-watched" }, ...folders.parts));
 }
 
 // one song into the next, on this device
@@ -83,7 +83,7 @@ function equalizerSection(sound) {
   };
   draw();
   return block("Equalizer", el("div", { className: "card rows" }, el("c-row", { icon: "sliders", title: "Equalizer", meta: "For this device; not on a speaker the music is sent to", end: on }),
-    el("c-row", { icon: "music", title: "Preset", end: names })), el("div", { className: "mu-bands" }, ...bands));
+    el("c-row", { icon: "music", title: "Preset", end: names }), el("div", { className: "mu-bands" }, ...bands)));
 }
 
 // The Subsonic server (music.md, The in-app Subsonic server): off until the

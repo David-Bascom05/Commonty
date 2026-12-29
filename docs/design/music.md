@@ -855,7 +855,7 @@ The sizes are as the server or the Archive listed them; a server that sends anot
 copy than it listed says how long that is with its first answer. Where one size
 is missing only the song pressed is opened, and an item's page goes on to the
 next file itself. A server is asked over the connections its page came by. An
-episode is asked for ahead in the same way, the newest when its podcast is opened. A feed, an album or an item a page has
+episode is asked for ahead in the same way, the newest not yet heard when its podcast is opened. A feed, an album or an item a page has
 shown is not asked for again for 15 minutes by a press on that page.
 
 With the network away a song is not passed over. What was fetched plays on;
