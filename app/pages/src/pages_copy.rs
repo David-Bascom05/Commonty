@@ -88,7 +88,11 @@ impl Pages {
     }
 
     // `row`: the page is a row's, and its copy is the page of this name
-    pub(super) fn copy_of(&mut self, page: &str, row: Option<&str>) -> Result<Value, String> {
+    pub(super) fn copy_of(&mut self, page: &str, row: Option<&str>) -> Result<Value, String> { self.copy_to(page, row, None) }
+    /// An empty page that is there becomes the copy: its title and icon stay where it has them
+    pub(super) fn copy_into(&mut self, page: &str, into: &str) -> Result<Value, String> { self.copy_to(page, None, Some(into)) }
+
+    fn copy_to(&mut self, page: &str, row: Option<&str>, into: Option<&str>) -> Result<Value, String> {
         let (section, node, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).ok_or("no such page")?;
         let over = parent.as_ref().and_then(|p| self.find(p)).map(|(_, n)| n);
         let beside = match &over { Some(n) => n.children.clone(), None => self.sidebar(&section)?.pages() };
@@ -102,7 +106,7 @@ impl Pages {
         for (n, up) in &all {
             let mut id = [0u8; 16];
             getrandom::getrandom(&mut id).map_err(err)?;
-            if let (None, Some(r)) = (up, row) { id = unhex(r).ok_or("not a page")?; }
+            if let (None, Some(r)) = (up, into.or(row)) { id = unhex(r).ok_or("not a page")?; }
             // a row's page is the page of the copy's row
             if let (rows::ROW, Some(db)) = (n.kind.as_str(), up.map(|i| &all[i].0.page)) {
                 let row = self.page_doc(db)?.order().into_iter().find(|r| rows::page_of(db, r) == n.page);
@@ -113,7 +117,7 @@ impl Pages {
         }
         // the copies are whole before the sidebar names them
         let mut docs = vec![];
-        for ((n, _), id) in all.iter().zip(&ids) {
+        for ((n, _), id) in all.iter().zip(&ids).skip(usize::from(into.is_some())) {
             let mut d = Doc::new(*id, &self.device).map_err(err)?;
             let from = self.page_doc(&n.page)?;
             if n.kind == "database" { database(from, &mut d, &to)?; } else { write(&mut d, &from.blocks(), None, |p| to.get(p).cloned())?; }
@@ -121,9 +125,27 @@ impl Pages {
             if n.kind != "database" && d.blocks().is_empty() { d.add_block(None, 0, "text").map_err(err)?; }
             docs.push((*id, d));
         }
+        if let Some(p) = into {
+            let from = self.page_doc(page)?;
+            let (lines, own) = (from.blocks(), own::pictures(from));
+            let d = self.page_doc(p)?;
+            let mut had = d.blocks().into_iter().map(|b| b.id);
+            let first = had.next();
+            for b in had { d.delete_block(&b).map_err(err)?; }
+            write(d, &lines, first, |p| to.get(p).cloned())?;
+            own::lend(&own, d)?;
+        }
+        let there = into.and_then(|p| self.find(p)).map(|(_, n)| n);
         let sb = self.sidebar(&section)?;
         let mut made: Vec<String> = vec![];
         for ((n, up), id) in all.iter().zip(&ids) {
+            if let (None, Some(t)) = (up, &there) {
+                if t.title.trim().is_empty() { sb.set_page(&t.id, "title", &n.title).map_err(err)?; }
+                if t.icon.is_empty() && t.own.is_empty() { for (k, v) in [("icon", &n.icon), ("own", &n.own)] { if !v.is_empty() { sb.set_page(&t.id, k, v).map_err(err)?; } } }
+                for (k, v) in n.look.iter().filter(|(k, _)| *k != "lock" && !t.look.contains_key(*k)) { sb.set_page(&t.id, k, v).map_err(err)?; }
+                made.push(t.id.clone());
+                continue;
+            }
             let (under, place, title) = match up {
                 Some(i) => (Some(made[*i].clone()), usize::MAX, n.title.clone()),
                 None if row.is_some() => (over.as_ref().map(|o| o.id.clone()), usize::MAX, n.title.clone()),
@@ -135,7 +157,7 @@ impl Pages {
             // (a copy is to be written in)
             for (k, v) in n.look.iter().filter(|(k, _)| *k != "lock") { sb.set_page(&new, k, v).map_err(err)?; }
             // (a row made of a template is none)
-            if row.is_none() || up.is_some() { for (k, v) in &n.form { sb.set_page(&new, k, v).map_err(err)?; } }
+            if row.is_none() || up.is_some() { for (k, v) in n.form.iter().filter(|(_, v)| up.is_some() || *v != form::OWN) { sb.set_page(&new, k, v).map_err(err)?; } }
             made.push(new);
         }
         let sid = sb.id();
@@ -144,7 +166,7 @@ impl Pages {
         self.touched.push(sid);
         let copy = to[page].clone();
         // its line stands behind the page's own
-        if let Some(p) = parent.filter(|_| over.is_some_and(|o| o.kind != "database")) {
+        if let Some(p) = parent.filter(|_| into.is_none() && over.is_some_and(|o| o.kind != "database")) {
             let pid = unhex(&p).ok_or("not a page")?;
             self.part(&pid)?;
             self.move_line_behind(&p, pid, &copy, page)?;

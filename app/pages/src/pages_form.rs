@@ -11,13 +11,18 @@ pub(super) const ROW: &str = "form";
 const MOST: usize = 50;
 /// The one a new row is made of when none is chosen
 const FIRST: &str = "2";
+/// The mark of a page that is a template of its own: new pages are made of it
+pub(super) const OWN: &str = "page";
+
+pub(super) fn is_own(n: &PageNode) -> bool { n.form.get(FORM).is_some_and(|m| m == OWN) }
+pub(super) fn of_rows(n: &PageNode) -> bool { n.form.contains_key(FORM) && !is_own(n) }
 
 /// The rows made of a template (row, template), and the edits with what those give them
 type Made = (Vec<(String, String)>, Option<Vec<Value>>);
 
 impl Pages {
     fn form_node(&self, page: &str) -> Option<(String, PageNode, String)> {
-        let (section, n, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page && n.form.contains_key(FORM))?;
+        let (section, n, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page && of_rows(n))?;
         let db = parent.filter(|p| self.find(p).is_some_and(|(_, d)| d.kind == "database"))?;
         Some((section, n, db))
     }
@@ -28,7 +33,7 @@ impl Pages {
     /// A table's templates. Two devices may each have made one the first: one of them is
     pub(super) fn forms(&self, db: &str) -> Vec<Value> {
         let Some((_, n)) = self.find(db) else { return vec![] };
-        let l: Vec<&PageNode> = n.children.iter().filter(|c| c.form.contains_key(FORM)).collect();
+        let l: Vec<&PageNode> = n.children.iter().filter(|c| of_rows(c)).collect();
         let first = l.iter().find(|c| c.form[FORM] == FIRST).map(|c| &c.page);
         l.iter().map(|c| json!({ "id": c.page, "title": c.title, "icon": c.icon, "own": own_icon(&c.own), "first": Some(&c.page) == first })).collect()
     }
@@ -64,7 +69,7 @@ impl Pages {
         let mut set: Vec<(String, String, String)> = vec![];
         if let Some(on) = a["first"].as_bool() {
             let (_, d) = self.find(&db).ok_or("no such page")?;
-            for c in d.children.iter().filter(|c| c.form.contains_key(FORM)) {
+            for c in d.children.iter().filter(|c| of_rows(c)) {
                 let is = if on && c.page == page { FIRST } else { "1" };
                 if c.form[FORM] != is && (on || c.page == page) { set.push((c.id.clone(), FORM.into(), is.into())); }
             }
@@ -82,6 +87,32 @@ impl Pages {
         for (id, key, v) in set { sb.set_page(&id, &key, &v).map_err(err)?; }
         let sid = sb.id();
         self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Whether new pages are made of this one (`on`)
+    pub(super) fn own_form(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let (section, n) = self.find(page).ok_or("no such page")?;
+        if n.kind == "database" || n.kind == rows::ROW || of_rows(&n) { return Err("a template is a page of its own".into()); }
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&n.id, FORM, if a["on"] == false { "" } else { OWN }).map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    /// An empty page becomes a copy of a template, with the pages in it. Its own title stays
+    pub(super) fn from_form(&mut self, a: &Value) -> Result<Value, String> {
+        let (page, form) = (a["page"].as_str().ok_or("no page")?, a["form"].as_str().ok_or("no form")?);
+        let (section, f) = self.find(form).filter(|(_, f)| is_own(f)).ok_or("no such template")?;
+        let (at, n) = self.find(page).ok_or("no such page")?;
+        if at != section { return Err("that template is in another section".into()); }
+        // (nor into itself, nor into a page that stands in it)
+        fn has(n: &PageNode, page: &str) -> bool { n.page == page || n.children.iter().any(|c| has(c, page)) }
+        if n.kind == "database" || !n.children.is_empty() || has(&f, page) { return Err("that page is not empty".into()); }
+        if self.page_doc(page)?.blocks().iter().any(|b| b.kind != "text" || b.text.iter().any(|s| !s.text.trim().is_empty())) { return Err("that page is not empty".into()); }
+        self.copy_into(form, page)?;
         Ok(json!({ "ok": true }))
     }
 
@@ -202,5 +233,39 @@ mod tests {
         assert_eq!(act(&mut a, json!({ "do": "db_read", "page": db }))["forms"][1]["first"], true);
         act(&mut a, json!({ "do": "form_set", "page": g, "first": false }));
         assert!(act(&mut a, json!({ "do": "db_read", "page": db }))["forms"].as_array().unwrap().iter().all(|x| x["first"] == false));
+    }
+
+    #[test]
+    fn a_page_is_a_template_of_its_own() {
+        let mut p = Pages::new([7; 32]);
+        let new = |p: &mut Pages, parent: Value| id(act(p, json!({ "do": "add_page", "section": "private", "parent": parent })));
+        let f = new(&mut p, Value::Null);
+        let b = act(&mut p, json!({ "do": "read", "page": f }))["blocks"][0]["id"].clone();
+        act(&mut p, json!({ "do": "edit", "page": f, "edits": [{ "do": "set_title", "title": "Meeting" }, { "do": "set_type", "block": b, "type": "h1" }, { "do": "set_text", "block": b, "text": "Agenda" }, { "do": "add_block", "after": b, "new": "n", "type": "todo" }, { "do": "set_text", "block": "n", "text": "Notes" }] }));
+        new(&mut p, json!(f));
+        let empty = new(&mut p, Value::Null);
+        assert!(p.handle(&json!({ "do": "from_form", "page": empty, "form": f })).is_err(), "it is no template yet");
+        act(&mut p, json!({ "do": "own_form", "page": f }));
+        let of = |p: &mut Pages, id: &str| act(p, json!({ "do": "open" }))["tree"].as_array().unwrap().iter().find(|n| n["id"] == *id).unwrap().clone();
+        assert_eq!((of(&mut p, &f)["template"].clone(), of(&mut p, &f)["form"].clone()), (json!(true), json!(false)));
+        act(&mut p, json!({ "do": "from_form", "page": empty, "form": f }));
+        let r = act(&mut p, json!({ "do": "read", "page": empty }));
+        assert_eq!((&r["title"], &r["blocks"][0]["type"], &r["blocks"][0]["text"], &r["blocks"][1]["type"]), (&json!("Meeting"), &json!("h1"), &json!("Agenda"), &json!("todo")));
+        // a page in it comes along as one of the new page's own, and no copy is a template
+        let t = act(&mut p, json!({ "do": "open" }))["tree"].as_array().unwrap().clone();
+        let inside: Vec<_> = t.iter().filter(|n| n["parent"] == json!(empty)).collect();
+        assert_eq!((inside.len(), of(&mut p, &empty)["template"].clone()), (1, json!(false)));
+        let copy = id(act(&mut p, json!({ "do": "duplicate", "page": f })));
+        assert_eq!(of(&mut p, &copy)["template"], false);
+        // what is written is never written over, and a template does not go into itself
+        assert!(p.handle(&json!({ "do": "from_form", "page": empty, "form": f })).is_err());
+        let within = new(&mut p, json!(f));
+        assert!(p.handle(&json!({ "do": "from_form", "page": within, "form": f })).is_err());
+        act(&mut p, json!({ "do": "own_form", "page": f, "on": false }));
+        assert_eq!(of(&mut p, &f)["template"], false);
+        // a table's templates stay the table's
+        let db = table(&mut p);
+        let row = template(&mut p, &db);
+        assert!(p.handle(&json!({ "do": "own_form", "page": row })).is_err() && p.handle(&json!({ "do": "own_form", "page": db })).is_err());
     }
 }

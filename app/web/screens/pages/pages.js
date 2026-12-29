@@ -39,6 +39,7 @@ import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/ed
 import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { pageTop } from "./look.js";
+import { blank, startOf, templateNote } from "./start.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
@@ -1305,6 +1306,24 @@ function exportPopup(page) {
     } });
 }
 
+// a page new ones are made of, or no longer
+async function ownTemplate(page, on) {
+  try { await flush(); await ask({ do: "own_form", page, on }); } catch (e) { fail(e); return; }
+  await pages.changed(["pages"]);
+  if (on) toast("Every empty page offers it now");
+}
+// an empty page becomes a copy of a template
+async function startWith(page, form) {
+  try { await flush(); await ask({ do: "from_form", page, form }); hear(await ask({ do: "open" })); go("pages", { page }); } catch (e) { fail(e); }
+}
+async function madeOf(form) {
+  const n = tree.find((x) => x.id === form);
+  try {
+    const { id } = await ask({ do: "add_page", parent: n.parent ?? undefined, section: n.section });
+    await ask({ do: "from_form", page: id, form });
+    go("pages", { page: id, focus: true });
+  } catch (e) { fail(e); }
+}
 async function copyPage(page) {
   try { go("pages", { page: (await ask({ do: "duplicate", page })).id }); } catch (e) { fail(e); }
 }
@@ -1507,6 +1526,7 @@ function menuItems(page, spaces, aside) {
     writes && !aside && { label: "Comments", icon: "comment", run: () => commentsPanel().catch(fail) },
     !locked && !aside && { label: "History", icon: "clock", run: () => historyBar(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
+    writes && !aside && !node?.row && !node?.form && { label: node?.template ? "No longer a template" : "Use as a template", icon: "file", run: () => ownTemplate(page, !node?.template) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
@@ -1737,11 +1757,13 @@ async function linkedFrom(page, into) {
 }
 
 // the pages this one is in, the outermost first
-function pathOf(page) {
+function pathOf(page, whole = false) {
   const up = [];
   for (let n = tree.find((x) => x.id === page); n?.parent; ) { n = tree.find((x) => x.id === n.parent); if (n) up.unshift(n); }
-  return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [n.own ? signOf.image(n) : "",
-    el("c-button", { variant: "quiet", icon: n.icon || n.own ? "" : n.kind === "database" ? "all" : "file", label: `${signOf.word(n)}${n.title || "Untitled"}`, title: n.title || "Untitled", onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
+  // (`whole`: as a line of the page, with the page itself at its end)
+  const self = whole && tree.find((x) => x.id === page);
+  return up.length || self ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [n.own ? signOf.image(n) : "",
+    el("c-button", { variant: "quiet", icon: n.icon || n.own ? "" : n.kind === "database" ? "all" : "file", label: `${signOf.word(n)}${n.title || "Untitled"}`, title: n.title || "Untitled", onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })]), self ? el("span", { ariaCurrent: "page", text: `${signOf.word(self)}${self.title || "Untitled"}` }) : "") : null;
 }
 
 // ---- a table that stands in a page (its line has `inline`) ----
@@ -2070,7 +2092,7 @@ function rowEl(b, mirror, index) {
 
 // what Pages gives the editor (shared/editor): the lines of its own, and where things go
 const hostOf = (v, aside) => ({
-  label: "Page", columns: true, does: true, languages: true, leaves: aside, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
+  label: "Page", columns: true, does: true, languages: true, path: (mirror) => pathOf(mirror.id, true), leaves: aside, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,
@@ -2216,8 +2238,11 @@ function pageView(page, data, aside = false) {
   linkedFrom(page, from);
   const fields = data.row ? rowFields(data.row) : data.form ? rowFields({ db: data.form.db, form: page }) : null;
   v.fields = fields;
+  const node = tree.find((n) => n.id === page), start = data.form || node?.row ? null : startOf({ mirror, tree, sign: (n) => signOf.word(n), use: (form) => startWith(page, form) });
+  // (gone with the first word, or the first line that is more than one)
+  if (start) { const look = new MutationObserver(() => { if (!blank(mirror, tree)) { start.remove(); look.disconnect(); } }); look.observe(ed.holder, { childList: true, characterData: true, subtree: true }); }
   v.top = topOn(page, data, { field, v, aside });
-  return v.top.dress(el("article", { className: "pbody" }, field, title, ...(data.form ? [formNote(data.form.db)] : []), ...(fields ? [fields.box] : []), ed.holder, ed.tail, from));
+  return v.top.dress(el("article", { className: "pbody" }, field, title, ...(data.form ? [formNote(data.form.db)] : []), ...(node?.template ? [templateNote(() => madeOf(page))] : []), ...(fields ? [fields.box] : []), ed.holder, ...(start ? [start] : []), ed.tail, from));
 }
 
 const topped = async (page, body) => { const b = await body; return [tops.get(page).cover, b]; };

@@ -24,7 +24,7 @@ import { MOST, along, behind, beside, border, columnAt, columns, depths, folded,
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "button", "preview", "shown"];
+export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "path", "button", "preview", "shown"];
 const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
 const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
 
@@ -142,7 +142,7 @@ export function editor(host) {
     if (k.does === "colour") return marksHas("color") || marksHas("highlight");
     if (k.does === "web") return marksHas("link");
     if (k.does === "remind") return marksHas("date");
-    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : !host.kinds || host.kinds(k);
+    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : (k.type !== "path" || Boolean(host.path)) && (!host.kinds || host.kinds(k));
   };
   const shut = host.shut ?? new Set();
   // the lines on the screen: { blocks }, as the host gave them
@@ -255,6 +255,10 @@ export function editor(host) {
     }
     if (b.type === "toc") {
       return el("div", { className: "blk ptoccard", dataset: { id: b.id } }, contents(mirror),
+        el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => takeOut(b, mirror) }));
+    }
+    if (b.type === "path") {
+      return el("div", { className: "blk ptoccard ppathline", dataset: { id: b.id } }, host.path?.(mirror) ?? el("span", { text: "Where this page is" }),
         el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => takeOut(b, mirror) }));
     }
     if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
@@ -1152,7 +1156,7 @@ export function editor(host) {
       if (k.type === "link") asksPage(b, mirror, 1, "pages");
       return;
     }
-    if (k.type === "divider" || k.type === "toc") {
+    if (k.type === "divider" || k.type === "toc" || k.type === "path") {
       b.type = k.type;
       send({ do: "set_type", block: b.id, type: k.type });
       const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" }, column = columnOf(b, mirror);

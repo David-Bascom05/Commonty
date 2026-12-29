@@ -95,6 +95,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "bullet" | "toggle" => format!("- {text}"),
             "number" => format!("{number}. {text}"),
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
+            "path" => text.to_string(),
             "toc" => headings(blocks).iter().map(|(d, t)| format!("{}- {}", "  ".repeat(*d), one_line(t))).chain((!text.is_empty()).then(|| format!("\n{text}"))).collect::<Vec<_>>().join("\n"),
             "callout" => format!("{} {text}", s(b, "icon")).trim_start().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
@@ -223,6 +224,8 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
                 let behind = tone(s(b, "tone")).or_else(|| tone("grey")).map_or("", |t| t.1);
                 format!("<p style=\"background:{behind};padding:10px 12px\">{} {text}</p>\n", escape(s(b, "icon")))
             }
+            // (where the page is among the person's own is nothing for its reader)
+            "path" => if text.is_empty() { String::new() } else { format!("<p>{text}</p>\n") },
             "toc" => {
                 let list: String = headings(blocks).iter().map(|(d, t)| format!("<li style=\"margin-left:{}px\">{}</li>\n", d * 20, escape(t))).collect();
                 format!("<ul>\n{list}</ul>\n{}", if text.is_empty() { String::new() } else { format!("<p>{text}</p>\n") })

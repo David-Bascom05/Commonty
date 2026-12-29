@@ -88,6 +88,6 @@ export function said(all, first = false) {
   if (!list.length) return first ? "The page was made" : "Lines moved";
   // what came says more than what went
   const by = ["new", "changed", "gone"].flatMap((how) => list.filter((x) => x.how === how)), { b, how } = by.find((x) => x.b.text?.trim()) ?? by[0];
-  const text = (b.text || b.title || b.name?.split("/").at(-1) || { table: "a table", photo: "a photo", divider: "a divider", page: "a page", toc: "the contents" }[b.type] || "a line").trim();
+  const text = (b.text || b.title || b.name?.split("/").at(-1) || { table: "a table", photo: "a photo", divider: "a divider", page: "a page", toc: "the contents", path: "a breadcrumb" }[b.type] || "a line").trim();
   return `${SAID[how]}: ${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}${list.length > 1 ? `, and ${list.length - 1} more` : ""}`;
 }

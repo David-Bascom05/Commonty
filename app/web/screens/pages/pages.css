@@ -567,6 +567,11 @@
 }
 .pages-pop .dbsets { display: flex; flex-direction: column; gap: 10px; }
 .pages-pop .dbset { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }
+.pages-screen .ptemplate { display: flex; align-items: center; gap: 6px; }
+.pages-screen .pstart { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 12px; }
+.pages-screen .pstart p { margin: 0 0 4px; font-size: var(--t-sm); color: var(--ink-3); }
+.pages-screen .ppathline .ppath { flex: 1; flex-wrap: wrap; height: auto; padding: 0; }
+.pages-screen .ppathline .ppath > span { padding: 4px 8px; }
 /* how a picture stands (stand.js) */
 .pages-screen .stands.seen { flex-wrap: wrap; }
 .pages-screen .stands.atcenter.seen { margin-inline: auto; }
