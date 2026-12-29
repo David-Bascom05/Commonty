@@ -62,6 +62,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::RunWorkflow { .. }
         | Action::ReleaseNew { .. }
         | Action::ReleaseDelete { .. }
+        | Action::ReleaseAdd { .. }
+        | Action::ReleaseRemove { .. }
         | Action::CacheDelete { .. }
         | Action::ActionUpdate { .. }
         | Action::ActionAdd { .. }
@@ -211,6 +213,8 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::Merge { repo, .. }
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }
+        | Action::ReleaseAdd { repo, .. }
+        | Action::ReleaseRemove { repo, .. }
         | Action::RunDelete { repo, .. }
         | Action::SetIssue { repo, .. } => (repo, false),
         _ => return None,
@@ -382,6 +386,17 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
+        // a release's files are stored beside whatever has the client, however
+        // large they are; only naming them in the release is a change
+        let action = match action {
+            Action::ReleaseAdd { repo, tag, files, mut stored } => {
+                for (name, path) in &files {
+                    stored.push(self.git_beside(|c| commonty_git::releases::upload_to(c, &repo, &tag, name, path))?);
+                }
+                Action::ReleaseAdd { repo, tag, files: vec![], stored }
+            }
+            a => a,
+        };
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;

@@ -25,6 +25,7 @@ import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
+import { releasesPage } from "./releases.js";
 
 // ---- addresses
 
@@ -1554,64 +1555,7 @@ function pinnedActions(p, host, main) {
 // Releases on tags: notes and files; the member's own repository makes one
 // on a pushed tag (files go up with `commonty git release`)
 function releases(p, host, root) {
-  repoPage(p, host, root, "releases", (main) => {
-    const mine = !host.web && !host.readOnly && p.owner === host.me();
-    const form = el("form", { className: "card new-branch", hidden: true });
-    main.append(el("div", { className: "tools" }, el("h1", { text: "Releases" }), el("span", { className: "grow" }),
-      mine ? btn("New release", "plus", () => { form.hidden = !form.hidden; }, "primary") : null), form);
-    const list = el("div", { className: "rels" }, el("div", { className: "card" }, loading()));
-    main.append(list);
-    let all = [];
-    const save = async (rel, a) => {
-      try { const r = await host.data.saveRelease(p.repo, rel.tag, a.name); host.toast(`Saved to ${r.path}`); }
-      catch (e) { host.fail(e); }
-    };
-    const draw = () => list.replaceChildren(...(all.length ? all.map((rel) => el("section", { className: "card rel" },
-      el("div", { className: "rel-head" },
-        el("h2", { text: rel.name || rel.tag }),
-        link(to.tree(p.owner, p.repo, rel.tag, ""), { className: "mono tag", text: rel.tag }),
-        rel.prerelease ? el("c-badge", { text: "Pre-release", tone: "amber" }) : null,
-        el("span", { className: "grow" }),
-        el("span", { className: "when", text: ago(rel.created) }),
-        mine ? askDelete("Delete", "release", async () => {
-          try { await host.data.deleteRelease(p.repo, rel.tag); all = all.filter((x) => x !== rel); host.toast(`Deleted ${rel.tag}`); draw(); }
-          catch (e) { host.fail(e); }
-        }) : null),
-      rel.notes ? el("div", { className: "notes" }, markdown(rel.notes)) : null,
-      (rel.assets ?? []).length ? el("div", { className: "assets" }, ...(rel.assets ?? []).map((a) => el("div", { className: "asset" },
-        icon("file", 16),
-        fileOf(host, p, a, mine ? () => save(rel, a) : null),
-        el("span", { className: "grow" }), el("span", { className: "size", text: size(a.size) })))) : null))
-      : [el("div", { className: "card" }, nothing("No releases yet"))]));
-    if (mine) {
-      const tag = el("c-select", { label: "Tag" });
-      const title = el("input", { ariaLabel: "Release name", placeholder: "Name", autocomplete: "off" });
-      const notes = el("textarea", { ariaLabel: "Notes", placeholder: "What changed (Markdown)", rows: 6 });
-      const pre = el("input", { type: "checkbox" });
-      const said = el("span", { className: "said", role: "alert" });
-      form.append(tag,
-        el("label", {}, el("span", { className: "label", text: "Name" }), title),
-        el("label", {}, el("span", { className: "label", text: "Notes" }), notes),
-        el("label", { className: "check" }, pre, el("span", { text: "Pre-release" })),
-        el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Publish release" }),
-          el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
-      host.data.tags(p.owner, p.repo).then((t) => {
-        tag.options = t.length ? t.map((x) => ({ value: x.name })) : [{ value: "", label: "Push a tag first" }];
-      }).catch(() => {});
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        if (!tag.value) { said.textContent = "Push a tag first"; return; }
-        try {
-          const r = await host.data.newRelease(p.repo, tag.value, title.value.trim(), notes.value, pre.checked);
-          all = [r, ...all.filter((x) => x.tag !== r.tag)];
-          form.hidden = true; said.textContent = ""; notes.value = ""; title.value = "";
-          host.toast(`Published ${r.tag}`);
-          draw();
-        } catch (err) { says(said, err); }
-      };
-    }
-    host.data.releases(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, wrong(e))));
-  });
+  repoPage(p, host, root, "releases", (main, repo) => releasesPage(p, host, main, repo, { to, ago, size, wrong, loading, nothing, askDelete, fileOf, httpsOf }));
 }
 
 // Packages: npm, PyPI, cargo and container registries in the repository,
@@ -2663,7 +2607,10 @@ export function appData(call, me, onChange) {
     ...ciData(call, wrote),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
-    newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
+    newRelease: (r, tag, name, notes, prerelease, draft) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease, draft })),
+    // the app asks which files, in the system's dialog; null when it was closed
+    addReleaseFiles: (r, tag) => wrote(call({ do: "releaseAdd", repo: r, tag })),
+    removeReleaseFile: (r, tag, name) => wrote(call({ do: "releaseRemove", repo: r, tag, name })),
     deleteRelease: (r, tag) => wrote(call({ do: "releaseDelete", repo: r, tag })),
     archive: (r, ref, format) => call({ do: "archive", repo: r, ref: ref || null, format }),
     savePublic: (o, r, oid, name) => call({ do: "publicSave", owner: o, repo: r, oid, name }),
