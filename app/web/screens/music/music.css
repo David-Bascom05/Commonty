@@ -322,7 +322,7 @@ button.mu-hubcover { cursor: pointer; }
 .mu-chapters .mu-q.now b, .mu-chapters .mu-q.now .mu-when { color: var(--mu-amber); }
 section.mu-chapters:not(.mu-hubpart) { max-width: 72ch; margin: 8px 12px 24px; }
 section.mu-chapters:not(.mu-hubpart) h2 { margin: 0 16px 8px; font-size: var(--t-lg); }
-.mu-speed { min-width: 48px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 18px; background: none; color: var(--mu-soft); font: 700 13px var(--sans); cursor: pointer; }
+.mu-speed { min-width: 36px; height: 36px; padding: 0 4px; border: 0; border-radius: 18px; background: none; color: var(--mu-soft); font: 700 13px var(--sans); cursor: pointer; }
 .mu-speed:hover { color: var(--mu-ink); background: var(--mu-lift); }
 .mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; padding: 8px 16px 4px; }
 .mu-podcast > .mu-name { margin: 12px 28px 0; max-width: 420px; display: block; box-sizing: border-box; width: calc(100% - 56px); }
