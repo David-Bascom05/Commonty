@@ -251,7 +251,7 @@ function composer(chatId, meta, project = null) {
         await kept.read();
         // changed, sent or left meanwhile
         if (read.text !== text || read.files !== given || !box.isConnected) return;
-        await ask({ do: "read", chat: chatId ?? kept.chat, project, memory: memory.ids(), parent, text, files: given });
+        await ask({ do: "read", chat: chatId ?? kept.chat, project, memory: memory.lines(), parent, text, files: given });
       } catch { showFar(null); } // sent, it is read all the same
     }, 500);
   };
@@ -264,7 +264,7 @@ function composer(chatId, meta, project = null) {
     const sent = again ? [] : edited ? edited.images : images, given = again ? [] : (edited ?? { files }).files;
     const parent = (again ?? edited)?.parent ?? (again || edited ? null : parentNow());
     const since = Date.now();
-    const pin = where.pin(), sentLines = memory.ids();
+    const pin = where.pin(), sentLines = memory.lines();
     act.disabled = true;
     try {
       await kept.read();
@@ -288,7 +288,7 @@ function composer(chatId, meta, project = null) {
       if (!oc) { oc = { meta: r.meta, records: new Map(), leaf: null }; ai.opened.set(r.chat, oc); }
       oc.meta = r.meta;
       // seen now
-      for (const l of ai.state.memory ?? []) if (sentLines?.includes(l.id)) l.shown = true;
+      for (const l of ai.state.memory ?? []) if (sentLines?.some((s) => s.id === l.id && s.text === l.text)) l.shown = true;
       if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map((i) => ({ type: "image", ...i }))], files: given, at: Date.now() / 1000 });
       // a quick answer may be whole already
       if (!oc.records.has(r.answer)) {

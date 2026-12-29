@@ -46,24 +46,40 @@ fn write(d: &Device, id: &str, to: impl Fn(&mut Line)) -> Result<(), String> {
     })
 }
 
+/// What the page says of the lines as a question is sent
+#[derive(PartialEq)]
+pub(crate) enum Seen {
+    /// those that would go with it, each with the words the page has: shown beside it, or seen before
+    Beside(Vec<(String, String)>),
+    /// an answer gone on with: those that were shown
+    Before,
+    /// none go in this chat
+    LeftOut,
+}
+
 /// The lines that go with a question to `pin`: where the person allowed it, and only those they have seen.
-/// `seen`: the ones the page shows beside the question now; None, they are left out of this chat
-pub(crate) fn of(d: &Device, settings: &Settings, pin: &Limit, seen: Option<&[String]>) -> Result<Vec<(String, Line)>, String> {
+pub(crate) fn of(d: &Device, settings: &Settings, pin: &Limit, seen: &Seen) -> Result<Vec<(String, Line)>, String> {
     let to = settings.service(NAME);
-    let Some(seen) = seen.filter(|_| to.on && (to.providers || pin.provider.is_none())) else { return Ok(vec![]) };
+    if *seen == Seen::LeftOut || !to.on || (pin.provider.is_some() && !to.providers) {
+        return Ok(vec![]);
+    }
     let mut all: Vec<(String, Line)> = lines(d)?.into_iter().filter_map(|(id, l)| Some((id, l?))).collect();
     if pin.provider.is_none() {
         all.truncate(fits(&all.iter().map(|l| l.1.clone()).collect::<Vec<_>>()));
     }
-    all.retain(|(id, l)| l.shown || seen.contains(id));
+    all.retain(|(id, l)| match seen {
+        // in its very words: they may have been changed on another device since
+        Seen::Beside(told) => told.iter().any(|(i, text)| i == id && *text == l.text),
+        _ => l.shown,
+    });
     Ok(all)
 }
 
 /// Of those that go with a question kept now, the ones that never did were shown beside it. (One the page
 /// names that does not go stays as it is)
 pub(crate) fn were_shown(d: &Device, go: &[(String, Line)]) -> Result<(), String> {
-    for (id, _) in go.iter().filter(|l| !l.1.shown) {
-        write(d, id, |l| l.shown = true)?;
+    for (id, was) in go.iter().filter(|l| !l.1.shown) {
+        write(d, id, |l| l.shown |= l.text == was.text)?;
     }
     Ok(())
 }
