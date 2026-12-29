@@ -1,37 +1,46 @@
 ---
 title: Share an album
-description: An album that others in your organisation can see, and add to if you let them.
+description: Make an album that others in your organisation see, and put photos in it.
 ---
 
 ![A shared album](shared.png)
 
-You need to belong to an organisation that has Photos. Without one there is no **Share an album** button.
+You need to belong to a family or an organisation where you can use Photos. Without one there is no **Share an album** button. [Make one](../../sharing/organisations.md) first.
 
-## Make one
+## Make the album
 
 1. Open **Photos**, then **Albums**.
 2. Click **Share an album**.
 3. Type a name, pick the organisation and click **Share**.
 
-## Put photos in and take them out
+Everyone the organisation gives Photos sees the album at once. Check [who sees it](album-people.md) before you add photos.
 
-1. Open the album under **Shared**.
-2. Click **Add photos**, pick from your newest photos, then click the button that says how many to add.
-3. To remove, click **Select**, pick photos and click **Remove from album**.
+## Put photos in
 
-## Who sees it
+1. Open the album under **Shared** and click **Add photos**.
+2. Click each photo you want. The list holds your newest six months that have photos.
+3. Click the button that counts them.
 
-1. Open the album and click **People**.
-2. Under **Add someone**, choose a **Person** and **Can view** or **Can add photos**, then click **Add**.
-3. To take someone out, click **Remove** beside their name.
+## Take photos out
 
-Type your PIN if asked.
+1. Open the album and click **Select**.
+2. Click each photo, then click the button that counts them.
+
+The photo stays in the library of whoever added it.
+
+To stop sharing a photo, take it out of the album. Hiding it or moving it to Trash does not do that.
+
+## Look through it
+
+Click a photo. **Previous** and **Next** move, and the line above says who added it. **Back to album** returns.
 
 ## If something goes wrong
 
 - There is no **Add photos** button: you can only view this album. Ask whoever manages it.
-- You cannot remove someone: they see it because everyone in the organisation does.
+- A photo you want is not in the list: it is older than those six months, hidden, or already in the album.
 
 ## Related
 
-- [Albums](albums.md)
+- [Choose who sees an album](album-people.md)
+- [Your own albums](albums.md)
+- [Add people to an organisation](../../sharing/people.md)
