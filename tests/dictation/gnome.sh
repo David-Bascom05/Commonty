@@ -20,7 +20,7 @@ if [ ! -e "$root/made" ]; then
     dconf-gsettings-backend dconf-service dconf-cli rtkit gjs python3-gi gir1.2-gtk-4.0 at-spi2-core ibus fonts-dejavu-core libgl1-mesa-dri libgtk-3-0t64
   touch "$root/made"
 fi
-program=$(cd "$here/../.." && cargo test -p commonty-app --test gnome_session --no-run --message-format=json | python3 -c '
+program=$(cd "$here/../.." && cargo build -p commonty-app --example gnome_session --message-format=json | python3 -c '
 import json, sys
 print([m["executable"] for m in map(json.loads, sys.stdin) if m.get("target", {}).get("name") == "gnome_session" and m.get("executable")][-1])')
 mkdir -p "$root/root/models" "$root/root/sp"

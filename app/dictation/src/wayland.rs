@@ -214,8 +214,10 @@ fn own_key(sitting: &Sitting, id: &str) {
         };
         gnome::refresh(&Gsettings);
         let (tx, rx) = channel();
-        let answering = presses(None, move || {
-            let _ = tx.send(());
+        // it ends when the closer goes, at the end of this turn
+        let answering = presses(None).map(|(mut pressed, closer)| {
+            device.behind(APP, move |_| while pressed.wait() && tx.send(()).is_ok() {});
+            closer
         });
         let Ok(_answering) = answering else {
             hotkey_state(device, "Another Commonty on this computer answers the shortcut.");

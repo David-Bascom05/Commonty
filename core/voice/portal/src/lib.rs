@@ -300,29 +300,36 @@ fn session_bus(address: Option<&str>) -> Result<Connection, Error> {
     }
 }
 
-/// Answers the presses of a shortcut that the desktop holds: `pressed` for each, on a thread that ends when the closer is dropped.
-/// A caller learns only that it was heard.
-pub fn presses(address: Option<&str>, pressed: impl Fn() + Send + 'static) -> Result<Closer, Error> {
+/// The presses of a shortcut that the desktop holds, answered while this is waited on.
+pub struct Presses {
+    conn: Connection,
+    calls: MessageIterator,
+}
+
+/// Takes the name for as long as the closer is kept.
+pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error> {
     let conn = session_bus(address)?;
     let calls = MessageIterator::from(conn.clone());
     conn.request_name_with_flags(DICTATION, zbus::fdo::RequestNameFlags::DoNotQueue.into()).map_err(failed)?;
-    let closer = Closer(Some(conn.clone()));
-    std::thread::Builder::new().name("dictation-presses".into()).spawn(move || {
-        for msg in calls {
-            let Ok(msg) = msg else { return };
+    Ok((Presses { conn: conn.clone(), calls }, Closer(Some(conn))))
+}
+
+impl Presses {
+    /// Waits for the next press. False once the closer is dropped. A caller learns only that it was heard.
+    pub fn wait(&mut self) -> bool {
+        while let Some(Ok(msg)) = self.calls.next() {
             let h = msg.header();
             if h.message_type() != zbus::message::Type::MethodCall {
                 continue;
             }
             if h.member().is_some_and(|m| m.as_str() == "Press") && h.path().is_some_and(|p| p.as_str() == DICTATION_PATH) {
-                let _ = conn.reply(&h, &());
-                pressed();
-            } else {
-                let _ = conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press");
+                let _ = self.conn.reply(&h, &());
+                return true;
             }
+            let _ = self.conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press");
         }
-    }).map_err(failed)?;
-    Ok(closer)
+        false
+    }
 }
 
 /// Tells the running app that the shortcut was pressed. False: no app listens (it is closed, locked, or Dictation is off).

@@ -290,21 +290,22 @@ fn a_press_reaches_the_app_that_listens_and_one_that_is_closed_is_told_so() {
     let bus = bus();
     assert!(!press(Some(&bus.1)).unwrap());
     let (tx, rx) = std::sync::mpsc::channel();
-    let answering = presses(Some(&bus.1), move || tx.send(()).unwrap()).unwrap();
+    let (mut heard, answering) = presses(Some(&bus.1)).unwrap();
+    let waits = std::thread::spawn(move || while heard.wait() {
+        tx.send(()).unwrap();
+    });
     assert!(press(Some(&bus.1)).unwrap() && press(Some(&bus.1)).unwrap());
     let soon = std::time::Duration::from_secs(5);
     assert!(rx.recv_timeout(soon).is_ok() && rx.recv_timeout(soon).is_ok());
     // a second app does not take it from the first
-    assert!(presses(Some(&bus.1), || ()).is_err());
+    assert!(presses(Some(&bus.1)).is_err());
     // nothing but a press is answered, and it presses nothing
     let other = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().build().unwrap();
     assert!(other.call_method(Some("org.commonty.app.Dictation"), "/org/commonty/app/Dictation", Some("org.commonty.app.Dictation"), "Text", &()).is_err());
     assert!(rx.try_recv().is_err());
     drop(answering);
-    let until = std::time::Instant::now() + soon;
-    while press(Some(&bus.1)).unwrap_or(false) {
-        assert!(std::time::Instant::now() < until);
-    }
+    waits.join().unwrap();
+    assert!(!press(Some(&bus.1)).unwrap());
 }
 
 #[test]

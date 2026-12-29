@@ -1,5 +1,5 @@
 """The person, in GNOME: presses keys on a keyboard of their own, speaks by a recording, and looks at what stands in two other
-programs. Dictation is the real one (app/tauri/tests/gnome_session.rs)."""
+programs. Dictation is the real one (app/tauri/examples/gnome_session.rs)."""
 import gi, json, os, subprocess, sys, threading, time
 from gi.repository import Gio, GLib
 
