@@ -121,7 +121,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     words.replaceChildren(
       ...v.words.filter((w) => !w.deleted).map((w) => el("c-row", { icon: "label", title: w.text,
         action: "Remove", onclick: () => { w.deleted = true; w.edited = now(); saveVocab(); drawWords(); } })),
-      ...v.corrections.filter((c) => !c.deleted).map((c) => el("c-row", { icon: "label", title: `${c.heard} → ${c.written}`,
+      ...v.corrections.filter((c) => !c.deleted).map((c) => el("c-row", { icon: "label", title: `${c.heard} → ${c.written}`, meta: c.learnt ? "Learnt" : "",
         action: "Remove", onclick: () => { c.deleted = true; c.edited = now(); saveVocab(); drawWords(); } })));
   };
   drawWords();
