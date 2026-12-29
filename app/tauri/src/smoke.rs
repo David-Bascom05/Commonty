@@ -1,6 +1,7 @@
 //! `--smoke`: start, and exit 0 once the bundled page has loaded under its
 //! content policy and called a command through the isolation frame, and a
-//! worker of the app's goes by that policy too (policy.rs); exit 1 if not
+//! worker of the app's goes by that policy too (policy.rs), and the window
+//! stays usable while Monty's sealed box does all it may; exit 1 if not
 //! within a minute. `--audit`: check the configuration and
 //! pages built into this binary. Both for CI on each system
 #[allow(unused_imports)]
@@ -72,7 +73,11 @@ pub fn seen_status(app: &tauri::AppHandle) {
     held(app);
 }
 
-// the last of it: a worker started in the page, and what it says asked for until it is there
+/// Monty's sealed box with as much to do as it allows, and how long the page stood still meanwhile
+pub const HEAVY: &str = include_str!("box_heavy.js");
+
+// the last of it: a worker started in the page, and then the box Monty's own
+// things run in, each asked for what it says until it is there
 fn held(app: &tauri::AppHandle) {
     static ONCE: AtomicBool = AtomicBool::new(false);
     if ONCE.swap(true, Ordering::SeqCst) {
@@ -83,18 +88,25 @@ fn held(app: &tauri::AppHandle) {
         std::process::exit(1);
     };
     std::thread::spawn(move || {
-        let _ = w.eval(crate::policy::TRY);
-        loop {
-            std::thread::sleep(Duration::from_millis(100));
-            let _ = w.eval_with_callback("window.__held ?? ''", |v| {
-                let said: String = serde_json::from_str(&v).unwrap_or_default();
-                if said.is_empty() {
-                    return;
+        let ask = |script: &str, name: &str| -> String {
+            let _ = w.eval(script);
+            let (tell, told) = std::sync::mpsc::channel();
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                let tell = tell.clone();
+                let _ = w.eval_with_callback(format!("window.{name} ?? ''"), move |v| {
+                    let _ = tell.send(serde_json::from_str::<String>(&v).unwrap_or_default());
+                });
+                if let Some(said) = told.try_iter().find(|s| !s.is_empty()) {
+                    return said;
                 }
-                println!("smoke: a worker of the app's tried what the policy forbids: {said}");
-                std::process::exit(i32::from(said != crate::policy::HOLDS));
-            });
-        }
+            }
+        };
+        let policy = ask(crate::policy::TRY, "__held");
+        println!("smoke: a worker of the app's tried what the policy forbids: {policy}");
+        let heavy = ask(HEAVY, "__heavy");
+        println!("smoke: Monty's box with all it may do: {heavy}");
+        std::process::exit(i32::from(policy != crate::policy::HOLDS || !heavy.starts_with("usable")));
     });
 }
 

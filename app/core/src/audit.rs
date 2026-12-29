@@ -289,10 +289,16 @@ pub const VENDORED: &[Vendored] = &[
 /// tests/web/preview.test.mjs holds the worker to reaching nothing else.
 /// Reviewed again 2026-12-26: a row's number for a line found, the sum of the
 /// bytes, chosen cells as words for the clipboard, a changed sheet's size
+///
+/// The box of Monty's own (docs/design/monty.md, Mania mode; app/web/monty/box),
+/// reviewed 2026-12-29: his program as text and the seconds of a frame go in;
+/// two pictures, checked numbers for his face, and his words shown as text
+/// come out, all by the one call at worker.js's end.
+/// tests/web/monty_box.test.mjs holds the worker to reaching nothing else
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
         ("monty/box/box.js", "worker.postMessage(", 2),
-        ("monty/box/worker.js", "postMessage.bind(", 1),
+        ("monty/box/worker.js", "postMessage(", 1),
         ("shared/preview/fg-worker.js", "postMessage(", 1),
         ("shared/preview/open.js", "worker?.postMessage(", 3),
         ("shared/preview/paper-worker.js", "postMessage(", 5),

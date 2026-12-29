@@ -97,11 +97,11 @@ const TEXTS = new Map(Object.entries({
   charAt: (x, s, [i]) => s.charAt(whole(i, 0)),
   indexOf(x, s, [v]) { looks(x, s, v); return s.indexOf(str(v)); },
   includes(x, s, [v]) { looks(x, s, v); return s.includes(str(v)); },
-  split(x, s, [by]) { looks(x, s, by); return x.list(by === undefined ? [s] : s.split(str(by))); },
+  split(x, s, [by]) { looks(x, s, by); return x.pieces(by === undefined ? [s] : s.split(str(by)), s); },
   padStart: (x, s, [n, by = " "]) => s.padStart(Math.min(LIMITS.text, whole(n, 0)), str(by)),
-  repeat(x, s, [n]) { const times = Math.max(0, whole(n, 0)); if (s.length * times > LIMITS.text) throw new Over("a text too long"); return x.text(s.repeat(times)); },
-  toUpperCase: (x, s) => x.text(s.toUpperCase()),
-  toLowerCase: (x, s) => x.text(s.toLowerCase()),
+  repeat(x, s, [n]) { const times = Math.max(0, whole(n, 0)); if (s.length * times > LIMITS.text) throw new Over("a text too long"); return s.repeat(times); },
+  toUpperCase: (x, s) => s.toUpperCase(),
+  toLowerCase: (x, s) => s.toLowerCase(),
 }));
 
 const NUMBERS = new Map(Object.entries({
@@ -139,7 +139,7 @@ export class Box {
       parseInt: new Native((x, [v]) => parseInt(str(v), 10)), parseFloat: new Native((x, [v]) => parseFloat(str(v))), isNaN: new Native((x, [v]) => Number.isNaN(num(v))),
       Array: record({
         from: new Native((x, [of, f]) => {
-          const l = of instanceof Map ? new Array(x.room(Math.max(0, whole(of.get("length"), 0)))).fill(undefined) : Array.isArray(of) ? of.slice() : typeof of === "string" ? [...of] : [];
+          const l = of instanceof Map ? new Array(x.room(Math.max(0, whole(of.get("length"), 0)))).fill(undefined) : Array.isArray(of) ? of.slice() : typeof of === "string" ? x.pieces([...of], of) : [];
           return x.list(f === undefined ? l : l.map((v, i) => x.call(f, [v, i])));
         }),
         isArray: new Native((x, [v]) => Array.isArray(v)),
@@ -161,7 +161,11 @@ export class Box {
   room(n) { if (n > LIMITS.list) throw new Over("a list too long"); return n; }
   list(l) { this.room(l.length); this.step(l.length >> 3); this.keep(4 + l.length); return l; }
   grows(l, n) { this.room(l.length + n); this.step(n); this.keep(n); }
-  text(s) { if (s.length > LIMITS.text) throw new Over("a text too long"); this.keep(1 + (s.length >> 3)); return s; }
+  // every text made comes by here, whichever way it was: a head of its own, and two bytes a letter
+  text(s) { if (s.length > LIMITS.text) throw new Over("a text too long"); this.keep(2 + (s.length >> 3)); return s; }
+  // a text taken apart: each of them has a head
+  pieces(l, of) { this.keep(2 * l.length + (of.length >> 3)); return this.list(l); }
+  made(v) { return typeof v === "string" ? this.text(v) : v; }
 
   /** Runs the whole of it once: its functions and what it keeps are there then */
   start() {
@@ -196,7 +200,7 @@ export class Box {
   get(o, key, line) {
     if (o instanceof Map) return o.get(str(key));
     if (Array.isArray(o)) return key === "length" ? o.length : Number.isInteger(num(key)) && num(key) >= 0 ? o[num(key)] : undefined;
-    if (typeof o === "string") return key === "length" ? o.length : Number.isInteger(num(key)) ? o.charAt(num(key)) || undefined : undefined;
+    if (typeof o === "string") return key === "length" ? o.length : Number.isInteger(num(key)) ? this.made(o.charAt(num(key)) || undefined) : undefined;
     if (o instanceof Given) return o.read(str(key));
     if ((o ?? null) === null) throw new Bad(`nothing there to read ${str(key).slice(0, 40)} of`, line);
     return undefined;
@@ -222,17 +226,18 @@ export class Box {
     const name = str(key);
     if (o instanceof Map) { const f = o.get(name); if (!callable(f)) throw new Bad(`there is no ${name.slice(0, 40)} here`, line); return this.call(f, args); }
     this.step(2);
-    if (o instanceof Given) return o.call(name, args, this);
+    if (o instanceof Given) { const v = o.call(name, args); if (v instanceof Given) this.keep(64); return v; }
     const ways = Array.isArray(o) ? LISTS : typeof o === "string" ? TEXTS : typeof o === "number" ? NUMBERS : null;
     const f = ways?.get(name);
     if (!f) throw new Bad(ways ? `there is no ${name.slice(0, 40)} here` : `nothing there to call ${name.slice(0, 40)} of`, line);
-    return f(this, o, args);
+    // (a list gives what it holds, or counts what it makes)
+    return Array.isArray(o) ? f(this, o, args) : this.made(f(this, o, args));
   }
 
   // the things of a list, a text or a record's entries, for `of` and `...`
   each(v, line) {
     if (Array.isArray(v)) return v;
-    if (typeof v === "string") return [...v];
+    if (typeof v === "string") return this.pieces([...v], v);
     throw new Bad("this is not a list", line);
   }
 

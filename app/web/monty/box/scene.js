@@ -30,10 +30,14 @@ const ME = {
   ears: { left: { x: -RADIUS, y: -3 }, right: { x: RADIUS, y: -3 } }, hands: { left: { x: -RADIUS - 2, y: 10 }, right: { x: RADIUS - 2, y: 14 } }, room: ROOM,
 };
 
-/** Flashing: a quarter of the picture going light and dark more than three times in a second */
+/** Flashing: a quarter of the picture going light and dark more than three times in a second, on a white page or on a black one */
 export class Flashes {
+  constructor() { this.on = [new Flash(), new Flash()]; }
+  // `light`: how light each part of the picture is, 0 to 1, on each of them
+  seen(t, light) { return this.on.map((f, i) => f.seen(t, light[i])).some(Boolean); }
+}
+class Flash {
   constructor() { this.last = null; this.way = null; this.turns = []; }
-  // `light`: how light each part of the picture is, 0 to 1
   seen(t, light) {
     if (!this.last) { this.last = Float32Array.from(light); this.way = new Int8Array(light.length); return false; }
     let up = 0, down = 0;
@@ -98,7 +102,7 @@ export class Scene {
 }
 
 /** Why a thing he made is not kept, in words he can mend it by; "" where it is good. `seen()`: what is drawn now,
- * { light: per part, drawn: whether anything is, held: whether it is on his head } */
+ * { light: per part, on white and on black, drawn: whether anything is, held: whether it is on his head } */
 export function tried(scene, seen) {
   const { kind, seconds } = scene.about, flashes = new Flashes();
   let drawn = false, held = false, moved = false;

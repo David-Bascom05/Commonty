@@ -1041,8 +1041,14 @@ box they run in (`app/web/monty/box`), which nothing opens yet.
 - **Limits**: 12 000 letters; 300 000 steps, 800 inks and 8 000 points a frame;
   4 million numbers kept in all; 12 seconds; half a second for a frame, or the
   page ends the worker. A press, a key, a lock or a hidden window ends it too.
+  An ink costs more with the points and the length of its path, as it is in the
+  picture and closed or not; with a glow; and through what was cut out. A dashed
+  line costs its dashes. Every text a program makes counts, however it is made.
+- **On every system** `--smoke` runs three programs that do all they may (heavy
+  strokes, long dashes, texts kept) and fails where the page stands still for
+  half a second (`app/tauri/src/box_heavy.js`); the walk does it on Android.
 - **Tried first, unseen**: only what flashes (a quarter of the picture, more
-  than three times a second), draws nothing, or is worn and does not lie on his
+  than three times a second, on a white page or on a black one), draws nothing, or is worn and does not lie on his
   head is refused, with why. Flashing is watched for as it plays too. What a
   scene is about is his: a silly one is fine.
 - With reduced motion no scene plays.

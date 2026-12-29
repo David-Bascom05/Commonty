@@ -114,6 +114,23 @@ test("whatever takes for ever, or everything, is ended soon", () => {
   assert.throws(() => { for (let i = 0; i < 2000; i++) k.go("draw", []); }, Over);
 });
 
+test("every text it can keep is counted, whichever way it was made", () => {
+  // a text of many letters, or many small ones, each made anew and kept; the hunter's was padStart's
+  const ways = ["'a'.padStart(2000)", "'a'.repeat(2000)", "s.slice(1)", "s + i", "`${s}${i}`", "s.toUpperCase()", "s.toLowerCase()", "[s, i].join('')", "String(s + i)", "s.split('')", "s.split('a')", "[...s]", "Array.from(s)", "(1 / (i + 3)).toFixed(20)", "(1 / (i + 3)).toString(2)", "s.charAt(i % 9)", "s[i % 9]", "[...'\u{1f389}\u{1f389}\u{1f389}']", "front.createLinearGradient(0, 0, 1, i)"];
+  for (const way of ways) {
+    const { s } = scene(`const all = [[]], s = 'ab\\u00e9'.repeat(600); let at = all[0]; function draw() { for (let i = 0; i < 100; i++) { if (at.length > 9000) { at = []; all.push(at); } at.push(${way}); } }`);
+    global.gc?.();
+    const from = process.memoryUsage().heapUsed;
+    let ended = false;
+    for (let n = 0; n < 30_000 && !ended; n++) try { s.frame(0); } catch (e) { assert.ok(e instanceof Over && /too much kept/.test(e.message), `${way}: ${e.stack}`); ended = true; }
+    global.gc?.();
+    const kept = s.box.value("all").flat(3), letters = kept.reduce((n, v) => n + (typeof v === "string" ? v.length : 0), 0), mb = (process.memoryUsage().heapUsed - from) / 2 ** 20;
+    assert.ok(letters <= 8 * LIMITS.kept, `${way}: ${letters} letters kept`);
+    assert.ok(ended, `${way} never ended`);
+    if (global.gc) assert.ok(mb < 150, `${way}: ${Math.round(mb)} MB`);
+  }
+});
+
 test("a text made to take its reader over", () => {
   const n = 5000;
   for (const code of ["(".repeat(n), "[".repeat(n), "{".repeat(n), "!".repeat(n) + "1", "-".repeat(n), "a.".repeat(n / 2), "a" + "+a".repeat(n), "a" + "(1)".repeat(n / 2), "`${".repeat(n / 3), "a?b:".repeat(n / 2), "x=>".repeat(n / 3), "if(1)".repeat(n / 3), "/*".repeat(n), "a,".repeat(n), "(a,".repeat(n / 2), "let [".repeat(1) + "[".repeat(n), "'" + "\\".repeat(n), "a=".repeat(n / 2), "typeof ".repeat(n / 2), " ".repeat(20_000), "a**".repeat(n / 3), "((a)=>".repeat(n / 6)]) {
@@ -153,7 +170,7 @@ test("a picture has its price, and the next one begins clean", () => {
     ["while (true) front.save();", "restore"], ["front.setLineDash([1, 1]); for (let i = 0; i < 30; i++) front.lineTo(i % 2 ? 999 : -999, 0); front.stroke();", "dashed"]]) assert.throws(() => draws(body), (e) => e instanceof Over && e.message.includes(why) || assert.fail(e.stack), body);
   assert.ok(MOST.inks >= 500);
   // too fine a dash is a whole line
-  assert.deepEqual(draws("front.setLineDash([0.001, 0.001]);").said.filter(([k]) => k === "setLineDash"), [["setLineDash", []]]);
+  assert.deepEqual(draws("front.setLineDash([0.001, 0.001]); front.moveTo(0, 0); front.lineTo(9, 9); front.stroke();").said.filter(([k]) => k === "setLineDash"), [["setLineDash", []]]);
   // turned out of all size: nothing is drawn, until it is put back
   const far = draws("front.save(); for (let i = 0; i < 40; i++) front.scale(9, 9); front.fillRect(0, 0, 1, 1); front.restore(); front.fillRect(0, 0, 2, 2);").said;
   assert.deepEqual(far.filter(([k]) => k === "fillRect"), [["fillRect", 0, 0, 2, 2]]);
@@ -168,6 +185,34 @@ test("a picture has its price, and the next one begins clean", () => {
 
 const HAT = `const kind = "worn"; const name = "  Head\\nphones ";
 function draw() { behind.onHead(); behind.lineWidth = 6; behind.beginPath(); behind.arc(0, -2, 27, Math.PI, 0); behind.stroke(); }`;
+test("a picture's price follows what is drawn: the path's points and length, whichever way it came to them", () => {
+  const long = "for (let i = 0; i < 7000; i++) front.lineTo(i % 2 ? 100 : -100, i % 90);";
+  const over = {
+    "strokes of a heavy path": `front.beginPath(); front.lineWidth = 40; ${long} for (let i = 0; i < 20; i++) front.stroke();`,
+    "fills of it": `front.beginPath(); ${long} for (let i = 0; i < 20; i++) front.fill();`,
+    "drawn through it": `front.beginPath(); ${long} front.clip(); for (let i = 0; i < 30; i++) front.fillRect(0, 0, 9, 9);`,
+    "dashes, closed": "front.setLineDash([1, 1]); front.beginPath(); for (let i = 0; i < 30; i++) { front.moveTo(-900, i); front.lineTo(900, i); front.closePath(); } front.stroke();",
+    "dashes, closed alone": "front.setLineDash([1, 1]); for (let i = 0; i < 20; i++) { front.beginPath(); front.moveTo(-900, 0); front.lineTo(900, 0); front.closePath(); front.stroke(); }",
+    "dashes, to an arc": "front.setLineDash([1, 1]); front.beginPath(); for (let i = 0; i < 40; i++) front.arc(i % 2 ? 900 : -900, 0, 0, 0, 1); front.stroke();",
+    "dashes, turned": "front.setLineDash([1, 1]); front.beginPath(); for (let i = 0; i < 40; i++) front.ellipse(0, 0, 900, 0, i % 2 ? 0 : Math.PI, 0, 0.001); front.stroke();",
+    "dashes, the ground moved": "front.setLineDash([1, 1]); front.beginPath(); for (let i = 0; i < 60; i++) { front.save(); front.translate(i % 2 ? 900 : -900, 0); front.lineTo(0, 0); front.restore(); } front.stroke();",
+    "dashes, the path sized": "front.save(); front.scale(30, 30); front.beginPath(); for (let i = 0; i < 20; i++) front.lineTo(i % 2 ? 90 : -90, 0); front.restore(); front.setLineDash([1, 1]); front.stroke();",
+    "dashes round a corner": "front.setLineDash([1, 1]); front.beginPath(); front.moveTo(0, 0); for (let i = 0; i < 40; i++) front.arcTo(i % 2 ? 900 : -900, 0, 0, i % 2 ? 1 : -1, 1); front.stroke();",
+    "dashes in boxes": "front.setLineDash([1, 1]); for (let i = 0; i < 9; i++) front.strokeRect(-450, -450, 900, 900);",
+  };
+  for (const [name, body] of Object.entries(over)) assert.throws(() => draws(body), (e) => e instanceof Over || assert.fail(`${name}: ${e.stack}`), name);
+  // no way to a price that is no number, after which there would be none
+  assert.throws(() => draws("for (let i = 0; i < 400; i++) front.scale(900, 900); for (let i = 0; i < 9000; i++) front.lineTo(i % 9, i % 9);"), Over);
+  // finer than can be seen, by its size: whole
+  assert.deepEqual(draws("front.beginPath(); front.moveTo(-900, 0); front.lineTo(900, 0); front.scale(0.001, 0.001); front.setLineDash([1, 1]); front.stroke();").said.filter(([k]) => k === "setLineDash").at(-1), ["setLineDash", []]);
+  // a corner far too sharp for its radius goes no further than the corner
+  assert.equal(draws("front.moveTo(0, 0); front.arcTo(100, 0, 0, 0.001, 900);").said.filter(([k]) => k === "arcTo").length, 0);
+  // what he would draw is far from it: stars, rays, a scarf, a glow, dots round a path
+  draws(`for (let n = 0; n < 60; n++) { front.save(); front.translate(n, n); front.rotate(n); front.beginPath(); for (let i = 0; i < 10; i++) front.lineTo(9 * Math.cos(i), 9 * Math.sin(i)); front.closePath(); front.fill(); front.stroke(); front.restore(); }
+    for (let n = 0; n < 30; n++) { front.beginPath(); front.moveTo(0, 0); front.bezierCurveTo(30, 5, 40, 9, 60, n); front.stroke(); } front.shadowBlur = 9; for (let n = 0; n < 12; n++) { front.beginPath(); front.arc(n, 0, 20, 0, 7); front.fill(); } front.shadowBlur = 0;
+    front.setLineDash([4, 4]); front.beginPath(); front.arc(0, 0, 40, 0, 7); front.stroke(); front.beginPath(); front.arc(0, 0, 26, 0, 7); front.clip(); for (let n = 0; n < 50; n++) front.fillRect(-n, -n, 9, 9);`);
+});
+
 test("a scene has a reason, an end and a face, each within its own", () => {
   const { s } = scene("const seconds = 1e9; const reason = 'It snows'; function draw(t) { face({ look: 'happy', tilt: 1e9, y: -3, mouth: NaN }); }");
   assert.deepEqual(s.about, { kind: "scene", name: "", reason: "It snows", seconds: 12 });
@@ -194,7 +239,7 @@ test("the same seed plays the same scene; what is worn goes with his head", () =
 });
 
 test("a thing is tried before it is kept: flashing and floating are refused, silly is not", () => {
-  const all = (light, more = {}) => () => ({ light: Float32Array.from({ length: 20 }, () => light()), drawn: true, held: false, ...more });
+  const all = (light, more = {}) => () => { const l = Float32Array.from({ length: 20 }, () => light()); return { light: [l, l], drawn: true, held: false, ...more }; };
   const silly = "const seconds = 3; function draw(t) { front.fillRect(t, 0, 5, 5); }";
   const flash = (every) => { let n = 0; return all(() => (Math.floor(n++ / 20 / every) % 2 ? 1 : 0)); };
   assert.equal(tried(scene(silly).s, all(() => 1)), "");
@@ -205,9 +250,14 @@ test("a thing is tried before it is kept: flashing and floating are refused, sil
   assert.match(tried(scene("function draw() {}").s, all(() => 1, { drawn: false })), /nothing is drawn/);
   assert.equal(tried(scene("function draw(t) { face({ tilt: 5 }); }").s, all(() => 1, { drawn: false })), "", "his face alone is something");
   const f = new Flashes(); // a quarter of it is enough, less is not
-  const part = (n) => { let most = false; for (let i = 0; i < 40; i++) most ||= f.seen(i / 15, Array.from({ length: 20 }, (_, k) => (k < n && i % 2 ? 0 : 1))); return most; };
+  const still = Array(20).fill(1), part = (n, on = (l) => [l, still]) => { let most = false; for (let i = 0; i < 40; i++) most ||= f.seen(i / 15, on(Array.from({ length: 20 }, (_, k) => (k < n && i % 2 ? 0 : 1)))); return most; };
   assert.equal(part(3), false);
   assert.equal(part(6), true);
+  // white that comes and goes is nothing on a white page, and flashes on a black one
+  assert.equal(new Flashes().seen(0, [still, still]), false);
+  const g = new Flashes(); let on = false;
+  for (let i = 0; i < 40; i++) on ||= g.seen(i / 15, [still, Array(20).fill(i % 3 ? 0 : 1)]);
+  assert.equal(on, true);
 });
 
 test("the worker is made of the box alone", () => {

@@ -7,7 +7,6 @@
 
 import { Flashes, HIGH, ROOM, Scene, WIDE, tried } from "./scene.js";
 
-const say = postMessage.bind(globalThis);
 const Paper = OffscreenCanvas;
 const SMALL = [26, 30]; // the parts a picture is looked at in
 const paper = (w, h, often = false) => { const c = new Paper(w, h); c.getContext("2d", { willReadFrequently: often }); return c; };
@@ -15,18 +14,20 @@ const small = paper(...SMALL, true).getContext("2d");
 const ring = paper(WIDE, HIGH, true).getContext("2d");
 
 // What there is in a worker besides the language itself goes: nothing here
-// asks for it, and nothing that went wrong could
+// asks for it, and nothing that went wrong could. Only the way back to the
+// page stays, which is called in one place, below
 const KEPT = new Set(["Object", "Function", "Array", "Number", "parseFloat", "parseInt", "Infinity", "NaN", "undefined", "Boolean", "String", "Symbol", "Date", "Promise", "RegExp", "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError",
   "globalThis", "JSON", "Math", "Intl", "ArrayBuffer", "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "Uint8ClampedArray", "BigUint64Array", "BigInt64Array", "DataView", "Map", "BigInt", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Proxy", "Reflect", "Iterator", "isNaN", "isFinite", "constructor", "self"]);
 const last = EventTarget.prototype;
 for (let of = globalThis; of && of !== last && of !== Object.prototype; of = Object.getPrototypeOf(of)) {
-  for (const name of Object.getOwnPropertyNames(of)) if (!KEPT.has(name)) Reflect.deleteProperty(of, name);
+  for (const name of Object.getOwnPropertyNames(of)) if (!KEPT.has(name) && !name.startsWith("postM")) Reflect.deleteProperty(of, name);
 }
 
-// how light each part of the picture is on a white page
-function look(scene) {
+// how light each part of the picture is, on a white page and on a black one
+const look = (scene) => ["#fff", "#000"].map((page) => lit(scene, page));
+function lit(scene, page) {
   small.globalCompositeOperation = "source-over";
-  small.fillStyle = "#fff";
+  small.fillStyle = page;
   small.fillRect(0, 0, ...SMALL);
   for (const c of scene.layers) small.drawImage(c, 0, 0, ...SMALL);
   const px = small.getImageData(0, 0, ...SMALL).data;
@@ -50,23 +51,26 @@ function seen(scene) {
 
 let scene = null, flashes = null;
 const why = (e) => String(e?.message ?? e).slice(0, 200);
+// what is said back, and what is given away with it
+function answer(data) {
+  if (data.code !== undefined) {
+    const made = () => new Scene({ ...data, canvas: paper });
+    let bad = "";
+    if (data.first) { const one = made(); bad = tried(one, () => seen(one)); }
+    if (bad) return [{ is: "bad", why: bad }];
+    scene = made();
+    flashes = null;
+    return [{ is: "ready", about: scene.about }];
+  }
+  const pose = scene?.frame(data.at);
+  if (!pose) return [{ is: "over" }];
+  flashes ??= new Flashes();
+  if (flashes.seen(data.at, look(scene))) return [{ is: "bad", why: "it flashes" }];
+  const pictures = scene.layers.map((c) => c.transferToImageBitmap());
+  return [{ is: "drawn", pose, pictures }, pictures];
+}
 globalThis.addEventListener("message", ({ data }) => {
-  try {
-    if (data.code !== undefined) {
-      const made = () => new Scene({ ...data, canvas: paper });
-      let bad = "";
-      if (data.first) { const one = made(); bad = tried(one, () => seen(one)); }
-      if (bad) { say({ is: "bad", why: bad }); return; }
-      scene = made();
-      flashes = null;
-      say({ is: "ready", about: scene.about });
-      return;
-    }
-    const pose = scene?.frame(data.at);
-    if (!pose) { say({ is: "over" }); return; }
-    flashes ??= new Flashes();
-    if (flashes.seen(data.at, look(scene))) { say({ is: "bad", why: "it flashes" }); return; }
-    const pictures = scene.layers.map((c) => c.transferToImageBitmap());
-    say({ is: "drawn", pose, pictures }, pictures);
-  } catch (e) { say({ is: "bad", why: why(e) }); }
+  let said;
+  try { said = answer(data); } catch (e) { said = [{ is: "bad", why: why(e) }]; }
+  postMessage(...said);
 });
