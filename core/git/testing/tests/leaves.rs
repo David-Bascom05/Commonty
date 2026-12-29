@@ -477,3 +477,86 @@ fn files_left_on_a_box_are_named_and_go_when_it_is_back() {
         assert_eq!(std::fs::read_to_string(&back).unwrap(), format!("the words of {words}"), "{tag} {n}");
     }
 }
+
+// One device publishes a draft while another of the owner's looks at the
+// repository and clears what the boxes list under a draft: every file of the
+// release is on the boxes after, whenever the other looked
+#[test]
+fn a_draft_published_while_another_device_clears_keeps_its_files() {
+    use commonty_git::leaving;
+    let w = World::public();
+    let mut c = w.open("laptop");
+    let order = Arc::new(commonty_git_testing::MemoryOrder::default());
+    {
+        use commonty_git::order::Order;
+        let id = repo::locate(&mut c, "garden").0.unwrap();
+        order.order(&commonty_git::order::repo_hash(&c.owner(), "garden"), id.1.seq, &id.0, true).unwrap();
+        order.migrated().unwrap();
+    }
+    let f = repo::Fresh::with(true, 0, Some(order.clone()));
+    let g = repo::Fresh::with(true, 0, Some(order));
+    let commit = w.git(&["rev-parse", "HEAD"]);
+    let (owner, signers) = (c.owner(), c.signers());
+    let listed = repo::Loaded::load(repo::area(&mut c, "garden", true).as_mut(), &owner, "garden", &signers).listing().into_iter().collect();
+    let tag = [repo::Update { src: Some(commit), dst: "refs/tags/v1".into(), force: false }];
+    let git = commonty_git::gitcli::Git::at(&w.p("src/.git"));
+    for r in repo::push(&mut c, &git, "garden", "ann", &tag, &listed, &f, &w.p("laptop-kept"), &|_, _| true).0 {
+        r.1.unwrap();
+    }
+    let on = |a: &releases::Asset| w.on_boxes().iter().filter(|p| p.to_string_lossy().contains(&format!("lfs/{}", a.oid))).count();
+    let marks = || w.on_boxes().iter().filter(|p| p.to_string_lossy().contains("/storing/")).count();
+    let new = |draft: bool, assets: &[releases::Asset]| releases::New {
+        tag: "v1".into(), name: "v1".into(), notes: String::new(), draft, prerelease: false, assets: assets.to_vec(), now: 100,
+    };
+    let names: Vec<String> = (0..4).map(|i| format!("file{i}")).collect();
+    let files: Vec<releases::Asset> = names.iter().map(|n| releases::upload(&mut c, "garden", n, &w.file(n, &format!("the words of {n}"))).unwrap()).collect();
+    c.sync().unwrap();
+    let mut d = w.open("phone");
+    d.sync().unwrap();
+    for _ in 0..6 {
+        releases::publish(&mut c, "garden", new(true, &files), &f).unwrap();
+        assert!(files.iter().all(|a| on(a) == 0));
+        c.sync().unwrap();
+        d.sync().unwrap();
+        let over = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let other = s.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = leaving::clear(&mut d, "garden", &g, repo::now());
+                }
+            });
+            let done = releases::publish(&mut c, "garden", new(false, &files), &f);
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
+            other.join().unwrap();
+            done.unwrap();
+        });
+        assert!(files.iter().all(|a| on(a) == 2) && marks() == 0, "a file of the release is gone");
+    }
+
+    // the other's day is over, or it wrote the file down itself, and just
+    // then it is stored for a release: the mark is waited for
+    let (now, one) = (repo::now(), &files[..1]);
+    releases::publish(&mut c, "garden", new(true, one), &f).unwrap();
+    c.sync().unwrap();
+    d.sync().unwrap();
+    let at = w.p(&names[0]);
+    releases::upload(&mut c, "garden", &names[0], &at).unwrap();
+    leaving::clear(&mut d, "garden", &g, now).unwrap();
+    assert!(on(&files[0]) == 2 && marks() > 0);
+    leaving::clear(&mut d, "garden", &g, now + 90_000).unwrap();
+    assert_eq!(on(&files[0]), 2, "taken off though a device says it is storing it");
+    releases::publish(&mut c, "garden", new(false, one), &f).unwrap();
+    leaving::clear(&mut d, "garden", &g, now + 200_000).unwrap();
+    assert!(on(&files[0]) == 2 && marks() == 0 && !leaving::waits(&d).unwrap());
+
+    // nobody came back to publish it: it goes a day later, its mark with it
+    releases::publish(&mut c, "garden", new(true, one), &f).unwrap();
+    c.sync().unwrap();
+    d.sync().unwrap();
+    releases::upload(&mut c, "garden", &names[0], &at).unwrap();
+    for day in 0..3 {
+        assert_eq!(on(&files[0]), 2);
+        leaving::clear(&mut d, "garden", &g, now + day * 90_000).unwrap();
+    }
+    assert!(on(&files[0]) == 0 && marks() == 0);
+}

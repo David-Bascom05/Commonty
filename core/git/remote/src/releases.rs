@@ -221,6 +221,15 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     copy_files(c, repo, &copied, clear)?;
     let key = c.device_key();
     signed::put(area(c, repo, clear).as_mut(), &r, key.as_ref())?;
+    if public && clear {
+        // one another device took off just before it could see the mark
+        let there: BTreeSet<String> = area(c, repo, true).lfs_objects().into_iter().collect();
+        let lost: Vec<Asset> = copied.iter().filter(|a| !there.contains(&a.oid)).cloned().collect();
+        copy_files(c, repo, &lost, true)?;
+    }
+    if public {
+        crate::leaving::stored(c, repo, &r.assets);
+    }
     if let Some(gone) = gone {
         signed::put(area(c, repo, true).as_mut(), &gone, key.as_ref())?;
     }
@@ -441,6 +450,9 @@ fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], others: Others, 
         return Ok(());
     }
     let (_, public) = locate(c, repo);
+    // what another device is storing for a release stays: it is written down
+    // to leave, and waits (leaving.rs). Read before the records
+    let storing = if public { crate::leaving::marks(c, repo) } else { Ok(BTreeMap::new()) };
     let held = Held::read(c, repo, public);
     let named = |clear: bool| -> BTreeSet<String> {
         let here = held.newest.iter().filter(|(tag, r)| !r.deleted && held.in_clear(tag) == clear).map(|(_, r)| r);
@@ -467,6 +479,13 @@ fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], others: Others, 
     }
     let mut kept = if public { others.clear } else { others.private };
     kept.extend(named(public));
+    match storing {
+        Ok(marks) => kept.extend(marks.into_keys()),
+        Err(e) => {
+            eprintln!("git {repo}: files to leave the boxes wait: {e}");
+            kept.extend(files.iter().map(|f| f.oid.clone()));
+        }
+    }
     let mut a = area(c, repo, public);
     let mut drops = Vec::new();
     for asset in files {

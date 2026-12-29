@@ -1308,7 +1308,7 @@ fn finish_move(
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
     let mut p = Public::of(c, repo);
-    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages", "storing"]
         .iter()
         .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
         .collect();

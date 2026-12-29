@@ -997,7 +997,15 @@ Threats, and the test for each:
   writes them down, and the app takes them off by itself, retained versions
   too, once every box answers and every record can be read
   (`core/git/remote/src/leaving.rs`). A draft's file another device left in
-  the clear is found by the boxes' lists when the repository is looked at.
+  the clear is found by the boxes' lists when the repository is looked at, and
+  goes a day later.
+- Two devices of one owner at once: before a file is stored in the clear, the
+  device says so on the boxes (`storing/`, in the repository's public place:
+  the file's hash, the device's key, the time), and takes that away once the
+  release is written. Just before a file is taken off, the marks and then the
+  records are read again. One a release names stays; one with a mark this
+  device has not seen before waits a day by its own clock. Publishing looks at
+  the end whether every file is there, and stores one that is not once more.
 - Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
   download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
   newest release that is neither a draft nor a pre-release (`/releases/latest`

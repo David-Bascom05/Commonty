@@ -3,16 +3,24 @@
 //! box that is away keeps what it has. So what a change takes out is written
 //! down in the device's folder first (`git-leaving/`), said on the release's
 //! page, and taken off the boxes once all of them answer.
+//!
+//! Another of the owner's devices may be storing the same file for a release
+//! just then. It says so on the boxes first (`storing/`), and what is only
+//! listed under a draft may be a release in a moment: both wait a day from
+//! when this device first saw them, by its own clock.
+use crate::record::{hex, id_of};
 use crate::releases::{Asset, Release};
 use crate::repo::{area, locate, Fresh};
 use crate::storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-/// How long a file being stored again is left alone: the release that names
-/// it is written only after
-const STORING: u64 = 86_400;
+/// How long a file is left alone that a release may be about to name
+const DAY: u64 = 86_400;
+/// What was read of the boxes counts this long for the next file to go
+const JUST_READ: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +31,8 @@ struct Left {
     oid: String,
     /// not before
     after: u64,
+    /// the marks on the boxes this device has waited for
+    marks: BTreeSet<String>,
 }
 
 fn dir(c: &dyn Storage) -> PathBuf {
@@ -70,18 +80,58 @@ fn forget(c: &dyn Storage, repo: &str, oid: &str) {
 
 /// Written down before the record that no longer names them
 pub(crate) fn note(c: &dyn Storage, repo: &str, tag: &str, files: &[Asset]) -> Result<(), String> {
-    files.iter().try_for_each(|f| write(c, &Left { repo: repo.into(), tag: tag.into(), name: f.name.clone(), oid: f.oid.clone(), after: 0 }))
+    files.iter().try_for_each(|f| write(c, &Left { repo: repo.into(), tag: tag.into(), name: f.name.clone(), oid: f.oid.clone(), after: 0, marks: BTreeSet::new() }))
 }
 
-/// A file about to be stored in the clear again, for a release to name
-pub(crate) fn storing(c: &dyn Storage, repo: &str, oid: &str, now: u64) -> Result<(), String> {
-    match read(&at(c, repo, oid)) {
-        Ok(Some(l)) => write(c, &Left { after: now + STORING, ..l }),
-        Ok(None) => Ok(()),
-        // while it cannot be read nothing is taken off: storing goes on
-        Err(e) => {
-            eprintln!("git {repo}: {e}");
-            Ok(())
+// Where a device says on the boxes, before it stores a file in the clear, that
+// a release is to name it: each mark is named by its hash
+const MARKS: &str = "storing";
+
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    oid: String,
+    by: String,
+    at: u64,
+}
+
+/// A file about to be stored in the clear, for a release to name: said on the
+/// boxes, where the owner's every device sees it before it takes a file off
+pub(crate) fn storing(c: &mut dyn Storage, repo: &str, oid: &str, now: u64) -> Result<(), String> {
+    let mark = Mark { oid: oid.into(), by: hex(&c.device_key().public()), at: now };
+    let bytes = serde_json::to_vec(&mark).map_err(|e| e.to_string())?;
+    area(c, repo, true).put_all(None, &[(format!("{MARKS}/{}", hex(&id_of(&bytes))), bytes)])
+}
+
+/// The marks on the boxes, by file. Read before the records are: a device
+/// takes its marks away only once its record is there. An error while a box
+/// does not say what it holds
+pub(crate) fn marks(c: &mut dyn Storage, repo: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    let mut a = area(c, repo, true);
+    let (names, silent) = a.names_and_silent(MARKS);
+    if silent > 0 {
+        return Err("a box does not say what is being stored".into());
+    }
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let read = a.get_many(&names.iter().map(|n| format!("{MARKS}/{n}")).collect::<Vec<_>>());
+    for (name, b) in names.into_iter().zip(read) {
+        // one taken away since, or that is none
+        if let Some(m) = b.ok().and_then(|b| serde_json::from_slice::<Mark>(&b).ok()) {
+            out.entry(m.oid).or_default().insert(name);
+        }
+    }
+    Ok(out)
+}
+
+/// The release these were stored for is written, in the clear or as a draft:
+/// this device's marks go
+pub(crate) fn stored(c: &mut dyn Storage, repo: &str, files: &[Asset]) {
+    let me = hex(&c.device_key().public());
+    let mut a = area(c, repo, true);
+    let names: Vec<String> = a.names(MARKS).into_iter().map(|n| format!("{MARKS}/{n}")).collect();
+    for (name, b) in names.iter().zip(a.get_many(&names)) {
+        let mark = b.ok().and_then(|b| serde_json::from_slice::<Mark>(&b).ok());
+        if mark.is_some_and(|m| m.by == me && files.iter().any(|f| f.oid == m.oid)) {
+            let _ = a.delete(name);
         }
     }
 }
@@ -148,25 +198,42 @@ pub fn clear(c: &mut dyn Storage, repo: &str, fresh: &Fresh, now: u64) -> Result
     let known: BTreeSet<String> = of(c, repo)?.into_iter().map(|l| l.oid).collect();
     for (tag, a) in listed_of_drafts(c, repo, &all) {
         if !known.contains(&a.oid) {
-            note(c, repo, &tag, &[a])?;
+            write(c, &Left { repo: repo.into(), tag, name: a.name, oid: a.oid, after: now + DAY, marks: BTreeSet::new() })?;
         }
     }
     let left: Vec<Left> = of(c, repo)?.into_iter().filter(|l| l.after <= now).collect();
     if left.is_empty() {
         return Ok(());
     }
-    let held = crate::left_out::none(c, repo, true, "Taking files off the boxes", None)?;
-    let named = held.named(c, repo, true, &|_, _| false)?;
     let mut drops = Vec::new();
-    let mut a = area(c, repo, true);
-    let (named, gone): (Vec<_>, Vec<_>) = left.into_iter().partition(|l| named.contains(&l.oid));
-    for l in &gone {
-        drops.extend(crate::repo::lfs_versions(a.as_mut(), &l.oid));
-        a.lfs_delete(&l.oid)?;
+    let mut read = None;
+    for l in left {
+        // looked at again just before each goes, the marks first
+        let (marks, named) = match read.take().filter(|(at, _)| Instant::elapsed(at) < JUST_READ) {
+            Some((_, seen)) => seen,
+            None => {
+                let marks = marks(c, repo)?;
+                let held = crate::left_out::none(c, repo, true, "Taking files off the boxes", None)?;
+                (marks, held.named(c, repo, true, &|_, _| false)?)
+            }
+        };
+        let at = Instant::now();
+        let its = marks.get(&l.oid).cloned().unwrap_or_default();
+        if named.contains(&l.oid) {
+            forget(c, repo, &l.oid);
+        } else if !its.is_subset(&l.marks) {
+            write(c, &Left { after: now + DAY, marks: its, ..l })?;
+        } else {
+            let mut a = area(c, repo, true);
+            drops.extend(crate::repo::lfs_versions(a.as_mut(), &l.oid));
+            a.lfs_delete(&l.oid)?;
+            for m in its {
+                a.delete(&format!("{MARKS}/{m}"))?;
+            }
+            a.done()?;
+        }
+        read = Some((at, (marks, named)));
     }
-    a.done()?;
-    drop(a);
-    named.iter().for_each(|l| forget(c, repo, &l.oid));
     if !drops.is_empty() {
         crate::repo::purge_history(c, repo, drops, fresh.seen());
     }
