@@ -1,11 +1,13 @@
-//! Linux: the networks handed to the service (`service.rs`), kept with it, and
+//! Linux and Android: the networks handed to the service (`service.rs`), kept with it, and
 //! taken back. Every step is on the disk before the next, so an app that
 //! stopped in between goes on or goes back at its next turn.
 use super::{held, now, Drive, Opened, State, Turn};
 use crate::door::{self, Ask};
 use crate::given::{self, ABox, Given};
 use crate::own::Own;
-use crate::{limits, system, Forward, Joins, Settings};
+#[cfg(target_os = "linux")]
+use crate::limits;
+use crate::{system, Forward, Joins, Settings};
 use commonty_agent::ipc::{Closer, Halves};
 use commonty_network::dns::Names;
 use commonty_network::kept::{Keeper, Rec, Signers};
@@ -19,7 +21,9 @@ use commonty_transport::{Error, NodeAddr, NodeKey, RelaySpec, Transport};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -39,6 +43,11 @@ pub trait Starts: Send + Sync {
     fn able(&self) -> bool;
     /// `key`: given on its standard input, for a device that cannot seal it
     fn start(&self, folder: &Path, socket: &Path, key: Option<&[u8; 32]>) -> Result<(), String>;
+    /// the system carries the networks of one program at a time, and it is
+    /// this one: a phone's VPN
+    fn one_vpn(&self) -> bool {
+        false
+    }
 }
 
 // the app's release, said by the app itself: nothing else of this program (its
@@ -57,6 +66,7 @@ pub(crate) fn release() -> Option<&'static str> {
 // where it is mounted goes with the app. The variables may be another
 // AppImage's, from which this one was opened: they count only where this
 // program lies in what they name
+#[cfg(target_os = "linux")]
 fn this_program(running: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
     let mounted = var("APPDIR").and_then(|d| d.canonicalize().ok()).filter(|d| d.parent().is_some() && running.starts_with(d));
     mounted.and_then(|_| var("APPIMAGE")).filter(|i| i.is_absolute()).unwrap_or_else(|| running.to_path_buf())
@@ -64,8 +74,10 @@ fn this_program(running: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> PathBu
 
 /// This program again, in the person's own systemd session, which ends it when
 /// they log out of the computer
+#[cfg(target_os = "linux")]
 pub struct Session;
 
+#[cfg(target_os = "linux")]
 impl Starts for Session {
     fn able(&self) -> bool {
         let there = |v: &str| std::env::var_os(v).is_some_and(|d| Path::new(&d).join("systemd/private").exists());
@@ -94,12 +106,42 @@ impl Starts for Session {
     }
 }
 
+/// Android's VPN service in a process of its own, kept by the system when the
+/// app goes (Vpn.kt)
+#[cfg(target_os = "android")]
+pub struct InPhone;
+
+#[cfg(target_os = "android")]
+impl Starts for InPhone {
+    fn able(&self) -> bool {
+        release().is_some() && crate::phone().is_some_and(|p| !p.service)
+    }
+
+    fn start(&self, folder: &Path, socket: &Path, key: Option<&[u8; 32]>) -> Result<(), String> {
+        // the system passes no input to a service, and what it is started with
+        // is the system's to keep: never a key
+        if key.is_some() {
+            return Err("this phone's keystore did not take the network key".into());
+        }
+        (crate::phone().ok_or("no phone")?.serve)(folder, socket, release().unwrap_or_default())
+    }
+
+    fn one_vpn(&self) -> bool {
+        true
+    }
+}
+
 /// The program's own start, by its arguments after `network-service`
 pub fn started(args: &[String]) -> Result<(), String> {
     let [folder, socket, key, release] = args else { return Err("network-service <folder> <socket> <given|sealed> <release>".into()) };
     let key = if key == "given" { crate::service::KeyAt::Given } else { crate::service::KeyAt::Sealed };
     allow(release);
-    crate::service::main(Path::new(folder), Path::new(socket), key).map(|_| ())
+    #[cfg(target_os = "linux")]
+    use crate::service::main;
+    // no limits of the kernel's for a part of an app: its own code alone
+    #[cfg(target_os = "android")]
+    use crate::service::without_the_kernel as main;
+    main(Path::new(folder), Path::new(socket), key).map(|_| ())
 }
 
 /// The person's boxes, and the way to them now
@@ -119,7 +161,7 @@ type Through = (u64, Vec<(u64, Closer)>);
 
 pub struct Carrying {
     starts: Box<dyn Starts>,
-    socket: Option<PathBuf>,
+    socket: OnceLock<PathBuf>,
     taken: Duration,
     // where no hardware keeps the key: until this app ends
     memory: Mutex<Option<Zeroizing<[u8; 32]>>>,
@@ -132,17 +174,31 @@ pub struct Carrying {
 
 impl Default for Carrying {
     fn default() -> Carrying {
-        Carrying::with(Box::new(Session), door::address().ok(), TAKEN)
+        #[cfg(target_os = "linux")]
+        return Carrying::with(Box::new(Session), door::address().ok(), TAKEN);
+        // where it is, the app's folder says (`at`)
+        #[cfg(target_os = "android")]
+        Carrying::with(Box::new(InPhone), None, TAKEN)
     }
 }
 
 impl Carrying {
     fn with(starts: Box<dyn Starts>, socket: Option<PathBuf>, taken: Duration) -> Carrying {
+        let socket = socket.map(OnceLock::from).unwrap_or_default();
         Carrying { starts, socket, taken, memory: Mutex::default(), open: Arc::default(), not_before: Mutex::default(), asked: Mutex::default() }
     }
 
+    #[cfg(target_os = "android")]
+    pub fn at(&self, socket: PathBuf) {
+        let _ = self.socket.set(socket);
+    }
+
+    pub fn one_vpn(&self) -> bool {
+        self.starts.one_vpn()
+    }
+
     pub fn able(&self) -> bool {
-        self.socket.is_some() && self.starts.able()
+        self.socket.get().is_some() && self.starts.able()
     }
 
     pub fn in_memory(&self) -> bool {
@@ -150,7 +206,7 @@ impl Carrying {
     }
 
     fn state(&self) -> Option<Value> {
-        door::ask(self.socket.as_ref()?, &Ask::State).ok()?.ok()
+        door::ask(self.socket.get()?, &Ask::State).ok()?.ok()
     }
 
     // whether the service answers, with this key
@@ -327,7 +383,7 @@ impl Drive {
 
     // the service ended, and its port and socket free again
     fn end(&self, forget: bool) {
-        let Some(s) = &self.carrying.socket else { return };
+        let Some(s) = self.carrying.socket.get() else { return };
         if let Ok(Err(e)) = door::ask(s, &Ask::End { forget }) {
             eprintln!("network key: the service: {e}");
         }
@@ -338,7 +394,7 @@ impl Drive {
     }
 
     fn start(&self, own: &Own, public: &str) -> Result<(), String> {
-        let socket = self.carrying.socket.as_ref().ok_or("this session has no place for its socket")?;
+        let socket = self.carrying.socket.get().ok_or("this session has no place for its socket")?;
         let off = || !self.state().is_some_and(|s| s.on);
         // turned off since this turn began
         if off() {
@@ -442,6 +498,7 @@ impl Drive {
         // the app's own router lets go of them by this
         self.tell(t, rec);
         self.forwards_over(t, own)?;
+        self.leaves_the_vpn(t.joins);
         self.start(own, &public(key))
     }
 
@@ -584,7 +641,7 @@ impl Drive {
 
     fn door(&self) -> Option<&Path> {
         self.state()?.over?;
-        self.carrying.socket.as_deref()
+        self.carrying.socket.get().map(PathBuf::as_path)
     }
 
     /// A connection to a name and port, by the app or by the service
@@ -653,7 +710,7 @@ impl Drive {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

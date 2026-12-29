@@ -4,8 +4,10 @@
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use commonty_app_network::Phone;
 use jni::{JNIEnv, JavaVM};
 use serde_json::Value;
+use std::path::Path;
 
 const PHONE: &str = "org.commonty.app.Phone";
 
@@ -80,6 +82,54 @@ pub fn vpn_start(config: &str) -> Option<i32> {
 
 pub fn vpn_stop() {
     let _ = call("vpnStop", "");
+}
+
+fn yes(method: &str) -> bool {
+    match call(method, "") {
+        Ok(v) => v["ok"] == true,
+        Err(e) => {
+            eprintln!("network: {method}: {e}");
+            false
+        }
+    }
+}
+
+/// What the private networks ask of the phone, in the app
+pub fn phone_for_networks() -> Phone {
+    let serve = |folder: &Path, socket: &Path, release: &str| {
+        let how = serde_json::json!({ "folder": folder, "socket": socket, "release": release });
+        call("networkStart", &how.to_string()).map(|_| ())
+    };
+    Phone { start: vpn_start, stop: vpn_stop, allowed: || yes("vpnAllowed"), ask: || yes("vpnAsk"), serve, service: false }
+}
+
+/// The private networks while Commonty is locked (Vpn.kt, `NetworkVpn`): this
+/// library in a process of its own, where nothing else of the app runs. Until
+/// the service is over; what it answers is why it could not run, or nothing
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_NetworkVpn_serve<'a>(mut env: JNIEnv<'a>, service: JObject<'a>, folder: JString<'a>, socket: JString<'a>, release: JString<'a>) -> jni::sys::jstring {
+    static CONTEXT: std::sync::Once = std::sync::Once::new();
+    // nothing may unwind into the phone's own code
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+        let mut text = |s: &JString| env.get_string(s).map(String::from).map_err(|e| e.to_string());
+        let args = [text(&folder)?, text(&socket)?, "sealed".into(), text(&release)?];
+        let (vm, here) = (env.get_java_vm().map_err(|e| e.to_string())?, env.new_global_ref(&service).map_err(|e| e.to_string())?);
+        CONTEXT.call_once(|| {
+            // SAFETY: the machine's own, and a reference that is never let go
+            unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), here.as_obj().as_raw().cast()) };
+            std::mem::forget(here);
+        });
+        let start = |config: &str| call("networkVpn", config).ok()?["fd"].as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 0);
+        let never = |_: &Path, _: &Path, _: &str| Err("a service starts no service".to_string());
+        commonty_app_network::set_phone(Phone { start, stop: || {}, allowed: || yes("vpnAllowed"), ask: || false, serve: never, service: true });
+        commonty_app_network::drive::carrying::started(&args)
+    }));
+    let why = match ran {
+        Ok(Ok(())) => String::new(),
+        Ok(Err(e)) => e,
+        Err(_) => "it broke off".into(),
+    };
+    env.new_string(why).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
 /// The text of a QR code read with the camera

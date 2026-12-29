@@ -280,8 +280,18 @@ or not, so nothing changes hands at a lock.
   after each start of the computer, as today. The service cannot ask, since it
   starts no program: the unlocked app does, and the service opens the interface
   as soon as it is there. So between a restart and the first unlock the forwards
-  work and the interface does not. Android: a foreground service with the system's own notice, and
-  "always-on" if the person sets that in Android. **Android has one VPN at a
+  work and the interface does not.
+- Android: a foreground service in a process of its own (`NetworkVpn`, Vpn.kt),
+  with the system's own notice. It goes on when Commonty is swiped away, and
+  Android starts it again if it had to end it. After a restart of the phone it
+  is back when the person opens Commonty, or at once where they turned Android's
+  "Always-on VPN" on for Commonty. Its folder is a part of the app's, since
+  Android gives an app one place. It can ask nobody: the unlocked app asks for
+  the VPN once, and until that is allowed the service carries the forwards
+  alone, as it does when another app takes the VPN. The key is the keystore's
+  or there is no service: Android keeps what a service is started with, so a
+  key is never handed over so.
+- **Android has one VPN at a
   time** (decided by David, 2026-12-28): with the switch on, a person's own
   networks have it, and organisations' networks work inside Commonty only. The
   Network page says so on an organisation's network on a phone: "On this phone
@@ -420,6 +430,7 @@ chain, so it does not wait.
 | the person signs out, and systemd is told to let their programs linger | the service looks every 10 seconds whether they still have a session | `network-locked` |
 | what works in a test does not in a person's real session | a real login, systemd and TPM: locked, closed, signed out, restarted, removed | `network-locked` (`tests/network/locked.py`) |
 | another user of the computer talks to the service | the kernel's word on the peer | the socket is `commonty_agent::ipc`'s, tested there |
+| the app and the service both want a phone's one VPN, and take it from each other in turn | the app keeps off the system from before the service starts until it has the networks back | `what_the_app_is_on_itself_is_in_the_app_alone_while_the_phones_vpn_is_anothers`, `a_change_over_that_does_not_work_leaves_all_as_it_was_and_the_switch_ends_it_at_once` |
 | the records read by a network key tell of others' things | only its own networks' | `a_box_tells_a_network_key_of_its_networks_and_of_its_removal` |
 | a box says nothing of a removal | the other boxes and the users log's signed head; a hostile box alone cannot restore a key elsewhere | two boxes, one silent |
 

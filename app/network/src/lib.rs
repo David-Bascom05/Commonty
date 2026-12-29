@@ -9,16 +9,16 @@
 //!   unprivileged; Android's VpnService, one interface for all of them.
 
 pub mod drive;
-// the service, on Linux so far (docs/design/network-locked.md, Releases)
-#[cfg(target_os = "linux")]
+// the service, on Linux and Android so far (docs/design/network-locked.md, Releases)
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod door;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod given;
 #[cfg(target_os = "linux")]
 pub mod limits;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod own;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod service;
 
 use commonty_network::addr::NetId;
@@ -378,13 +378,22 @@ impl Joins {
     }
 }
 
-/// Android's VPN interface, made by whoever has the system's service: its
-/// descriptor for a configuration, and its end
+/// What Android does for this program, the app or its service: the VPN
+/// interface and the service itself are the system's to give (Vpn.kt)
 #[cfg(target_os = "android")]
 #[derive(Clone, Copy)]
 pub struct Phone {
+    /// the descriptor of an interface for a configuration
     pub start: fn(&str) -> Option<i32>,
     pub stop: fn(),
+    /// whether the person has allowed Commonty the phone's VPN
+    pub allowed: fn() -> bool,
+    /// asks them, with the system's own dialog
+    pub ask: fn() -> bool,
+    /// starts the service: its folder, its socket and the app's release
+    pub serve: fn(&Path, &Path, &str) -> Result<(), String>,
+    /// the service itself, which can ask nobody
+    pub service: bool,
 }
 
 #[cfg(target_os = "android")]
@@ -620,8 +629,17 @@ mod system {
     use super::*;
     use std::os::fd::{FromRawFd, OwnedFd};
 
+    // the interface is asked for when it is wanted: it can be, once allowed
     pub fn made(_: &Router, _: &NetId, _: &str) -> bool {
-        false
+        phone().is_some_and(|p| (p.allowed)())
+    }
+
+    pub fn carries(_: &NetId, _: std::net::Ipv6Addr) -> bool {
+        phone().is_some_and(|p| (p.allowed)())
+    }
+
+    pub fn make(_: &NetId, _: std::net::Ipv6Addr, _: Option<std::net::Ipv4Addr>) -> bool {
+        phone().is_some_and(|p| (p.ask)())
     }
 
     // One VPN interface for every network (Android has one VpnService):
@@ -655,14 +673,18 @@ mod system {
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         let ports = local.iter().filter_map(|(i, n)| router.attach(i, n)).collect();
         let r = router.clone();
-        tokio::spawn(async move {
+        let carried = tokio::spawn(async move {
             let e = commonty_network::tun::run_many(r, ports, fd).await;
             eprintln!("network: the VPN interface ended: {e:?}");
             if let Some(p) = phone() {
                 (p.stop)();
             }
         });
-        Some(("vpn".into(), Held::default()))
+        // another app took the VPN, or the person took it back: the service is
+        // on its network in itself again, the forwards with it. The app is not
+        // joined anew by itself, which would ask the person again
+        let ends = phone().is_some_and(|p| p.service).then(|| carried.abort_handle());
+        Some(("vpn".into(), Held(ends)))
     }
 }
 

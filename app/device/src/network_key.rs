@@ -34,12 +34,12 @@ impl Device {
         let device = view.device_key();
         let mine = Mine { account: self.account_key()?, device: device.public() };
         let others = view.account().devices().iter().filter(|m| m.sign != mine.device).map(|m| (m.sign, m.name.clone())).collect();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let named = |k: &commonty_transport::NodeKey| {
             let at = self.with_client(|c| Ok(self.net.box_dial_key(c, &k.0).map(|d| d.0))).ok().flatten();
             commonty_app_network::given::ABox { name: "a box".into(), at: at.unwrap_or_else(|| commonty_transport::NodeAddr::new(*k)) }
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let way = {
             let control = crate::privnet::control_key();
             let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, control.as_deref()).ok_or("no signers")?;
@@ -62,7 +62,7 @@ impl Device {
             unlocked,
             offer: &|| self.offer_records(),
             still: &|| self.sitting() == Some(sitting),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             way,
         });
         Ok(())
@@ -137,7 +137,7 @@ impl Device {
 
     /// At the app's start: this app may run the service, and brings the
     /// networks back that stayed on before the computer was restarted
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn network_begins(&self, release: &str) {
         commonty_app_network::drive::carrying::allow(release);
         self.privnet.drive.open(&self.dir);

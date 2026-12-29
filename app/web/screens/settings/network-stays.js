@@ -18,7 +18,7 @@ function stateOf(s) {
   if (l.waits.length) return `Starts when ${names(l.waits)} ${l.waits.length > 1 ? "have" : "has"} updated`;
   if (l.why) return `Not started: ${l.why}`;
   if (!l.started) return "Starting";
-  return [s.system ? "Everyone who uses this computer reaches your network" : "", l.untilRestart ? "Until this computer restarts" : ""].filter(Boolean).join(" · ") || undefined;
+  return [s.system && !s.appOnly ? "Everyone who uses this computer reaches your network" : "", l.untilRestart ? "Until this computer restarts" : ""].filter(Boolean).join(" · ") || undefined;
 }
 
 function toggle(on, done) {

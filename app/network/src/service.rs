@@ -5,7 +5,9 @@
 use crate::door::{self, Inside};
 use crate::given::{self, Given};
 use crate::own::Own;
-use crate::{limits, Joins};
+#[cfg(target_os = "linux")]
+use crate::limits;
+use crate::Joins;
 use commonty_agent::ipc::Listener;
 use commonty_app_keystore::Alone;
 use commonty_network::kept::Keeper;
@@ -33,6 +35,7 @@ pub enum KeyAt {
 
 /// Until it ends, and why. Called before the process has a second thread:
 /// from its first step it reaches its folder and its socket's, no more
+#[cfg(target_os = "linux")]
 pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
     let door = Listener::bind(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     let beside = socket.parent().ok_or("no folder")?;

@@ -69,6 +69,34 @@ object Phone {
 
     // The private networks through the system: the person's consent (the
     // system's own dialog, once), then the VPN interface; {"fd": n}
+    // whether the person has allowed Commonty the phone's VPN
+    @JvmStatic
+    fun vpnAllowed(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        JSONObject().put("ok", android.net.VpnService.prepare(context) == null).toString()
+
+    @JvmStatic
+    fun vpnAsk(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val consent = android.net.VpnService.prepare(context) ?: return ok()
+        val r = ask(ActivityResultContracts.StartActivityForResult(), consent)
+        return JSONObject().put("ok", r.getOrNull()?.resultCode == android.app.Activity.RESULT_OK).toString()
+    }
+
+    // The private network's own service (Vpn.kt): started by the app
+    @JvmStatic
+    fun networkStart(context: Context, how: String): String = try {
+        ContextCompat.startForegroundService(context, Intent(context, NetworkVpn::class.java).putExtra(NetworkVpn.HOW, how))
+        ok()
+    } catch (e: Exception) {
+        failure("Android did not start it: ${e.message}")
+    }
+
+    // and the interface it asks for, in its own process
+    @JvmStatic
+    fun networkVpn(@Suppress("UNUSED_PARAMETER") context: Context, config: String): String {
+        val fd = NetworkVpn.establish(config)
+        return if (fd < 0) failure("the VPN interface was not made") else JSONObject().put("fd", fd).toString()
+    }
+
     @JvmStatic
     fun vpnStart(context: Context, config: String): String {
         val consent = android.net.VpnService.prepare(context)

@@ -8066,12 +8066,12 @@ rec {
           {
             name = "commonty-agent";
             packageId = "commonty-agent";
-            target = { target, features }: ("linux" == target."os" or null);
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
           }
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
-            target = { target, features }: ("linux" == target."os" or null);
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
           }
           {
             name = "commonty-network";
@@ -8100,7 +8100,7 @@ rec {
           {
             name = "libc";
             packageId = "libc";
-            target = { target, features }: ("linux" == target."os" or null);
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
           }
           {
             name = "serde";

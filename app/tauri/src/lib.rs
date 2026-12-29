@@ -515,6 +515,10 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             // the network's service is the real app's alone to start
+            #[cfg(target_os = "android")]
+            if !android::testing() {
+                device.network_begins(&app.package_info().version.to_string());
+            }
             #[cfg(target_os = "linux")]
             if !TEST_MODES.iter().any(|m| std::env::args().any(|a| a == *m)) && !livecheck::on() {
                 device.network_begins(&app.package_info().version.to_string());

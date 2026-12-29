@@ -59,7 +59,7 @@ pub struct Turn<'a> {
     pub offer: &'a (dyn Fn() + Sync),
     /// Commonty is not locked yet
     pub still: &'a (dyn Fn() -> bool + Sync),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub way: carrying::Way<'a>,
 }
 
@@ -91,7 +91,7 @@ pub struct Drive {
     // one turn at a time
     turning: Mutex<()>,
     said: Mutex<(Vec<String>, Option<String>)>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     carrying: carrying::Carrying,
 }
 
@@ -120,6 +120,8 @@ impl Drive {
             }),
             Err(e) => return eprintln!("network key: its state is not read: {e}"),
         };
+        #[cfg(target_os = "android")]
+        self.carrying.at(crate::door::address(dir));
         *held(&self.dir) = Some(dir.to_path_buf());
         *held(&self.state) = Some(s);
     }
@@ -178,9 +180,9 @@ impl Drive {
     pub fn turn(&self, t: &Turn) {
         let Ok(_one) = self.turning.try_lock() else { return };
         let Some(s) = self.state() else { return };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let r = self.carried(t, &s);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let r = match mine::due(&s.signed, false, t.unlocked, now()) {
             Some(_) => self.without(t),
             None => Ok(()),
@@ -188,15 +190,26 @@ impl Drive {
         if let Err(e) = r {
             eprintln!("network key: {e}");
         }
+        self.leaves_the_vpn(t.joins);
+    }
+
+    /// Whether the app keeps off the system: a phone has one VPN, which the
+    /// service has while it carries the networks. Said before the app joins
+    /// anything, and again whenever that changes
+    pub fn leaves_the_vpn(&self, joins: &Joins) {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        joins.in_app_only(self.carrying.one_vpn() && self.state().is_some_and(|s| s.on && s.over.is_some()));
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _ = joins;
     }
 
     pub fn shown(&self) -> Shown {
         let s = self.state();
         let (waits, why) = held(&self.said).clone();
         let started = s.as_ref().is_some_and(|s| s.over.is_some());
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let (offered, until_restart) = (s.is_some() && self.carrying.able(), self.carrying.in_memory());
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let (offered, until_restart) = (false, false);
         Shown { offered, on: s.is_some_and(|s| s.on), started, waits, why, until_restart: started && until_restart }
     }
@@ -205,7 +218,7 @@ impl Drive {
 /// A connection to a name on a network, whoever carries it
 pub enum Opened {
     App(tokio::runtime::Handle, Arc<Stack>, std::net::SocketAddr),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     Service(commonty_agent::ipc::Halves, carrying::Ends),
 }
 
@@ -214,7 +227,7 @@ impl Opened {
     pub fn carry(self, from: Box<dyn Read + Send>, into: Box<dyn Write + Send>) {
         match self {
             Opened::App(rt, stack, to) => crate::carry(&rt, &stack, to, from, into),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             Opened::Service(halves, ends) => carrying::carried_by_it(halves, ends, from, into),
         }
     }
@@ -231,7 +244,7 @@ impl Opened {
             }
             // its first packet goes before the service answers us; held a
             // little, since letting go ends the try
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             Opened::Service(halves, ends) => {
                 std::thread::sleep(most);
                 drop((halves, ends));
@@ -241,7 +254,7 @@ impl Opened {
 }
 
 // without a service of its own yet, the app alone
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 impl Drive {
     pub fn connect(&self, joins: &Joins, rt: tokio::runtime::Handle, name: &str, port: u16) -> Result<Opened, String> {
         let (stack, ip) = joins.reach(name).ok_or_else(|| format!("{name} is not on a network this device is on"))?;
@@ -275,7 +288,7 @@ impl Drive {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod carrying;
 
 #[cfg(test)]

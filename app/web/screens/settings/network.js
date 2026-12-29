@@ -14,10 +14,12 @@ function section(title, body, ...buttons) {
 
 const kindWord = (k) => ({ member: "Yours", org: "Organisation", game: "Game server" })[k] ?? k;
 
-function networkCard(n) {
+function networkCard(n, s) {
   const joined = n.joined?.system ? `Through the system (${n.joined.system})` : n.joined === "app" ? "In the app" : "Joining";
   return el("div", { className: "card rows" },
     el("c-row", { icon: "team", title: `${n.label} · ${kindWord(n.kind)}`, meta: `${n.me}.internal · ${n.v6}${n.v4 ? ` · ${n.v4}` : ""}`, end: el("span", { className: "meta", text: joined }) }),
+    // a phone has one VPN, which the person's own network has while it stays on
+    s.appOnly && !n.stays ? el("p", { className: "meta", text: "On this phone it works inside Commonty only, while your private network stays on." }) : "",
     ...n.nodes.map((x) => el("c-row", { icon: x.hosted ? "box" : "laptop", title: x.name })));
 }
 
@@ -74,7 +76,7 @@ export function networkSwitch(title) {
 export function networkTab() {
   const body = el("div", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
   const draw = () => ask({ do: "status" }).then((s) => {
-    const nets = s.networks.length ? s.networks.map(networkCard) : [el("div", { className: "empty", text: "No networks yet" })];
+    const nets = s.networks.length ? s.networks.map((n) => networkCard(n, s)) : [el("div", { className: "empty", text: "No networks yet" })];
     const fwds = el("div", { className: "card rows" }, ...s.forwards.map((f) => {
       const state = f.state?.down ? `Down: ${f.state.down}` : f.state === "up" ? "" : " · Waiting for the name";
       const r = el("c-row", { icon: f.state?.down ? "warn" : "globe", title: `localhost:${f.local}`, meta: `${f.name}:${f.port}${f.state?.down ? ` · ${state}` : state}`, action: "Remove", danger: true, confirm: "Stop this forward?" });

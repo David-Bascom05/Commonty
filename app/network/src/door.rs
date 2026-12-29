@@ -36,10 +36,17 @@ pub enum Ask {
 
 /// `$XDG_RUNTIME_DIR/commonty-network/service.sock`: a folder of its own,
 /// that the service may reach without the app's other sockets
+#[cfg(target_os = "linux")]
 pub fn address() -> io::Result<PathBuf> {
     let run = ipc::default_address()?;
     let run = run.parent().and_then(Path::parent).ok_or(io::ErrorKind::NotFound)?;
     Ok(run.join("commonty-network").join("service.sock"))
+}
+
+/// The same on Android, where only the app's own folder is this user's alone
+#[cfg(target_os = "android")]
+pub fn address(app: &Path) -> PathBuf {
+    app.join("private.door").join("service.sock")
 }
 
 pub(crate) struct Inside {

@@ -39,11 +39,15 @@ fn the_other_process() {
 
 /// This very program again, its processes ended with the test
 #[derive(Clone, Default)]
-struct Here(Arc<Mutex<Vec<Child>>>, Arc<AtomicBool>);
+struct Here(Arc<Mutex<Vec<Child>>>, Arc<AtomicBool>, Arc<AtomicBool>);
 
 impl Starts for Here {
     fn able(&self) -> bool {
         true
+    }
+    // as on a phone, when the test says so
+    fn one_vpn(&self) -> bool {
+        self.2.load(SeqCst)
     }
     fn start(&self, folder: &Path, socket: &Path, key: Option<&[u8; 32]>) -> Result<(), String> {
         if self.1.load(SeqCst) {
@@ -383,6 +387,10 @@ async fn a_change_over_that_does_not_work_leaves_all_as_it_was_and_the_switch_en
     theirs.take(&w.all(), now());
     let b = attic(theirs, true, echo).await;
     let at = b.transport.addr();
+    // on a phone: the app leaves the one VPN to the service, for as long as
+    // that has the networks
+    starts.2.store(true, SeqCst);
+    let left = |me: &Hers| me.joins.status(None)["appOnly"].as_bool().unwrap();
     // the box is not told; then the service cannot start
     for (told, no_start, why) in [(false, false, "clock"), (true, true, "no session")] {
         let dir = dir.path().join(why);
@@ -395,6 +403,7 @@ async fn a_change_over_that_does_not_work_leaves_all_as_it_was_and_the_switch_en
         me.turn(&app, &at, told.then_some(&b.keeper), true);
         let s = me.drive.shown();
         assert!(!s.started && s.why.as_ref().is_some_and(|w| w.contains(why)), "{s:?}");
+        assert!(!left(&me), "the app has it, as before");
         assert_eq!((me.held().key, me.joins.settings().forwards.clone()), (None, vec![db.clone()]));
         b.keeper.take(&[me.drive.record(&me.keeper, &Mine { account: me.account, device: public(&key(TABLET)) }).unwrap()], now());
         until("the forward, by the app", || through(db.local)).await;
@@ -409,6 +418,7 @@ async fn a_change_over_that_does_not_work_leaves_all_as_it_was_and_the_switch_en
     let app = App::unlocked(&me.keeper, &me.joins).await;
     me.turn(&app, &at, Some(&b.keeper), true);
     until("the forward, by the service", || me.drive.up() && through(db.local)).await;
+    assert!(left(&me));
     app.locks(&me.joins, &me.drive).await;
     assert!(through(db.local));
     tokio::task::block_in_place(|| me.drive.switch(false)).unwrap();
@@ -416,6 +426,7 @@ async fn a_change_over_that_does_not_work_leaves_all_as_it_was_and_the_switch_en
     let app = App::unlocked(&me.keeper, &me.joins).await;
     me.turn(&app, &at, Some(&b.keeper), true);
     assert_eq!((me.held().key, me.drive.shown().on, me.drive.shown().started), (None, false, false));
+    assert!(!left(&me), "an organisation's network may have it again");
     until("the forward, by the app", || through(db.local)).await;
     assert!(matches!(Rec::decode(&me.drive.record(&me.keeper, &Mine { account: me.account, device: public(&key(TABLET)) }).unwrap()), Some(Rec::NetKey { own: None, .. })));
 }

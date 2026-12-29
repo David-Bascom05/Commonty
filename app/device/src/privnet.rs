@@ -165,9 +165,10 @@ impl Privnet {
             let s = signers?;
             *k = Some(Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE)))));
             #[cfg(target_os = "android")]
-            commonty_app_network::set_phone(commonty_app_network::Phone { start: crate::android::vpn_start, stop: crate::android::vpn_stop });
+            commonty_app_network::set_phone(crate::android::phone_for_networks());
             self.joins.open(dir);
             self.drive.open(dir);
+            self.drive.leaves_the_vpn(&self.joins);
             self.home.read(dir);
         }
         k.clone()
@@ -314,7 +315,7 @@ impl Privnet {
     /// On lock: the networks are left with the transport, and the app's own
     /// connections over those the service has end
     pub fn stop(&self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         self.drive.lock();
         self.run(None);
     }

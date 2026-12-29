@@ -19,7 +19,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 zeroize = "1"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 # the service: its door, its sealed key and its transport
 commonty-agent = { path = "../agent" }
 commonty-app-keystore = { path = "../keystore" }

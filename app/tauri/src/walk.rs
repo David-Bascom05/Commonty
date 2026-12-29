@@ -1374,7 +1374,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(repo) = value["gitWhole"].as_str() {
             return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
         }
-        for (name, of) in [("networkStays", &crate::walk_games::STAYS), ("networkTold", &crate::walk_games::TOLD), ("networkWaits", &crate::walk_games::WAITS)] {
+        for (name, of) in [("networkStays", &crate::walk_games::STAYS), ("networkTold", &crate::walk_games::TOLD), ("networkWaits", &crate::walk_games::WAITS), ("networkPhone", &crate::walk_games::PHONE)] {
             if let Some(v) = value[name].as_bool() {
                 of.store(v, Ordering::SeqCst);
             }
@@ -2774,6 +2774,8 @@ fn desktop() -> Vec<Step> {
         // the private network while locked: waiting for a box, on with what stays open, then off
         s("NetworkStaysWaits", "__w.world({ networkStays: true, networkWaits: true }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=document.querySelector('.network-stays .meta')?.textContent === 'Starts when attic has updated' && document.querySelector('.network-stays [role=switch]').ariaChecked === 'true'"),
         s("NetworkStaysOn", "__w.world({ networkWaits: false }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=[...document.querySelectorAll('.network-stays .meta')].some((m) => m.textContent === 'Stays open while locked') && [...document.querySelectorAll('.network-stays .title .text')].some((t) => t.textContent === '127.0.0.1:40001 to db.david.internal, port 5432')"),
+        s("NetworkPhone", "__w.world({ networkPhone: true }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'network' }))", "=[...document.querySelectorAll('.network-tab .nets .card')].map((c) => c.textContent.includes('On this phone it works inside Commonty only, while your private network stays on.')).join() === 'false,true'"),
+        s("NetworkStaysBack", "__w.world({ networkPhone: false }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.network-stays [role=switch]')"),
         s("NetworkStaysOff", "document.querySelector('.network-stays [role=switch]').click()", "=document.querySelector('.network-stays .meta')?.textContent === 'It ends when Commonty locks' && document.querySelectorAll('.network-stays c-row').length === 1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),

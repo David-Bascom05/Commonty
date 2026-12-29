@@ -11,8 +11,12 @@ use std::path::{Component, Path, PathBuf};
 /// The end of its name: the app's folder has none
 pub const ENDS: &str = ".network";
 
-/// Beside the app's folder, never in it
+/// Beside the app's folder, never in it: but on Android an app has one folder,
+/// and this is a part of it with a name of its own
 pub fn beside(app: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "android") {
+        return Some(app.join(format!("private{ENDS}")));
+    }
     let mut name = app.file_name()?.to_os_string();
     name.push(ENDS);
     Some(app.with_file_name(name))
