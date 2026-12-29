@@ -436,6 +436,7 @@ crate::persist: impl MemStore :: pub fn add_conflict(&self, name: &str, bytes: &
 crate::persist: impl Store for MemStore
 crate::persist: pub const CORRECTIONS_FILE: &str
 crate::persist: pub const MEMORY_FILE: &str
+crate::persist: pub fn join_of(name: &str) -> Option<Join>
 crate::persist: pub fn load_corrections(s: &dyn Store) -> Result<Corrections, LoadError>
 crate::persist: pub fn load_memory(s: &dyn Store) -> Result<Memory, LoadError>
 crate::persist: pub fn save_corrections(s: &dyn Store, c: &Corrections) -> Result<Corrections, String>
@@ -443,7 +444,9 @@ crate::persist: pub fn save_memory(s: &dyn Store, m: &Memory) -> Result<Memory, 
 crate::persist: pub trait Store
 crate::persist: pub trait Store :: fn conflict_copies(&self, _name: &str) -> Result<Vec<Vec<u8>>, String>
 crate::persist: pub trait Store :: fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String>
+crate::persist: pub trait Store :: fn join_in(&self, name: &str, join: Join, bytes: &[u8]) -> Result<Vec<u8>, String>
 crate::persist: pub trait Store :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::persist: pub type Join = fn(Option<&[u8]>, &[u8], &[u8]) -> Option<Vec<u8>>
 crate::persona: pub const AT_A_PROVIDER: &str
 crate::persona: pub const FORMAT: &str
 crate::persona: pub const ON_A_BOX: &str

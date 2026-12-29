@@ -15,7 +15,9 @@ use commonty_app_device::device::{now, Device};
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::{NotSaved, Stamp};
 use commonty_app_device::sitting::Sitting;
+use commonty_storage::choices;
 use commonty_storage::client::Client;
+use commonty_storage::merged::Join;
 use commonty_ai::chat::{self, Chat, Meta, Record};
 use commonty_ai::keep::{self, Loaded};
 use commonty_ai::engine::{self, Ask, Ran, Runner};
@@ -94,7 +96,7 @@ impl Writing {
             (r.bytes(), r.id.clone())
         };
         let name = chat::record_path(&self.chat, &id).ok_or("not a chat")?;
-        *on = Some(d.saves(APP).save_now(&name, &bytes, *on).map_err(|e| e.to_string())?);
+        *on = Some(d.saves(APP).save(&name, &bytes, *on).map_err(|e| e.to_string())?);
         Ok(())
     }
 }
@@ -400,12 +402,67 @@ fn change<T: Default>(
         };
         let mut v = loaded.for_write(T::default())?;
         to(&mut v);
-        match d.saves(APP).save_now(name, &write(&v).map_err(|e| e.to_string())?, on) {
+        match d.saves(APP).save(name, &write(&v).map_err(|e| e.to_string())?, on) {
             Ok(_) => return Ok(()),
             Err(NotSaved::Changed) => {}
             Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+// The settings, and a chat's name, folder and pin: a record each. What two
+// devices changed of one apart is joined choice by choice (choices.rs)
+fn join_one<T: serde::Serialize>(base: Option<&[u8]>, a: &[u8], b: &[u8], parse: fn(&[u8]) -> Option<T>, merge: fn(&T, &T) -> T) -> Option<Vec<u8>> {
+    let value = |t: &T| serde_json::to_value(t).ok();
+    let (a, b) = (parse(a)?, parse(b)?);
+    // the same whichever way round, also at the same second
+    let both = if serde_json::to_vec(&a).ok()? >= serde_json::to_vec(&b).ok()? { merge(&a, &b) } else { merge(&b, &a) };
+    // a route, a provider and its model are pinned as one
+    let made = choices::joined(base.and_then(parse).as_ref().and_then(value).as_ref(), &value(&a)?, &value(&b)?, &value(&both)?, &[&["pin"]]);
+    let bytes = serde_json::to_vec(&made).ok()?;
+    if parse(&bytes).is_some() { Some(bytes) } else { serde_json::to_vec(&both).ok() }
+}
+
+fn settings_of(b: &[u8]) -> Option<Settings> {
+    serde_json::from_slice::<Settings>(b).ok().map(Settings::clean)
+}
+
+fn join_settings(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    join_one(base, a, b, settings_of, Settings::merge)
+}
+
+fn join_meta(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    join_one(base, a, b, Meta::parse, Meta::merge)
+}
+
+fn load_one<T>(d: &Device, name: &str, join: Join, parse: fn(&[u8]) -> Option<T>) -> Loaded<T> {
+    match d.saves(APP).update_joined(name, join, &mut |_| Ok(None)) {
+        Ok(None) => Loaded::Missing,
+        Ok(Some(b)) => parse(&b).map_or(Loaded::Unreadable, Loaded::Value),
+        Err(_) => Loaded::Unreadable,
+    }
+}
+
+/// One of them changed as a person asked, with no box asked for it: the record
+/// as it now is. Unreadable stops here: nothing is written over it
+fn change_one<T: Default + serde::Serialize>(d: &Device, name: &str, join: Join, parse: fn(&[u8]) -> Option<T>, to: &dyn Fn(&mut T)) -> Result<T, String> {
+    let (saves, nothing) = (d.saves(APP), std::cell::Cell::new(false));
+    let mut change = |now: Option<&[u8]>| {
+        let mut v = match now {
+            Some(b) => parse(b).map_or(Loaded::Unreadable, Loaded::Value).for_write(T::default())?,
+            None if nothing.get() => T::default(),
+            // none, or nothing of it on this device
+            None => return Ok(None),
+        };
+        to(&mut v);
+        serde_json::to_vec(&v).map(Some).map_err(|e| e.to_string())
+    };
+    let mut now = saves.update_here(name, join, &mut change)?;
+    if now.is_none() {
+        nothing.set(matches!(load_one(d, name, join, parse), Loaded::Missing));
+        now = saves.update_joined(name, join, &mut change)?;
+    }
+    now.as_deref().and_then(parse).ok_or_else(|| format!("{name} was not kept"))
 }
 
 fn change_keys(d: &Device, to: impl FnMut(&mut Vec<Key>)) -> Result<(), String> {
@@ -530,7 +587,7 @@ fn note_writing(d: &Device) {
         if !sitting.now() {
             return Ok(());
         }
-        d.saves(APP).save_now(&n, json!(all).to_string().as_bytes(), on).map(drop).map_err(|e| e.to_string())
+        d.saves(APP).save(&n, json!(all).to_string().as_bytes(), on).map(drop).map_err(|e| e.to_string())
     });
     if let Err(e) = kept {
         eprintln!("AI: {e}");
@@ -582,7 +639,7 @@ trait AiDevice {
 
 impl AiDevice for Device {
     fn ai_load_settings(&self) -> Loaded<Settings> {
-        load_path(self, SETTINGS, |b| serde_json::from_slice::<Settings>(b).ok().map(Settings::clean), |a, b| Settings::merge(&a, &b))
+        load_one(self, SETTINGS, join_settings, settings_of)
     }
 
     fn ai_load_keys(&self) -> Loaded<Vec<Key>> {
@@ -595,7 +652,7 @@ impl AiDevice for Device {
 
     fn ai_load_meta(&self, id: &str) -> Loaded<Meta> {
         match chat::meta_path(id) {
-            Some(p) => load_path(self, &p, Meta::parse, |a, b| Meta::merge(&a, &b)),
+            Some(p) => load_one(self, &p, join_meta, Meta::parse),
             None => Loaded::Unreadable,
         }
     }
@@ -610,7 +667,7 @@ impl AiDevice for Device {
             });
         }
         let (_, on) = copies(self, path)?;
-        self.saves(APP).save_now(path, bytes, on).map(drop).map_err(|e| e.to_string())
+        self.saves(APP).save(path, bytes, on).map(drop).map_err(|e| e.to_string())
     }
 
     fn ai_settings(&self) -> Settings {
@@ -685,18 +742,21 @@ impl AiDevice for Device {
             Some("set") => {
                 // checked before anything is written
                 let monty = action.get("monty").map(by::chosen).transpose()?;
-                let mut s = self.ai_load_settings().for_write(Settings::default())?;
                 let mut programs = Ok(Value::Null);
-                if let Some(on) = action["on"].as_bool() {
-                    s.on = on;
-                    if !on {
-                        programs = endpoint::set(self, false);
-                        stop_answers(|_| true);
-                        local::end(self, u64::MAX);
+                let s = match action["on"].as_bool() {
+                    Some(on) => {
+                        if !on {
+                            programs = endpoint::set(self, false);
+                            stop_answers(|_| true);
+                            local::end(self, u64::MAX);
+                        }
+                        change_one(self, SETTINGS, join_settings, settings_of, &|s| {
+                            s.on = on;
+                            s.at = now().max(s.at + 1);
+                        })?
                     }
-                    s.at = now();
-                    self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
-                }
+                    None => self.ai_load_settings().for_write(Settings::default())?,
+                };
                 if let Some(pin) = monty {
                     by::choose(self, pin)?;
                 }
@@ -797,15 +857,13 @@ impl AiDevice for Device {
             Some("rename") | Some("pin") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
                 still_there(self, id)?;
-                let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
-                if let Some(t) = action["title"].as_str() {
-                    m.title = t.trim().chars().take(120).collect();
-                }
-                if action.get("pin").is_some() {
-                    m.pin = serde_json::from_value(action["pin"].clone()).map_err(|_| "the pin")?;
-                }
-                m.at = now();
-                self.ai_write(&chat::meta_path(id).ok_or("not a chat")?, &serde_json::to_vec(&m).map_err(|e| e.to_string())?)?;
+                let title: Option<String> = action["title"].as_str().map(|t| t.trim().chars().take(120).collect());
+                let pin: Option<Limit> = action.get("pin").map(|p| serde_json::from_value(p.clone())).transpose().map_err(|_| "the pin")?;
+                let m = change_one(self, &chat::meta_path(id).ok_or("not a chat")?, join_meta, Meta::parse, &|m| {
+                    m.title = title.clone().unwrap_or(std::mem::take(&mut m.title));
+                    m.pin = pin.clone().unwrap_or(std::mem::take(&mut m.pin));
+                    m.at = now().max(m.at + 1);
+                })?;
                 Ok(json!({ "meta": m }))
             }
             // marked at once, and gone from the lists; its files go behind the window, with
@@ -901,9 +959,7 @@ impl AiDevice for Device {
         if let Some(pin) = action.get("pin").filter(|p| !p.is_null()) {
             meta.pin = serde_json::from_value(pin.clone()).map_err(|_| "the pin")?;
         }
-        if let Some(t) = action["thorough"].as_bool() {
-            meta.thorough = t;
-        }
+        let thorough = action["thorough"].as_bool();
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
             return Err("Pick a model for this chat".into());
@@ -934,11 +990,15 @@ impl AiDevice for Device {
             ch.add(q.clone());
             q.id
         };
-        if meta.title.is_empty() {
-            meta.title = ch.title();
-        }
-        meta.at = now();
-        self.ai_write(&chat::meta_path(&chat_id).ok_or("not a chat")?, &serde_json::to_vec(&meta).map_err(|e| e.to_string())?)?;
+        let (pinned, title) = (action.get("pin").filter(|p| !p.is_null()).map(|_| meta.pin.clone()), ch.title());
+        meta = change_one(self, &chat::meta_path(&chat_id).ok_or("not a chat")?, join_meta, Meta::parse, &|m| {
+            m.pin = pinned.clone().unwrap_or(std::mem::take(&mut m.pin));
+            m.thorough = thorough.unwrap_or(m.thorough);
+            if m.title.is_empty() {
+                m.title.clone_from(&title);
+            }
+            m.at = now().max(m.at + 1);
+        })?;
         // the words are in the chat now
         if let Some(draft) = draft_name(&chat_id) {
             let _ = let_go(self, &draft);
@@ -1102,7 +1162,7 @@ pub fn handle(d: &Device, action: &Value) -> Result<Value, String> {
             return Err("the message is too long".into());
         }
         let on = action["on"].as_str().map(str::parse).transpose()?;
-        let stamp = d.saves(APP).save_now(&name, text.as_bytes(), on).map_err(|e| e.to_string())?;
+        let stamp = d.saves(APP).save(&name, text.as_bytes(), on).map_err(|e| e.to_string())?;
         return Ok(json!({ "on": stamp.to_string() }));
     }
     if action["do"] == "drafted" {
@@ -1124,6 +1184,47 @@ mod tests {
     use commonty_app_device::testing::{alone, PIN};
 
     // A removal that lands between another change's read and its write stays
+    // another device's change of a record, made from the same version as the
+    // one here: both people's choices stay, also with a sync holding storage
+    #[test]
+    fn two_devices_changes_of_a_chat_and_of_the_settings_are_both_kept() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let id = chat::new_id();
+        let name = chat::meta_path(&id).unwrap();
+        let pin = |model: &str| Limit { provider: Some("p".into()), model: Some(model.into()), ..Limit::default() };
+        let first = Meta { title: "First".into(), folder: "Work".into(), pin: pin("a"), at: 10 };
+        let theirs = Meta { pin: pin("b"), at: now() + 100, ..first.clone() };
+        let bytes = |m: &Meta| serde_json::to_vec(m).unwrap();
+        let on = d.with_client_mut(|c| {
+            c.put(chat::record_path(&id, &chat::new_id()).unwrap().as_str(), b"{}").map_err(|e| e.to_string())?;
+            c.put(&name, &bytes(&first)).map_err(|e| e.to_string())
+        }).unwrap();
+        let rename = |to: &str| d.ai(&json!({ "do": "rename", "chat": id, "title": to })).unwrap();
+        let held = commonty_app_device::testing::hold_client(&d);
+        assert_eq!(rename("Mine")["meta"]["title"], "Mine");
+        drop(held);
+        d.with_client_mut(|c| c.put_saved(&name, &bytes(&theirs), Some(on), commonty_storage::client::Saved { at: 1, after: None }).map(drop).map_err(|e| e.to_string())).unwrap();
+        let both = d.ai_meta(&id);
+        assert_eq!((both.title.as_str(), both.folder.as_str(), both.pin), ("Mine", "Work", pin("b")));
+        // and the next change is on that
+        rename("Again");
+        assert_eq!((d.ai_meta(&id).title.as_str(), d.ai_meta(&id).pin), ("Again", pin("b")));
+
+        let base = Settings { at: 1, ..Settings::default() };
+        let one = |s: &Settings| serde_json::to_vec(s).unwrap();
+        let (mut a, mut b) = (Settings { at: 5, on: true, ..base.clone() }, Settings { at: 6, ..base.clone() });
+        b.services.insert("mail".into(), Default::default());
+        b.services.insert("passwords".into(), Default::default());
+        let made = |x: &Settings, y: &Settings| settings_of(&join_settings(Some(&one(&base)), &one(x), &one(y)).unwrap()).unwrap();
+        a.services.insert("files".into(), Default::default());
+        assert_eq!(made(&a, &b), made(&b, &a));
+        assert!(made(&a, &b).on);
+        assert_eq!(made(&a, &b).services.keys().collect::<Vec<_>>(), ["files", "mail"], "Passwords is never one");
+    }
+
     #[test]
     fn a_key_removed_while_another_is_added_stays_removed() {
         register();

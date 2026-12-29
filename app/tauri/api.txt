@@ -172,12 +172,14 @@ crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Optio
 crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
 crate::leaving: #[cfg(desktop)] pub fn asks(app: &tauri::AppHandle, what: &str) -> bool
-crate::leaving: #[cfg(not(target_os = "ios"))] pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: impl Leaving
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn holds(&self) -> bool
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn yes(&self)
 crate::leaving: impl Leaving :: pub fn said(&self, holds: bool)
 crate::leaving: impl Leaving :: pub fn sent(&self, holds: bool)
+crate::leaving: pub const HAND_OVER: Duration
+crate::leaving: pub fn hand_over(app: &tauri::AppHandle, most: Duration)
+crate::leaving: pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: pub static LEAVING: Leaving
 crate::leaving: pub struct Leaving
 crate::livecheck: impl T
@@ -195,10 +197,12 @@ crate::monty: impl Generate for Mine<'_>
 crate::monty: impl Generate for OnBox<'_>
 crate::monty: impl OfSitting for Held
 crate::monty: impl Store for DeviceStore<'_>
+crate::monty: impl commonty_app_device::hooks::Service for Service
 crate::monty: impl<'a> Mine<'a>
 crate::monty: impl<'a> Mine<'a> :: pub fn new(sitting: &'a Sitting) -> Self
 crate::monty: pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn Store, backend: &dyn Answers, action: &serde_json::Value, said: &mut dyn FnMut(&str)) -> Result<serde_json::Value, String>
 crate::monty: pub fn open(s: &Sitting, can: &[String], off: &[String])
+crate::monty: pub fn register()
 crate::monty: pub fn talk(s: &Sitting) -> Result<Arc<Talk>, String>
 crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
 crate::monty: pub struct Mine<'a>

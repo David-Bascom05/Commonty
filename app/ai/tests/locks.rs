@@ -412,7 +412,7 @@ fn a_provider_key_is_sealed_where_it_is_kept_and_once_removed_no_older_file_open
     let (id, other) = (add(secret), add("sk-another-0000"));
     let salt = format!("ai/salts/{id}");
     let raw = |n: &str| d.saves("ai").read(n).unwrap().unwrap();
-    let put = |bytes: &[u8]| d.saves("ai").save_now("ai/keys", bytes, Some(raw("ai/keys").stamp)).map(drop).unwrap();
+    let put = |bytes: &[u8]| d.saves("ai").save("ai/keys", bytes, Some(raw("ai/keys").stamp)).map(drop).unwrap();
     let shown = || ok(&d, json!({ "do": "state" }))["keys"].as_array().unwrap().iter().map(|k| k["last4"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     // Files, a program and an older app read these bytes
     let old = raw("ai/keys").bytes;
@@ -450,7 +450,10 @@ fn a_chat_renamed_on_two_devices_is_deleted_with_the_older_name_still_waiting() 
     let id = sent["chat"].as_str().unwrap();
     let name = format!("ai/chats/{id}/meta");
     to_storage(&d);
+    // while a sync has the storage: it waits
+    let sync = commonty_app_device::testing::hold_client(&d);
     ok(&d, json!({ "do": "rename", "chat": id, "title": "Mine" }));
+    drop(sync);
     // the order of two texts is known by the second
     std::thread::sleep(Duration::from_millis(1100));
     commonty_app_device::testing::typed_elsewhere(&d, &name, json!({ "title": "Theirs", "at": 1 }).to_string().as_bytes());
@@ -500,7 +503,7 @@ fn an_upload_as_a_chat_is_cleared_brings_none_of_it_back() {
     let d = unlocked(tmp.path());
     let id = ok(&d, json!({ "do": "drafted" }))["chat"].as_str().unwrap().to_string();
     let name = |i: usize| format!("ai/chats/{id}/{i:026}");
-    let put = |i: usize| d.saves("ai").save_now(&name(i), b"{}", None).map(drop).unwrap();
+    let put = |i: usize| d.saves("ai").save(&name(i), b"{}", None).map(drop).unwrap();
     put(0);
     to_storage(&d);
     (1..240).for_each(put);

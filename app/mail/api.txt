@@ -47,7 +47,6 @@ crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
 crate::mail: pub use crate::words::WORDS
 crate::prelude: pub use crate::mail::MailExt
-crate::records: impl OfSitting for Records
 crate::texts: impl OfSitting for Last
 crate::texts: impl Search
 crate::texts: impl Shelved for Mail

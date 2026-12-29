@@ -141,7 +141,7 @@
 .other-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--t-sm); }
 .other-head b { margin-right: auto; }
 .other-text { margin-top: 8px; font-size: var(--t-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
-c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
+.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
 .msg .versions { font-size: var(--t-sm); color: var(--ink-2); }
 
 /* a reply, under the message it answers */

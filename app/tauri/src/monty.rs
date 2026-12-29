@@ -17,7 +17,7 @@ use commonty_monty::backend::{ask, choice, Generate, GenerateError, GenerateRequ
 use commonty_monty::decide::{warm, Settings};
 use commonty_monty::face::{hat_for, Clock, Ctx as FaceCtx, Face, HATS};
 use commonty_monty::extras::NoReference;
-use commonty_monty::persist::{load_corrections, load_memory, save_corrections, save_memory, Store};
+use commonty_monty::persist::{join_of, load_corrections, load_memory, save_corrections, save_memory, Join, Store};
 use commonty_monty::route::Route;
 use commonty_monty::session::{Env, NoRuntime, NoRules, Session};
 use commonty_monty::types::{AppState, Guide, Registry};
@@ -329,29 +329,35 @@ enum Req {
     Untuck,
 }
 
+// all it holds of a sitting ends with the panel's own (`forget` at a lock)
+struct Service;
+impl commonty_app_device::hooks::Service for Service {
+    fn forget(&self, _: &crate::device::Device, _: u64) {}
+}
+pub fn register() {
+    commonty_app_device::hooks::register("monty", &Service);
+}
+
 /// The member's own sealed files, through the device: nothing else is written.
 pub struct DeviceStore<'a>(pub &'a crate::device::Device);
 
 impl Store for DeviceStore<'_> {
     /// Ok(None) only when there is no such file; a read that fails is an error
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        if !self.0.file_exists(name)? {
-            return Ok(None);
-        }
-        self.0.get_file(name).map(Some)
+        // what sync kept beside it joined in; no name but the two has a join
+        let join = join_of(name).ok_or_else(|| format!("{name} is not Monty's"))?;
+        self.0.saves("monty").update_joined(name, join, &mut |_| Ok(None))
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.save_file(name, bytes)
+        self.0.saves("monty").write(name, bytes)
     }
-    /// What sync kept beside the file when two devices wrote it at once
-    /// ("name (conflict from device).json"); one that cannot be read is an error
-    fn conflict_copies(&self, name: &str) -> Result<Vec<Vec<u8>>, String> {
-        let listed = self.0.read_copy()?.list();
-        let mut out = vec![];
-        for l in listed.iter().filter(|l| l.conflict && l.path == name) {
-            out.push(self.0.get_file(&l.name)?);
-        }
-        Ok(out)
+    /// No box is asked (saves.rs)
+    fn join_in(&self, name: &str, join: Join, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let made = self.0.saves("monty").update_here(name, join, &mut |now| match now {
+            Some(now) => join(None, now, bytes).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
+            None => Ok(Some(bytes.to_vec())),
+        })?;
+        made.ok_or_else(|| format!("{name} was not kept"))
     }
 }
 
@@ -691,6 +697,118 @@ mod t {
         assert!(!load_memory(&st).unwrap().on);
         command(&m, &st, &json!({"do":"memory_delete_all"})).unwrap();
         assert!(load_memory(&st).unwrap().notes().is_empty());
+    }
+
+    // the release and this version were told something in turn in one folder
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_two_versions_worked_in_has_all_it_was_told() {
+        super::register();
+        commonty_app_device::testing::between(|d| {
+            let mut all: Vec<String> = commonty_monty::persist::load_memory(&super::DeviceStore(d)).unwrap().notes().iter().map(|n| n.text.clone()).collect();
+            all.sort();
+            assert_eq!(all, ["Anna is my sister", "Bob is my brother", "Cem is my cousin"]);
+        });
+    }
+
+    // told something by a person whose app ends at every step, also while a
+    // sync has the storage
+    #[cfg(unix)]
+    #[test]
+    fn what_it_is_told_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::device::Device;
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        use commonty_monty::memory::Kind;
+        use commonty_monty::persist::{load_memory, save_memory};
+        super::register();
+        let before = |d: &Device| {
+            let mut mem = commonty_monty::memory::Memory::default();
+            mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap();
+            save_memory(&super::DeviceStore(d), &mem).unwrap();
+        };
+        let shows = |d: &Device| {
+            let mem = load_memory(&super::DeviceStore(d)).unwrap();
+            format!("{} {:?}", mem.on, mem.notes().iter().map(|n| n.text.clone()).collect::<Vec<_>>())
+        };
+        let told = |d: &Device| {
+            let id = load_memory(&super::DeviceStore(d)).unwrap().notes()[0].id.to_string();
+            super::command(&super::Monty::default(), &super::DeviceStore(d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).map(drop)
+        };
+        ended_at_every_step(&before, &told, &shows);
+        ended_at_every_step(
+            &before,
+            &|d| {
+                let _sync = hold_client(d);
+                told(d)
+            },
+            &shows,
+        );
+    }
+
+    // another device was told something since, known here and not on this
+    // device, the box saying nothing: an edit made on the open list is kept at
+    // once, with the storage free and while a sync has it, and joined after
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_asks_no_box() {
+        use commonty_app_device::testing::{hold_client, let_go, second, until_whole, with_slow_box};
+        use commonty_monty::memory::{Kind, Memory};
+        use commonty_monty::persist::{load_memory, save_memory, MEMORY_FILE};
+        super::register();
+        for held in [false, true] {
+            let (tmp, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (d, slow) = with_slow_box(tmp.path());
+            let mut mem = Memory::default();
+            let id = mem.add("Anna is my sister", Kind::Person, None, true, 1).unwrap().to_string();
+            save_memory(&super::DeviceStore(&d), &mem).unwrap();
+            until_whole(&d);
+            let mut phone = second(&d, &other.path().join("phone"), &slow);
+            // the panel is open, its list read
+            let m = super::Monty::default();
+            super::command(&m, &super::DeviceStore(&d), &json!({ "do": "memory_list" })).unwrap();
+            let mut there: Memory = serde_json::from_slice(&phone.get(MEMORY_FILE).unwrap()).unwrap();
+            there.add("Bob is my brother", Kind::Person, None, true, 2).unwrap();
+            phone.put(MEMORY_FILE, &serde_json::to_vec(&there).unwrap()).unwrap();
+            phone.sync().unwrap();
+            d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+            let_go(&d.dir);
+            slow.hold();
+            let sync = held.then(|| hold_client(&d));
+            let began = std::time::Instant::now();
+            let said = super::command(&m, &super::DeviceStore(&d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).unwrap();
+            let took = began.elapsed();
+            drop(sync);
+            slow.release();
+            assert_eq!(said["notes"][0]["text"], "Anna is my cousin");
+            assert!(took.as_secs() < 5, "held {held}: it waited {took:?}");
+            d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+            let mut all: Vec<String> = load_memory(&super::DeviceStore(&d)).unwrap().notes().iter().map(|n| n.text.clone()).collect();
+            all.sort();
+            assert_eq!(all, ["Anna is my cousin", "Bob is my brother"], "held {held}");
+        }
+    }
+
+    // kept at once during a sync, read back, and joined with another device's
+    #[cfg(unix)]
+    #[test]
+    fn what_it_is_told_waits_for_no_sync() {
+        use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
+        use commonty_monty::persist::{load_memory, MEMORY_FILE};
+        super::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let on = |yes: bool| super::command(&super::Monty::default(), &super::DeviceStore(&d), &json!({ "do": "memory_switch", "on": yes })).unwrap();
+        // a file an older version wrote
+        on(true);
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        with_a_sync_out(&d, || {
+            on(false);
+            assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
+        });
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        assert_eq!(d.with_client(|c| Ok(c.heads_of(MEMORY_FILE).len())).unwrap(), 1);
+        assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
     }
 
     #[test]

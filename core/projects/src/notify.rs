@@ -121,10 +121,43 @@ pub struct Settings {
     pub more: serde_json::Map<String, serde_json::Value>,
 }
 
+// a set two devices changed apart: what one of them put in or took out
+fn each<T: Ord + Clone>(base: &BTreeSet<T>, a: &BTreeSet<T>, b: &BTreeSet<T>) -> BTreeSet<T> {
+    a.union(b).filter(|x| if base.contains(x) { a.contains(x) && b.contains(x) } else { true }).cloned().collect()
+}
+
 impl Settings {
     /// Changed now, by the person
     pub(crate) fn changed(&mut self, now: i64) {
         self.at = after(self.at, now);
+    }
+
+    /// Two devices' settings, both made from `base`: how each kind reaches the
+    /// person, each scope muted and each kind off in one is a choice of its
+    /// own, and the later is asked only where both changed the same one. Said
+    /// a second later than either, so whoever joins by the time takes it whole
+    pub fn joined(base: &Settings, a: &Settings, b: &Settings) -> Settings {
+        if a == b || b == base {
+            return a.clone();
+        }
+        if a == base {
+            return b.clone();
+        }
+        let (old, new) = if (a.at, serde_json::to_string(a).ok()) < (b.at, serde_json::to_string(b).ok()) { (a, b) } else { (b, a) };
+        let mut out = new.clone();
+        for k in base.reach.keys().chain(old.reach.keys()) {
+            if new.reach.get(k) == base.reach.get(k) {
+                match old.reach.get(k) {
+                    Some(r) => drop(out.reach.insert(*k, *r)),
+                    None => drop(out.reach.remove(k)),
+                }
+            }
+        }
+        out.muted = each(&base.muted, &old.muted, &new.muted);
+        out.off = each(&base.off, &old.off, &new.off);
+        both(&mut out.more, &old.more);
+        out.at = new.at.saturating_add(1);
+        out
     }
 
     pub fn reach_of(&self, k: NoteKind) -> Reach {
@@ -382,6 +415,13 @@ impl Personal {
         }
         self.few_shapes();
         both(&mut self.more, &other.more);
+    }
+
+    /// `merge` where the copy both were made from is known
+    pub fn merge_from(&mut self, base: &Personal, other: &Personal) {
+        let settings = Settings::joined(&base.settings, &self.settings, &other.settings);
+        self.merge(other);
+        self.settings = settings;
     }
 
     /// A preview note a writer's device sealed, as this person's phone
@@ -686,6 +726,31 @@ pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reach_and_a_muting_of_two_devices_are_both_kept() {
+        let scope = |id: &str| Scope::Project(id.into());
+        let base = Settings { reach: [(NoteKind::Status, Reach::Inbox)].into(), muted: [scope("old")].into(), at: 1, ..Settings::default() };
+        let (mut a, mut b) = (base.clone(), base.clone());
+        a.reach.insert(NoteKind::Status, Reach::Off);
+        a.muted.insert(scope("a"));
+        a.at = 5;
+        b.reach.insert(NoteKind::Due, Reach::Off);
+        b.muted = [scope("b")].into();
+        b.off.insert((scope("c"), NoteKind::Comments));
+        b.at = 6;
+        let both = Settings { reach: [(NoteKind::Status, Reach::Off), (NoteKind::Due, Reach::Off)].into(), muted: [scope("a"), scope("b")].into(), off: b.off.clone(), at: 7, ..Settings::default() };
+        assert_eq!(Settings::joined(&base, &a, &b), both);
+        assert_eq!(Settings::joined(&base, &b, &a), both, "the other way round");
+        assert_eq!(Settings::joined(&a, &a, &both), both, "joined again");
+        assert_eq!(Settings::joined(&base, &a, &base), a);
+        // the same one changed on both: the later
+        (a.at, a.reach) = (9, [(NoteKind::Due, Reach::Popup)].into());
+        assert_eq!(Settings::joined(&base, &a, &b).reach, [(NoteKind::Due, Reach::Popup)].into());
+        let mut mine = Personal { settings: a.clone(), ..Personal::default() };
+        mine.merge_from(&Personal { settings: base.clone(), ..Personal::default() }, &Personal { settings: b.clone(), ..Personal::default() });
+        assert_eq!(mine.settings, Settings::joined(&base, &a, &b));
+    }
 
     #[test]
     fn file_round_trips_and_refuses_junk() {

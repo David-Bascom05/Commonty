@@ -1746,7 +1746,13 @@ impl Device {
         };
         // the device's state not held while `f` runs: what it reads may be
         // at a box, and every screen asks the state; the other apps told by Lent
-        crate::device::Lent::to(self, out, by, f)
+        let epoch = out.0;
+        crate::device::Lent::to(self, out, by, |c| {
+            if first {
+                self.waiting_first(c, epoch);
+            }
+            f(c)
+        })
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {
