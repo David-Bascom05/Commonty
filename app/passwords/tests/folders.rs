@@ -231,10 +231,10 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     let typed = login(7, "One more", "made-up");
     of_ann.put(&full, &typed, None).unwrap();
     let mut back = Vec::new();
-    let said = give_back(&ann, |e| { back.extend(e.map(|(_, r)| r)); true }).unwrap();
+    let said = give_back(&ann, |e, _| { back.extend(e.map(|(_, r)| r)); true }).unwrap();
     assert!(said.len() == 1 && said[0].contains("this folder is full"), "{said:?}");
     assert_eq!((back.len(), back[0]["login"].clone(), back[0]["_shared"]["folder"].as_str()), (1, typed["login"].clone(), Some(full.as_str())));
-    assert!(give_back(&ann, |_| true).unwrap().is_empty() && !any_waiting(&ann), "once");
+    assert!(give_back(&ann, |_, _| true).unwrap().is_empty() && !any_waiting(&ann), "once");
     // and refused at once where it has
     refresh(&ann).unwrap();
     let f = of_ann.folders().into_iter().find(|f| f.id == full).unwrap();
@@ -343,6 +343,21 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     let both: BTreeSet<String> = ["Gate", "Gate (changed at the same time)"].iter().flat_map(|n| passwords(&ann, n)).map(|p| p.as_str().unwrap().to_string()).collect();
     assert_eq!(both, BTreeSet::from(["ann's".to_string(), "ravi's".to_string()]));
 
+    // one's own made a shared one: said to be there only once it is, and once
+    let own = json!({ "id": "own-1", "mark": "m" });
+    away(true);
+    of_ravi.share(&folder, &at(login(22, "Bike", "own"), 15), &own).unwrap();
+    let _ = carry(&ravi);
+    assert_eq!((passwords(&ravi, "Bike"), of_ravi.moved().len()), (vec![json!("own")], 0));
+    // changed before it is there: still made from that one
+    of_ravi.put(&folder, &at(login(22, "Bike", "own-2"), 16), Some(&json!("2026-12-15T10:00:00.000Z"))).unwrap();
+    away(false);
+    carry(&ravi).unwrap();
+    let moved = of_ravi.moved();
+    assert_eq!((moved.len(), moved[0]["id"].as_str(), any_waiting(&ravi), passwords(&ravi, "Bike")), (1, Some("own-1"), false, vec![json!("own-2")]));
+    of_ravi.settled(&moved[0]);
+    assert!(of_ravi.moved().is_empty());
+
     // typed with no connection, and taken off before there is one: it comes back below
     away(true);
     of_ravi.put(&folder, &login(21, "Shed", "kept-for-ravi"), None).unwrap();
@@ -371,7 +386,7 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     away(false);
     carry(&ravi).unwrap();
     let mut back = Vec::new();
-    let said = give_back(&ravi, |e| { back.extend(e.map(|(_, r)| r)); true }).unwrap();
+    let said = give_back(&ravi, |e, own| { assert!(own.is_null()); back.extend(e.map(|(_, r)| r)); true }).unwrap();
     assert_eq!((said, back.len()), (vec!["You can no longer change the shared folder this was typed in.".to_string()], 1));
     assert_eq!((back[0]["name"].as_str(), back[0]["login"]["password"].as_str(), back[0].get("id")), (Some("Shed"), Some("kept-for-ravi"), None));
     refresh(&ravi).unwrap();

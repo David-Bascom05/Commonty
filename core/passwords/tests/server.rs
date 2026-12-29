@@ -42,7 +42,7 @@ struct IconHost {
 }
 
 /// Shared folders' side: a folder at Write from one account, one at Read from another
-struct FakeShared(Mutex<Vec<commonty_passwords::sharing::Folder>>);
+struct FakeShared(Mutex<Vec<commonty_passwords::sharing::Folder>>, Mutex<Vec<Value>>, std::sync::atomic::AtomicBool);
 
 impl Default for FakeShared {
     fn default() -> Self {
@@ -51,7 +51,7 @@ impl Default for FakeShared {
         FakeShared(Mutex::new(vec![
             Folder { id: "11111111-aaaa-4aaa-8aaa-111111111111".into(), name: "Family".into(), account: "ben".into(), account_name: "ben".into(), rung: Rung::Write, unread: 0, items: vec![item("aaaaaaaa-0000-4000-8000-000000000001", "Netflix")] },
             Folder { id: "22222222-bbbb-4bbb-8bbb-222222222222".into(), name: "Team".into(), account: "cat".into(), account_name: "cat".into(), rung: Rung::Read, unread: 0, items: vec![item("bbbbbbbb-0000-4000-8000-000000000002", "Wiki")] },
-        ]))
+        ]), Mutex::default(), Default::default())
     }
 }
 
@@ -75,6 +75,18 @@ impl commonty_passwords::sharing::Shared for FakeShared {
         f.items.retain(|r| r["id"] != record["id"]);
         f.items.push(record.clone());
         Ok(record)
+    }
+    // (the test says when it is in its folder: the last field)
+    fn share(&self, folder: &str, record: &Value, own: &Value) -> Result<Value, String> {
+        let r = self.put(folder, record, None)?;
+        self.1.lock().unwrap().push(own.clone());
+        Ok(r)
+    }
+    fn moved(&self) -> Vec<Value> {
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) { self.1.lock().unwrap().clone() } else { vec![] }
+    }
+    fn settled(&self, own: &Value) {
+        self.1.lock().unwrap().retain(|o| o != own);
     }
     fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String> {
         self.put(folder, record, None)
@@ -2050,8 +2062,30 @@ fn a_refused_move_loses_nothing() {
     item = mine().unwrap();
     item["notes"] = "short".into();
     api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    let there = go().unwrap();
+    assert_ne!(there["id"], id, "an entry of its own there");
+    assert_eq!((there["login"]["password"].as_str(), there["deletedDate"].clone()), (Some("made-up"), Value::Null));
+    // in Trash, and no further, while the shared one is on its way
+    assert!(mine().unwrap()["deletedDate"].is_string() && mine().is_some());
+    assert!(go().is_err(), "one in Trash is not shared");
+    let is_there = |yes: bool| d.host.shared.2.store(yes, std::sync::atomic::Ordering::SeqCst);
+    // brought back meanwhile: the person's again, whatever arrives
+    api.screen(&json!({ "do": "trash", "id": id, "on": false })).unwrap();
+    is_there(true);
+    assert_eq!(mine().unwrap()["deletedDate"], Value::Null);
+    assert!(d.host.shared.1.lock().unwrap().is_empty());
+    // shared again: it goes for good once the shared one is there
+    is_there(false);
     go().unwrap();
-    assert!(mine().is_none(), "moved once it is taken");
+    assert!(mine().unwrap()["deletedDate"].is_string());
+    let own = d.host.shared.1.lock().unwrap()[0].clone();
+    // refused by its folder: back where it was
+    assert!(api.move_back(&own) && mine().unwrap()["deletedDate"].is_null());
+    assert!(!api.move_back(&own), "once");
+    d.host.shared.1.lock().unwrap().clear();
+    go().unwrap();
+    is_there(true);
+    assert!(mine().is_none(), "moved once it is there");
 }
 
 // An app moves an entry into a shared folder with its own copy of it, and the person's own then goes:

@@ -940,7 +940,8 @@ impl PasswordsExt for Device {
             // what a shared folder refused comes back as an unfinished entry, and is told once
             Some("draftRead") => {
                 let api = p.api().ok_or("the app is still starting")?;
-                let keep = |e: Option<(&str, serde_json::Value)>| e.is_none_or(|(name, item)| api.draft(&self.dir, &serde_json::json!({ "do": "draftKeep", "name": name, "item": item })).is_ok());
+                // moved there, and not changed since: the person's own comes back out of Trash
+                let keep = |e: Option<(&str, serde_json::Value)>, own: &serde_json::Value| (own.is_object() && api.move_back(own) && own["edited"] != true) || e.is_none_or(|(name, item)| api.draft(&self.dir, &serde_json::json!({ "do": "draftKeep", "name": name, "item": item })).is_ok());
                 let said = if api.is_open() { crate::folders::give_back(self, keep).unwrap_or_default() } else { vec![] };
                 let mut found = api.draft(&self.dir, action)?;
                 if !said.is_empty() {
@@ -1853,6 +1854,21 @@ mod tests {
         let read = ask(json!({ "do": "draftRead" }));
         assert_eq!((read["said"].clone(), read["drafts"].as_array().unwrap().len()), (Value::Null, 3));
         ask(json!({ "do": "draftDrop", "name": "refused-1" }));
+        // one that was made from the person's own, now in Trash: that one is back where it
+        // was, and what was changed since is an unfinished entry beside it
+        for (edited, drafts) in [(false, 0), (true, 1)] {
+            let own = ask(json!({ "do": "save", "item": { "type": 1, "name": "Bike", "login": { "password": "made-up-4" } } }));
+            // (as it is in storage: the answer has its version too)
+            let mark = commonty_passwords::api::mark(&Vault::load(s).unwrap().items[own["id"].as_str().unwrap()]);
+            ask(json!({ "do": "trash", "id": own["id"], "on": true }));
+            crate::folders::keep_waiting(d, vec![json!({ "folder": "f", "id": "j", "record": { "id": "j", "type": 1, "name": "Bike" }, "seen": [], "beside": "refused-2", "why": "no room", "own": { "id": own["id"], "mark": mark, "edited": edited } })]).unwrap();
+            let read = ask(json!({ "do": "draftRead" }));
+            assert_eq!((read["said"].clone(), read["drafts"].as_array().unwrap().iter().filter(|x| x["name"] == "refused-2").count()), (json!(["no room"]), drafts));
+            let items = ask(json!({ "do": "items" }))["items"].clone();
+            assert!(items.as_array().unwrap().iter().any(|r| r["id"] == own["id"] && r["deletedDate"].is_null()));
+            ask(json!({ "do": "draftDrop", "name": "refused-2" }));
+            ask(json!({ "do": "purge", "id": own["id"] }));
+        }
         // closed: they cannot be saved now, nor are they lost
         ask(json!({ "do": "close" }));
         let v = ask(json!({ "do": "turn", "on": false }));

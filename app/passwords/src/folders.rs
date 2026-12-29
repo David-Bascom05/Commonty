@@ -46,7 +46,9 @@ type Kept = Value;
 /// A change on its way into its folder: `folder` and the entry's `id`, the
 /// `record` (null: deleted for good), `seen` (the dates of the versions it was
 /// made on: the folder's, then this device's own still on their way), `beside` (the
-/// id it takes next to what somebody else wrote), `since` when, and `why` once it was refused
+/// id it takes next to what somebody else wrote), `since` when, and `why` once it was refused. `own`: the member's own entry it was
+/// made from, which lies in Trash meanwhile; once this one is in the folder that alone
+/// is kept, with `moved`, until the own one is gone too (`Shared::moved`)
 type Waiting = Value;
 
 // the folders, and what waits; None: not read from this device yet in this sitting
@@ -399,15 +401,20 @@ pub(crate) fn keep_waiting(d: &Device, list: Vec<Waiting>) -> Result<(), String>
     Ok(())
 }
 
+// still to go into its folder
+fn to_go(w: &Waiting) -> bool {
+    w["why"].is_null() && w["moved"] != true
+}
+
 /// Whether a change is still to go into its folder
 pub fn any_waiting(d: &Device) -> bool {
-    waiting(d).is_ok_and(|l| l.iter().any(|w| w["why"].is_null()))
+    waiting(d).is_ok_and(|l| l.iter().any(to_go))
 }
 
 /// The folders as last read, with this device's own changes made in them
 pub fn shown(d: &Device) -> Vec<Kept> {
     let mut all = kept(d);
-    for w in waiting(d).unwrap_or_default().iter().filter(|w| w["why"].is_null()) {
+    for w in waiting(d).unwrap_or_default().iter().filter(|w| to_go(w)) {
         let Some(items) = all.iter_mut().find(|f| f["id"] == w["folder"]).and_then(|f| f["items"].as_array_mut()) else { continue };
         items.retain(|i| i["item"]["id"] != w["id"]);
         if !w["record"].is_null() {
@@ -438,23 +445,28 @@ fn item_in<'a>(f: &'a Kept, id: &str) -> Option<&'a Value> {
 
 // One more change waits, in the place of an earlier one to the same entry: that one's
 // date is among those it was made on, for it may be in the folder already
-fn wait_for(d: &Device, folder: &str, id: &str, record: Value, opened: Option<&Value>) -> Result<(), String> {
+fn wait_for(d: &Device, folder: &str, id: &str, record: Value, opened: Option<&Value>, own: Option<&Value>) -> Result<(), String> {
     let mut list = waiting(d)?;
-    let at = list.iter().position(|w| w["folder"] == folder && w["id"] == id && w["why"].is_null());
+    let at = list.iter().position(|w| w["folder"] == folder && w["id"] == id && to_go(w));
+    let mut own = own.cloned().unwrap_or(Value::Null);
     let seen = match at.map(|i| list.remove(i)) {
         Some(mut w) => {
             let mut seen = w["seen"].take().as_array().cloned().unwrap_or_default();
             seen.extend(w["record"].get("revisionDate").cloned());
+            own = w["own"].take();
+            if own.is_object() {
+                own["edited"] = true.into();
+            }
             seen
         }
         None => opened.into_iter().cloned().collect(),
     };
-    list.push(json!({ "folder": folder, "id": id, "record": record, "seen": seen, "beside": commonty_passwords::keys::uuid(), "since": now(), "why": null }));
+    list.push(json!({ "folder": folder, "id": id, "record": record, "seen": seen, "beside": commonty_passwords::keys::uuid(), "since": now(), "why": null, "own": own }));
     keep_waiting(d, list)
 }
 
 // an entry made or changed: kept here, shown at once, in its folder when it can
-fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
+fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>, own: Option<&Value>) -> Result<Value, String> {
     let id = record["id"].as_str().ok_or("an item has an id")?;
     fits(record)?;
     let _one = turn(&WAITS);
@@ -470,7 +482,7 @@ fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Resu
     if item_in(&f, new).is_none() && held("items") + held("bad") >= TAKES {
         return Err(full());
     }
-    wait_for(d, folder, new, r.clone(), if new == id { opened } else { None })?;
+    wait_for(d, folder, new, r.clone(), if new == id { opened } else { None }, own)?;
     Ok(r)
 }
 
@@ -480,13 +492,13 @@ fn take_out(d: &Device, folder: &str, item: &str, opened: &Value) -> Result<(), 
     let f = to_change(d, folder, item)?;
     match item_in(&f, item) {
         Some(o) if o["revisionDate"] != *opened => Err("somebody else changed it meanwhile: look at it again first".into()),
-        Some(_) => wait_for(d, folder, item, Value::Null, Some(opened)),
+        Some(_) => wait_for(d, folder, item, Value::Null, Some(opened), None),
         None => Ok(()),
     }
 }
 
-// One of the member's own put into a folder: only once it is there may the own one
-// go, so this waits for it
+// One of the member's own that a Bitwarden app puts into a folder: the app is told
+// when it is there, and only then the own one goes
 fn move_in(d: &Device, folder: &str, record: &Value) -> Result<Value, String> {
     let ns = space_of(folder)?;
     let file = file_of(record["id"].as_str().ok_or("an item has an id")?)?;
@@ -591,7 +603,7 @@ fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting]) -> Result<(Vec<(Wait
 /// time. Whether anything is different for the person
 pub fn carry(d: &Device) -> Result<bool, String> {
     let _one = turn(&CARRYING);
-    let list: Vec<Waiting> = waiting(d)?.into_iter().filter(|w| w["why"].is_null()).collect();
+    let list: Vec<Waiting> = waiting(d)?.into_iter().filter(to_go).collect();
     let folders: std::collections::BTreeSet<&str> = list.iter().filter_map(|w| w["folder"].as_str()).collect();
     let (mut came, mut out) = (false, Ok(()));
     for id in folders {
@@ -613,7 +625,9 @@ pub fn carry(d: &Device) -> Result<bool, String> {
                 (given_up, its.iter().map(|w| (*w).clone()).collect())
             }
         };
-        came |= !refused.is_empty();
+        let went = |w: &Waiting| !later.contains(w) && !refused.iter().any(|(r, _)| r == w);
+        let moved: Vec<Waiting> = its.iter().filter(|w| went(w) && w["own"].is_object()).map(|w| json!({ "folder": id, "own": w["own"], "moved": true })).collect();
+        came |= !refused.is_empty() || !moved.is_empty();
         let _one = turn(&WAITS);
         let mut left = waiting(d)?;
         // one changed again meanwhile waits on, made on what just went
@@ -626,15 +640,17 @@ pub fn carry(d: &Device) -> Result<bool, String> {
                 w["why"] = why.clone().into();
             }
         }
+        // one changed again meanwhile says itself what it was made from
+        left.extend(moved.into_iter().filter(|m| !left.iter().any(|w| w["own"]["id"] == m["own"]["id"])).collect::<Vec<_>>());
         keep_waiting(d, left)?;
     }
     out.map(|()| came)
 }
 
 /// The changes a folder refused, each given back once: `take` has the name and the entry
-/// for an unfinished one (none for a delete), and says whether it is kept there; then it
+/// for an unfinished one (none for a delete), and the own entry it was made from, and says whether it is kept there; then it
 /// waits here no more. Why, for each
-pub fn give_back(d: &Device, mut take: impl FnMut(Option<(&str, Value)>) -> bool) -> Result<Vec<String>, String> {
+pub fn give_back(d: &Device, mut take: impl FnMut(Option<(&str, Value)>, &Value) -> bool) -> Result<Vec<String>, String> {
     // (`take` has the server's own turn, in which a write takes `WAITS`: never both here)
     let (mut given, mut said) = (Vec::new(), Vec::new());
     for w in waiting(d)? {
@@ -656,7 +672,7 @@ pub fn give_back(d: &Device, mut take: impl FnMut(Option<(&str, Value)>) -> bool
             }
             (name, r)
         });
-        if take(entry) {
+        if take(entry, &w["own"]) {
             said.push(why.to_string());
             given.push(w);
         }
@@ -716,7 +732,24 @@ impl Shared for Folders {
         }).collect()
     }
     fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
-        self.with(|d| put(d, folder, record, opened).inspect(|_| crate::passwords::carry_shared(d))).unwrap_or(Err("locked".into()))
+        self.with(|d| put(d, folder, record, opened, None).inspect(|_| crate::passwords::carry_shared(d))).unwrap_or(Err("locked".into()))
+    }
+    fn share(&self, folder: &str, record: &Value, own: &Value) -> Result<Value, String> {
+        self.with(|d| put(d, folder, record, None, Some(own)).inspect(|_| crate::passwords::carry_shared(d))).unwrap_or(Err("locked".into()))
+    }
+    fn moved(&self) -> Vec<Value> {
+        self.with(waiting).and_then(Result::ok).unwrap_or_default().into_iter().filter(|w| w["moved"] == true).map(|mut w| w["own"].take()).collect()
+    }
+    fn settled(&self, own: &Value) {
+        let done = self.with(|d| {
+            let _one = turn(&WAITS);
+            let mut now = waiting(d)?;
+            now.retain(|w| !(w["moved"] == true && w["own"] == *own));
+            keep_waiting(d, now)
+        });
+        if let Some(Err(e)) = done {
+            eprintln!("passwords: an entry that was moved is looked at again: {e}");
+        }
     }
     fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String> {
         self.with(|d| move_in(d, folder, record)).unwrap_or(Err("locked".into()))

@@ -504,8 +504,10 @@ Commonty decides; Bitwarden displays.
   folder refuses (the person may no longer change it, or there is no room) comes
   back once as an unfinished entry that says why, and so does what it did not take
   in a day for another reason than that nobody answered or it is not ready
-  (`away::for_now`). Only moving an entry of one's
-  own into a folder waits for the folder: the own one goes when it is there.
+  (`away::for_now`). So does an entry of one's own put into a folder: a new entry
+  there at once, and the own one in Trash until the shared one is on a box; then it
+  goes for good, unless it was brought back or changed since. Refused, it comes back
+  out of Trash. A Bitwarden app that moves one is told when it is there.
 - A change says which version it was made on (`revisionDate`, as with one's own
   entries). Where somebody else changed the entry since, theirs stays and this
   one goes beside it, named "(changed at the same time)"; deleted for good is
@@ -547,12 +549,12 @@ Commonty decides; Bitwarden displays.
 
   The organisation keys are the device's own (Keys and unlock), sent to the
   apps sealed to the device's RSA key.
-- Moving an item into a shared folder in a Bitwarden app (`/share`) or in
-  the Passwords screen writes the record into the folder's namespace and
-  deletes it from the vault, in that order. An app sends its own copy of the
-  entry: one that has not seen the newest version is refused, and so is one
-  that does not say which it saw and leaves out anything the entry has. An
-  entry with attached files is not moved.
+- Moving an item into a shared folder in a Bitwarden app (`/share`) writes the
+  record into the folder's namespace and deletes it from the vault, in that
+  order. An app sends its own copy of the entry: one that has not seen the
+  newest version is refused, and so is one that does not say which it saw and
+  leaves out anything the entry has. An entry with attached files is not moved,
+  here or in the Passwords screen.
 - Removing someone, or narrowing their grant below Read, moves the
   namespace to a new epoch they never get, at once; their devices drop the
   collection at the next sync. What they synced before, they keep. The

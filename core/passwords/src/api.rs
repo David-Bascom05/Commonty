@@ -208,6 +208,21 @@ fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
     Ok(())
 }
 
+/// What an entry says, wherever it lies: its folder, its star, its dates in and out of Trash left out
+pub fn mark(r: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let mut r = r.clone();
+    if let Some(m) = r.as_object_mut() {
+        m.retain(|k, _| !matches!(k.as_str(), "folderId" | "favorite" | "revisionDate" | "deletedDate"));
+    }
+    Sha256::digest(r.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// whether the own entry `own` names lies in Trash as it was shared
+fn moved_from(o: &Open, own: &Value) -> bool {
+    own["id"].as_str().and_then(|id| o.vault.items.get(id)).is_some_and(|r| r["deletedDate"].is_string() && own["mark"] == mark(r).as_str())
+}
+
 impl Api {
     pub fn new(host: Arc<dyn Host>) -> Api {
         Api { host, inner: Mutex::new(Inner::default()), hub: Hub::default(), minutes: Mutex::new(crate::DEFAULT_STAY_OPEN), base: Mutex::new(String::new()), opening: Default::default() }
@@ -468,8 +483,34 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
-    // The screen's writes into the shared folders. A move waits for a box: nothing
-    // else of Passwords waits with it
+    // The own entries whose shared ones are in their folders by now go for good: out of
+    // Trash, and as they were shared. One brought back or changed since is the person's again
+    fn settle_moves(&self, o: &mut Open) {
+        let Some(sh) = self.host.shared() else { return };
+        for own in sh.moved() {
+            let id = own["id"].as_str().unwrap_or_default();
+            if moved_from(o, &own) {
+                let store = o.store.clone();
+                if let Err(e) = o.vault.purge(store.as_ref(), id) {
+                    eprintln!("passwords: an entry that was moved stays in Trash for now: {e}");
+                    continue;
+                }
+                self.hub.sync_vault(&o.keys.user);
+            }
+            sh.settled(&own);
+        }
+    }
+
+    /// An entry its shared folder refused comes back out of Trash, if it is there as it
+    /// was shared
+    pub fn move_back(&self, own: &Value) -> bool {
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut().filter(|o| moved_from(o, own)) else { return false };
+        let store = o.store.clone();
+        o.vault.trash(store.as_ref(), own["id"].as_str().unwrap_or_default(), false).is_ok()
+    }
+
+    // The screen's writes into the shared folders
     fn shared_screen(&self, action: &Value) -> Result<Value, String> {
         let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
         let sh = self.host.shared().ok_or("no folders are shared with you")?;
@@ -516,28 +557,28 @@ impl Api {
                 r["revisionDate"] = after(&r["revisionDate"]);
                 sh.put(&f.id, &r, Some(&action["revisionDate"]))?
             }
-            // one of the member's own put into a shared folder: written there first, then taken from the
-            // vault, unless it was changed meanwhile
+            // one of the member's own put into a shared folder: a new entry there, and the own one in
+            // Trash until the shared one is in its folder (`settle_moves`)
             Some("sharedMove") => {
                 let id = id()?;
-                let (mut r, store) = {
-                    let i = self.inner();
-                    let o = i.open.as_ref().ok_or("Passwords is closed")?;
-                    (o.vault.items.get(&id).cloned().ok_or("no such item")?, o.store.clone())
-                };
+                let r = self.inner().open.as_ref().ok_or("Passwords is closed")?.vault.items.get(&id).filter(|r| !r["deletedDate"].is_string()).cloned().ok_or("no such item")?;
                 if !crate::vault::attachments(&r).is_empty() {
                     return Err("take its attached files off first: a shared folder keeps none".into());
                 }
                 let f = folder()?;
-                let was = r["revisionDate"].clone();
-                r["folderId"] = Value::Null;
-                r["favorite"] = false.into();
-                crate::sharing::check(&r)?;
-                let there = sh.move_in(&f.id, &r)?;
+                let mut new = r.clone();
+                new["id"] = crate::keys::uuid().into();
+                new["folderId"] = Value::Null;
+                new["favorite"] = false.into();
+                crate::sharing::check(&new)?;
+                let there = sh.share(&f.id, &new, &json!({ "id": id, "mark": mark(&r) }))?;
                 let mut i = self.inner();
-                let o = i.open.as_mut().ok_or("Passwords is closed")?;
-                if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
-                    o.vault.purge(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                if let Some(o) = i.open.as_mut().filter(|o| o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == r["revisionDate"])) {
+                    let store = o.store.clone();
+                    // it is shared: one that stays among the own ones is not that one's failure
+                    if let Err(e) = o.vault.trash(store.as_ref(), &id, true) {
+                        eprintln!("passwords: an entry was shared, and one's own stays: {e}");
+                    }
                 }
                 there
             }
@@ -579,6 +620,7 @@ impl Api {
         let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
         let out = match action["do"].as_str() {
             Some("items") => {
+                self.settle_moves(o);
                 let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
                     r["editable"] = editable.into();
                     // a form opened from it says so when it is saved

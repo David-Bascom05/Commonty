@@ -74,6 +74,7 @@ crate::api: impl Api :: pub fn has_trash(&self) -> bool
 crate::api: impl Api :: pub fn is_open(&self) -> bool
 crate::api: impl Api :: pub fn leaked(&self, wanted: &[crate::leaks::Hash], ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<(Vec<crate::leaks::Hash>, bool, Option<String>), String>
 crate::api: impl Api :: pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
+crate::api: impl Api :: pub fn move_back(&self, own: &Value) -> bool
 crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
 crate::api: impl Api :: pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String>
 crate::api: impl Api :: pub fn open_now(&self) -> bool
@@ -90,6 +91,7 @@ crate::api: impl Handler for Api
 crate::api: impl<R: std::io::Read> std::io::Read for Counting<'_, R>
 crate::api: pub const VERSION: &str
 crate::api: pub fn home_org_id(user: &str) -> String
+crate::api: pub fn mark(r: &Value) -> String
 crate::api: pub fn multipart_data<'a>(content_type: &str, body: &'a[u8]) -> Option<&'a[u8]>
 crate::api: pub fn multipart_range(content_type: &str, body: &mut Spool) -> Option<(u64, u64)>
 crate::api: pub struct Api
@@ -502,7 +504,10 @@ crate::sharing: pub trait Shared: Send + Sync
 crate::sharing: pub trait Shared: Send + Sync :: fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String>
 crate::sharing: pub trait Shared: Send + Sync :: fn folders(&self) -> Vec<Folder>
 crate::sharing: pub trait Shared: Send + Sync :: fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String>
+crate::sharing: pub trait Shared: Send + Sync :: fn moved(&self) -> Vec<Value>
 crate::sharing: pub trait Shared: Send + Sync :: fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String>
+crate::sharing: pub trait Shared: Send + Sync :: fn settled(&self, own: &Value)
+crate::sharing: pub trait Shared: Send + Sync :: fn share(&self, folder: &str, record: &Value, own: &Value) -> Result<Value, String>
 crate::sso: #[derive(Debug, Clone)] pub struct Ask
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub app: App
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub challenge: String
