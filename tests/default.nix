@@ -1133,6 +1133,9 @@ in
   android-vpn-vm = vpnTrial "33" android.emulatorSdk "";
   # its part on names, on the oldest Android the app runs on
   android-9-names-vm = vpnTrial "28" android.oldSdk "names";
+  # and where Android names its own network to an app
+  android-12-names-vm = vpnTrial "31" android.middleSdk "names";
+  android-13-names-vm = vpnTrial "33" android.emulatorSdk "names";
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator

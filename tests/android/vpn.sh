@@ -240,6 +240,11 @@ answer "and our own still" "$(phone "ping -c1 -W1 desk.internal" | head -1); ask
 beside() { tell Net servers | tr ' ' '\n' | grep -qvE '^($|wlan|tun)'; }
 root "settings put global mobile_data_always_on 1"
 phone "cmd connectivity airplane-mode disable; svc data enable" >&2
+# the emulator's own carrier, told that the phone is at home on it
+for t in "gsm voice home" "gsm data home" "gsm status"; do
+  # shellcheck disable=SC2086
+  timeout 20 "$adb" emu $t >&2 < /dev/null || true
+done
 if most=90 until_ok "the carrier's network beside the Wi-Fi" beside; then
   phone "cmd netpolicy set metered-network AndroidWifi true; cmd netpolicy set metered-network \\\"AndroidWifi\\\" true" >&2
   # a newer Android leaves the Wi-Fi at that, and joins it again as told
@@ -253,6 +258,8 @@ if most=90 until_ok "the carrier's network beside the Wi-Fi" beside; then
   passes "a metered Wi-Fi beside the carrier's network" direct
 else
   wrong=$((wrong + 1)); say "it could not be asked: this emulator has no carrier's network"
+  phone "ip -o link; dumpsys ethernet | head -40; pm list features | grep -E 'ethernet|usb.host|telephony'; ls /vendor/lib64 /vendor/bin | grep -iE 'ril|modem'; logcat -d -b radio -v brief | tail -40" | cut -c1-200 >&2
+  grep -iE 'modem|sim|radio' emulator.log | head -20 >&2 || true
   phone "ip -o addr; getprop | grep -E 'gsm|telephony|radio' | head -30; settings get global mobile_data; dumpsys telephony.registry | grep -m8 -iE 'mDataConnectionState|mServiceState'" | cut -c1-300 >&2
 fi
 root "settings put global mobile_data_always_on 0"
