@@ -10461,6 +10461,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
@@ -10568,10 +10572,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";

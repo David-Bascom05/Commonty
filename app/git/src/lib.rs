@@ -16,6 +16,7 @@ mod e2e_keys;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+mod left;
 pub mod beside;
 pub mod ci;
 #[cfg(all(test, unix))]
@@ -59,6 +60,9 @@ impl Service for Git {
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         git_here::kept_files(device, id)
+    }
+    fn after_sync(&self, device: &Device) {
+        left::look(device);
     }
 }
 

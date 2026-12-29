@@ -1,5 +1,5 @@
 // Mail: folders, the list and the message, opened and searched in the app;
-// writing, saved by itself as drafts; the member's addresses. HTML mail shows only in the page's one
+// writing, saved by itself as drafts. HTML mail shows only in the page's one
 // frame, as the app cleaned it, and a link leaves for the browser only
 // after the person says yes to its real host
 "use strict";
@@ -191,7 +191,7 @@ export const mail = {
     drawReader();
     document.addEventListener("keydown", onKey);
     $("header").addEventListener("input", onTyped);
-    load().then(() => { if (p.act) fromNotice(p); else if (p.open) open(p.open); });
+    load().then(() => (p.act ? fromNotice(p) : p.open ? open(p.open) : null)).finally(() => p.did?.());
     if (!p.open && !p.query) resume(screen);
     return root;
   },
@@ -251,7 +251,7 @@ function picks() {
     { heading: "Addresses" },
     ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
     ...(plain ? [] : [{ label: "Whole inbox", onpick: () => pick({}) }]),
-    "-", { label: "Manage addresses", icon: "at", onpick: () => go("addresses") },
+    "-", { label: "Manage addresses", icon: "at", onpick: () => go("mailSettings") },
     { heading: "All mail" }, device.item(ALL_MAIL),
   ];
 }
@@ -337,7 +337,7 @@ function drawFolders() {
     el("div", { className: "rule" }),
     el("span", { className: "head", text: "Addresses" }),
     ...(screen.addresses ?? []).map((a) => item(full(a), "at", view.to === a, () => pick({ to: a }), 0, "small addr")),
-    item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"),
+    item("Manage addresses", "plus", false, () => go("mailSettings"), 0, "small manage"),
     el("div", { className: "rule" }),
     el("span", { className: "head", text: "All mail" }),
     screen.keepAll ??= device.button(ALL_MAIL));
@@ -559,11 +559,11 @@ async function fromNotice({ open: id, act }) {
   if (!entryFor(id)) await takeIn();
   if (screen !== mine) return;
   const e = entryFor(id);
-  if (act === "archive" && e) { if (!archived(e)) putAway(e); return; }
+  if (act === "archive" && e) { if (!archived(e)) await putAway(e); return; }
   await open(id);
   if (screen !== mine || mine.message?.entry.id !== id) return;
   if (act === "reply") reply();
-  if (act === "archive" && !archived(mine.message.entry)) putAway(mine.message.entry);
+  if (act === "archive" && !archived(mine.message.entry)) await putAway(mine.message.entry);
 }
 
 // `from`: the rows from there on are added, those above stay as they are
@@ -1658,8 +1658,10 @@ function writer(p, over, under = null) {
     let sends = null;
     // the message it answers
     let answers = p.answers ?? null;
+    // it waits, or goes by itself: until it is changed
+    let goes = false;
 
-    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers });
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers, goes });
     // the signature it was given: with nothing but that, nothing is written yet
     let signed = "";
     const bare = (words) => !words.trim() || words === signed;
@@ -1708,7 +1710,7 @@ function writer(p, over, under = null) {
       mine.hurry = true;
       return keeper.now();
     };
-    const changed = () => { if (sends) notThen(); keeper.changed(); };
+    const changed = () => { if (sends) notThen(); goes = false; keeper.changed(); };
     for (const f of [to, cc, bcc, subject, body]) f.addEventListener("input", changed);
     // what was said of the people before is not so of these
     for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
@@ -1811,6 +1813,7 @@ function writer(p, over, under = null) {
       begun = d.begun ?? null;
       filesOf = d.filesOf ?? null;
       answers = d.answers ?? null;
+      goes = Boolean(d.goes);
       sends = d.waits ? null : d.sends ?? null;
       drawTimed();
       drawAttached();
@@ -2096,56 +2099,4 @@ export const compose = {
     if (services.includes("mail")) writing?.reload();
   },
   back() { writing?.close(); return true; },
-};
-
-// the member's addresses: the username and its aliases, each on or off
-export const addresses = {
-  frame: "app",
-  service: "Mail",
-  settings: "mailSettings",
-  sub: true,
-  render() {
-    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => "abcdefghjkmnpqrstvwxyz23456789"[b % 30]).join("");
-    const list = el("div");
-    const problem = el("c-notice", { tone: "warn", hidden: true, className: "problem" });
-    const name = el("c-field", { id: "alias-name", label: "New address", placeholder: "shopping", autofocus: true });
-    const own = () => el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), el("c-badge", { text: "Main" }));
-    const draw = async () => {
-      const coming = el("div", { className: "addr-row" }, el("span", { className: "c-spin" }));
-      list.replaceChildren(own(), coming);
-      let aliases;
-      try { aliases = await invoke("mail", { action: { do: "aliases" } }); }
-      catch (e) { coming.remove(); problem.failure = e; problem.hidden = false; return; }
-      list.replaceChildren(
-        own(),
-        ...aliases.map((a) => {
-          const t = el("c-toggle", { label: `${a.name}@${status.mailDomain}`, checked: a.on });
-          t.addEventListener("change", async (e) => {
-            try { await invoke("mail", { action: { do: "switchAlias", name: a.name, on: e.detail } }); toast(e.detail ? "Address on" : "Address off"); }
-            catch (err) { t.checked = !e.detail; fail(err); }
-          });
-          return el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${a.name}@${status.mailDomain}` }), t);
-        }));
-    };
-    const make = el("form", { className: "addr-form", noValidate: true },
-      name, el("span", { className: "suffix", text: `.${suffix}@${status.mailDomain}` }),
-      el("c-button", { label: "Make address", type: "submit" }));
-    make.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      problem.hidden = true;
-      const prefix = name.value.trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9-]{0,30}$/u.test(prefix)) { problem.text = "Letters, numbers and hyphens."; problem.hidden = false; return; }
-      try {
-        await invoke("mail", { action: { do: "makeAlias", name: `${prefix}.${suffix}` } });
-        toast(`${prefix}.${suffix}@${status.mailDomain} made`);
-        go("addresses");
-      } catch (err) { problem.failure = err; problem.hidden = false; }
-    });
-    draw();
-    return el("div", { className: "addresses" },
-      el("button", { type: "button", className: "back-link", onclick: () => go("mail") }, icon("back"), "Mail"),
-      el("h1", { text: "Mail addresses" }),
-      el("div", { className: "card" }, make, problem, list));
-  },
-  back() { go("mail"); return true; },
 };

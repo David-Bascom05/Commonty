@@ -1205,18 +1205,30 @@ export const photoShared = {
       const there = new Set((v?.entries ?? []).map((e) => e.id));
       const o = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } });
       if (!base) await ready();
-      const months = [o.first?.entries ?? []];
-      for (const s of o.summary.slice(1, 6)) months.push(await month("timeline", s.month));
-      for (const e of months.flat()) {
-        if (there.has(e.id)) continue;
+      const show = (entries) => pickGrid.append(...entries.filter((e) => !there.has(e.id)).map((e) => {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick: () => {
           if (chosen.has(e.id)) chosen.delete(e.id); else chosen.add(e.id);
           b.classList.toggle("picked", chosen.has(e.id));
           go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
         squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
-        pickGrid.append(b);
-      }
+        return b;
+      }));
+      // the newest at once; a month before them as the last of these comes near
+      // (thousands made together held the page for a second)
+      const before = o.summary.slice(1, 6);
+      const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { near.disconnect(); older(); } }, { rootMargin: "1200px 0px" });
+      const older = async () => {
+        const next = before.shift();
+        if (!next) return;
+        const entries = await month("timeline", next.month);
+        if (pickGrid.isConnected) more(entries);
+      };
+      const more = (entries) => {
+        show(entries);
+        if (pickGrid.lastChild) near.observe(pickGrid.lastChild); else older();
+      };
+      more(o.first?.entries ?? []);
     }
 
     function draw() {
