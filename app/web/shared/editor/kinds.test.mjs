@@ -13,7 +13,7 @@ test("a command is found by any word a person would try", () => {
     todo: ["check", "checkbox", "Checkbox", "todo", "to-do", "to do", "task", "tick", "checklist", "todo list"],
     bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps", "numbered list"], toggle: ["toggle", "fold", "collapse"],
     quote: ["quote", "blockquote"], callout: ["callout", "note", "tip", "info"], code: ["code", "snippet"], divider: ["divider", "line", "rule", "separator"],
-    toc: ["contents", "toc", "outline", "table of contents"],
+    toc: ["contents", "toc", "outline", "table of contents"], path: ["breadcrumb", "bread crumb", "path"],
     table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet", "table view", "database inline"],
     board: ["board", "kanban", "board view"], calendar: ["calendar", "month", "calendar view"], gallery: ["gallery", "gallery view"], list: ["list", "list view"], timeline: ["timeline", "timeline view", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],

@@ -23,7 +23,7 @@ const KIND = [
   { type: "code", label: "Code", icon: "code", hint: "```", words: "snippet monospace program" },
   { type: "divider", label: "Divider", sign: "—", hint: "---", words: "line rule separator hr horizontal" },
   { type: "toc", label: "Contents", icon: "menu", hint: "", words: "table of contents outline toc index" },
-  { type: "path", label: "Breadcrumb", icon: "folder", hint: "", words: "bread crumb path where parents" },
+  { type: "path", quiet: true, label: "Breadcrumb", icon: "folder", hint: "", words: "bread crumb path where parents" },
   { type: "columns", form: 2, label: "Columns", sign: "▥", hint: "", words: "2 two side by side layout split" },
   { type: "columns", form: 3, quiet: true, label: "3 columns", sign: "▥", hint: "", words: "three columns side by side layout split" },
   { type: "columns", form: 4, quiet: true, label: "4 columns", sign: "▥", hint: "", words: "four columns side by side layout split" },
