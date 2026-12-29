@@ -51,7 +51,7 @@ pub(crate) struct Flat<'a> {
 
 impl<'a> Flat<'a> {
     pub(crate) fn of(doc: &'a Document) -> Flat<'a> {
-        Flat { doc, form: acro(doc).unwrap_or_default(), layers: Layers::of(doc), out: Out { changed: BTreeMap::new(), next: doc.size() } }
+        Flat { doc, form: acro(doc).unwrap_or_default(), layers: Layers::told(doc), out: Out { changed: BTreeMap::new(), next: doc.size() } }
     }
 
     // what a field or a mark shows: its look, as an object of the file, and where; none for one that shows nothing

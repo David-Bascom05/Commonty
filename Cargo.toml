@@ -23,6 +23,7 @@ members = [
     "core/storage/store",
     "core/storage/net",
     "core/backup",
+    "core/backup/testing",
     "core/storage/convert",
     "core/storage/ffmpeg",
     "core/storage/media",

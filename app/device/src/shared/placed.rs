@@ -231,7 +231,7 @@ impl Device {
         Ok(())
     }
 
-    fn space_kept(&self, kept: &str) -> Result<StreamIntent, String> {
+    pub(super) fn space_kept(&self, kept: &str) -> Result<StreamIntent, String> {
         let sealed = read_limited(&self.kept_file(kept), 16 * 1024 * 1024 + 4096).map_err(|e| e.to_string())?;
         let plain = Zeroizing::new(self.read_copy()?.device_key().unseal(&sealed).map_err(|e| e.to_string())?);
         let intent: StreamIntent = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;

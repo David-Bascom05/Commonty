@@ -1040,6 +1040,7 @@ impl Device {
         let began = std::time::Instant::now();
         // whether or not a box answers
         self.here_soon();
+        self.opened_look();
         self.net.probe();
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
@@ -1538,6 +1539,7 @@ impl Device {
                 crate::hooks::boxes_known(self, boxes);
                 self.behind("tvs", |s| s.device().give_tvs());
                 self.here_soon();
+                self.opened_look();
             }
             Err(_) => self.left(),
         }
@@ -1622,6 +1624,7 @@ impl Device {
         crate::notify::forget();
         crate::hooks::revoked(self);
         self.space_lists_forget();
+        self.opened_forget();
         self.here_forget();
     }
 

@@ -32,7 +32,10 @@ pages use and their letters' outlines, up to 256 fonts and 32 MB.
 
 A layer the PDF has off as it opens (`layers.rs`, 8.11) is left out everywhere alike: the picture, the text and its
 search, links, marks and form fields, and what a redaction takes over. What is written in it still moves the pen, so that
-what follows stays in its place. There is no list of layers to turn on yet.
+what follows stays in its place. The person switches layers under More (`app/web/shared/pdf/layers.js`): the open document
+keeps what is on (`Document::show_layer`), and so does what an update makes of it, so all of the above follow. The list is the
+file's own (`/Order`), all layers where it has none; a locked one stays, and of a group of which one shows at a time the
+others go off. A redaction takes over what is shown then. The file changes only by Save (`keep_layers` in the editor).
 
 ## First version, later
 

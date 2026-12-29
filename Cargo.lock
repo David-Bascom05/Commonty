@@ -1557,6 +1557,7 @@ dependencies = [
  "commonty-ai",
  "commonty-app-ai",
  "commonty-app-authn",
+ "commonty-app-backup",
  "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
@@ -1694,6 +1695,7 @@ dependencies = [
  "commonty-backup",
  "commonty-storage",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
@@ -2229,6 +2231,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zstd",
+]
+
+[[package]]
+name = "commonty-backup-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
 ]
 
 [[package]]

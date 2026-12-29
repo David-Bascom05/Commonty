@@ -680,6 +680,11 @@ impl Taken {
     }
 }
 
+/// Who reads what, as the page is told it
+pub(crate) fn readers_said(to: Vec<crate::shared::Readers>) -> Value {
+    json!({ "to": to.into_iter().map(|(name, who)| json!({ "name": name, "readers": who.iter().map(|w| &w.0).collect::<Vec<_>>(), "change": who.iter().filter(|w| w.1).map(|w| &w.0).collect::<Vec<_>>() })).collect::<Vec<_>>() })
+}
+
 impl Device {
     /// What is kept for the shared spaces goes on being sent
     pub(crate) fn shared_send(&self) {
@@ -984,6 +989,8 @@ impl Device {
         // said once
         let refused = self.names_refused();
         if !refused.is_empty() { u["unnamed"] = json!(refused); }
+        let stays = self.across_said();
+        if !stays.is_empty() { u["stays"] = json!(stays); }
         u["down"] = self.downloads()?;
         Ok(u)
     }
@@ -1050,8 +1057,7 @@ impl Device {
         let there: BTreeSet<String> = self.space_things(space)?.into_iter().map(|t| t.name).collect();
         let asked: BTreeSet<String> = self.going(names)?.iter().map(|(to, ..)| if to.contains('/') { top(to).to_string() } else { free(to, &there) }).collect();
         let asked: Vec<String> = asked.into_iter().collect();
-        let to = self.shared_readers(space, &asked)?;
-        Ok(json!({ "to": to.into_iter().map(|(name, who)| json!({ "name": name, "readers": who.iter().map(|w| &w.0).collect::<Vec<_>>(), "change": who.iter().filter(|w| w.1).map(|w| &w.0).collect::<Vec<_>>() })).collect::<Vec<_>>() }))
+        Ok(readers_said(self.shared_readers(space, &asked)?))
     }
 
     /// Files and folders of the person's own, given to a shared space: a copy

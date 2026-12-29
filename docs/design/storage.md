@@ -1565,7 +1565,8 @@ makes room by itself.
 App 0.14 reads neither `here/` nor `kept-here`; nothing it reads is changed.
 `here/` is not `keep/`, which that version cuts to 32 MB.
 
-Not yet: things in an organisation's space, which are read another way.
+A shared space's files are read another way and kept as shared-content.md says
+(With no connection), on the same list.
 
 ### An app's Download button
 
