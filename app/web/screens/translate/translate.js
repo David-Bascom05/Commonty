@@ -14,7 +14,7 @@ const EVERY = 200;
 let page = null;
 let seen = null; // the app's last answer
 let lines = new Map(); // the talk's, by number
-let opened = new Set(); // lines showing what was said
+let opened = new Set(); // lines showing what was said, in the half they were tapped in
 let timer = 0;
 let drawn = "";
 let talked = null; // the talk's two halves, while they show
@@ -199,12 +199,14 @@ function typed() {
 
 // one line: what it means to the one reading, solid then grey; before any
 // translation, what is being heard. A tap shows what was said, to hear or copy.
-// The same elements for as long as it stands: a press is not lost to a new word
-function line(number, lang) {
+// The reader's own (`mine`): what was understood, small; a tap shows what the
+// other reads. The same elements for as long as it stands: a press is not lost to a new word
+function line(number, lang, mine) {
+  const key = `${mine} ${number}`; // open in this half, not in the other person's
   const words = lang === "zh" ? ["再说一遍", "复制"] : ["Say again", "Copy"];
   const said = el("button", { type: "button", // a whole line of words, tapped for its original
-    onclick: () => { if (opened.has(number)) opened.delete(number); else opened.add(number); drawn = ""; draw(); } });
-  const acts = el("div", { className: "tr-acts", lang },
+    onclick: () => { if (opened.has(key)) opened.delete(key); else opened.add(key); drawn = ""; draw(); } });
+  const acts = el("div", { className: `tr-acts${mine ? " mine" : ""}`, lang },
     seen.voice.can ? button(words[0], () => act({ do: "again", line: number }), { variant: "secondary", size: "small" }) : null,
     button(words[1], async () => {
       try { await navigator.clipboard.writeText(lines.get(number).said); toast("Copied"); } catch { fail("Could not copy"); }
@@ -212,17 +214,19 @@ function line(number, lang) {
   const node = el("div", {}, said);
   return { node, draw(l) {
     const meant = l.said || l.draft;
-    const open = opened.has(number) && meant;
-    said.className = `tr-line${meant ? "" : " waiting"}`;
+    const own = mine || !meant; // as it was said
+    const open = opened.has(key) && meant;
+    said.className = `tr-line${mine ? " mine" : meant ? "" : " waiting"}`;
     said.ariaExpanded = String(!!open);
-    said.lang = meant ? lang : lang === "en" ? "zh" : "en";
-    said.replaceChildren(el("span", { className: "solid", text: meant ? l.said : l.heard }), el("span", { className: "grey", text: meant ? l.draft : l.hearing }),
-      open ? el("span", { className: "tr-original", text: l.heard + l.hearing }) : "");
+    said.lang = mine || meant ? lang : lang === "en" ? "zh" : "en";
+    said.replaceChildren(el("span", { className: "solid", text: own ? l.heard : l.said }), el("span", { className: "grey", text: own ? l.hearing : l.draft }),
+      open ? el("span", { className: "tr-original", text: mine ? l.said + l.draft : l.heard + l.hearing }) : "");
     if (!open || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
   } };
 }
 
-// what one of the two reads: what the other said. It stays the same element
+// what one of the two reads: what the other said, and small between it what was
+// understood of their own words, as they speak. It stays the same element
 // for the whole talk, and only the lines that changed are drawn again: one who
 // went back to an earlier line stays there, also with a finger on it
 function pane(reader, lang) {
@@ -242,10 +246,10 @@ function pane(reader, lang) {
   return { node, draw() {
     node.classList.toggle("beside", reader === "theirs" && seen.choices.beside);
     for (const l of lines.values()) {
-      if (!l.side || l.side === reader) continue;
-      const from = JSON.stringify([l, opened.has(l.line)]), was = shown.get(l.line);
+      if (!l.side || (l.side === reader && seen.choices.listenOnly)) continue;
+      const from = JSON.stringify([l, opened.has(`${l.side === reader} ${l.line}`)]), was = shown.get(l.line);
       if (was?.from === from) continue;
-      const it = was?.it ?? line(l.line, lang);
+      const it = was?.it ?? line(l.line, lang, l.side === reader);
       if (!was) list.append(it.node);
       it.draw(l);
       shown.set(l.line, { it, from });
