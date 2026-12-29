@@ -159,6 +159,7 @@ crate::mods: pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::i
 crate::mods: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
 crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>
+crate::mods: pub fn undo(server: &Folder) -> std::io::Result<bool>
 crate::packs: impl Pack
 crate::packs: pub const RECORD: &str
 crate::packs: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>

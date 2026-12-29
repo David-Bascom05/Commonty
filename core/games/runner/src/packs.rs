@@ -4,7 +4,7 @@
 //! in the server's folder for its kind, under its own id; the world names the
 //! ones it uses, which is done at each start. One that is off is not named.
 use crate::confined::Folder;
-use crate::mods::{ends, err, unpack_from, Installed, Put, MAX_UNPACKED, NEW, OLD};
+use crate::mods::{self, ends, err, unpack_from, Installed, Put, MAX_UNPACKED, NEW};
 use crate::shipped;
 use commonty_games_core::catalogue::{is_inside, Mods, NOT_OURS};
 use serde::{Deserialize, Serialize};
@@ -220,36 +220,11 @@ fn laid(server: &Folder, m: &Mods, k: &Kept, packs: &[(String, Pack)]) -> std::i
     Ok(found)
 }
 
-/// Every new pack in its place, the old ones kept aside until all are and the
-/// record says so; else everything is as it was
+/// Every new pack in its place and the record saying so, or all as it was
 fn swap(server: &Folder, m: &Mods, old: &[String], packs: &[(String, Pack)], k: &Kept) -> std::io::Result<()> {
-    server.remove(OLD)?;
-    let mut aside: Vec<(&String, String)> = vec![];
-    let mut placed: Vec<&(String, Pack)> = vec![];
-    let done = (|| {
-        for (i, at) in old.iter().enumerate().filter(|(_, at)| server.exists(at)) {
-            let to = format!("{OLD}/{i}");
-            server.rename(at, &to)?;
-            aside.push((at, to));
-        }
-        for x in packs {
-            server.rename(&x.0, &x.1.at(m))?;
-            placed.push(x);
-        }
-        keep(server, k)
-    })();
-    if done.is_err() {
-        for (from, p) in placed {
-            server.rename(&p.at(m), from)?;
-        }
-        for (at, to) in aside {
-            server.rename(&to, at)?;
-        }
-    } else {
-        // the new ones are in: what stays of the old is in nobody's way
-        let _ = server.remove(OLD);
-    }
-    done
+    let new: Vec<_> = packs.iter().map(|(from, p)| (from.clone(), p.at(m))).collect();
+    let list = server.read_small(RECORD, MOST_TEXT).ok().and_then(|b| String::from_utf8(b).ok());
+    mods::swap(server, old, &new, list, || keep(server, k))
 }
 
 /// An add-on in, switched on. A pack that is here already is replaced
@@ -402,7 +377,6 @@ pub fn tell(server: &Folder) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mods;
     use commonty_games_core::catalogue::bundled;
     use std::io::Write;
 
@@ -583,6 +557,44 @@ mod tests {
         assert!(s.exists(&format!("behavior_packs/{A}/entities/x.json")) && !s.exists(&format!("behavior_packs/{A}/new.json")));
         assert!(s.exists(&format!("resource_packs/{B}/t.png")));
         drop(t);
+    }
+
+    // cut off after any of its steps, the next start has the add-on as it was,
+    // files and list
+    #[test]
+    fn a_change_cut_off_is_undone_at_the_next_start() {
+        for steps in 0..=5 {
+            let (t, s, m) = server();
+            mods::install(&s, &m, "Cows.mcaddon", &both("[1,0,0]")).unwrap();
+            let was = s.read(RECORD).unwrap();
+            let (a, b, fresh) = (format!("behavior_packs/{A}"), format!("resource_packs/{B}"), format!("resource_packs/{C}"));
+            let new: Vec<_> = [&a, &b, &fresh].iter().enumerate().map(|(i, to)| (format!("{NEW}/{i}"), to.to_string())).collect();
+            for (from, _) in &new {
+                s.write(&format!("{from}/new.json"), b"new").unwrap();
+            }
+            // the power goes with all five renames made and the list written
+            let old = [a.clone(), b.clone()];
+            let list = String::from_utf8(was.clone()).ok();
+            let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                mods::swap(&s, &old, &new, list, || {
+                    s.write(RECORD, b"{}").unwrap();
+                    std::panic::resume_unwind(Box::new("power"))
+                })
+            }));
+            assert!(cut.is_err());
+            // or earlier: the later ones not made yet
+            let moves = [(a.clone(), ".commonty/mods-old/0".to_string()), (b.clone(), ".commonty/mods-old/1".into()),
+                (new[0].0.clone(), a.clone()), (new[1].0.clone(), b.clone()), (new[2].0.clone(), fresh.clone())];
+            for (from, to) in moves.iter().skip(steps).rev() {
+                s.rename(to, from).unwrap();
+            }
+            assert!(mods::undo(&s).unwrap());
+            assert_eq!(s.read(RECORD).unwrap(), was, "{steps}");
+            assert!(s.exists(&format!("{a}/entities/x.json")) && s.exists(&format!("{b}/t.png")), "{steps}");
+            assert!(!s.exists(&format!("{a}/new.json")) && !s.exists(&format!("{b}/new.json")) && !s.exists(&fresh), "{steps}");
+            assert!(!s.exists(".commonty/mods-old") && !mods::undo(&s).unwrap(), "once");
+            drop(t);
+        }
     }
 
     #[test]

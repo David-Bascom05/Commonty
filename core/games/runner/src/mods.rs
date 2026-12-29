@@ -13,6 +13,8 @@ use std::io::{Read, Seek};
 const OFF: &str = ".commonty/mods-off";
 pub(crate) const NEW: &str = ".commonty/mods-new";
 pub(crate) const OLD: &str = ".commonty/mods-old";
+/// how it was before a change: there while the change is under way
+const BEFORE: &str = ".commonty/mods-old/before.json";
 // what was put in as files, in the order it loads
 const RECORD: &str = ".commonty/mods.json";
 const MAX_ENTRIES: usize = 10_000;
@@ -230,22 +232,83 @@ fn stage<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R) -> 
     }
 }
 
+/// What a change of the mods is undone by
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Before {
+    /// where each old one was; it lies aside by its number
+    old: Vec<String>,
+    /// where the new ones go
+    new: Vec<String>,
+    /// the add-ons' list as it was; none: not one of a change of add-ons, or
+    /// it could not be read
+    list: Option<String>,
+}
+
+fn aside(i: usize) -> String {
+    format!("{OLD}/{i}")
+}
+
+/// New mods in the place of old ones, whole or not at all: each `from`
+/// renamed to its place, then `done` (the list written). What fails is undone
+/// here, what a power cut stops at the runner's next start (`undo`)
+pub(crate) fn swap(server: &Folder, old: &[String], new: &[(String, String)], list: Option<String>, done: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    undo(server)?;
+    server.remove(OLD)?;
+    let old: Vec<String> = old.iter().filter(|at| server.exists(at)).cloned().collect();
+    let before = Before { old: old.clone(), new: new.iter().map(|(_, to)| to.clone()).collect(), list };
+    server.write(BEFORE, &serde_json::to_vec(&before)?)?;
+    let made = (|| {
+        for (i, at) in old.iter().enumerate() {
+            server.rename(at, &aside(i))?;
+        }
+        for (from, to) in new {
+            server.rename(from, to)?;
+        }
+        done()?;
+        // from here on the new ones are the server's
+        server.remove(BEFORE)
+    })();
+    if made.is_err() {
+        undo(server)?;
+    } else {
+        // what stays of the old is in nobody's way
+        let _ = server.remove(OLD);
+    }
+    made
+}
+
+/// A change that did not come to its end, undone. True if there was one. It
+/// may be cut off itself, and starts over
+pub fn undo(server: &Folder) -> std::io::Result<bool> {
+    let bytes = server.read(BEFORE)?;
+    if bytes.is_empty() {
+        return Ok(false);
+    }
+    let b: Before = serde_json::from_slice(&bytes)?;
+    for to in b.new.iter().filter(|to| !b.old.contains(to)) {
+        server.remove(to)?;
+    }
+    for (i, at) in b.old.iter().enumerate().filter(|(i, _)| server.exists(&aside(*i))) {
+        server.remove(at)?;
+        server.rename(&aside(i), at)?;
+    }
+    match b.list.as_deref() {
+        Some("") => server.remove(packs::RECORD)?,
+        Some(l) => server.write(packs::RECORD, l.as_bytes())?,
+        None => {}
+    }
+    server.remove(BEFORE)?;
+    let _ = server.remove(OLD);
+    Ok(true)
+}
+
 fn put(server: &Folder, m: &Mods, s: Staged) -> std::io::Result<Installed> {
     let had = place(server, m, &s.name);
     let on = had.as_ref().is_none_or(|(_, on)| *on);
     let base = if on { m.folder.clone() } else { off_dir(m) };
     let to = if s.deeper { format!("{base}/{FEATURES}/{}", s.name) } else { format!("{base}/{}", s.name) };
-    server.remove(OLD)?;
-    if let Some((at, _)) = &had {
-        server.rename(at, &format!("{OLD}/mod"))?;
-    }
-    if let Err(e) = server.rename(&s.from, &to) {
-        if let Some((at, _)) = &had {
-            server.rename(&format!("{OLD}/mod"), at)?;
-        }
-        return Err(e);
-    }
-    let _ = server.remove(OLD);
+    let old: Vec<String> = had.into_iter().map(|(at, _)| at).collect();
+    swap(server, &old, &[(s.from, to.clone())], None, || Ok(()))?;
     let version = version_of(server, m, &to, &s.name);
     Ok(Installed::file(s.name, on, version))
 }
@@ -445,7 +508,7 @@ fn version_of(server: &Folder, m: &Mods, at: &str, name: &str) -> Option<String>
 
 /// An archive's files into a new folder, each entry's name checked, links left
 /// out, the whole capped at `room`, which shrinks by it; a bad archive leaves
-/// nothing behind.
+/// nothing behind. It is all on the disk by the time this returns.
 pub(crate) fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R, room: &mut u64) -> std::io::Result<()> {
     let mut z = zip::ZipArchive::new(archive).map_err(|e| err(&e.to_string()))?;
     if z.len() > MAX_ENTRIES {
@@ -470,7 +533,11 @@ pub(crate) fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: 
             }
         }
         *room -= total;
-        if total == 0 { Err(err("an archive with nothing in it")) } else { Ok(()) }
+        if total == 0 {
+            return Err(err("an archive with nothing in it"));
+        }
+        // together, once all are written: far quicker than one by one
+        server.settle(into)
     })();
     if written.is_err() {
         let _ = server.remove(into);
@@ -606,6 +673,38 @@ mod tests {
             w.write_all(b).unwrap();
         }
         w.finish().unwrap().into_inner()
+    }
+
+    // a rename can be on the disk before the bytes it names: every file of a
+    // new version, and every folder, is there before the old one is moved
+    #[test]
+    fn a_mod_is_on_the_disk_before_the_old_one_goes() {
+        use crate::confined::DONE;
+        let manifest = br#"{"header":{"uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data"}]}"#;
+        let pack = [("manifest.json", &manifest[..]), ("scripts/main.js", b"js")];
+        let games = [
+            ("satisfactory", "SML.zip", zip_of(&[("SML.uplugin", br#"{"SemVersion":"3.12.1"}"#), ("Binaries/Linux/libSML.so", b"so")])),
+            ("minecraft-bedrock", "more.mcaddon", zip_of(&[("a/manifest.json", manifest), ("a/scripts/main.js", b"js")])),
+            ("minecraft-bedrock", "inner.mcaddon", zip_of(&[("a.mcpack", &zip_of(&pack))])),
+        ];
+        for (game, name, file) in games {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = Folder::open(tmp.path()).unwrap();
+            let m = commonty_games_core::catalogue::bundled().game(game).unwrap().mods.clone().unwrap();
+            if let Some(b) = &m.build {
+                s.write(b, b"{\"Changelist\":520140}").unwrap();
+            }
+            install(&s, &m, name, &file).unwrap();
+            DONE.with(|d| d.borrow_mut().clear());
+            install_from(&s, &m, name, std::io::Cursor::new(&file), true).unwrap();
+            let done = DONE.with(|d| d.borrow().clone());
+            let first = done.iter().position(|(what, _)| *what == "renamed").expect("the old one is moved aside");
+            let there: Vec<&str> = done[..first].iter().map(|(_, at)| at.as_str()).collect();
+            let from = done[first..].iter().find(|(what, from)| *what == "renamed" && from.starts_with(NEW)).map(|(_, f)| f.as_str()).expect("the new one is put in its place");
+            // its folder, the one in it, and both files
+            let its = there.iter().filter(|at| **at == from || at.starts_with(&format!("{from}/"))).count();
+            assert!(its >= 4, "{name}: {done:?}");
+        }
     }
 
     #[test]

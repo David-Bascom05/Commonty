@@ -55,6 +55,11 @@ impl Server {
         std::fs::create_dir_all(&layout.server)?;
         let console = Console::with_log(layout.state.join("game.log"))?;
         let folder = Folder::open(&layout.server)?;
+        match crate::mods::undo(&folder) {
+            Ok(true) => console.push("== mods a change of a mod was cut off: the one before is back, so add the new one again"),
+            Ok(false) => {}
+            Err(e) => console.push(&format!("== mods a change of a mod was cut off and is not undone: {e}")),
+        }
         Ok(Server {
             spec,
             layout,
