@@ -410,6 +410,10 @@ memory for "Try again" until the next recording or a lock.
   comes, or when the person's layout is set again.
 - A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
   a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
+- A lock, or Dictation turned off, ends the typing at that key: it is
+  looked at before each one (on macOS before each event, which carries up
+  to 20 UTF-16 units). The whole text is in the history. What the system
+  has taken by then still arrives.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a
