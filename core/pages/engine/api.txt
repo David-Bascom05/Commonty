@@ -55,6 +55,7 @@ crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn deleted_pages(&self) -> Vec<Gone>
+crate: impl Doc :: pub fn ends(&self) -> Option<(Version, i64)>
 crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn every_page(&self) -> Vec<(String, String)>
 crate: impl Doc :: pub fn follow(&mut self, other: &Doc) -> Result<bool, Error>

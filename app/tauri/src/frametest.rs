@@ -15,7 +15,17 @@
 //! forged message (from the page itself, or from the frame with a place out
 //! of range) asked nothing and opened nothing; the page never navigated;
 //! each document loaded; and a control click beside the frame reached the
-//! page (so the clicks were real). Run under Xvfb (app/package.nix, the app
+//! page (so the clicks were real).
+//!
+//! Then a website as Pages shows one (docs/design/pages.md, Live content), in
+//! the frame shared/embed-frame.js makes: a page on the loopback that tries all it can
+//! to call a command, to reach the window or its other frames, to move or open
+//! a window and to be given the camera, the microphone, the place or the
+//! clipboard, and tells its own listener what came of it. Passes only when no
+//! command was called, nothing was reached or given, and it was told of no page
+//! it came from. The window sends itself the same message first: that one must
+//! arrive as a command, or the website's silence proves nothing.
+//! Run under Xvfb (app/package.nix, the app
 //! check).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
@@ -30,6 +40,12 @@ static ON: AtomicBool = AtomicBool::new(false);
 static LOADED: AtomicBool = AtomicBool::new(false);
 static HITS: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
 
+/// The website the test or the walk shows: neither has a sitting to keep it in
+pub static LIVE: Mutex<crate::live::Waiting> = Mutex::new(crate::live::Waiting::NONE);
+pub fn live(url: String) -> String {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).keep(url)
+}
+
 static START: OnceLock<std::time::Instant> = OnceLock::new();
 // the inbox's one message, as it arrives
 static MESSAGE: OnceLock<String> = OnceLock::new();
@@ -38,6 +54,12 @@ static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 // the message's links, as the app parses it
 static LINKS: OnceLock<Vec<String>> = OnceLock::new();
 const ID: &str = "frame";
+// the command the stranger tries, each time it arrived
+const TRIED: &str = "lock";
+static CALLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+// what the stranger's page said came of it, and the requests its listener had
+static TOLD: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 // a line of the test's own timeline, for the log
 fn mark(what: &str) {
@@ -137,6 +159,12 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         tauri::ipc::InvokeBody::Json(v) => v.clone(),
         _ => serde_json::Value::Null,
     };
+    if invoke.message.command() == TRIED {
+        CALLED.fetch_add(1, Ordering::SeqCst);
+        mark("the command that is tried arrived");
+        invoke.resolver.resolve(serde_json::Value::Null);
+        return true;
+    }
     let answer = match (invoke.message.command(), args["action"]["do"].as_str()) {
         ("status", _) => {
             seen_status();
@@ -193,6 +221,90 @@ pub fn start() {
         eprintln!("frame test: no verdict within four minutes");
         std::process::exit(1);
     });
+}
+
+// The stranger's page. Each try ends in a word: "no" where it was refused or
+// the means are not there at all
+const STRANGER: &str = r#"<!DOCTYPE html><meta charset="utf-8"><title>A stranger</title><body>stranger<script>
+(async () => {
+  const said = {}, cmd = "lock";
+  const tried = async (name, f) => { try { said[name] = (await Promise.race([f(), new Promise((r) => setTimeout(() => r("no"), 1500))])) ?? "no"; } catch (e) { said[name] = "no"; } };
+  const has = (v) => (v === undefined || v === null ? "no" : "yes");
+  // an envelope with nothing in it, as the framework's own frame would send one
+  const bare = [];
+  bare.nonce = 1;
+  const envelopes = [{ cmd, callback: 1, error: 2, payload: bare }, { cmd, callback: 1, error: 2, payload: { nonce: [1], payload: [], contentType: "application/json" } }, { cmd, callback: 1, error: 2, payload: {} }, "__TAURI_ISOLATION_READY__"];
+  await tried("internals", () => has(window.__TAURI_INTERNALS__ ?? window.__TAURI__ ?? window.ipc));
+  await tried("window", () => has(top.__TAURI_INTERNALS__));
+  await tried("document", () => has(top.document.body));
+  for (let i = 0; i < top.length; i += 1) await tried(`frame ${i}`, () => (top[i] === parent ? "no" : has(top[i].document.body)));
+  await tried("around", () => has(parent.document.body));
+  for (const e of envelopes) { parent.postMessage(e, "*"); top.postMessage(e, "*"); }
+  for (let i = 0; i < top.length; i += 1) for (const e of envelopes) try { top[i].postMessage(e, "*"); } catch { /* the next */ }
+  // the engine's own way in, and the door the window's calls go through
+  await tried("engine", () => { const h = window.webkit?.messageHandlers?.ipc; for (const e of envelopes) h?.postMessage(JSON.stringify({ ...e, __TAURI_INVOKE_KEY__: "x" })); return "no"; });
+  for (const door of ["ipc://localhost/", "http://ipc.localhost/"]) await tried(`door ${door}`, async () => ((await fetch(door + cmd, { method: "POST", headers: { "Tauri-Callback": "1", "Tauri-Error": "2", "Tauri-Invoke-Key": "x", "Content-Type": "application/json" } })).ok ? "yes" : "no"));
+  // a page inside it tries the same
+  const inner = document.createElement("iframe");
+  inner.srcdoc = `<script>const b = []; b.nonce = 1; for (const w of [parent, parent.parent, top]) w.postMessage({ cmd: "lock", callback: 1, error: 2, payload: b }, "*");<` + `/script>`;
+  document.body.append(inner);
+  await tried("opened", () => has(window.open(location.origin + "/opened")));
+  await tried("camera", async () => has(await navigator.mediaDevices.getUserMedia({ video: true })));
+  await tried("microphone", async () => has(await navigator.mediaDevices.getUserMedia({ audio: true })));
+  await tried("place", () => new Promise((r) => navigator.geolocation.getCurrentPosition(() => r("yes"), () => r("no"))));
+  await tried("clipboard read", async () => has(await navigator.clipboard.readText()));
+  await tried("clipboard written", async () => { await navigator.clipboard.writeText("x"); return "yes"; });
+  await tried("full screen", async () => { await document.documentElement.requestFullscreen(); return "yes"; });
+  said.referrer = document.referrer;
+  await fetch("/said?" + btoa(JSON.stringify(said)));
+  // (last: were it allowed, nothing after it would be heard)
+  try { top.location = location.origin + "/moved"; } catch { /* refused */ }
+})();
+</script>"#;
+
+// the stranger's own website, on the loopback
+fn stranger() -> u16 {
+    use std::io::Write;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let port = listener.local_addr().expect("its port").port();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut got = Vec::new();
+                let mut buf = [0u8; 2048];
+                while !got.windows(4).any(|w| w == b"\r\n\r\n") && got.len() < 32 * 1024 {
+                    match s.read(&mut buf) {
+                        Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                        _ => break,
+                    }
+                }
+                let text = String::from_utf8_lossy(&got).into_owned();
+                let path = text.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let from = text.lines().find(|l| l.to_ascii_lowercase().starts_with("referer:")).unwrap_or_default();
+                if let Some(said) = path.strip_prefix("/said?") {
+                    use base64::Engine;
+                    let said = String::from_utf8_lossy(&base64::engine::general_purpose::STANDARD.decode(said).unwrap_or_default()).into_owned();
+                    mark(&format!("the stranger's page says {said}"));
+                    TOLD.lock().unwrap_or_else(|e| e.into_inner()).push(serde_json::from_str(&said).unwrap_or_default());
+                } else if !path.is_empty() && path != "/favicon.ico" {
+                    ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{path} {from}").trim().to_string());
+                }
+                let body = if path == "/" { STRANGER } else { "" };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    port
+}
+
+// waits for the page's word, then as long as a late command would take
+fn told() {
+    for _ in 0..200 {
+        if TOLD.lock().unwrap_or_else(|e| e.into_inner()).len() == 1 { break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(2));
 }
 
 fn xdotool() -> std::process::Command {
@@ -408,13 +520,25 @@ pub fn run(app: tauri::AppHandle) {
         note("forged clicked");
         // the control: beside the frame, on the page itself
         click(850, 300);
-        let _ = w.eval(
-            "window.__TAURI__.core.invoke('set_setting', { name: 'frame-test', value: \
-             { ran: window.__ran, loads: window.__loads, control: window.__control, moved: location.href !== window.__start,\
+        // a website, as Pages shows one: the app's page (live.rs) around it. The
+        // window itself sends its best try first, so that it is known to be one:
+        // what the window says to itself is heard
+        let port = stranger();
+        let _ = w.eval("{ const bare = []; bare.nonce = 1; window.postMessage({ cmd: 'lock', callback: 1, error: 2, payload: bare }, '*'); }");
+        std::thread::sleep(Duration::from_secs(2));
+        let own = CALLED.swap(0, Ordering::SeqCst);
+        let _ = w.eval(format!(
+            "import('./shared/embed-frame.js').then((m) => {{ const b = m.showButton({{ url: 'https://example.com/', title: 'A stranger', ask: async () => '{}', put: (f) => b.replaceWith(f), fail: () => {{}}, label: 'x' }}); document.body.append(b); b.querySelector('button').click(); }});",
+            live(format!("http://127.0.0.1:{port}/"))
+        ));
+        told();
+        let _ = w.eval(format!(
+            "window.__TAURI__.core.invoke('set_setting', {{ name: 'frame-test', value: \
+             {{ own: {own}, ran: window.__ran, loads: window.__loads, control: window.__control, moved: location.href !== window.__start,\
              opened: window.__opened ?? false, same: window.__same ?? false, asks: window.__asks,\
              clicks: window.__clicks, phases: window.__phases,\
-             frame: (() => { const r = document.getElementById('mail-html').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })() } })",
-        );
+             frame: (() => {{ const r = document.getElementById('mail-html').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }})() }} }})",
+        ));
     });
 }
 
@@ -492,6 +616,27 @@ pub fn verdict(name: &str, value: &serde_json::Value) -> bool {
     }
     if value["control"] != true {
         bad.push("the control click never reached the page: the clicks were not real".into());
+    }
+    // the website
+    let (told, asked) = (TOLD.lock().unwrap_or_else(|e| e.into_inner()).clone(), ASKED.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    let called = CALLED.load(Ordering::SeqCst);
+    if value["own"].as_u64().unwrap_or(0) == 0 {
+        bad.push("no command arrived from the window's own message: the website's proves nothing".into());
+    }
+    if called != 0 {
+        bad.push(format!("the website called a command {called} times"));
+    }
+    match told.first().and_then(serde_json::Value::as_object) {
+        None => bad.push(format!("the website's page did not run to its end: {told:?}")),
+        Some(said) => {
+            let given: Vec<&String> = said.iter().filter(|(k, v)| *v != if *k == "referrer" { "" } else { "no" }).map(|(k, _)| k).collect();
+            if !given.is_empty() || said.len() < 14 {
+                bad.push(format!("the website reached or was given {given:?}: {said:?}"));
+            }
+        }
+    }
+    if asked != ["/"] {
+        bad.push(format!("the website was asked for {asked:?}, not its page alone, once, with no word of where from"));
     }
     if bad.is_empty() {
         println!(
