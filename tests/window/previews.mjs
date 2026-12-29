@@ -720,6 +720,15 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold((await words()) === "Ann:\nIs this right?" && await p.run("(() => { const b = document.querySelector('.pv-note').getBoundingClientRect(); return b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight; })()"), `within the window ${at}`);
   await p.rest();
   await p.keep(`sheet-note-${width}`);
+  // a window made narrower meanwhile takes it along
+  const inside = "(() => { const b = document.querySelector('.pv-note')?.getBoundingClientRect(); return !b || (b.left >= 0 && b.right <= innerWidth); })()";
+  if (!coarse) {
+    await p.resize(480, height);
+    await p.until("innerWidth === 480", "narrower");
+    hold(await p.run(inside), `within a narrower window ${at}`);
+    await p.resize(width, height);
+    await p.until(`innerWidth === ${width}`, "as it was");
+  }
   await point(5, "A");
   await p.until("!document.querySelector('.pv-note')", `it goes with the pointer ${at}`);
   // where cells may be changed: it is shown with the cell chosen, goes as one types, and is written anew

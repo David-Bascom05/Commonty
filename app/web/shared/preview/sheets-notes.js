@@ -20,7 +20,7 @@ export function noting({ over, view, typing }) {
   // of cells made one, the first has it
   const of = (r, c) => { const m = view.sheet()?.merged.find((m) => r >= m[0] && r <= m[2] && c >= m[1] && c <= m[3]), [x, y] = m ?? [r, c]; return view.notes().find((n) => n[0] === x && n[1] === y); };
   const same = (n) => at?.[0] === n?.[0] && at?.[1] === n?.[1];
-  function hide() { clearTimeout(soon); soon = 0; at = null; kept = false; box.remove(); }
+  function hide() { clearTimeout(soon); soon = 0; at = null; kept = false; box.remove(); removeEventListener("resize", place); }
   function show(n, stays) {
     clearTimeout(soon);
     soon = 0;
@@ -30,6 +30,7 @@ export function noting({ over, view, typing }) {
     // (said by a screen reader only if it is there before its words)
     box.textContent = "";
     host(over).append(box);
+    addEventListener("resize", place);
     box.textContent = n[2];
     place();
   }
