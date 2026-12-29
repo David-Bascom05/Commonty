@@ -99,7 +99,31 @@ pub struct Record {
     /// time (the operators' latest upper bound), for the purge
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_start: Option<u64>,
+    /// a game server on its way to another box, or from one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<Moving>,
 }
+
+/// Where a game server is between two boxes (games.md, Moving a server)
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Moving {
+    /// shut down here, its world taken out: never started before a `stay`
+    Leaving,
+    /// it runs with its game stopped, waiting for its world
+    Arriving,
+    /// its world is whole here: its next start makes it the server
+    Arrived,
+}
+
+/// A game server's game stopped and its world copied out of the running VM,
+/// beside its disks, within the time given (commonty-games-box)
+pub type TakeFn = Arc<dyn Fn(&Config, &Record, Duration) -> Result<(), String> + Send + Sync>;
+
+/// how long a stop may take over the world's copy, and a move: the control
+/// agent waits ten minutes for an order
+const TAKE_AT_STOP: Duration = Duration::from_secs(240);
+const TAKE_TO_LEAVE: Duration = Duration::from_secs(420);
 
 /// Where signed time comes from: the pinned Roughtime operators, or a
 /// stand-in in tests
@@ -235,6 +259,7 @@ pub struct Job {
     /// a stop that puts a game server to sleep, not its owner's
     pub sleep: bool,
     pub time: TimeFn,
+    pub take: Option<TakeFn>,
 }
 
 /// What a finished job does to the record
@@ -251,6 +276,7 @@ pub struct Host {
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
     time: TimeFn,
+    take_world: Option<TakeFn>,
 }
 
 impl Host {
@@ -275,12 +301,18 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime(), take_world: None })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
     pub fn with_time(mut self, time: TimeFn) -> Host {
         self.time = time;
+        self
+    }
+
+    /// how a game server's world is copied out before its VM goes off
+    pub fn with_take(mut self, take: TakeFn) -> Host {
+        self.take_world = Some(take);
         self
     }
 
@@ -349,7 +381,22 @@ impl Host {
             // a close's Trash for one there already: the box only notes when
             (Order::Delete { closing: true, .. }, Some(_)) => {}
             (_, Some(r)) if r.trashed.is_some() => return Err("that computer is in Trash".into()),
-            (Order::Start { .. }, Some(r)) => {
+            (Order::Start { .. }, Some(r)) if r.moving == Some(Moving::Leaving) => {
+                return Err("that server is moving to another box".into());
+            }
+            (Order::Stay { .. }, Some(_)) => {}
+            (Order::Leave { .. }, Some(r)) if r.settings.os != Os::Games || matches!(r.moving, Some(Moving::Arriving | Moving::Arrived)) => {
+                return Err("only a game server at home here moves".into());
+            }
+            (Order::Discard { .. }, Some(r)) if !matches!(r.moving, Some(Moving::Arriving | Moving::Arrived)) => {
+                return Err("that server did not arrive here from another box".into());
+            }
+            (Order::Resize { .. } | Order::Rebuild { .. } | Order::SaveNow { .. }, Some(r)) if r.moving.is_some() => {
+                return Err("that server is moving to another box".into());
+            }
+            // one that is off with its world inside starts once more to have
+            // it taken out
+            (Order::Start { .. } | Order::Leave { .. }, Some(r)) if matches!(order, Order::Start { .. }) || !(r.running || crate::games::world_out(&dirs(&self.config, &id).disks)) => {
                 // what the owners want running, and what is starting, fits
                 let (cpu, mem) = self
                     .state
@@ -374,7 +421,7 @@ impl Host {
             _ => {}
         }
         self.busy.insert(id, (uid, room.0, room.1));
-        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone() })
+        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone(), take: self.take_world.clone() })
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -465,6 +512,7 @@ impl Host {
                     "running": r.trashed.is_none() && running(&self.config, &r.settings.id),
                     "wanted": r.running,
                     "asleep": r.asleep,
+                    "moving": r.moving,
                     "trashed": r.trashed,
                     "generation": r.generation,
                     "saves": r.saves,
@@ -582,10 +630,15 @@ impl Job {
     /// midway (`Host::keep`)
     pub fn run(&self, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String> {
         match &self.order {
-            Order::Create { settings, user, ssh_keys } => self.create(settings, user, ssh_keys),
+            Order::Create { settings, user, ssh_keys, arriving } => self.create(settings, user, ssh_keys, *arriving),
             Order::Start { .. } => self.start(self.known()?),
             Order::Stop { .. } => {
                 let mut r = self.known()?;
+                if let Some(take) = self.take.as_ref().filter(|_| r.settings.os == Os::Games && !self.sleep && r.moving.is_none() && self.running()) {
+                    if let Err(e) = take(&self.config, &r, TAKE_AT_STOP) {
+                        eprintln!("{}: its world was not copied out at its stop: {e}", self.id());
+                    }
+                }
                 self.shut_down(&r, 90);
                 // asleep, it still counts as running for the box's room
                 r.running = self.sleep;
@@ -608,6 +661,9 @@ impl Job {
                     r.running = false;
                     r.asleep = false;
                     r.trashed = Some(now());
+                }
+                if r.moving != Some(Moving::Leaving) {
+                    r.moving = None;
                 }
                 Ok((Change::Set(r), json!({"trashed": self.id()})))
             }
@@ -636,6 +692,22 @@ impl Job {
                 gone(fs::remove_dir_all(self.dirs().disks))?;
                 gone(fs::remove_file(self.key()))?;
                 Ok((Change::Remove, json!({"purged": self.id()})))
+            }
+            Order::Leave { .. } => self.leave(self.known()?, keep),
+            Order::Stay { .. } => {
+                let mut r = self.known()?;
+                if r.moving == Some(Moving::Leaving) {
+                    r.moving = None;
+                }
+                Ok((Change::Set(r), json!({"stays": self.id()})))
+            }
+            Order::Arrive { settings } => self.arrive(self.known()?, settings),
+            Order::Discard { .. } => {
+                self.halt();
+                self.still()?;
+                gone(fs::remove_dir_all(self.dirs().disks))?;
+                gone(fs::remove_file(self.key()))?;
+                Ok((Change::Remove, json!({"discarded": self.id()})))
             }
         }
     }
@@ -750,7 +822,58 @@ impl Job {
         self.img(uid, c, d, self.installed().make_home(c, d)?).map(|_| ())
     }
 
-    fn create(&self, c: &Computer, user: &str, ssh_keys: &[String]) -> Result<(Change, Value), String> {
+    /// Off, its world copied out beside its disks, and not started again here:
+    /// whatever fails on the way, it is off and whole, and may start
+    fn leave(&self, mut r: Record, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String> {
+        let disks = self.dirs().disks;
+        let up = self.running();
+        // cut short from here on, the box does not start it by itself
+        (r.running, r.asleep) = (false, false);
+        keep(r.clone())?;
+        let taken = if !up && crate::games::world_out(&disks) {
+            Ok(())
+        } else {
+            let take = self.take.as_ref().ok_or("this box takes no worlds out")?;
+            if !up {
+                // its game stays stopped: its runner is told so
+                r.moving = Some(Moving::Leaving);
+                self.start(r.clone())?;
+            }
+            take(&self.config, &r, TAKE_TO_LEAVE)
+        };
+        self.shut_down(&r, 90);
+        r.moving = None;
+        if taken.is_ok() && !crate::games::world_out(&disks) {
+            keep(r)?;
+            return Err("its world did not come out whole".into());
+        }
+        if let Err(e) = taken {
+            keep(r)?;
+            return Err(e);
+        }
+        r.moving = Some(Moving::Leaving);
+        Ok((Change::Set(r), json!({"leaving": self.id()})))
+    }
+
+    /// The server it is from now on, once it has read its whole world back.
+    /// One that has arrived already answers the same
+    fn arrive(&self, mut r: Record, to: &Computer) -> Result<(Change, Value), String> {
+        if r.moving == Some(Moving::Arriving) {
+            if !self.dirs().disks.join(crate::games::ARRIVED).is_file() {
+                return Err("its world has not come whole".into());
+            }
+            r.settings.arrives(to)?;
+            self.shut_down(&r, 90);
+            r.settings = to.clone();
+            r.running = false;
+            r.moving = Some(Moving::Arrived);
+        } else if r.settings != *to {
+            return Err("another server is here by that id".into());
+        }
+        Ok((Change::Set(r), json!({"arrived": self.id()})))
+    }
+
+    fn create(&self, c: &Computer, user: &str, ssh_keys: &[String], arriving: bool) -> Result<(Change, Value), String> {
         let uid = self.uid.ok_or("no user reserved")?;
         let backing = self.backing(c.os)?;
         let mut key = [0u8; 32];
@@ -783,6 +906,7 @@ impl Job {
             events: vec![],
             asleep: false,
             closing_start: None,
+            moving: arriving.then_some(Moving::Arriving),
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }
@@ -817,6 +941,8 @@ impl Job {
             return Ok((Change::Set(r), json!({"running": self.id(), "already": true})));
         }
         let started = (|| {
+            // its world may change from here on
+            crate::games::forget_copy(&self.dirs().disks)?;
             let d = self.stage(r.uid, r.generation)?;
             self.check(r.uid, &r, &d)?;
             // its place on each private network, from the box's network
@@ -840,6 +966,9 @@ impl Job {
         }
         r.running = true;
         r.asleep = false;
+        if r.moving == Some(Moving::Arrived) {
+            r.moving = None;
+        }
         Ok((Change::Set(r), json!({"running": self.id()})))
     }
 
@@ -1133,7 +1262,7 @@ mod tests {
         })).unwrap();
         r.settings.id = id.into();
         fs::create_dir_all(d.join("state/trash").join(id)).unwrap();
-        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone() };
+        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone(), take: None };
         // no signed time: the close is not noted, and the controller asks again
         assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run(&|_| Ok(())).is_err());
         signed.store(1_000_000, Ordering::SeqCst);
@@ -1151,6 +1280,100 @@ mod tests {
         signed.store(1_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
         job(Order::Purge { id: id.into(), closed: true }, &r).run(&|_| Ok(())).unwrap();
         assert!(!d.join("state/trash").join(id).exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // a game server between two boxes: whatever is cut short, it is off and
+    // whole at home, one on its way out is never started, and one that came in
+    // is the server only with its whole world
+    #[test]
+    fn a_server_leaves_one_box_and_arrives_on_another() {
+        let d = scratch("moving");
+        // a VM that is up while its file is there
+        let ctl = d.join("systemctl");
+        fs::write(&ctl, format!("#!/bin/sh\n[ -e {} ]\n", d.join("up").display())).unwrap();
+        fs::set_permissions(&ctl, fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": ctl, "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
+        })).unwrap();
+        let id = "0123456789abcdef";
+        let mut r: Record = serde_json::from_value(json!({
+            "settings": serde_json::to_value(crate::computer::tests::sample()).unwrap(), "user": "u", "ssh_keys": [], "uid": 100,
+            "generation": 1, "backing": "/x/games-1.qcow2", "running": true, "saves": 0, "trashed": null
+        })).unwrap();
+        r.settings.id = id.into();
+        r.settings.os = Os::Games;
+        let disks = d.join("state/computers").join(id);
+        fs::create_dir_all(&disks).unwrap();
+        let up = d.join("up");
+        let host = std::sync::Mutex::new(Host::open(cfg.clone()).unwrap());
+        host.lock().unwrap().state.computers.insert(id.into(), r.clone());
+        let now = |h: &std::sync::Mutex<Host>| lock(h).state.computers[id].clone();
+        let order = |take: Option<TakeFn>, o: Order| {
+            lock(&host).take_world = take;
+            work_as(&host, None, |h| h.begin(o))
+        };
+        let (dd, gone) = (disks.clone(), up.clone());
+        let whole: TakeFn = Arc::new(move |_, _, _| {
+            fs::write(dd.join(crate::games::ASLEEP_COPY), "world").unwrap();
+            fs::write(dd.join(crate::games::ASLEEP_META), r#"{"save":1,"final":true}"#).unwrap();
+            fs::remove_file(&gone).map_err(|e| e.to_string())
+        });
+        let gone = up.clone();
+        let cut: TakeFn = Arc::new(move |_, _, _| {
+            fs::remove_file(&gone).unwrap();
+            Err("too large".into())
+        });
+        let leave = || Order::Leave { id: id.into() };
+        // its world does not come out: off, whole, and free to start
+        fs::write(&up, "").unwrap();
+        assert_eq!(order(Some(cut), leave()).unwrap_err(), "too large");
+        assert_eq!((now(&host).running, now(&host).moving), (false, None));
+        // off with its world inside, and no room to have it taken out
+        assert_eq!(order(None, leave()).unwrap_err(), "this box has no room for it now");
+        // a stop takes the world out, so one that is off leaves without room
+        fs::write(&up, "").unwrap();
+        order(Some(whole.clone()), Order::Stop { id: id.into() }).unwrap();
+        assert!(crate::games::world_out(&disks));
+        order(None, leave()).unwrap();
+        assert_eq!(now(&host).moving, Some(Moving::Leaving));
+        // never started, resized or made anew, also by a box back from a boot
+        for o in [Order::Start { id: id.into() }, Order::Rebuild { id: id.into(), os: None, wipe: false }, Order::Resize { settings: r.settings.clone() }, Order::Discard { id: id.into() }] {
+            assert!(order(None, o.clone()).is_err(), "{o:?}");
+        }
+        let back = Host::open(cfg.clone()).unwrap();
+        assert!(back.wanted().is_empty() && back.state.computers[id].moving == Some(Moving::Leaving));
+        order(None, leave()).unwrap();
+        // it stays: free to start, though this box has no room now
+        order(None, Order::Stay { id: id.into() }).unwrap();
+        assert_eq!(now(&host).moving, None);
+        assert_eq!(order(None, Order::Start { id: id.into() }).unwrap_err(), "this box has no room for it now");
+        // gone to the other box: in Trash, and not startable from there either
+        order(None, leave()).unwrap();
+        order(None, Order::Delete { id: id.into(), closing: false }).unwrap();
+        assert!(order(None, Order::Start { id: id.into() }).is_err() && d.join("state/trash").join(id).join(crate::games::ASLEEP_COPY).exists());
+
+        // the other box: made to arrive under a name of its own
+        fs::create_dir_all(&disks).unwrap();
+        let nic = |node: &str| vec![crate::computer::Nic { network: "ab".repeat(32), node: node.into() }];
+        let server = Computer { networks: nic("craft.dana"), ..r.settings.clone() };
+        let mut there = Record { running: true, moving: Some(Moving::Arriving), ..r.clone() };
+        there.settings.networks = nic("arriving.craft.dana");
+        lock(&host).state.computers.insert(id.into(), there.clone());
+        let arrive = |s: &Computer| Order::Arrive { settings: s.clone() };
+        assert_eq!(order(None, arrive(&server)).unwrap_err(), "its world has not come whole");
+        fs::write(disks.join(crate::games::ARRIVED), "{}").unwrap();
+        assert!(order(None, arrive(&Computer { memory: 5 << 30, ..server.clone() })).is_err(), "nothing else changes with it");
+        order(None, arrive(&server)).unwrap();
+        assert_eq!((now(&host).running, now(&host).moving, now(&host).settings), (false, Some(Moving::Arrived), server.clone()));
+        order(None, arrive(&server)).unwrap();
+        // one that never became the server goes; one that did never does
+        order(None, Order::Discard { id: id.into() }).unwrap();
+        assert!(!disks.exists() && lock(&host).state.computers.is_empty());
+        lock(&host).state.computers.insert(id.into(), Record { moving: None, ..there });
+        assert!(order(None, Order::Discard { id: id.into() }).unwrap_err().contains("did not arrive"));
         fs::remove_dir_all(&d).unwrap();
     }
 

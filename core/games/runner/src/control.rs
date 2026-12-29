@@ -9,6 +9,7 @@ use crate::game::Server;
 use crate::rcon::Rcon;
 use crate::{mods, players, world};
 use commonty_games_core::idle::{AutoStop, Decision, Watch};
+use commonty_games_core::spec::Purpose;
 use commonty_games_core::state::Status;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -52,8 +53,24 @@ pub enum Request {
     // put back over the world with the server stopped and started again
     Backups,
     BackupRead { save: u64, offset: u64 },
-    BackupWrite { offset: u64, bytes_b64: String, end: bool },
+    // the last may say the whole's sha256
+    BackupWrite { offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String },
     Rollback { save: u64 },
+    // a server from another box: the save that came is its world, read back
+    // from the disk; status says when it is whole
+    MoveIn { save: u64 },
+}
+
+/// How far a server from another box is
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Arrival {
+    #[default]
+    Installing,
+    /// the game is there: its world may be put in
+    Ready,
+    Putting,
+    Whole,
 }
 
 /// A piece of a backup's archive, either way
@@ -80,6 +97,9 @@ pub struct Control {
     left_out: Mutex<Vec<&'static str>>,
     // one mod comes in at a time
     incoming: Mutex<()>,
+    arrival: Mutex<Arrival>,
+    // why its world was not whole, until it is put in again
+    not_whole: Mutex<String>,
 }
 
 fn now() -> u64 {
@@ -113,19 +133,26 @@ impl Control {
         let _ = transfer.remove(OUT);
         let _ = transfer.remove(IN);
         let auto = server.spec.auto_stop;
+        let play = server.spec.purpose == Purpose::Play;
+        if server.spec.purpose == Purpose::Leave {
+            server.mark(Status::Stopped);
+        }
         Ok(Control {
             server,
             saves,
             next_save: AtomicU64::new(last + 1),
             auto: Mutex::new(AutoStop { after_secs: auto.after_secs.max(60), ..auto }),
             watch: Mutex::new(Watch::started(now())),
-            want: Mutex::new(true),
+            // a server between two boxes has its game kept off
+            want: Mutex::new(play),
             asleep: AtomicBool::new(false),
             lock: Mutex::new(()),
             transfer,
             outbox: Mutex::new(None),
             left_out: Mutex::new(vec![]),
             incoming: Mutex::new(()),
+            arrival: Mutex::new(Arrival::default()),
+            not_whole: Mutex::new(String::new()),
         })
     }
 
@@ -246,11 +273,20 @@ impl Control {
 
     /// A piece of an archive coming in at `offset`; the last one makes it a
     /// new save, to roll back to.
-    fn backup_write(&self, offset: u64, bytes_b64: &str, end: bool) -> Result<Value, String> {
+    fn backup_write(&self, offset: u64, bytes_b64: &str, end: bool, sha256: &str) -> Result<Value, String> {
         let io = |e: std::io::Error| e.to_string();
         let mut f = put_piece(&self.transfer, IN, "backup", world::ARCHIVE_MAX, offset, bytes_b64)?;
         if !end {
             return Ok(json!({"offset": f.seek(std::io::SeekFrom::End(0)).map_err(io)?}));
+        }
+        if !sha256.is_empty() {
+            let mut sum = Sha256::new();
+            f.rewind().and_then(|()| std::io::copy(&mut f, &mut sum)).map_err(io)?;
+            let got: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if !got.eq_ignore_ascii_case(sha256) {
+                let _ = self.transfer.remove(IN);
+                return Err("the backup did not come whole: its hash is another".into());
+            }
         }
         f.rewind().map_err(io)?;
         let _one = self.lock.lock().unwrap();
@@ -290,14 +326,78 @@ impl Control {
         self.server.spec.game.mods.as_ref().ok_or_else(|| "this game takes no mods".to_string())
     }
 
-    pub fn handle(&self, req: Request) -> Result<Value, String> {
+    /// The world that came put in and read back from the disk
+    fn move_in(self: &Arc<Self>, n: u64) -> Result<Value, String> {
+        if self.server.spec.purpose != Purpose::Arrive {
+            return Err("this server did not come from another box".into());
+        }
+        {
+            let mut a = self.arrival.lock().unwrap();
+            match *a {
+                Arrival::Installing => return Err("the game is not installed yet".into()),
+                Arrival::Putting | Arrival::Whole => return Ok(json!({"arrival": *a})),
+                Arrival::Ready => *a = Arrival::Putting,
+            }
+        }
+        self.not_whole.lock().unwrap().clear();
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let _one = me.lock.lock().unwrap();
+            let put = world::restore_whole(&me.server.spec.game, &me.server.folder, &me.saves, n);
+            // its folders and names too
+            unsafe { libc::sync() };
+            *me.arrival.lock().unwrap() = match put {
+                Ok(files) => {
+                    me.server.console.push(&format!("== the world is here: {files} files, each read back"));
+                    Arrival::Whole
+                }
+                Err(e) => {
+                    me.server.console.push(&format!("== the world is not whole: {e}"));
+                    *me.not_whole.lock().unwrap() = e.to_string();
+                    Arrival::Ready
+                }
+            };
+        });
+        Ok(json!({"arrival": Arrival::Putting}))
+    }
+
+    /// A server from another box: its game installed, and nothing run
+    fn arrive(&self) {
+        loop {
+            match self.server.install() {
+                Ok(()) => break,
+                Err(why) => {
+                    if !self.server.failed_try(&why) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(15));
+                }
+            }
+        }
+        self.server.configure();
+        self.server.mark(Status::Stopped);
+        *self.arrival.lock().unwrap() = Arrival::Ready;
+    }
+
+    pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value, String> {
         let s = &self.server;
+        if s.spec.purpose != Purpose::Play && matches!(req, Request::Start | Request::Rollback { .. } | Request::Restore { .. }) {
+            return Err("that server is moving to another box".into());
+        }
         let game = &s.spec.game;
         let io = |e: std::io::Error| e.to_string();
         Ok(match req {
             Request::Spec { .. } => json!({"held": true}),
-            Request::Status => json!({"spec": true, "status": s.status(), "want_running": *self.want.lock().unwrap(),
-                "asleep": self.asleep.load(Ordering::SeqCst)}),
+            Request::Status => {
+                let mut v = json!({"spec": true, "status": s.status(), "want_running": *self.want.lock().unwrap(),
+                    "asleep": self.asleep.load(Ordering::SeqCst)});
+                if s.spec.purpose == Purpose::Arrive {
+                    v["arrival"] = json!(*self.arrival.lock().unwrap());
+                    v["notWhole"] = json!(*self.not_whole.lock().unwrap());
+                }
+                v
+            }
+            Request::MoveIn { save } => self.move_in(save)?,
             Request::Console { after } => {
                 let (lines, next) = s.console.since(after);
                 json!({"lines": lines, "next": next})
@@ -319,7 +419,7 @@ impl Control {
             Request::Saves => json!({"saves": self.saves.top().map_err(io)?}),
             Request::Backups => json!({"backups": world::backups(&self.saves).map_err(io)?}),
             Request::BackupRead { save, offset } => self.backup_read(save, offset)?,
-            Request::BackupWrite { offset, bytes_b64, end } => self.backup_write(offset, &bytes_b64, end)?,
+            Request::BackupWrite { offset, bytes_b64, end, sha256 } => self.backup_write(offset, &bytes_b64, end, &sha256)?,
             Request::Rollback { save } => self.rollback(save)?,
             Request::Restore { save } => {
                 if s.status() != Status::Stopped {
@@ -390,6 +490,11 @@ impl Control {
 
     /// The server's life: run while wanted, retry a few times, save on a period.
     pub fn run(self: &Arc<Self>, save_every: Duration) {
+        match self.server.spec.purpose {
+            Purpose::Play => {}
+            Purpose::Arrive => return self.arrive(),
+            Purpose::Leave => return,
+        }
         let mut last_save = std::time::Instant::now();
         loop {
             if !*self.want.lock().unwrap() || matches!(self.server.status(), Status::Failed { .. }) {
@@ -502,7 +607,7 @@ mod tests {
             }
             None => game.rcon = None,
         }
-        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
+        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600, purpose: Default::default() };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         let server = Arc::new(Server::new(spec, layout).unwrap());
         Arc::new(Control::new(server, Folder::open(&dir.join("saves")).unwrap()).unwrap())
@@ -572,6 +677,61 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "v1\n");
     }
 
+    // from another box: the game is installed and never run, and the world is
+    // whole only once every file of it was read back
+    #[test]
+    fn a_server_from_another_box_runs_nothing_until_its_world_is_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = control(tmp.path(), None);
+        let (one, dir) = (Arc::get_mut(&mut c).unwrap(), tmp.path().to_path_buf());
+        let mut spec = one.server.spec.clone();
+        spec.purpose = Purpose::Arrive;
+        spec.game.recipe.install = "sleep 1; mkdir -p world; echo made > world/level.dat; echo here > game".into();
+        let layout = Layout { state: dir.join("state2"), server: dir.join("server2"), wrap: vec![], xvfb: None };
+        let c = Arc::new(Control::new(Arc::new(Server::new(spec, layout).unwrap()), Folder::open(&dir.join("saves2")).unwrap()).unwrap());
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in [("world/level.dat", &b"theirs"[..]), ("world/region/r.0.0.mca", b"region")] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        let file = z.finish().unwrap().into_inner();
+        let sum: String = Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
+        let put = |sha256: &str| c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(&file), end: true, sha256: sha256.into() });
+        assert!(put(&"0".repeat(64)).unwrap_err().contains("whole"));
+        let save = put(&sum).unwrap()["save"].as_u64().unwrap();
+        assert!(c.handle(Request::MoveIn { save }).unwrap_err().contains("not installed yet"));
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(60)));
+        let until = |want: &str| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let st = c.handle(Request::Status).unwrap();
+                if st["arrival"] == want {
+                    return st;
+                }
+                assert!(std::time::Instant::now() < deadline, "{st}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        assert_eq!(until("ready")["want_running"], false);
+        for req in [Request::Start, Request::Rollback { save }, Request::Restore { save }] {
+            assert!(c.handle(req).unwrap_err().contains("moving"));
+        }
+        // a world that is not here is not whole, and may be put in again
+        c.handle(Request::MoveIn { save: save + 9 }).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.handle(Request::Status).unwrap()["notWhole"] == "" {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        until("ready");
+        c.handle(Request::MoveIn { save }).unwrap();
+        assert_eq!(until("whole")["notWhole"], "");
+        let read = |p: &str| std::fs::read_to_string(dir.join("server2").join(p)).unwrap();
+        assert_eq!((read("world/level.dat"), read("world/region/r.0.0.mca"), read("game")), ("theirs".into(), "region".into(), "here\n".into()));
+        assert!(!c.server.up() && c.server.console.since(0).0.iter().all(|(_, l)| l != "== starting"));
+    }
+
     #[test]
     fn commands_go_over_rcon_when_the_game_has_it() {
         let addr = crate::rcon::fake::serve("pw", |c| if c == "list" { "There are 2 of a max of 5 players online: a, b".into() } else { format!("ran {c}") });
@@ -597,7 +757,7 @@ mod tests {
             std::io::Write::write_all(&mut z, b"v2").unwrap();
         }
         let bytes = z.finish().unwrap().into_inner();
-        let put = c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(&bytes), end: true }).unwrap();
+        let put = c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(&bytes), end: true, sha256: String::new() }).unwrap();
         assert!(c.handle(Request::Rollback { save: put["save"].as_u64().unwrap() }).is_err());
         assert_eq!(c.handle(Request::Status).unwrap()["want_running"], false, "not started on half a world");
         let before = c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().iter().map(|b| b["save"].as_u64().unwrap()).max().unwrap();
@@ -633,10 +793,10 @@ mod tests {
         }
         // in, a piece at a time, each where the last ended
         let (a, b) = zip.split_at(zip.len() / 2);
-        assert!(c.handle(Request::BackupWrite { offset: 5, bytes_b64: base64_encode(a), end: false }).is_err());
-        c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(a), end: false }).unwrap();
-        assert!(c.handle(Request::BackupWrite { offset: 1, bytes_b64: base64_encode(b), end: true }).is_err());
-        let put = c.handle(Request::BackupWrite { offset: a.len() as u64, bytes_b64: base64_encode(b), end: true }).unwrap();
+        assert!(c.handle(Request::BackupWrite { offset: 5, bytes_b64: base64_encode(a), end: false, sha256: String::new() }).is_err());
+        c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(a), end: false, sha256: String::new() }).unwrap();
+        assert!(c.handle(Request::BackupWrite { offset: 1, bytes_b64: base64_encode(b), end: true, sha256: String::new() }).is_err());
+        let put = c.handle(Request::BackupWrite { offset: a.len() as u64, bytes_b64: base64_encode(b), end: true, sha256: String::new() }).unwrap();
         let back = put["save"].as_u64().unwrap();
         assert!(back > first);
         std::fs::write(tmp.path().join("server/world/level.dat"), "v2").unwrap();

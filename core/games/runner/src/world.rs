@@ -205,6 +205,23 @@ pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Resul
 /// missing now: a roll back takes none away and changes none. The server must
 /// be stopped.
 pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
+    put_in(game, server, saves, n).map(|files| files.len())
+}
+
+/// `restore`, and every file it put in read back from the disk: an error
+/// unless each is what the save holds
+pub fn restore_whole(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
+    let files = put_in(game, server, saves, n)?;
+    for rel in &files {
+        if server.settled(rel)? != saves.settled(&format!("{}/{rel}", dir_of(n)))? {
+            return Err(invalid(&format!("{rel} is not on the disk as it came")));
+        }
+    }
+    Ok(files.len())
+}
+
+// the files put in, by their paths in the server's folder
+fn put_in(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Vec<String>> {
     let dir = dir_of(n);
     if !saves.exists(&format!("{dir}/.complete")) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no complete save by that number"));
@@ -216,7 +233,7 @@ pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io:
     let saved = saves.sub(&dir)?;
     let files = saves.files_under(&dir)?;
     let of_mods = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default();
-    let mut count = 0;
+    let mut put = vec![];
     for (path, _) in files {
         let rel = &path[dir.len() + 1..];
         let world = game.world.iter().any(|w| within(rel, w));
@@ -225,12 +242,12 @@ pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io:
             continue;
         }
         server.write(rel, &saves.read(&path)?)?;
-        count += 1;
+        put.push(rel.to_string());
     }
     if let Some(m) = &game.mods {
         mods::put_back(server, m, &saved)?;
     }
-    Ok(count)
+    Ok(put)
 }
 
 #[cfg(test)]

@@ -8,7 +8,28 @@ pub const SETTINGS: &str = "game.json";
 pub const ASLEEP_COPY: &str = "asleep.zip";
 pub const ASLEEP_META: &str = "asleep.json";
 /// every file the box keeps for a game server beside its disks
-pub const FILES: [&str; 4] = [SETTINGS, ASLEEP_COPY, "asleep.zip.part", ASLEEP_META];
+pub const FILES: [&str; 5] = [SETTINGS, ASLEEP_COPY, "asleep.zip.part", ASLEEP_META, ARRIVED];
+/// that a server arriving from another box has read its whole world back
+/// (commonty-games-box writes it)
+pub const ARRIVED: &str = "arrived.json";
+
+/// Whether the copy beside the disks is the world as the server's last stop
+/// left it: made with the game stopped, and nothing run since
+pub fn world_out(disks: &std::path::Path) -> bool {
+    let meta = fs::read(disks.join(ASLEEP_META)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    meta.is_some_and(|m| m["final"] == true) && disks.join(ASLEEP_COPY).is_file()
+}
+
+/// The copy gone, before the world may change
+pub fn forget_copy(disks: &std::path::Path) -> Result<(), String> {
+    for f in [ASLEEP_META, ASLEEP_COPY] {
+        match fs::remove_file(disks.join(f)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{f}: {e}")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
 
 /// Every file the box keeps for a game server, gone (a wipe, another OS)
 pub fn forget(disks: &std::path::Path) -> Result<(), String> {
