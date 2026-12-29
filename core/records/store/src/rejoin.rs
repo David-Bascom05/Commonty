@@ -414,8 +414,12 @@ impl Store {
 
     /// Whether this device's log was set aside while the device may still
     /// write
+    pub(crate) fn set_aside_here(&self) -> bool {
+        self.chain.aside.contains(&self.replica.log)
+    }
+
     pub(crate) fn set_aside_itself(&self) -> bool {
-        self.chain.aside.contains(&self.replica.log) && (self.accepts)(&self.keys.device.public()) == crate::store::Standing::Now
+        self.set_aside_here() && (self.accepts)(&self.keys.device.public()) == crate::store::Standing::Now
     }
 
     /// The first batch of this log that a box holds differently, noted until

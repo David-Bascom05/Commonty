@@ -176,6 +176,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// Whether what this log wrote past its end is shown here
+    pub fn shows_own(&self) -> bool {
+        self.keeps_own && self.access.cut(&self.log).is_some()
+    }
+
     /// Whether the journal failed to take something: reopen before writing
     pub fn broken(&self) -> bool {
         self.broken || self.failed.load(Ordering::Relaxed)
@@ -268,9 +273,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
         let id = hash(manifest);
         let base = Base { id: Some(id), checkpoint, acks };
-        // nor one the list contradicts, once here is one it does not
-        let worse = self.base.id.is_some() && !self.past_an_end(&self.base.checkpoint) && self.past_an_end(&base.checkpoint);
-        !worse && base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && (self.agreed(&base) || self.vouched(&base))
+        base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && (self.agreed(&base) || self.vouched(&base))
     }
 
     /// What [`checkpoint::gather`] and [`checkpoint::page_names`] read the

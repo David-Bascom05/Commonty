@@ -704,6 +704,20 @@ fn the_apps_copy_counts_as_the_records_do_after_a_folder_is_put_back() {
     found(712182, &[("BETWEEN_DAYS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0)]);
 }
 
+/// A device whose log was closed may write again, and is opened anew: the app's
+/// copy, kept while it might not, shows what it wrote past that end too
+#[test]
+fn the_apps_copy_shows_its_own_once_it_may_write_again() {
+    found(81500426, &[("BETWEEN_KINDS", 0), ("BETWEEN_COPIES", 0), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
+}
+
+/// All but one settle a checkpoint, not yet able to read that a log was closed
+/// lower. The one that closed it goes on from theirs, or shows less for good
+#[test]
+fn who_closed_a_log_goes_on_from_the_checkpoint_all_others_have() {
+    found(81300446, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
+}
+
 fn env(name: &str, or: u64) -> u64 {
     if let Some(set) = SET.with(|s| s.borrow().iter().find(|x| x.0 == name).map(|x| x.1)) {
         return set;

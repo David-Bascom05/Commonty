@@ -272,13 +272,14 @@ impl Drop for Db {
 struct Mark {
     applied: Frontier,
     settled: Option<commonty_records::Hash>,
+    own: bool,
     version: u64,
     log: LogId,
 }
 
 impl Mark {
     fn of(store: &Store, log: LogId) -> Mark {
-        Mark { applied: store.replica.applied().clone(), settled: store.replica.settled_id(), version: store.replica.access().version, log }
+        Mark { applied: store.replica.applied().clone(), settled: store.replica.settled_id(), own: store.replica.shows_own(), version: store.replica.access().version, log }
     }
 }
 
@@ -339,7 +340,7 @@ impl Db {
         let lock = crate::store::lock(dir)?;
         // a folder that lacks a file is said at once, not shown from a copy
         crate::files::check(dir, &keys)?;
-        let kept = copy::read(dir, &keys, &declared);
+        let kept = copy::read(dir, &keys, &declared, accepts(&keys.device.public()) == crate::store::Standing::Now);
         let (at, open_keys) = (dir.to_path_buf(), keys.clone());
         let open = move || Store::open_locked(&at, open_keys, accepts, lock);
         let (store, loading, log, view, seen) = match kept {
@@ -457,7 +458,7 @@ impl Db {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         // a device that joined again writes under its new log
         let log = store.log();
-        let touched = seen.as_ref().filter(|s| s.log == log && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied, s.settled));
+        let touched = seen.as_ref().filter(|s| s.log == log && s.own == store.replica.shows_own() && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied, s.settled));
         let missed = std::mem::take(&mut self.missed);
         let touched = touched.map(|mut t| {
             t.extend(missed);
@@ -666,10 +667,15 @@ mod copy {
         Some(w.0)
     }
 
-    fn entry(keys: &Keys, dir: &Path, declared: &Declared, log: LogId, records: &[(&str, RecordId, Option<Record>)]) -> Option<Vec<u8>> {
+    fn entry(keys: &Keys, dir: &Path, declared: &Declared, store: &Store, records: &[(&str, RecordId, Option<Record>)]) -> Option<Vec<u8>> {
         let mut w = Writer::default();
-        w.raw(&log);
+        w.raw(&store.log());
         w.bytes(&stamp(dir, declared)?);
+        // what a closed log wrote past its end shows while its device may write
+        w.u8(match store.set_aside_here() {
+            true => u8::from(store.replica.shows_own()),
+            false => 2,
+        });
         w.varint(records.len() as u64);
         for (table, id, state) in records {
             w.bytes(table.as_bytes());
@@ -688,8 +694,9 @@ mod copy {
         Some(out.0)
     }
 
-    /// The copy kept in `dir`, if it says what the journal does
-    pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared) -> Option<(LogId, View<Local>)> {
+    /// The copy kept in `dir`, if it says what the journal does. `writes`:
+    /// whether this device may write now
+    pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared, writes: bool) -> Option<(LogId, View<Local>)> {
         let image = FileImage::open(&dir.join(FILE))?;
         let changes = image.after()?;
         let mut r = Reader(&changes);
@@ -701,6 +708,7 @@ mod copy {
             let mut e = Reader(&plain);
             let log: LogId = e.array()?;
             let at = e.bytes()?.to_vec();
+            let own = e.u8()?;
             for _ in 0..e.count(18)? {
                 let table = text(e.bytes()?)?;
                 let id = e.array()?;
@@ -716,10 +724,10 @@ mod copy {
                 };
                 view.lay(&table, id, state);
             }
-            last = Some((log, at));
+            last = Some((log, at, own));
         }
-        let (log, at) = last?;
-        (at == stamp(dir, declared)?).then_some((log, view))
+        let (log, at, own) = last?;
+        (at == stamp(dir, declared)? && (own == 2 || (own == 1) == writes)).then_some((log, view))
     }
 
     /// Builds the copy from the store and keeps it
@@ -730,7 +738,7 @@ mod copy {
         let mut kept = false;
         // on the disk before the copy says it belongs to it
         let synced = store.replica.keep().is_ok();
-        if let Some(stamp) = synced.then(|| entry(keys, dir, declared, store.log(), &[])).flatten() {
+        if let Some(stamp) = synced.then(|| entry(keys, dir, declared, store, &[])).flatten() {
             file.raw(&stamp);
             // a copy not kept only makes the next open slower
             kept = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None).is_ok();
@@ -757,7 +765,7 @@ mod copy {
             return false;
         }
         let records: Vec<_> = touched.iter().map(|(t, id)| (t.as_str(), *id, view::record(store.replica.cells(), t, id))).collect();
-        let Some(entry) = entry(keys, dir, declared, store.log(), &records) else { return false };
+        let Some(entry) = entry(keys, dir, declared, store, &records) else { return false };
         std::fs::OpenOptions::new().append(true).open(dir.join(FILE)).and_then(|mut file| file.write_all(&entry)).is_ok()
     }
 }
