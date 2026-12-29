@@ -1111,6 +1111,20 @@ async function begun(p) {
     window.__drafts = {}; await lock();
     return found; })()`);
 }
+// An issue opened from the inbox is opened at what was said there, which is
+// marked; opened again there is nothing new. An issue handed back says so
+async function told(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("told: " + what); };
+    const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); }, at = Math.floor(Date.now() / 1000) - 3600, was = window.__said;
+    window.__said = "A line\\n\\n".repeat(40);
+    window.__more = [{ id: "t1", issue: "i2", key: "HM-2", title: "Hang it", kind: "status", what: "passed", teamName: "House", detail: "", byName: "Bo", at: at + 3700, read: false }, { id: "t2", issue: "i2", key: "HM-2", title: "Hang it", kind: "comments", what: "comment", teamName: "House", detail: "Which", byName: "Bo", at, read: false }]; await go({ kind: "inbox" });
+    const row = $('.pj-note-row[data-note="t1"]'); no("handed back is not said: " + row?.textContent, row?.textContent.includes("Bo handed it back"));
+    row.click(); await wait();
+    const c = $('.pj-comment.new'), r = c?.getBoundingClientRect(); no("the new answer is not marked", c?.dataset.id === "c2" && document.querySelectorAll(".pj-comment.new").length === 1); no("it is not opened there: " + r?.top, r?.top > 0 && r?.bottom <= innerHeight);
+    window.__more = undefined; window.__said = was; await go({ kind: "issue", id: "i2" }); no("marked with nothing new", !$(".pj-comment.new"));
+    await go({ kind: "mine" }); return found; })()`);
+}
 // A thread is settled to one line that opens, and is open again by a press or
 // an answer; an answer has no such button of its own
 async function settled(p) {
@@ -1176,7 +1190,7 @@ async function moved(p) {
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded, settled] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded, settled, told] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

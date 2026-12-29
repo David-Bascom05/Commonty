@@ -34,6 +34,8 @@ fn say_of(n: &Value) -> Option<Say> {
         "subIssue" if !detail.is_empty() => (format!("{by} added a sub-issue to {key}"), detail),
         "blocker" if !detail.is_empty() => (format!("{by} closed what blocked {key}"), detail),
         "reminder" => (format!("Reminder: {key}"), title),
+        "passed" if detail.is_empty() => (format!("{by} handed {key} back"), title),
+        "passed" => (format!("{by} passed {key} on to {detail}"), title),
         "triage" => (format!("{by} filed {key} for triage"), title),
         "update" => (format!("{by} posted an update on {project}"), detail),
         "answered" => (format!("{by} answered an update on {project}"), detail),
@@ -379,6 +381,7 @@ impl Workspace {
             let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
             let detail = match n.what.as_str() {
                 "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
+                "passed" if !n.detail.is_empty() => self.name_of(&n.detail),
                 "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
                 _ => n.detail.clone(),
             };

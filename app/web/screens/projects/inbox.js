@@ -41,6 +41,7 @@ const WHAT = {
 };
 
 function noteLine(n) {
+  if (n.what === "passed") return n.detail ? `passed it on to ${n.detail}` : "handed it back";
   if (n.what === "status" && n.detail) return `set the status to ${n.detail}`;
   if (n.what === "subIssue" && n.detail) return `added ${n.detail}`;
   if (n.what === "blocker" && n.detail) return `closed ${n.detail}`;
@@ -87,6 +88,9 @@ async function noteDo(notes, action, extra) {
   } catch (e) { ctx.fail(e); }
   ctx.refresh();
 }
+
+// when the first unread word on an issue was said: it is opened there
+export const since = (issue) => notesOf(issue).filter((n) => !n.read && ["comment", "mentioned"].includes(n.what)).reduce((at, n) => Math.min(at, n.at), Infinity);
 
 // an issue was opened from here: what was said of it is read
 export function seen(issue) {

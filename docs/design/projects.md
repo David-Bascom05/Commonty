@@ -793,7 +793,12 @@ nothing about it is stored where others read.
   single issue (muting), or for a kind within one of them. The device
   applies them to what it makes: nobody else learns them, and a writer's
   device still seals its preview note for an assignment or a mention, the
-  recipient's phone dropping it when its person turned that off.
+  recipient's phone dropping it when its person turned that off. Unless they
+  chose otherwise, an assignment, a mention, a due date, and a comment or a
+  status on an issue they follow pop up; the rest stays in the inbox.
+- Whoever made an issue is told when the one who has it hands it back or on to
+  another (a note of the kind `status`, `what: "passed"`). An issue opened from
+  the inbox is opened at the first unread comment, and the new ones are marked.
 - Not Mail (David): no email notifications and no email to issue.
 
 ## Integrations

@@ -59,7 +59,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; resumed = null; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); unfolded.clear(); gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); unfolded.clear(); news = null; gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -287,6 +287,8 @@ function moveTo(p, saved = null) {
   const was = place;
   place = p;
   takeShape(p);
+  const at = besideInbox() ? inbox.since(p.id) : Infinity;
+  news = at < Infinity ? { id: p.id, at, shown: false } : null;
   if (besideInbox()) inbox.seen(p.id);
   visited(p);
   selected = new Set();
@@ -299,6 +301,17 @@ function moveTo(p, saved = null) {
   if (was.kind === "project") stopAt(was.project);
   if (p.kind === "cycles" && was.scope?.startsWith("cycle:")) stopAt(was.scope.slice(6));
   if (saved) behindPage(saved); else refresh();
+}
+
+// What was said on an issue since the person last looked, opened from the
+// inbox: marked, and gone to once it is here
+let news = null;
+const isNew = (issue, c) => news?.id === issue && !c.mine && !c.deleted && c.at >= news.at;
+function toNews() {
+  const c = news && !news.shown && place.id === news.id && root.querySelector(".pj-comment.new");
+  if (!c) return;
+  news.shown = true;
+  c.scrollIntoView({ block: "center" });
 }
 
 // an issue opened from the inbox stands beside it, and is read on through it
@@ -354,6 +367,7 @@ function draw() {
   held = null;
   for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
   if (noted) root.querySelector(".pj-inbox")?.scrollTo(0, noted);
+  toNews();
   showPicked(pickedPanel(), down);
   stopAt(stop);
   liftToast();
@@ -2430,7 +2444,7 @@ function drawThread(v) {
   function one(c, answers = null) {
     const saved = c.id !== "new" && !c.deleted, done = Boolean(answers && c.resolved && !c.deleted), shut = done && !unfolded.has(c.id);
     const fold = () => { if (shut) unfolded.add(c.id); else unfolded.delete(c.id); draw(); };
-    return el("li", { className: `pj-comment${done ? " done" : ""}`, dataset: { id: c.id } },
+    return el("li", { className: `pj-comment${done ? " done" : ""}${isNew(v.issue.id, c) ? " new" : ""}`, dataset: { id: c.id } },
       // (written by another in the team it came from: on the word of who moved it)
       el("div", { className: "who" }, face(c.copied ?? c.name), el("strong", { text: c.copied ?? c.name }), c.copied ? el("span", { className: "copied", text: `copied by ${c.name}` }) : null, el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
         shut ? el("span", { className: "first", text: firstWords(c.text) }) : null,

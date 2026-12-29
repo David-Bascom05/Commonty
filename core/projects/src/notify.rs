@@ -101,7 +101,7 @@ pub struct Note {
     pub id: String,
     pub kind: NoteKind,
     /// "assigned", "unassigned", "mentioned", "comment", "status", "subIssue",
-    /// "blocker", "update", "triage", "reminder"
+    /// "blocker", "update", "triage", "reminder", "passed"
     pub what: String,
     pub team: String,
     pub project: Option<String>,
@@ -159,7 +159,9 @@ impl Settings {
 
     pub fn reach_of(&self, k: NoteKind) -> Reach {
         self.reach.get(&k).copied().unwrap_or(match k {
-            NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due => Reach::Popup,
+            // the last two only of issues they follow: what they made, were
+            // given or spoke on
+            NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due | NoteKind::Comments | NoteKind::Status => Reach::Popup,
             _ => Reach::Inbox,
         })
     }
@@ -687,6 +689,10 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
             if before == Some(me) && i.assignee.as_deref() != Some(me) && a_by != me {
                 made.push(note(NoteKind::Assigned, "unassigned", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), String::new()));
             }
+            // whoever has an issue this person made hands it back, or on to another
+            if i.creator == me && a_by != me && before == Some(a_by.as_str()) && i.assignee.as_deref() != before && i.assignee.as_deref() != Some(me) && p.subscribed(&i.id) {
+                made.push(note(NoteKind::Status, "passed", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), i.assignee.clone().unwrap_or_default()));
+            }
             let (d_by, d_at) = stamp_of(team, Entity::Issue, &i.id, "description");
             if mentions.iter().any(means_me) && !was.is_some_and(|w| w.mentions.iter().any(means_me)) && d_by != me && !d_by.is_empty() {
                 made.push(note(NoteKind::Mentioned, "mentioned", i, &d_by, d_at, stamp_str(team, &i.id, "description"), excerpt(&i.description)));
@@ -938,7 +944,10 @@ mod tests {
     fn settings_decide() {
         let mut s = Settings::default();
         assert_eq!(s.decide(NoteKind::Assigned, "t", None, Some("i")), Reach::Popup);
-        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Inbox);
+        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Popup);
+        assert_eq!(s.decide(NoteKind::SubIssues, "t", None, Some("i")), Reach::Inbox);
+        s.reach.insert(NoteKind::Comments, Reach::Inbox);
+        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Inbox, "what they chose stands");
         s.off.insert((Scope::Project("p".into()), NoteKind::Comments));
         assert_eq!(s.decide(NoteKind::Comments, "t", Some("p"), Some("i")), Reach::Off);
         assert_eq!(s.decide(NoteKind::Comments, "t", Some("q"), Some("i")), Reach::Inbox);
