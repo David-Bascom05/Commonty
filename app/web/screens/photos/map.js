@@ -10,6 +10,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileBase } from "./photos.js";
 import { land, layers } from "./mapstyle.js";
+import { searched } from "./search.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url).href;
 // the glyph ranges vendor/protomaps/fonts holds (Latin, Greek, Cyrillic, punctuation)
@@ -338,6 +339,7 @@ function toPlanet(it, has) {
 export const photoMap = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render() {
     const t0 = performance.now();
     window.__map = { first: -1 };

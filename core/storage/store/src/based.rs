@@ -85,6 +85,44 @@ impl Client {
         self.put_at(usable_name(path)?, data, Base::On(base))
     }
 
+    /// `put_on` with the versions in `gone` that still stand let go for it, all
+    /// in one commit and at one time: a crash leaves all of it or none, and
+    /// `merged` knows from it what the save was made from (as `put_over`)
+    pub fn put_on_for(&mut self, path: &str, data: &[u8], base: Option<VersionId>, gone: &[VersionId]) -> Result<VersionId, Error> {
+        let path = usable_name(path)?;
+        let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+        self.pin(&ids);
+        let known = |id: &Hash| self.has_chunk(id);
+        let done = pipeline::prepare(data, &cuts, &ids, &known)
+            .and_then(|prepared| self.append_chunks(prepared))
+            .and_then(|refs| self.commit_for(&path, refs, data.len() as u64, base, gone));
+        self.unpin(&ids);
+        done
+    }
+
+    fn commit_for(&mut self, path: &str, refs: Vec<ChunkRef>, size: u64, base: Option<VersionId>, gone: &[VersionId]) -> Result<VersionId, Error> {
+        let (id, new) = self.add_version(path, refs, size, false, Base::On(base));
+        let mut all = if new { vec![id] } else { vec![] };
+        // the save itself takes its base's place, and is none of those let go
+        let over: Vec<VersionId> = self.heads_of(path).iter().map(|v| v.id).filter(|v| *v != id && gone.contains(v)).collect();
+        if !over.is_empty() {
+            let time = self.cat.index.versions.of_path(path.as_bytes()).iter().find(|v| v.id == id).map_or_else(|| self.now(), |v| v.time);
+            let empty = self.manifest_hash(&[]);
+            self.pending.push(Entry::Manifest(empty, vec![]));
+            self.cat.manifests.insert(empty, vec![].into());
+            for o in over {
+                let v = Version { id: self.cat.next_id(), path: path.as_bytes().to_vec(), parent: Some(o), content: empty, size: 0, time, deleted: true };
+                all.push(v.id);
+                self.pending.push(Entry::Version(v.clone()));
+                self.insert_version(v);
+            }
+            self.pending.push(Entry::Seq(self.cat.seq));
+        }
+        if all.is_empty() { self.settle()?; } else { self.commit_new(&all)?; }
+        Ok(id)
+    }
+
     // a change made on `base`, for the next join to find: what was made from
     // the same save since may have taken it off again, so that is no answer
     pub(crate) fn put_beside(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {

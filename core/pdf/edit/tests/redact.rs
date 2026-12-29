@@ -267,6 +267,8 @@ fn words_that_run_up_the_page_go_and_those_beside_them_stay() {
 fn marks_put_on_here_stay_on_the_page_as_they_look() {
     let shapes = [
         ("highlight", Shape::Highlight(vec![at([38.0, 296.0, 110.0, 312.0])])),
+        ("underline", Shape::Line { boxes: vec![at([38.0, 296.0, 110.0, 312.0])], through: false }),
+        ("strike", Shape::Line { boxes: vec![at([38.0, 296.0, 110.0, 312.0])], through: true }),
         ("note", Shape::Note([200.0, 200.0])),
         ("draw", Shape::Draw { lines: vec![vec![[150.0, 200.0], [220.0, 240.0], [260.0, 200.0]]], width: 2.0 }),
         ("text", Shape::Text { at: [150.0, 250.0], size: 12.0, wide: 90.0 }),

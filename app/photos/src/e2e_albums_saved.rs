@@ -405,6 +405,74 @@ fn a_photo_removed_and_not_yet_sent_stays_out_when_the_other_device_adds_one() {
     assert_eq!(two.shows(&two.phone), two.want("Later", &[1, 2]));
 }
 
+// the open library has read each device's own change before the other's comes,
+// as it does whenever a sync falls between: it reads the album again all the same
+#[test]
+fn an_open_album_shows_what_comes_while_its_own_change_is_on_its_way() {
+    let two = Two::new();
+    let (a, b, album, ids) = (&two.laptop, &two.phone, &two.album, &two.ids);
+    let read = |d: &Device| { Two::ask(d, json!({ "do": "refresh" })); };
+    Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }));
+    read(a);
+    Two::ask(b, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
+    send(b);
+    read(b);
+    take(a);
+    read(a);
+    assert_eq!(two.shows(a), two.want("Mine", &[0, 1, 2]), "not sent yet");
+    send(a);
+    take(b);
+    read(b);
+    assert_eq!(two.shows(b), two.want("Mine", &[0, 1, 2]), "sent, not marked so yet");
+}
+
+// both devices' changes are sent, each made on the album as it was before the
+// other's: whoever reads it joins them by that, not by which text is greater
+#[test]
+fn what_two_devices_changed_is_kept_once_both_are_sent() {
+    let two = Two::new();
+    let (a, b, album, ids) = (&two.laptop, &two.phone, &two.album, &two.ids);
+    Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }));
+    Two::ask(a, json!({ "do": "albumRemove", "album": album, "ids": [ids[0]] }));
+    Two::ask(b, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
+    send(b);
+    send(a);
+    take(b);
+    for d in [a, b] {
+        Two::ask(d, json!({ "do": "refresh" }));
+        assert_eq!(two.shows(d), two.want("Mine", &[1, 2]));
+    }
+    // and written so with the next change
+    Two::ask(b, json!({ "do": "albumRemove", "album": album, "ids": [ids[1]] }));
+    assert_eq!(two.shows(b), two.want("Mine", &[2]));
+    send(b);
+    take(a);
+    Two::ask(a, json!({ "do": "refresh" }));
+    assert_eq!(two.shows(a), two.want("Mine", &[2]));
+}
+
+// the laptop's rename is sent, one more change of its own waits, and then the
+// phone's comes, made before the rename
+#[test]
+fn a_change_sent_stays_when_one_more_waits_and_an_older_one_comes() {
+    let two = Two::new();
+    let (a, b, album, ids) = (&two.laptop, &two.phone, &two.album, &two.ids);
+    Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }));
+    send(a);
+    Two::ask(a, json!({ "do": "albumRemove", "album": album, "ids": [ids[0]] }));
+    Two::ask(b, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
+    send(b);
+    take(a);
+    assert_eq!(two.shows(a), two.want("Mine", &[1, 2]));
+    // the phone's photo taken out again here: the phone's next change, made
+    // without knowing, does not bring it back
+    Two::ask(a, json!({ "do": "albumRemove", "album": album, "ids": [ids[2]] }));
+    Two::ask(b, json!({ "do": "albumRemove", "album": album, "ids": [ids[1]] }));
+    send(b);
+    take(a);
+    assert_eq!(two.shows(a), two.want("Mine", &[]));
+}
+
 #[test]
 fn an_album_past_what_one_save_holds_can_still_be_changed() {
     use commonty_photos_store::{joined, library::Blobs};
@@ -442,24 +510,27 @@ fn an_undo_that_failed_can_be_tried_again() {
     let before = save_files(a);
     Two::ask(a, json!({ "do": "albumEdit", "album": album, "about": "Cabin" }));
     let details = save_files(a).difference(&before).next().cloned().expect("the details' save");
+    // a refresh behind the test finds them in storage too, whatever is in the
+    // save's way here
+    send(a);
     Two::ask(a, json!({ "do": "albumDelete", "album": album }));
-    // nothing can be written for a moment
-    let (saves, away) = (a.storage_dir().join("saves"), two.w.tmp.path().join("saves-away"));
-    std::fs::rename(&saves, &away).unwrap();
-    std::fs::write(&saves, b"in the way").unwrap();
+    // nothing can be written for a moment, and all of it still be read
+    let saves = a.storage_dir().join("saves");
+    let mode = |m: u32| std::fs::set_permissions(&saves, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+    mode(0o500);
     assert!(a.photos(&json!({ "do": "albumRestore", "album": album })).is_err());
-    std::fs::remove_file(&saves).unwrap();
-    std::fs::rename(&away, &saves).unwrap();
+    mode(0o700);
     Two::ask(a, json!({ "do": "albumRestore", "album": album }));
     let v = Two::ask(a, json!({ "do": "album", "album": album }));
     assert_eq!((v["name"].as_str(), v["about"].as_str()), (Some("Start"), Some("Cabin")));
     // the album goes, but its details cannot be let go: Undo is still there
     let aside = two.w.tmp.path().join("details-aside");
-    std::fs::rename(&details, &aside).unwrap();
-    std::fs::create_dir(&details).unwrap();
+    std::fs::copy(&details, &aside).unwrap();
+    let link = two.w.tmp.path().join("link");
+    std::os::unix::fs::symlink(two.w.tmp.path(), &link).unwrap();
+    std::fs::rename(&link, &details).unwrap();
     assert!(a.photos(&json!({ "do": "albumDelete", "album": album })).is_err());
     assert!(Two::ask(a, json!({ "do": "albums" })).as_array().unwrap().is_empty());
-    std::fs::remove_dir(&details).unwrap();
     std::fs::rename(&aside, &details).unwrap();
     Two::ask(a, json!({ "do": "albumRestore", "album": album }));
     let v = Two::ask(a, json!({ "do": "album", "album": album }));

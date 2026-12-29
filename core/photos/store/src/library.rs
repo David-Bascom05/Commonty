@@ -1535,6 +1535,11 @@ impl Photos {
         out
     }
 
+    /// The timeline's photos, in no order: Hidden and Trash never show here.
+    pub fn timeline(&self) -> Vec<&Item> {
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
+    }
+
     /// A view's photos in the grid's order, each with its month: `summary`
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {

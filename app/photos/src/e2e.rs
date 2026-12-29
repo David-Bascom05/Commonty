@@ -257,8 +257,21 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
     ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [id, secret] })).unwrap();
+    // searched by album, day and name; its months are those it found, and one
+    // hidden since is not in them
+    let search = |typed: &str| ask(serde_json::json!({ "do": "open", "view": format!("search/{typed}") })).unwrap();
+    let both = search("both");
+    let month = both["summary"][0]["month"].clone();
+    assert!(both["summary"] == serde_json::json!([{ "month": 202311, "count": 2 }]) && both["first"]["entries"][0]["id"] == secret.as_str(), "{both}");
+    assert_eq!(search("bo")["suggest"], serde_json::json!([{ "what": "album", "name": "Both", "search": "Both", "count": 2 }]));
+    assert_eq!(search("november 14 beach")["first"]["entries"][0]["id"], id.as_str());
+    assert_eq!(search("nothing like it")["summary"], serde_json::json!([]));
+    search("both");
     ask(serde_json::json!({ "do": "hide", "id": secret, "on": true })).unwrap();
     let leaks = |v: &serde_json::Value| v.to_string().contains(&secret);
+    let left = ask(serde_json::json!({ "do": "month", "view": "search/both", "month": month })).unwrap();
+    assert!(!leaks(&left) && left.as_array().unwrap().len() == 1, "{left}");
+    for typed in ["both", "secret", "november", "2023"] { assert!(!leaks(&search(typed)), "{typed}"); }
     for view in ["timeline", "favourites", "trash"] {
         let s = ask(serde_json::json!({ "do": "summary", "view": view })).unwrap();
         assert!(!leaks(&s));
