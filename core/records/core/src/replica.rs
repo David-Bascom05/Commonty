@@ -408,6 +408,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         part().or(held).or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
     }
 
+    /// Every change held of `log`, whoever wrote it, and none where a settled
+    /// checkpoint covers some of it: those are no longer told apart
+    pub fn held_of(&self, log: &LogId) -> Option<Vec<Op>> {
+        let settled = count(&self.base.checkpoint.frontier, log) > 0;
+        (!settled).then(|| self.held.range((*log, 0)..=(*log, u64::MAX)).flat_map(|((_, n), v)| v.iter().map(move |h| (*n, h))).flat_map(|(n, h)| self.ops(log, n, h).into_owned()).collect())
+    }
+
     /// The changes of this log's own batches from `from` on, as they were written
     pub fn own_from(&self, from: u64) -> Vec<Op> {
         self.held.range((self.log, from)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some(self.ops(&self.log, *n, v.iter().find(|h| h.own)?).into_owned())).flatten().collect()

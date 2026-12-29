@@ -509,7 +509,18 @@ impl Store {
             other.take_back(n, &sealed);
         }
         let mine = old.own_from(0);
-        let twin = |o: &Op| mine.iter().any(|m| m.time == o.time && m.value == o.value && same_cell(m, o));
+        // what was written here too is made again already, or asked about: but
+        // not what then still counted in the other's batches, which now do not
+        let logs = self.read_local("mine");
+        let since: Vec<LogId> = logs.chunks_exact(16).filter_map(|l| l.try_into().ok()).skip_while(|l| *l != log).filter(|l| *l != log).chain([self.replica.log]).collect();
+        let made: Option<Vec<Op>> = since.iter().map(|l| self.replica.held_of(l)).collect::<Option<Vec<_>>>().map(|v| v.concat());
+        let asked = self.questions("unsent");
+        let again = |o: &Op| {
+            let there = |m: &Op| m.time == o.time && m.table == o.table && m.record == o.record && m.field == o.field && m.kind == o.kind && (o.kind == Kind::Counter || m.member == o.member && m.value == o.value);
+            let waits = |q: &Unsent| q.table == o.table && q.record == o.record && q.field == o.field && q.member == o.member && (o.kind == Kind::Counter || q.value == o.value);
+            made.as_ref().is_none_or(|made| made.iter().any(there)) || asked.iter().any(|(q, _)| waits(q))
+        };
+        let twin = |o: &Op| mine.iter().any(|m| m.time == o.time && m.value == o.value && same_cell(m, o)) && again(o);
         let written = other.own_from(0);
         let (safe, unsure) = other.unsent(from, &self.replica).ok_or(Error::Keys)?;
         let (counts, safe): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| o.kind == Kind::Counter);

@@ -193,6 +193,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mu
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn gather(&mut self, from: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn goes_on(&self, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_of(&self, log: &LogId) -> Option<Vec<Op>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn is_checkpoint(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn joined_there(&mut self, from: u64, there: &BTreeMap<u64, Vec<u8>>) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep(&mut self) -> Result<(), Refused>
