@@ -363,6 +363,7 @@ where the list's one file allows:
 Still growing with the mailbox: a change to one message (read, spam, a label,
 new mail) rewrites the whole list, behind what the screen shows, and a search
 that goes to the end looks through every text once.
+What another form of the list would bring at 300,000 mails: [mail.md](mail.md).
 
 ## Drafts
 
