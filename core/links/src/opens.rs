@@ -9,15 +9,19 @@
 use crate::door::{read, write};
 use crate::link::Key;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
+/// Beside the openings' own file.
+const AWAY: &str = "opens-away";
 /// Openings a link may be made for.
 pub const MOST_OPENS: u32 = 10;
 /// Openings a door remembers, of all members: past it nothing more is opened.
 const MOST_HELD: usize = 200_000;
+/// Opened links a door remembers of members it dropped.
+const MOST_AWAY: usize = 100_000;
 /// How long a browser gets what it opened again, in seconds.
 pub const LASTS: u64 = 600;
 
@@ -26,6 +30,9 @@ pub const LASTS: u64 = 600;
 /// ago, and it is given to nobody again.
 type All = BTreeMap<String, Vec<(String, Option<u64>)>>;
 
+/// By account, hex: the opened links of members this door dropped to make room.
+type Away = BTreeMap<String, BTreeSet<String>>;
+
 fn lasts(at: Option<u64>, now: u64) -> bool {
     at.is_some_and(|at| now.saturating_sub(at) < LASTS)
 }
@@ -33,6 +40,8 @@ fn lasts(at: Option<u64>, now: u64) -> bool {
 pub struct Opens {
     file: PathBuf,
     held: Mutex<All>,
+    /// Locked after `held`, never before.
+    away: Mutex<Away>,
 }
 
 impl Opens {
@@ -44,7 +53,12 @@ impl Opens {
             Err(e) => return Err(e),
         };
         held.values_mut().flatten().for_each(|(_, at)| *at = None);
-        Ok(Opens { file, held: Mutex::new(held) })
+        let away = match read(&file.with_file_name(AWAY), 64 << 20) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Away::new(),
+            Err(e) => return Err(e),
+        };
+        Ok(Opens { file, held: Mutex::new(held), away: Mutex::new(away) })
     }
 
     fn all(&self) -> MutexGuard<'_, All> {
@@ -69,7 +83,9 @@ impl Opens {
         if had.len() >= most.min(MOST_OPENS) as usize {
             return Ok(false);
         }
-        if all.values().map(Vec::len).sum::<usize>() >= MOST_HELD {
+        // those of members who are away have room of their own
+        let away: usize = self.gone().values().flatten().filter_map(|l| all.get(l)).map(Vec::len).sum();
+        if all.values().map(Vec::len).sum::<usize>().saturating_sub(away) >= MOST_HELD {
             return Err(io::Error::other("too many openings are remembered"));
         }
         let mut next = all.clone();
@@ -86,9 +102,49 @@ impl Opens {
         links.filter_map(|l| Some((l.clone(), all.get(l).map(|o| (o.len(), o.iter().filter_map(|(_, at)| *at).max().unwrap_or(0)))?))).collect()
     }
 
-    /// Forgets the links that are named no more.
+    fn gone(&self) -> MutexGuard<'_, Away> {
+        self.away.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn put(&self, away: &mut Away, next: Away) -> io::Result<()> {
+        write(&self.file.with_file_name(AWAY), &serde_json::to_vec(&next)?)?;
+        *away = next;
+        Ok(())
+    }
+
+    /// Before a member is dropped: which of their links were opened is kept
+    /// until they are back. An error: it is not, so the member stays.
+    pub(crate) fn leave(&self, account: &Key, links: &mut dyn Iterator<Item = &String>) -> io::Result<()> {
+        let all = self.all();
+        let opened: BTreeSet<String> = links.filter(|l| all.contains_key(*l)).cloned().collect();
+        let mut away = self.gone();
+        if opened.is_empty() {
+            return Ok(());
+        }
+        let mut next = away.clone();
+        next.entry(hex::encode(account)).or_default().extend(opened);
+        if next.values().map(BTreeSet::len).sum::<usize>() > MOST_AWAY {
+            return Err(io::Error::other("too many opened links are remembered"));
+        }
+        self.put(&mut away, next)
+    }
+
+    /// Members whose index is here again: it says which of their links there are.
+    pub(crate) fn back(&self, here: &dyn Fn(&str) -> bool) {
+        let mut away = self.gone();
+        if away.keys().any(|a| here(a)) {
+            let next = away.iter().filter(|(a, _)| !here(a)).map(|(a, l)| (a.clone(), l.clone())).collect();
+            // not written: kept a while longer
+            let _ = self.put(&mut away, next);
+        }
+    }
+
+    /// Forgets the links that are named no more, but for those of members who
+    /// are away.
     pub(crate) fn keep(&self, named: &dyn Fn(&str) -> bool) {
         let mut all = self.all();
+        let away: BTreeSet<String> = self.gone().values().flatten().cloned().collect();
+        let named = |l: &str| named(l) || away.contains(l);
         if all.keys().all(|l| named(l)) {
             return;
         }

@@ -296,6 +296,9 @@ unless the person chooses another end.
   down before it sends a byte. A door that was started again gives it to
   nobody, not to that browser either: it cannot tell how long ago it was. If an
   answer was cut short by that, the person sends a new link.
+- A full door drops members with no index in force. Which of their links were
+  opened stays, in a list of its own (100,000 links), until their index is in
+  force there again. If that can't be written or the list is full, the member stays.
 - Such a link is ordered only once the links site has answered how often the
   member's links were opened: a door from before that was counted would give it
   to anyone.
@@ -308,6 +311,7 @@ unless the person chooses another end.
 | Threat | Test |
 | --- | --- |
 | It opens twice: two at once, a restart, another browser | `a_link_made_for_one_opening_gives_what_it_holds_to_one_browser_and_no_more` |
+| It opens again after a full door dropped its member | `a_link_that_was_opened_stays_so_when_a_full_door_dropped_its_member` |
 | Someone at an unlocked computer sends themselves an entry that asks for the PIN each time | `app/passwords/tests/links.rs`, `a_password_opens_once_and_is_gone` |
 | More than the login is given; a link to a secret stays open; its owner is not told | `a_password_opens_once_and_is_gone` (`app/passwords/tests/links.rs`) |
 | Looking at the page uses it up | `tests/links/page.mjs`, `once` |

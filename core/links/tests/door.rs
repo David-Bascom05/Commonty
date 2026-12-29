@@ -844,3 +844,44 @@ fn a_link_made_for_one_opening_gives_what_it_holds_to_one_browser_and_no_more() 
     drop(door);
     assert!(gone(&w.door("a"), w.at(5)), "and again");
 }
+
+#[test]
+fn a_link_that_was_opened_stays_so_when_a_full_door_dropped_its_member() {
+    let w = World::new();
+    let mut door = w.door("a");
+    let p = parts("p", &[4096, 3000]);
+    let once = |number| Index { number, links: BTreeMap::from([(hex::encode([9; 32]), Entry { opens: 1, ..p.entry(0, None) })]) };
+    w.publish(&[&door], ANN, &once(1), &[&p]);
+    let who = [5; 32];
+    let held = |opening| Request { pack: Some(1), opening: Some(opening), ..ask([9; 32]) };
+    assert!(served(&door.serve(&held(&who), w.at(1000))));
+    // twice, and the door is started again while the member is away, and after
+    for round in 1..=2 {
+        // a newer index holds that this door was not sent, and it is full
+        w.order(ANN, &once(2 * round));
+        for n in 1..MOST_ACCOUNTS {
+            let one = digest(&n.to_be_bytes());
+            door.stage(&one, &index(1, &[(one, &p, 0, None)]).bytes()).unwrap();
+        }
+        door.tidy(w.at(1000 * round + ASK));
+        assert!(door.index_with(&ANN, &digest(&once(2 * round - 1).bytes())).is_none(), "dropped");
+        drop(door);
+        door = w.door("a");
+        w.publish(&[&door], ANN, &once(2 * round + 1), &[&p]);
+        let now = w.at(1000 * (round + 1));
+        assert!([&who, &[6; 32]].iter().all(|n| matches!(door.serve(&held(n), now), Answer::Nothing)), "opened once more");
+        assert_eq!(door.opened(&ANN).get(&hex::encode([9; 32])).map(|o| o.0), Some(1), "its owner is still told");
+    }
+    // it cannot be written down: the member stays
+    let list = w.dir.path().join("a/opens-away");
+    std::fs::remove_file(&list).unwrap();
+    std::fs::create_dir(&list).unwrap();
+    w.order(ANN, &once(6));
+    for n in 1..MOST_ACCOUNTS {
+        let one = digest(&n.to_be_bytes());
+        door.stage(&one, &index(1, &[(one, &p, 0, None)]).bytes()).unwrap();
+    }
+    door.tidy(w.at(4000));
+    assert!(door.index_with(&ANN, &digest(&once(5).bytes())).is_some(), "not dropped");
+    assert!(door.stage(&[3; 32], &index(1, &[([3; 32], &p, 0, None)]).bytes()).is_ok(), "the others made room");
+}
