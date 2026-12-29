@@ -26,6 +26,7 @@ crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub keycode: u32
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub keysym: i32
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub level: i32
+crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub of: i32
 crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came
 crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came :: Again
 crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came :: Press

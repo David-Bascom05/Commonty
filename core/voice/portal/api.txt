@@ -22,6 +22,8 @@ crate: impl Sign :: pub fn new(address: Option<&str>, icon: &str) -> Result<Sign
 crate: impl Sign :: pub fn show(&mut self, title: &str, body: &str, stays: bool)
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
+crate: pub const DICTATION: &str
+crate: pub const DICTATION_PATH: &str
 crate: pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
 crate: pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
 crate: pub fn keysym(c: char) -> i32

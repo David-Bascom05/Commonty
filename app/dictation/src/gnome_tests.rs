@@ -53,7 +53,7 @@ fn the_shortcut_is_added_beside_the_persons_own_and_taken_out_again_alone() {
     set_up_for(&s, "F9", "/opt/Commonty's app").unwrap();
     assert_eq!(key(&s).as_deref(), Some("F9"));
     assert_eq!(s.of(KEYS_OF, "custom-keybindings"), format!("['{THEIRS}', '{OURS}']"));
-    assert_eq!(text(&s, OURS, "command").unwrap(), "'/opt/Commonty'\\''s app' --dictate");
+    assert_eq!(text(&s, OURS, "command").unwrap(), "sh -c 'gdbus call --session -d org.commonty.app.Dictation -o /org/commonty/app/Dictation -m org.commonty.app.Dictation.Press >/dev/null 2>&1 || exec \"$0\" --dictate' '/opt/Commonty'\\''s app'");
     // another key: changed, not added twice
     set_up_for(&s, "Pause", "/opt/c").unwrap();
     assert_eq!((key(&s).as_deref(), list_len(&s)), (Some("Pause"), 2));
@@ -108,9 +108,11 @@ fn the_map_is_asked_for_the_input_source_in_use() {
 // English in the first group, Russian in the second
 fn map(chars: &[char]) -> Option<Vec<Vec<Sym>>> {
     Some(chars.iter().map(|c| {
-        let sym = |group, level| Sym { keysym: *c as i32, group, keycode: 10 + (*c as u32 % 50), level };
+        let sym = |group, level| Sym { keysym: *c as i32, group, of: 2, keycode: 10 + (*c as u32 % 50), level };
         match c {
-            ' ' | '.' => vec![sym(0, 0), sym(1, 0)],
+            // the space's key has one group, which every other takes
+            ' ' => vec![Sym { of: 1, ..sym(0, 0) }],
+            '.' => vec![sym(0, 0), sym(1, 0)],
             // a fourth shift, which GNOME cannot press
             '\u{20ac}' => vec![sym(0, 3)],
             c if c.is_ascii() => vec![sym(0, 0)],
