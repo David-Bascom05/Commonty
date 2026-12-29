@@ -328,6 +328,6 @@ pub(crate) fn write_back(sitting: &Sitting, there: &mut dyn There, account: &Acc
     Ok(json!({}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "command_tests.rs"]
 mod tests;

@@ -24,7 +24,6 @@ crate: pub type Read = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + 
 crate: pub use commonty_voice_run::MEETING_SECONDS
 crate::command: impl Commands
 crate::command: impl Commands :: pub fn edge<T: There>(&mut self, sitting: &Sitting, id: &str, there: &mut T, make: fn(&Sitting) -> Option<Box<dyn There + '_>>, edge: Edge)
-crate::command: impl Default for Commands
 crate::command: impl<T: There> Host for Asks<'_, T>
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub group: i32

@@ -144,7 +144,7 @@ fn an_app_said_never_for_since_is_not_written_in() {
         let id = taken_from(s, &app);
         let never: Account = serde_json::from_value({
             let mut a = serde_json::to_value(Account::default()).unwrap();
-            a["modes"].as_array_mut().unwrap().push(json!({ "app": "Firefox", "mode": null }));
+            a["modes"].as_array_mut().unwrap().push(json!({ "app": "Firefox", "mode": "raw", "never": true }));
             a
         })
         .unwrap();

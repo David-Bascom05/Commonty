@@ -27,6 +27,8 @@ export function rewritePage() {
     if (from) return inThere(replace, { do: "writeTaken", text: answer.textContent }, (r) => {
       show("");
       undo.hidden = false;
+      from.written = true;
+      paint();
       tell(r.lines ? "" : "Written on one line: a line break could send it there");
     });
     back = over(text, was, answer.textContent);
@@ -37,7 +39,7 @@ export function rewritePage() {
   }, "primary");
   const card = el("div", { className: "dic-row dic-answer", hidden: true }, el("div", { className: "dic-text" }, answer), replace, small("Discard", () => show("")));
   const undo = small("Undo", () => {
-    if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; tell(""); });
+    if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; from.written = false; paint(); tell(""); });
     if (!back()) tell("The text was changed since, so it stays");
     undo.hidden = true;
     text.focus();
@@ -65,7 +67,7 @@ export function rewritePage() {
     who.textContent = !name ? "Choose who answers as Monty in the settings of AI" : `Answered by ${name}${w.away ? ", which gets the selected text" : ""}`;
     return name && name[0].toUpperCase() + name.slice(1);
   };
-  const paint = () => { const none = !by || !chosen().text.trim() || !stop.hidden; for (const b of [...buttons, mic]) b.update({ disabled: none && !(b === mic && going) }); };
+  const paint = () => { const none = !by || from?.written || !chosen().text.trim() || !stop.hidden; for (const b of [...buttons, mic]) b.update({ disabled: none && !(b === mic && going) }); };
   const waits = (on) => { stop.hidden = !on; paint(); };
 
   async function change(say) {
