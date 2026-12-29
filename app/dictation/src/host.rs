@@ -26,7 +26,10 @@ pub(crate) trait Platform {
 }
 
 enum Work {
+    // for a keyboard that is open only during a dictation: GNOME's before 48
+    #[cfg(target_os = "linux")]
     Begun,
+    #[cfg(target_os = "linux")]
     Over,
     Said(Said, Box<Spoken>),
 }
@@ -86,11 +89,13 @@ impl Queue {
         let mut begun = 0usize;
         for work in &self.from {
             match work {
+                #[cfg(target_os = "linux")]
                 Work::Begun => {
                     begun += 1;
                     platform.ready(true);
                     continue;
                 }
+                #[cfg(target_os = "linux")]
                 Work::Over => {}
                 Work::Said(said, spoken) => {
                     said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken) });

@@ -863,16 +863,17 @@ fn a_dictation_begun_while_a_meeting_is_worked_out_takes_neither_its_notes_nor_i
     hears(&d, 1, Arc::new(Slow(free.clone(), Default::default())));
     begin_as(&d, Kind::Meeting);
     ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
-    let meeting = d.clone();
-    let stop = std::thread::spawn(move || ask(&meeting, json!({ "do": "stop" })).unwrap());
-    until("the meeting is over", || recorder(&d).unwrap().recording().is_none());
-    begin_as(&d, Kind::Dictation);
-    assert_eq!(meetings(&d)["left"], json!([]), "its notes are not left over");
-    free.store(true, Ordering::SeqCst);
-    let said = ask(&d, json!({ "do": "stop" })).unwrap();
-    assert!(!said["text"].as_str().unwrap().contains("ask Sam"), "{said}");
-    let m = stop.join().unwrap();
-    assert!(m["text"].as_str().unwrap().contains("ask Sam"), "{m}");
+    std::thread::scope(|t| {
+        let stop = t.spawn(|| ask(&d, json!({ "do": "stop" })).unwrap());
+        until("the meeting is over", || recorder(&d).unwrap().recording().is_none());
+        begin_as(&d, Kind::Dictation);
+        assert_eq!(meetings(&d)["left"], json!([]), "its notes are not left over");
+        free.store(true, Ordering::SeqCst);
+        let said = ask(&d, json!({ "do": "stop" })).unwrap();
+        assert!(!said["text"].as_str().unwrap().contains("ask Sam"), "{said}");
+        let m = stop.join().unwrap();
+        assert!(m["text"].as_str().unwrap().contains("ask Sam"), "{m}");
+    });
     let all = meetings(&d);
     assert_eq!((all["entries"].as_array().unwrap().len(), &all["left"]), (1, &json!([])));
 }
