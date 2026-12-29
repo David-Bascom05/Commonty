@@ -685,9 +685,11 @@ crate::notify: impl NoteKind
 crate::notify: impl NoteKind :: pub fn word(self) -> &'static str
 crate::notify: impl Personal
 crate::notify: impl Personal :: pub fn auto_sub(&mut self, issue: &str, at: i64)
+crate::notify: impl Personal :: pub fn drafts(&self) -> impl Iterator<Item = (&str, i64, &serde_json::Value)>
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
 crate::notify: impl Personal :: pub fn merge(&mut self, other: &Personal)
 crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note) -> bool
+crate::notify: impl Personal :: pub fn set_draft(&mut self, of: &str, words: serde_json::Value, now: i64) -> Result<i64, String>
 crate::notify: impl Personal :: pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64)
 crate::notify: impl Personal :: pub fn set_shape(&mut self, place: &str, mut shape: View, now: i64) -> i64
 crate::notify: impl Personal :: pub fn set_sub(&mut self, issue: &str, on: bool, at: i64)
@@ -702,8 +704,11 @@ crate::notify: impl PersonalFile for MemoryFile
 crate::notify: impl Settings
 crate::notify: impl Settings :: pub fn decide(&self, k: NoteKind, team: &str, project: Option<&str>, issue: Option<&str>) -> Reach
 crate::notify: impl Settings :: pub fn reach_of(&self, k: NoteKind) -> Reach
+crate::notify: pub const DRAFTS: &str
 crate::notify: pub const FOLDED: &str
 crate::notify: pub const KINDS: [NoteKind; 10]
+crate::notify: pub const MAX_DRAFTS: usize
+crate::notify: pub const MAX_DRAFT_BYTES: usize
 crate::notify: pub const MAX_FILE: usize
 crate::notify: pub const MAX_NOTES: usize
 crate::notify: pub const MAX_SHAPES: usize

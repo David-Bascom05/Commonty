@@ -159,9 +159,10 @@ built in; a line goes when it is.
 List and board      grouped, lanes, order, shown symbols, -
                     parts (All, Active, Backlog), drag,
                     groups that fold
-An issue            title, text, symbols, comments with   -
-                    answers and reactions, activity,
-                    its key copied, a copy made
+An issue            title, text, symbols, comments with   moved to another team, a
+                    answers and reactions, activity,      reminder, a thread marked
+                    its key copied, a copy made; what     as resolved
+                    is begun and not sent stays
 Sub-issues          under their parent, progress, typed   -
                     one after another, pasted one a line,
                     an issue made one
@@ -1196,6 +1197,7 @@ team's changes, and `PersonalFile`, a person's own file.
   the running timer and views not shared. Two devices' texts of it are
   merged. It is at most 1 MiB, past which the oldest subscriptions made by
   themselves are left out; they are made again while their reason stands.
+  Then the oldest drafts go.
 - Only names of exactly these shapes are Projects' (`own_file` in
   app/core/src/apps.rs; a team's id is 32 hex digits, a peer 16), and the
   copies two devices leave of them. Files leaves those out, programs can
@@ -1364,6 +1366,14 @@ sections above:
   app that does not know of it keeps it: the later choice wins, 500 places at
   most. A saved view stays as it was saved.
   Fields of that file an app does not know are kept as they are.
+- What is begun and not sent (a new issue with its properties, a comment, an
+  answer, an update) is there again after a lock or a restart, and on the
+  person's other devices. It is stored a second after the last key, and at
+  once when the app is locked, closed or put away. In the person's own file,
+  field `drafts`: what it is for -> `[when, the words]`, the words none once it
+  is sent or discarded. The later of two stands, also where one text was
+  written on two devices at once. At most 200 entries and 200,000 bytes; the
+  oldest go first.
 - An issue has one row in the inbox, by the newest said of it, with how many
   there are and the symbol of its status; reading, snoozing and archiving the row
   is for all of them, and the counts are of rows.

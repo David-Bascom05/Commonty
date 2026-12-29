@@ -4,7 +4,7 @@
 //! empty and written over, and nothing is shown as saved before it is kept
 use commonty_projects::local::LocalAccess;
 use commonty_projects::model::*;
-use commonty_projects::notify::{NoteKind, Personal, PersonalFile, Reach};
+use commonty_projects::notify::{NoteKind, Personal, PersonalFile, Reach, MAX_DRAFTS, MAX_DRAFT_BYTES, MAX_FILE};
 use commonty_projects::store::Person;
 use commonty_projects::Workspace;
 use serde_json::{json, Value};
@@ -233,4 +233,65 @@ fn a_clock_that_was_ahead_does_not_hold_a_choice_for_a_year() {
         assert!(said[n], "{}", choices(true)[n]);
         w.personal_file = Box::new(File(first.clone()));
     }
+}
+
+fn half(w: &mut Workspace, of: &str, words: Value, at: i64) -> Result<Value, String> {
+    w.handle(&json!({ "do": "draft", "of": of, "words": words }), at)
+}
+
+// Words begun and not sent are there after the app was shut, and on another
+// device; sent on one they are gone on both, whatever the clocks say
+#[test]
+fn what_is_begun_and_not_sent_is_kept() {
+    let (one, two) = (Arc::new(Mutex::new(Disk::default())), Arc::new(Mutex::new(Disk::default())));
+    let issue = json!({ "title": "Hang the door", "description": "Both hinges", "labels": ["l1"] });
+    half(&mut ws(&one), "say i1", json!("lost"), NOW).unwrap();
+    let mut w = ws(&one);
+    w.load_personal().unwrap();
+    let there = |w: &mut Workspace| w.handle(&json!({ "do": "home" }), NOW).unwrap()["drafts"].clone();
+    assert_eq!(there(&mut w), json!({ "say i1": [NOW, "lost"] }));
+    half(&mut w, "new ", issue.clone(), NOW + 5000).unwrap();
+    assert_eq!(there(&mut w)["new "], json!([NOW + 5000, issue]));
+
+    two.lock().unwrap().bytes = one.lock().unwrap().bytes.clone();
+    let mut other = ws(&two);
+    other.load_personal().unwrap();
+    let at = half(&mut other, "new ", Value::Null, NOW).unwrap()["at"].clone();
+    assert_eq!(at, NOW + 5001, "later than what it takes away");
+    let file = |d: &Arc<Mutex<Disk>>| Personal::from_bytes(d.lock().unwrap().bytes.as_ref().unwrap()).unwrap();
+    for (a, b) in [(&one, &two), (&two, &one)] {
+        let mut both = file(a);
+        both.merge(&file(b));
+        assert_eq!(both.drafts().map(|d| (d.0.to_string(), d.2.clone())).collect::<Vec<_>>(), [("new ".into(), Value::Null), ("say i1".into(), json!("lost"))]);
+    }
+    // it is no step for Undo to take back
+    assert_eq!(w.handle(&json!({ "do": "undo" }), NOW), Err("Nothing to undo".into()));
+    for (of, words) in [("", json!("x")), ("say i1", json!(3))] {
+        assert!(half(&mut w, of, words, NOW).is_err());
+    }
+}
+
+// The file never grows past what is read back, and what was written last stays
+#[test]
+fn drafts_have_a_limit_and_the_oldest_go() {
+    let disk = Arc::new(Mutex::new(Disk::default()));
+    let mut w = ws(&disk);
+    for n in 0..30 {
+        half(&mut w, &format!("say {n}"), json!("a".repeat(20_000)), NOW + n).unwrap();
+    }
+    let file = || Personal::from_bytes(disk.lock().unwrap().bytes.as_ref().unwrap()).unwrap();
+    let left: Vec<i64> = file().drafts().map(|d| d.1 - NOW).collect();
+    assert!((8..10).contains(&left.len()) && left.contains(&29) && !left.contains(&0), "{left:?}");
+    // one too long is refused, and the others stay
+    assert!(half(&mut w, "say long", json!("a".repeat(MAX_DRAFT_BYTES)), NOW + 99).is_err());
+    assert_eq!(file().drafts().count(), left.len());
+    for n in 0..300 {
+        half(&mut w, &format!("new {n}"), json!("b"), NOW + 100 + n).unwrap();
+    }
+    assert_eq!(file().drafts().count(), MAX_DRAFTS);
+    // a file that is full all the same lets drafts go, not notes
+    let mut full = file();
+    full.more.insert("later".into(), json!("c".repeat(MAX_FILE - 3_000)));
+    let kept = Personal::from_bytes(&full.to_bytes()).unwrap();
+    assert!(kept.drafts().count() < MAX_DRAFTS && kept.more["later"] == full.more["later"]);
 }

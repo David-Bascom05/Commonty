@@ -20,6 +20,7 @@ import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
 import { forgetGuests, guestsButton } from "./guests.js";
+import { draft, draftOf, forgetDrafts, sendDraft, takeDrafts } from "./drafts.js";
 import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol, thisMonday } from "./symbols.js";
@@ -58,7 +59,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; resumed = null; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -125,6 +126,8 @@ async function loadHome() {
   const h = await ask({ do: "home" }), first = !home;
   home = h;
   if (first) takeShape(place);
+  // an answer begun is shown where it was: under what it answers
+  takeDrafts(h.drafts, (of) => { if (of.startsWith("say ")) answering.add(of.split(" ").at(-1)); });
   await Promise.all(h.teams.filter((t) => meta(t.id)?.version !== t.version).map(async (t) => metas.set(t.id, await ask({ do: "team", team: t.id }))));
   return h;
 }
@@ -1876,17 +1879,15 @@ const FORM = {
 const NEW_ISSUE = ["Team", "Status", "Priority", "Assignee", "Labels", "Project", "Milestone", "Cycle", "Estimate", "Due date", "Parent", "Template"];
 const IN_TEMPLATE = ["Status", "Priority", "Assignee", "Labels", "Project", "Milestone", "Estimate"];
 
-// issues typed and not made yet, by the issue they were to be under: kept
-// until they are made, discarded or the app is locked
-const unmade = new Map();
-
 // `given`: what it starts with beside the place's own. `tpl`: a template of
 // the team's is made or changed in the same form, `tpl.save` given what it holds
 function createIssue(given = {}, tpl = null) {
-  const here = tpl ? {} : fromHere(), under = given.parent ?? "";
+  // (an issue typed and not made yet, by the issue it was to be under)
+  const here = tpl ? {} : fromHere(), half = `new ${given.parent ?? ""}`;
   // what was typed and not made is there again, as it was left
-  const kept = tpl || given.title ? null : unmade.get(under);
-  const start = kept ?? (!given.team || given.team === here.team ? { ...here, ...given } : given);
+  const kept = tpl || given.title ? null : draftOf(half);
+  const start = { ...(kept ?? (!given.team || given.team === here.team ? { ...here, ...given } : given)) };
+  if (kept && !meta(start.team)) start.team = here.team; // the team it was begun in is gone
   if (!meta(start.team)) { newTeam(); return; }
   const d = { labels: [] };
   for (const k of ["team", "status", "priority", "assignee", "project", "milestone", "cycle", "estimate", "due", "parent", "template"]) d[k] = start[k] ?? null;
@@ -1953,7 +1954,7 @@ function createIssue(given = {}, tpl = null) {
   let typed = Boolean(kept);
   const keep = () => {
     if (tpl || !typed) return;
-    if (titleIn.value.trim() || desc.value.trim()) unmade.set(under, { ...d, title: titleIn.value, description: desc.value }); else unmade.delete(under);
+    draft(half, titleIn.value.trim() || desc.value.trim() ? { ...d, labels: [...d.labels], title: titleIn.value, description: desc.value } : null);
   };
   fit();
   show();
@@ -1972,13 +1973,15 @@ function createIssue(given = {}, tpl = null) {
     const a = { do: "create", title, description, ...Object.fromEntries(Object.entries(set).map(([k, v]) => [k, v ?? undefined])), priority: d.priority ?? 0, labels: [...d.labels] };
     // in the list at once and the popup away, saved behind; refused: what
     // they wrote is in a popup again
-    unmade.delete(under);
+    const on = sendDraft(half, { ...d, labels: [...d.labels], title, description });
     if (again) { titleIn.value = ""; desc.value = ""; titleIn.focus(); } else p.close();
     paintNew({ ...set, id: `new-${++made}`, key: "", title, priority: a.priority, labels: a.labels });
     try {
       const { id, key } = await ask(a);
+      on.sent();
       const said = toast(`${key} made`, "", [["Open", () => { said.then((close) => close?.()); p.close(); openIssue(id); }]]);
     } catch (e) {
+      on.back();
       fail(e);
       p.close();
       createIssue(a);
@@ -1989,7 +1992,7 @@ function createIssue(given = {}, tpl = null) {
     body: el("div", { className: "pj-create-body", onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); make(false); } } },
       nameIn, titleIn, desc.el, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...asked.values())),
     foot: (tpl ? [tpl.remove ? el("c-button", { label: "Delete", variant: "danger", onclick: () => { p.close(); tpl.remove(); } }) : null, el("c-button", { label: "Save", onclick: () => make(false) })]
-      : [kept ? el("c-button", { className: "pj-discard", label: "Discard", variant: "quiet", onclick: () => { unmade.delete(under); p.close(); } }) : null, el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })]).filter(Boolean) });
+      : [kept ? el("c-button", { className: "pj-discard", label: "Discard", variant: "quiet", onclick: () => { draft(half, null); p.close(); } }) : null, el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })]).filter(Boolean) });
   titleIn.addEventListener("input", () => { typed = true; keep(); });
   titleIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); make(false); } });
 }
@@ -2309,7 +2312,7 @@ function editComment(where, m, c, item) {
   box.focus();
 }
 
-const drafts = new Map(); // issue id -> a comment not sent yet; "issue comment" -> an answer
+// a comment not sent yet is kept as "say <issue>", an answer as "say <issue> <comment>"
 const answering = new Set(); // comments and updates an answer is being written to
 
 // one more emoji on a comment, or taken back; shown at once. `of`: what it is
@@ -2336,7 +2339,7 @@ async function chooseReaction(v, c, of) {
 const reactions = (v, c, of) => (c.reactions?.length ? el("div", { className: "pj-reacts", role: "group", ariaLabel: "Reactions" }, ...c.reactions.map((r) =>
   // (an emoji and a count, pressed or not: no control of the kit is one)
   el("button", { type: "button", ariaPressed: String(r.mine), title: r.names.join(", "), ariaLabel: `${r.emoji} ${r.names.join(", ")}`, onclick: () => react(v, c, r.emoji, of) }, el("span", { text: r.emoji }), el("span", { text: String(r.names.length) })))) : null);
-const halfUpdates = new Map(); // project id -> an update not posted yet; update id -> a change of it not saved
+// an update not posted yet is kept as "update <project>", a change of one not saved as "update <update>"
 
 function drawThread(v) {
   const m = v.team;
@@ -2365,7 +2368,7 @@ function drawThread(v) {
 // a comment not sent yet, or with `to` an answer to one
 function writeComment(v, to = null) {
   const m = v.team;
-  return writeSaid(m, to ? `${v.issue.id} ${to}` : v.issue.id, to, (t) => {
+  return writeSaid(m, to ? `say ${v.issue.id} ${to}` : `say ${v.issue.id}`, to, (t) => {
     v.comments.push({ id: "new", text: t, by: meIn(m.id), name: personName(m, meIn(m.id)), at: Math.floor(Date.now() / 1000), mine: true, to, reactions: [] });
     return { do: "comment", id: v.issue.id, text: t, ...(to ? { to } : {}) };
   });
@@ -2374,21 +2377,21 @@ function writeComment(v, to = null) {
 // the field for it: `half` is what its words are kept under until they are
 // sent, `put` shows them as sent and says what to ask
 function writeSaid(m, half, to, put) {
-  const shut = () => { answering.delete(to); drafts.delete(half); draw(); };
+  const shut = () => { answering.delete(to); draft(half, null); draw(); };
   // half a comment stays while the page is drawn again around it
-  const box = longText({ cls: "pj-comment-in", hint: `${to ? "Leave a reply" : "Leave a comment"}, or press / for commands`, label: to ? "Reply" : "Comment", value: drafts.get(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
-    onchange: (text) => drafts.set(half, text) });
+  const box = longText({ cls: "pj-comment-in", hint: `${to ? "Leave a reply" : "Leave a comment"}, or press / for commands`, label: to ? "Reply" : "Comment", value: draftOf(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
+    onchange: (text) => draft(half, text.trim() ? text : null) });
   const send = async () => {
     const t = box.value.trim();
     if (!t) return;
     const say = put(t);
-    drafts.delete(half);
+    const on = sendDraft(half, t);
     answering.delete(to);
     draw();
-    try { await ask(say); } catch (e) {
+    try { await ask(say); on.sent(); } catch (e) {
       // refused: what they wrote is in the field again
       fail(e);
-      if (!drafts.get(half)) drafts.set(half, t);
+      on.back();
       if (to) answering.add(to);
     }
     refresh();
@@ -2555,12 +2558,12 @@ function oneUpdate(v, u) {
     written(c.text, { open: openSite, people: m.people }), reactions(v, c, of));
   return el("article", { className: "pj-update", dataset: { id: u.id } },
     who(u, smile(u), ...(saved ? [small("pj-answer", "reply", "Reply", () => { answering.add(u.id); draw(); root.querySelector(`.pj-update[data-id="${u.id}"] > .pj-comment-box .etext`)?.text.me.focus(); }),
-      u.mine ? small("pj-edit", "pen", "Edit", () => { halfUpdates.set(u.id, { health: u.health, text: u.text }); draw(); root.querySelector(`.pj-update[data-id="${u.id}"] .pj-update-new .etext`)?.text.me.focus(); }) : null,
+      u.mine ? small("pj-edit", "pen", "Edit", () => { draft(`update ${u.id}`, { health: u.health, text: u.text }); draw(); root.querySelector(`.pj-update[data-id="${u.id}"] .pj-update-new .etext`)?.text.me.focus(); }) : null,
       u.mine || ["manage", "owner"].includes(m.rung) ? small("pj-drop-it", "trash", "Delete update", () => drop(v.updates, u, { do: "deleteUpdate" })) : null] : [])),
-    u.mine && halfUpdates.has(u.id) ? writeUpdate(v, u) : written(u.text, { open: openSite, people: m.people }),
+    u.mine && draftOf(`update ${u.id}`) ? writeUpdate(v, u) : written(u.text, { open: openSite, people: m.people }),
     reactions(v, u, of),
     u.answers?.length ? el("ol", { className: "pj-answers" }, ...u.answers.map(answer)) : null,
-    answering.has(u.id) ? writeSaid(m, u.id, u.id, (t) => {
+    answering.has(u.id) ? writeSaid(m, `say ${u.id}`, u.id, (t) => {
       (u.answers ??= []).push({ id: "new", text: t, name: personName(m, meIn(m.id)), at: Math.floor(Date.now() / 1000), mine: true });
       return { do: "answerUpdate", id: u.id, text: t };
     }) : null);
@@ -2570,8 +2573,8 @@ function oneUpdate(v, u) {
 // stands: what is not posted yet stays while the page is drawn again, and comes
 // back when it could not be saved
 function writeUpdate(v, u = null) {
-  const id = u?.id ?? v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
-  const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); }, shut = () => { halfUpdates.delete(id); draw(); };
+  const id = u?.id ?? v.project.id, key = `update ${id}`, half = draftOf(key) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
+  const keep = (x) => { Object.assign(half, x); draft(key, half); }, shut = () => { draft(key, null); draw(); };
   const here = u ? `.pj-update[data-id="${id}"] .pj-update-new` : ".pj-updates > .pj-update-new";
   const text = longText({ cls: "pj-comment-in", hint: "Write an update, or press / for commands", label: u ? "Edit update" : "Update", value: half.text, open: openSite, fail, team: () => v.team.id, onchange: (words) => keep({ text: words }) });
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(`${here} [data-prop=Health]`)), { label: "Health", value: half.health,
@@ -2580,14 +2583,14 @@ function writeUpdate(v, u = null) {
     const said = { health: half.health, text: text.value.trim() };
     if (!said.text) { text.focus(); return; }
     const was = u ? { ...u } : null;
-    halfUpdates.delete(id);
+    const on = sendDraft(key, said);
     if (u) Object.assign(u, said, { edited: true });
     else v.updates.unshift({ id: "new", ...said, mine: true, name: personName(v.team, meIn(v.team.id)), at: Math.floor(Date.now() / 1000) });
     draw();
-    try { await ask(u ? { do: "editUpdate", id, ...said } : { do: "postUpdate", project: id, ...said }); } catch (e) {
+    try { await ask(u ? { do: "editUpdate", id, ...said } : { do: "postUpdate", project: id, ...said }); on.sent(); } catch (e) {
       fail(e);
       if (u) Object.assign(u, was);
-      if (!halfUpdates.has(id)) halfUpdates.set(id, said);
+      on.back();
     }
     refresh();
   };

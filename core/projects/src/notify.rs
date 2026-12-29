@@ -191,6 +191,20 @@ pub const FOLDED: &str = "folded";
 /// The most places whose shape is kept: past it the oldest go
 pub const MAX_SHAPES: usize = 500;
 
+/// What a person has begun to write and not sent, by what it is for: when it
+/// was kept, and the words (none: sent or thrown away since). Kept under a
+/// name of its own among what an app may not know, as `[at, words]`: one that
+/// does not know of it keeps it, and takes the later of two
+pub const DRAFTS: &str = "drafts";
+/// The most of them, words or not, and the most bytes: past either the oldest go
+pub const MAX_DRAFTS: usize = 200;
+pub const MAX_DRAFT_BYTES: usize = 200_000;
+
+// as it stands in the file
+fn draft_size(of: &str, entry: &serde_json::Value) -> usize {
+    of.len() + entry.to_string().len() + 4
+}
+
 /// Fields this app does not know, of two copies of one thing: what either has
 /// stays. Where both have one, maps are taken together key by key, a value
 /// that starts with its time (`[at, ..]`) is the later's, and else this one's
@@ -296,6 +310,46 @@ impl Personal {
         self.views.range(SHAPE.to_string()..).map_while(|(k, v)| Some((k.strip_prefix(SHAPE)?, v))).filter_map(|(k, v)| Some((k, v.0, v.2.as_ref()?)))
     }
 
+    /// What was begun and not sent: what it is for, when it was kept, and it
+    pub fn drafts(&self) -> impl Iterator<Item = (&str, i64, &serde_json::Value)> {
+        let all = self.more.get(DRAFTS).and_then(|d| d.as_object());
+        all.into_iter().flatten().filter_map(|(k, d)| Some((k.as_str(), d.get(0)?.as_i64()?, d.get(1)?)))
+    }
+
+    /// Words begun for `of` kept, or (null) sent or thrown away; the time it took
+    pub fn set_draft(&mut self, of: &str, words: serde_json::Value, now: i64) -> Result<i64, String> {
+        let at = self.drafts().find(|d| d.0 == of).map_or(now, |d| after(d.1, now));
+        let entry = serde_json::json!([at, words]);
+        // what the rest of the file leaves it, with some to spare: an app that
+        // does not know of drafts makes no room by letting one go
+        let rest = Personal { more: self.more.iter().filter(|m| m.0 != DRAFTS).map(|(k, v)| (k.clone(), v.clone())).collect(), ..self.clone() }.to_bytes().len();
+        let room = MAX_DRAFT_BYTES.min((MAX_FILE / 8 * 7).saturating_sub(rest));
+        if !entry[1].is_null() && entry.to_string().len() + of.len() > room {
+            return Err("This is too long to be kept before it is sent".into());
+        }
+        let all = self.more.entry(DRAFTS).or_insert_with(|| serde_json::json!({}));
+        all.as_object_mut().ok_or("a newer app keeps these another way")?.insert(of.to_string(), entry);
+        self.few_drafts(room, Some(of));
+        Ok(at)
+    }
+
+    // the oldest let go until the rest fit in `room`; `but` stays
+    fn few_drafts(&mut self, room: usize, but: Option<&str>) {
+        let Some(all) = self.more.get_mut(DRAFTS).and_then(|d| d.as_object_mut()) else { return };
+        let mut each: Vec<(i64, String, usize)> = all.iter().map(|(k, d)| (d.get(0).and_then(|a| a.as_i64()).unwrap_or(0), k.clone(), draft_size(k, d))).collect();
+        each.sort();
+        let (mut n, mut bytes) = (each.len(), each.iter().map(|e| e.2).sum::<usize>());
+        for (_, k, size) in each {
+            if n <= MAX_DRAFTS && bytes <= room {
+                break;
+            }
+            if Some(k.as_str()) != but {
+                all.remove(&k);
+                (n, bytes) = (n - 1, bytes - size);
+            }
+        }
+    }
+
     fn few_shapes(&mut self) {
         let mut all: Vec<(i64, String)> = self.shapes().map(|(k, at, _)| (at, format!("{SHAPE}{k}"))).collect();
         if all.len() > MAX_SHAPES {
@@ -358,7 +412,8 @@ impl Personal {
     }
 
     /// At most `MAX_FILE`: past it the oldest automatic subscriptions are left
-    /// out, which `scan` makes again while their reason stands
+    /// out, which `scan` makes again while their reason stands, and then the
+    /// oldest drafts
     pub fn to_bytes(&self) -> Vec<u8> {
         let all = serde_json::to_vec(self).unwrap_or_default();
         if all.len() <= MAX_FILE {
@@ -376,6 +431,12 @@ impl Personal {
                 break;
             }
         }
+        let left = serde_json::to_vec(&less).unwrap_or_default();
+        if left.len() <= MAX_FILE {
+            return left;
+        }
+        let drafts: usize = less.more.get(DRAFTS).and_then(|d| d.as_object()).into_iter().flatten().map(|(k, d)| draft_size(k, d)).sum();
+        less.few_drafts(drafts.saturating_sub(left.len() - MAX_FILE), None);
         serde_json::to_vec(&less).unwrap_or_default()
     }
 
@@ -429,6 +490,7 @@ impl Personal {
         }
         self.few_shapes();
         both(&mut self.more, &other.more);
+        self.few_drafts(MAX_DRAFT_BYTES, None);
     }
 
     /// A preview note a writer's device sealed, as this person's phone
