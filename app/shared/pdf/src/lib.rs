@@ -712,12 +712,12 @@ impl Viewer {
         Ok((new.document().data().to_vec(), to["first"].as_u64().unwrap_or(0) + self.pages.len() as u64))
     }
 
-    /// The lines and paragraphs of page `n` that can be changed: `[{ "box", "text", "lines" }]`
+    /// The lines and paragraphs of page `n` that can be changed: `[{ "box", "turn", "at", "text", "lines" }]`
     pub fn typed(&self, n: usize) -> Result<Value, Failure> {
         let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
         let read = std::panic::AssertUnwindSafe(|| typed(&self.doc, page, &Cancel::new()));
         let lines = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??;
-        Ok(lines.iter().map(|l| json!({ "box": l.bounds, "text": l.text, "lines": l.lines })).collect())
+        Ok(lines.iter().map(|l| json!({ "box": l.bounds, "turn": l.turn, "at": l.at, "text": l.text, "lines": l.lines })).collect())
     }
 
     /// This PDF with lines of its text changed: `[[page, line, text]]`

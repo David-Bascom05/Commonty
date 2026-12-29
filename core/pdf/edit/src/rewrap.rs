@@ -2,7 +2,7 @@
 //! told by how they stand, as a PDF does not say. Every letter that stays is still written by the instruction that
 //! wrote it, so it keeps its font and colour wherever it goes.
 use crate::marks::Bounds;
-use crate::retype::{both, boxed, coded, Lettered, Letter, Lines, Plan, Put};
+use crate::retype::{band, both, boxed, coded, straight, Lettered, Letter, Lines, Plan, Put};
 use crate::Refused;
 use commonty_pdf::font::Font;
 use commonty_pdf::{Name, Page};
@@ -360,7 +360,9 @@ pub(crate) fn plan(page: &Page, r: &Lines, all: &[Vec<Range<usize>>], of: &[Rang
     };
     let gone = |to: &mut Plan, i: usize| { to.gone.insert(i); to.touched.extend(r.letters[i].show); };
     let was = of.iter().flat_map(|l| r.letters[l.clone()].iter()).map(|l| boxed(l, l.from, l.to)).reduce(both).ok_or(Refused::OtherFile)?;
-    let mut places = vec![was];
+    // aslant, each letter's place for itself: a box around all is half the page
+    let level = straight(r.letters[of[0].start].way);
+    let mut places = if level { vec![was] } else { of.iter().flat_map(|l| r.letters[l.clone()].iter()).map(|l| boxed(l, l.from, l.to)).collect() };
 
     // all from the first changed line on goes, and what stays of it is set again
     let at = begins(first);
@@ -442,7 +444,7 @@ pub(crate) fn plan(page: &Page, r: &Lines, all: &[Vec<Range<usize>>], of: &[Rang
                     Run::New { by, before, font, words } => {
                         let wide = words.iter().map(|w| w.1).sum::<f64>() * unit(*by);
                         let like = Letter { down: down(line), ..r.letters[clear].clone() };
-                        places.push(boxed(&like, x + dx, x + dx + wide));
+                        places.extend(band(&like, x + dx, x + dx + wide, 0.0));
                         to.touched.insert(*by);
                         to.put.entry(*by).or_default().push(Put { before: *before, at: x + dx, down: down(line), words: words.clone(), font: font.clone() });
                     }
@@ -472,13 +474,9 @@ pub(crate) fn plan(page: &Page, r: &Lines, all: &[Vec<Range<usize>>], of: &[Rang
         for line in of.len()..=lowest {
             like.down = down(line);
             // its middle: what hangs down from the line above is not in the way
-            let b = boxed(&like, st.left, st.right);
-            let (mut m, thin) = (b, 0.2 * like.size);
-            let across = if like.way.0.abs() > 0.5 { 1 } else { 0 };
-            (m[across], m[across + 2]) = (b[across] + thin, b[across + 2] - thin);
-            to.free.push(m);
+            to.free.extend(band(&like, st.left, st.right, 0.2));
         }
     }
-    to.places.push(now);
+    to.places.extend(if level { vec![now] } else { places });
     Ok(())
 }
