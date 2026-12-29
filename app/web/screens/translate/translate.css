@@ -28,6 +28,9 @@
 .tr-row + .tr-row { border-top: 1px solid var(--line); }
 .tr-row span + span { color: var(--ink-2); }
 .tr-means.turned { transform: rotate(180deg); }
+/* that again in the language of who typed it */
+.tr-back { min-height: 2.6em; margin: 0; font-size: var(--t); line-height: 1.35; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tr-back[hidden] { display: none; }
 /* what the typed text means: its lines as typed */
 .tr-means { min-height: 44px; font-size: var(--tr-text); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .tr-means .grey { color: var(--ink-3); }

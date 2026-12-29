@@ -40,8 +40,9 @@ pub const SCRIPT: [(&str, &str); 5] = [
 ];
 
 /// Written text in the languages a talk does not have
-pub const WRITTEN: [(&str, &str, &str); 3] = [
+pub const WRITTEN: [(&str, &str, &str); 4] = [
     ("zh", "12 Garden Road", "花园路12号"),
+    ("en", "花园路12号", "12 Garden Road"),
     ("es", "Where is the station?", "¿Dónde está la estación?"),
     ("en", "¿Dónde está la estación?", "Where is the station?"),
 ];

@@ -22,6 +22,8 @@ pub struct Line {
     pub hearing: String,
     pub said: String,
     pub draft: String,
+    /// `said` in the language of the one who typed it, to see what the other reads
+    pub back: Option<String>,
     /// not spoken: typed during the talk, to be read as it stands
     pub typed: bool,
     /// when it last changed (Talk::since)
@@ -119,13 +121,14 @@ impl Talk {
     }
 
     /// Its translation as far as it is made; false when the line is gone
-    pub fn telling(&mut self, number: u64, said: String, draft: String) -> bool {
+    pub fn telling(&mut self, number: u64, said: String, draft: String, back: Option<String>) -> bool {
         let there = self.lines.iter().any(|l| l.line == number);
         if there {
             let l = self.line(number);
             l.said.zeroize();
             l.draft.zeroize();
-            (l.said, l.draft) = (said, draft);
+            l.back.zeroize();
+            (l.said, l.draft, l.back) = (said, draft, back);
         }
         there
     }
@@ -186,4 +189,5 @@ fn wipe(l: &mut Line) {
     for s in [&mut l.heard, &mut l.hearing, &mut l.said, &mut l.draft] {
         s.zeroize();
     }
+    l.back.zeroize();
 }

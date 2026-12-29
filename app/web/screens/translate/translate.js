@@ -56,7 +56,7 @@ async function act(action = { do: "state" }) {
   }
   if (at !== page || !at) return;
   draw();
-  if (seen?.running || seen?.models.downloading || seen?.models.adding || seen?.typed.working) timer = setTimeout(act, EVERY);
+  if (seen?.running || seen?.models.downloading || seen?.models.adding || seen?.typed.working || seen?.typed.checking) timer = setTimeout(act, EVERY);
 }
 
 const button = (label, onclick, props = {}) => el("c-button", { label, onclick, ...props });
@@ -179,6 +179,8 @@ function typed() {
   // what was typed since the last pause goes first
   into.addEventListener("change", async (e) => { clearTimeout(late); others(e.detail); await act({ do: "write", text: box.value }); act({ do: "set", into: e.detail }); });
   const means = el("div", { className: "tr-means", dir: "auto" });
+  // what that says in the person's own language: how they see a wrong word in one they don't read
+  const back = el("p", { className: "tr-back" });
   // the other one answers: what was meant is now the text, marked to be typed
   // over, and goes back into the first one's language
   const swap = button("Swap", async () => {
@@ -196,7 +198,7 @@ function typed() {
     try { await navigator.clipboard.writeText(seen.typed.said); toast("Copied"); } catch { fail("Could not copy"); }
   }, { full: true, className: "tr-copy" });
   const close = button("Close", () => { clearTimeout(late); typing = null; act({ do: "clear" }); }, { variant: "secondary", full: true });
-  return { box, all: [box, el("div", { className: "tr-into" }, into, swap), means, turn, copy, close], draw() {
+  return { box, all: [box, el("div", { className: "tr-into" }, into, swap), means, back, turn, copy, close], draw() {
     const t = seen.typed;
     const none = !t.said && !t.draft;
     into.value = t.lang; // text that is in the picked language already goes into the other
@@ -205,6 +207,8 @@ function typed() {
       el("span", { className: "grey", text: none && t.working ? "Translating…" : t.draft }),
       t.error ? el("c-notice", { tone: "warn", text: t.error }) : null].filter(Boolean));
     means.lang = none ? "" : t.lang;
+    back.textContent = t.back ? `Translated back: ${t.back}` : "";
+    back.hidden = !t.back && !t.checking; // its place is kept while it comes
     copy.disabled = turn.disabled = !t.said || t.working;
     swap.disabled = t.working;
   } };
@@ -235,6 +239,7 @@ function line(number, lang, mine) {
     said.ariaExpanded = String(!!tapped);
     said.lang = mine || meant ? lang : lang === "en" ? "zh" : "en";
     said.replaceChildren(el("span", { className: "solid", text: own ? l.heard : l.said }), el("span", { className: "grey", text: own ? l.hearing : l.draft }),
+      mine && l.back ? el("span", { className: "tr-original", text: `Translated back: ${l.back}` }) : "",
       open ? el("span", { className: "tr-original", text: mine ? l.said + l.draft : l.heard + l.hearing }) : "");
     if (!tapped || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
   } };
