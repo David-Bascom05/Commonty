@@ -13,6 +13,7 @@
     "allow-lock",
     "allow-leave",
     "allow-activity",
+    "allow-notices",
     "allow-sign-in",
     "allow-manage",
     "allow-mail",
@@ -54,6 +55,7 @@
     "allow-passwords",
     "allow-people",
     "allow-explain",
-    "allow-files"
+    "allow-files",
+    "allow-here"
   ]
 }

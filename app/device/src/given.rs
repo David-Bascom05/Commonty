@@ -1,10 +1,11 @@
 //! What stands in a shared space, for the person who looks at it: who has it
 //! and what they may do, and taking back what one gave (docs/design/files.md,
 //! Shared spaces). Taking back is the space's own edit that leaves a file out.
-use crate::device::Device;
+use crate::device::{now, Device};
 use crate::shared::{read_limited, Way};
 use commonty_accounts_core::access::{allows, role_of, Access, Rung, Service, Where, Who};
 use commonty_accounts_core::log::Key;
+use commonty_accounts_keys::content::trash_name;
 use commonty_accounts_worker::content::Namespace;
 use commonty_storage::{boxes::atomic_write, keys::seal_to};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,15 @@ pub struct Given {
     pub name: String,
     pub size: u64,
     pub time: u64,
+}
+
+/// One deleted file or folder of a space: its item, none if it was never
+/// sent, and its name in Trash
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Binned {
+    pub thing: Option<String>,
+    pub name: String,
 }
 
 /// What is picked in a space: a file, or a folder with its slash, and the
@@ -178,7 +188,8 @@ impl Device {
                     for f in files.iter().filter(|f| there.contains(**f) && !an_apps(&f.name)) {
                         // the one it was asked for, and this person's own
                         if content.author(&f.name).ok().flatten() == Some(account) {
-                            content.remove(&f.name)?;
+                            // nothing of a space is deleted for good
+                            content.rename(&f.name, &trash_name(&f.name, now()))?;
                             left_out = true;
                         }
                     }

@@ -1409,7 +1409,8 @@ sync). Three rules, each a test:
    catalog, at most 32 MB, oldest read first out), so they are encrypted at
    rest exactly as the bundle cache is, and a chunk is named by its hash, so
    a kept copy can never be another version's. Library files (pictures,
-   videos, documents) are never kept beyond the existing bounded caches.
+   videos, documents) are kept only as Kept on this device says, and in the
+   apps' own bounded caches.
    After each sync the small state files that changed are fetched in the
    background and the window is told (`commonty-changed`); a screen reads
    again from the device.
@@ -1469,6 +1470,111 @@ screen's path.
 | A save while the client is out is lost or read stale | sealed into the inbox first, read back from memory, taken in after | `reads_and_saves_during_a_sync`, `a_save_during_a_sync_survives_a_quit` |
 | A screen waits on the network before drawing | screens read storage commands answered from the device | walk steps `DrawsFromDevice*` (every other command slowed 3 s, each screen drawn within 300 ms) |
 | The read copy outlives a lock | dropped at the lock with the client; every copy of the sitting revoked, so one still held by a read under way or the refresh decrypts nothing more (checked before each chunk, key or plan), and the generations' keys wiped when the last holder lets go | `lock_drops_the_read_copy`, `lock_stops_reads_and_the_refresh_under_way`, `a_revoked_copy_decrypts_nothing_more` |
+
+## Kept on this device
+
+"Keep on this device", for every app: a folder in Files today, an album, a
+film or a page as each app comes to it. One piece does it (`app/device/src/
+here.rs`, over the store's `here.rs`), so an app never downloads, counts or
+makes room by itself.
+
+- An app says one thing only: which stored files a thing of its own is now
+  (`Service::kept_files`), from what the device has. That is asked again after
+  every sync, change and unlock, so what is added to a kept folder follows by
+  itself. A rename or move made here carries the thing along; one made on
+  another device is followed by the files that were in it (a file's size and
+  its first chunk). What is deleted is no longer kept, and is again once it is
+  put back.
+- What is held is the chunks as the boxes hold them, sealed under their own
+  keys, in `here/` beside the catalog, each named by its hash. So every read of
+  any app finds them with no box and without knowing of this, each is checked
+  at every read as a box's answer is, and the lock needs nothing more: without
+  the catalog's keys they open for nobody.
+- What was opened lately stays too, without asking: files up to a quarter of
+  the limit, within what the apps' own caches leave of "Keep recently viewed"
+  (at least a quarter of it). The least recently read go first; at 0 nothing
+  stays.
+- What is kept never goes to make room. Everything else does: when the disk has
+  less than a twentieth of itself free (at least 1 GB, at most 10 GB), what was
+  opened lately goes, and what is still to come waits and says so. No save
+  waits for any of it.
+- It comes behind the window, four chunks at a time, after whatever a person
+  waits for. Where a box does not answer it stops, and goes on at the next
+  sync.
+- On a phone it goes on with the app in the background until Commonty locks,
+  and after the next unlock from where it was. A network that counts what is
+  used is left alone unless the person allows it (Settings, Storage).
+- The list of what is kept is this device's alone, sealed to its key, in two
+  copies (`kept-here`). Settings, Storage shows all of it, how large it is, and
+  lets go of it.
+
+App 0.14 reads neither `here/` nor `kept-here`; nothing it reads is changed.
+`here/` is not `keep/`, which that version cuts to 32 MB.
+
+Not yet: things in an organisation's space, which are read another way.
+
+### An app's Download button
+
+An app writes one function and places one element. It never downloads, counts,
+seals or makes room.
+
+1. The device part: `Service::kept_files(device, id)` answers the stored names
+   of the files that the thing `id` is now, from what the device has: a song's
+   one file, an album's songs, a playlist's, a page's with its subpages. None
+   where there is no such thing. A choice of quality is made there (the small
+   copy on a phone). `id` is the app's own and must outlive a rename; a thing
+   kept by its name says so with `Device::here_moved`.
+2. The screen: `here.button(things, { small, label })` from `app/web/here.js`,
+   `things` being `[{ app, id, title }]`. It is the kit's `c-keep`, and says
+   the same everywhere: Download with its size, how far it is with a cross that
+   stops it, what it waits for, Downloaded. What does not fit the disk is said
+   at the press, before anything comes.
+
+   `here.item(things)` is the same as a line of a menu, `here.mark(thing)` the
+   sign beside a name, `here.stateOf(things)`, `here.keep(things)`,
+   `here.letGo(things)`, `here.sizeOf(things)` and `here.watch(f)` are for a
+   screen that draws its own.
+
+A whole list is one call, all of it or none. An album or a playlist is better
+kept as one thing than as its songs: then what is added to it later follows.
+
+The window's command `here`, which the above uses, `action` being one of:
+
+| `do` | with | answers |
+| --- | --- | --- |
+| `list` | | `{ things: [{ app, id, title, files, bytes, have, gone }], lately, waits, busy }`; `files`, `bytes` and `have` are null until the device has looked |
+| `keep` | `things` | the same; an error, and nothing kept, if one of them is not there |
+| `letGo` | `things` | the same; it also stops what is still coming |
+| `size` | `things` | `{ bytes, have, room, fits }`: all of it, what is here already, what this disk still takes. A file in two of them is counted once |
+
+`waits` is `{ why: "nothing" | "boxes" | "mobile" | "room", need, free }`. The
+page hears of every change as `commonty-changed` with `here`. From the device:
+`Device::here_keep`, `here_let_go` (Movies removing what was watched).
+
+Reading it takes nothing new: `Device::get_file`, `plans::read` and every other
+read find what is here first.
+
+While locked: `Device::here_file(app, name)`, asked while unlocked, gives a
+`HereFile` for a file that is all on this device. It holds that file's chunk
+keys alone, asks no box, and reads on after the lock; the app lets go of it
+when its design says. Only the apps in `WHILE_LOCKED` get one: Music, for the
+queue that plays (music.md, Playing while locked). Another app is added there
+only once David has said yes to what it opens while locked. A file from before
+chunks had keys of their own has none to give, and stays closed.
+
+### Threats
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Someone with the disk reads what is kept, or what it is called | chunks as sealed as on a box; the list sealed to the device key | `it_is_sealed_on_the_disk`, `the_list_is_sealed_and_kept_twice` |
+| A changed or swapped chunk on the disk is shown | opened with its own key and name, refused, asked of a box again | `a_spoiled_copy_is_refused` |
+| A removed device keeps the files | `here/` and the list go where the device learns it left | `nothing_of_it_stays_once_the_device_left_the_account`, `forgotten_nothing_stays` |
+| It can be read or changed while locked | the command is refused, and no read copy outlives the lock | `what_is_kept_opens_with_no_box_and_after_a_restart` |
+| An app reads more than it may while locked | only an app on the list gets a file, and with it that file's own keys | `a_file_that_is_here_is_read_after_the_lock`, `a_whole_list_is_kept_in_one_call` |
+| A full disk stops a person's save | room is left for everything else, whatever is kept | `some_of_every_disk_is_left_free` |
+| What is kept is thrown out for room, or because an app could not say what it is | only what is not kept is counted; nothing goes until every app has answered | `what_is_kept_never_makes_room` |
+| It runs up a phone bill | waits on a metered network, and where the phone cannot say | `nothing_comes_over_mobile_data_unless_allowed` |
+| An earlier version finds its files changed | everything new lies beside them | `an_earlier_version_finds_its_files_as_they_were` |
 
 ## What is proved
 

@@ -680,6 +680,13 @@ impl Taken {
     }
 }
 
+impl Device {
+    /// What is kept for the shared spaces goes on being sent
+    pub(crate) fn shared_send(&self) {
+        if let Some(s) = self.this_sitting() { give(&s); }
+    }
+}
+
 // what is kept for a shared space goes out, behind the rest; what cannot now
 // goes with the shared spaces' own rounds
 fn give(s: &Sitting) {
@@ -973,6 +980,10 @@ impl Device {
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
         let mut u = self.uploads_queue(Queue::view)?;
+        u["waits"] = json!(self.space_waits()?);
+        // said once
+        let refused = self.names_refused();
+        if !refused.is_empty() { u["unnamed"] = json!(refused); }
         u["down"] = self.downloads()?;
         Ok(u)
     }
@@ -1478,6 +1489,9 @@ mod tests {
             d.shared_save_file(&one, "b.txt", b"b"),
             d.queue_shared_file(&one, "b.txt", b"b"),
             d.save_locked("b.txt", b"b"),
+            d.space_rename(&one, &[]).map(drop),
+            d.space_bin(&one, &[]).map(drop),
+            d.space_unbin(&one, &[]).map(drop),
         ];
         for (n, w) in ways.into_iter().enumerate() {
             assert_eq!(w, Err("Files cannot go into a shared space in this version".into()), "way {n}");

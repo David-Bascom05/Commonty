@@ -15,6 +15,7 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
+import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
@@ -1200,11 +1201,15 @@ export const photoSettings = {
     ready().then(folders.start);
     photoSettings.leave = folders.leave;
     const backup = card(onPhone() ? "Backup from this phone" : "Backup from this computer", ...folders.parts);
-    backup.classList.add("wide", "fill");
+    backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
-    return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
+    const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
+      el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
+    onDevice.classList.add("wide");
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
+        onDevice,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));

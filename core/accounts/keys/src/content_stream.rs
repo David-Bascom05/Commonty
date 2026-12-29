@@ -49,6 +49,6 @@ impl Content<'_> {
         if !self.manifest.logical.files.contains_key(&name) && self.manifest.logical.files.len()>=MAX_FILES{return Err("this shared item contains too many files".into());}
         self.manifest.chunks.extend(progress.chunks.clone());
         self.manifest.logical.files.insert(name.clone(),File{size:progress.total,time:edit.time,chunks:progress.ids.clone()});
-        self.manifest.entries.remove(&name);self.pending.insert(name.clone());Ok(name)
+        self.manifest.entries.remove(&name);self.manifest.renamed.remove(&name);self.pending.insert(name.clone());Ok(name)
     }
 }

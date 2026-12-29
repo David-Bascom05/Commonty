@@ -13,6 +13,7 @@ const allowed = new Set([
   "lock",
   "leave",
   "activity",
+  "notices",
   "sign_in",
   "manage",
   "mail",
@@ -53,6 +54,7 @@ const allowed = new Set([
   "explain",
   "emoji",
   "files",
+  "here",
 ]);
 // Tauri's own, no screen's: on Android an answer of 8 KB or more waits in the
 // app, and Tauri's script in the page fetches it by this call
