@@ -83,7 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }),
   // the same with a sheet more, named, moved: by the names of its tabs
   ...Object.fromEntries([[["Budget", 0], ["Merged", 1], ["Sheet1"]], [["Budget", 0], ["Merged", 1], ["Plan"]], [["Budget", 0], ["Plan"], ["Merged", 1]], [["Budget", 0], ["Merged", 1]], [["Merged", 1]]].map((t) => [`tabs ${t.map(([n]) => n)}`, office.budget({ tabs: [...t, ["Secret", 2]] })])),
   "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
@@ -161,6 +161,12 @@ const APP = `() => {
     if (ask.do === "filter") {
       steps.length = done; steps.push({ at: [ask.sheet, 0, ask.column ?? 0], file: "filtered.xlsx", was: "budget.xlsx" }); done++;
       return { ...said({}, steps[done - 1].at), file: window.made["filtered.xlsx"] };
+    }
+    if (ask.do.startsWith("chart")) {
+      if (window.fails) throw "The sheet is protected in Excel, so its charts can't be changed here.";
+      const was = steps[done - 1]?.file ?? window.has ?? "budget.xlsx", file = { chart: "charted.xlsx", chartPut: "charted2.xlsx", chartDelete: "budget.xlsx" }[ask.do];
+      steps.length = done; steps.push({ at: [ask.sheet, 1, 8], file, was }); done++;
+      return { ...said({}, [ask.sheet, 1, 8]), file: window.made[file], chart: ask.do === "chart" ? "c0" : undefined };
     }
     if (ask.do === "size") return said({}, [ask.sheet, 0, 0]);
     if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
@@ -522,6 +528,96 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const [then] = await blue();
   hold(then < had * 0.75, `the other bars are lower beside one of 4,000 ${at}: ${had}, ${then}`);
   await p.keep(`sheet-chart-changed-${width}`);
+  await p.run("p.discard(), p.end()");
+  });
+  // one made of the cells chosen, moved, sized, taken out: with the mouse, a finger and the keys
+  piece("charts made and moved", async (p) => {
+  await p.run(`(${APP})()`);
+  await p.show("budget.xlsx");
+  const items = () => p.run("[...document.querySelectorAll('[role=menuitem]')].map((e) => e.innerText.trim()).join()");
+  const menu = async (name) => { await p.run("[...p.querySelectorAll('.pv-looks c-button')].find((b) => b.label === 'Chart').querySelector('button').click()"); await p.until("document.querySelector('[role=menuitem]')", `the menu ${at}`); const all = await items(); if (name) await p.run(`[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === '${name}').click()`); return all; };
+  const asked = () => p.run("JSON.stringify(window.asked.filter((a) => a.do.startsWith('chart')).at(-1) ?? null)").then(JSON.parse), many = () => p.run("window.asked.filter((a) => a.do.startsWith('chart')).length");
+  const still = () => p.until("p.view.still && p.holds() !== null", "drawn"), box = () => p.run("(() => { const b = p.querySelector('.chart').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); })()");
+  const within = () => p.run("p.querySelector('.chart').getBoundingClientRect().top - p.querySelector('.over').getBoundingClientRect().top").then(Math.round); // (a line of words above the sheet pushes both down)
+  const on = () => p.run("Boolean(p.querySelector('.chart.on'))"), over = "p.querySelector('.over')";
+  hold(await p.run("[...p.querySelectorAll('.pv-looks c-button')].find((b) => b.label === 'Chart').disabled"), `no chart of nothing ${at}`);
+  // A1 to C5 chosen
+  await p.run(`(() => { const o = ${over}; o.focus(); })()`);
+  await p.key("ArrowDown", 40);
+  await p.until("p.querySelector('.pv-line .name').textContent !== ''", `a cell chosen ${at}`);
+  await p.run(`(() => { const o = ${over}, k = (key, shiftKey) => o.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: key === "Home", bubbles: true, cancelable: true })); k("Home"); for (let i = 0; i < 4; i++) k("ArrowDown", true); k("ArrowRight", true); k("ArrowRight", true); })()`);
+  await p.until("p.querySelector('.pv-line .name').textContent === 'A1:C5'", `A1 to C5 ${at}`);
+  hold(await menu("Columns") === "Columns,Bars,Lines,Area,Pie,Doughnut,Scatter", `every kind is offered ${at}`);
+  await p.until("p.querySelector('.chart.on')", `it is made and chosen ${at}`);
+  await still();
+  const { place: put, area, kind, sheet } = await asked();
+  hold(area.join() === "0,0,4,2" && kind === "columns" && sheet === "Budget" && put.every((n) => n >= 0) && put[0] < put[4] && put[2] < put[6], `it is asked for beside its cells ${at}: ${JSON.stringify([area, kind, put])}`);
+  await p.rest();
+  await p.keep(`sheet-chart-made-${width}`);
+  hold(await p.run("p.querySelector('.pv-line .name').textContent === 'Chart' && p.querySelector('.pv-line textarea').readOnly && !p.querySelector('.cur')"), `no cell is chosen with it ${at}`);
+  // dragged by its middle, then by a corner
+  await menu("Select next chart");
+  await still();
+  await p.rest();
+  const drag = async (from, by) => {
+    const [x, y] = from;
+    const to = [1, 2, 3].map((i) => [x + (by[0] * i) / 3, y + (by[1] * i) / 3]);
+    if (coarse) {
+      await p.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const [x, y] of to) await p.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+      await p.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      return;
+    }
+    const mouse = (type, [x, y], more) => p.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1, ...more });
+    await mouse("mouseMoved", from, { button: "none" });
+    await mouse("mousePressed", from);
+    for (const t of to) await mouse("mouseMoved", t, { buttons: 1 });
+    await mouse("mouseReleased", to[2]);
+  };
+  const was = await box(), view = await p.run(`(() => { const b = ${over}.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })()`), mid = [Math.max(was[0] + 20, view[0] + 160), Math.min(was[1] + 60, view[3] - 90)];
+  await drag(mid, [-20, 40]);
+  await p.until("window.asked.at(-1).do === 'look' || window.asked.some((a) => a.do === 'chartPut')", `it is put elsewhere ${at}`);
+  const moved = await asked();
+  await still();
+  hold(moved.do === "chartPut" && moved.chart === "c0" && moved.place[2] > 2, `where it was let go ${at}: ${JSON.stringify(moved)}`);
+  await p.until("p.querySelector('.chart.on')", `it stays chosen ${at}`);
+  await p.rest();
+  // the keys: moved twice is asked once; Escape takes the third back
+  const n = await many(), then = await box();
+  await p.run(`${over}.focus({ preventScroll: true })`);
+  await p.key("ArrowUp", 38);
+  await p.key("ArrowUp", 38);
+  await p.run("new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)))");
+  const up = await box();
+  hold(up[1] === then[1] - 20, `the arrows move it at once ${at}: ${then}, ${up}`);
+  await p.until(`window.asked.filter((a) => a.do.startsWith('chart')).length === ${n + 1}`, `and it is asked for once they rest ${at}`);
+  await still();
+  await p.rest();
+  await p.run(`(() => { const o = ${over}, k = (key, shiftKey) => o.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })); k("ArrowRight", true); k("Escape"); })()`);
+  await p.rest();
+  hold((await box()).join() === then.join() && await many() === n + 1 && await on(), `Escape takes a move back, not the chart ${at}: ${await box()}, ${then}`);
+  // one that is refused stands where it stood
+  const stood = await within();
+  await p.run("window.fails = true");
+  await p.key("ArrowDown", 40);
+  await p.until("p.querySelector('.pv-line-said').textContent.includes('protected')", `why it can't be ${at}`);
+  await p.run("window.fails = false");
+  await p.rest();
+  hold(await within() === stood, `it is where it was ${at}: ${await within()}, ${stood}`);
+  // taken out, and undone
+  hold(await menu("Delete chart") === "Select next chart,Delete chart", `with a chart chosen there is no cell to draw ${at}`);
+  await p.until("p.view.still && !p.querySelector('.chart')", `it is gone ${at}`);
+  hold((await asked()).chart === "c0" && await p.run("p.querySelector('.pv-line .name').textContent") === "", `by its name ${at}`);
+  await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await p.until("p.view.still && p.querySelector('.chart')", `and back ${at}`);
+  // a cell chosen lets go of it; Delete then empties cells, not the chart
+  await menu("Select next chart");
+  await p.until("p.querySelector('.chart.on')", `chosen from the menu ${at}`);
+  await p.rest();
+  const deletes = await p.run("window.asked.filter((a) => a.do === 'chartDelete').length");
+  await p.run(`(() => { const o = ${over}, k = (key) => o.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); k("Escape"); k("Delete"); })()`);
+  await p.rest();
+  hold(!await on() && await p.run("window.asked.filter((a) => a.do === 'chartDelete').length") === deletes, `let go of, it is not what Delete takes ${at}`);
   await p.run("p.discard(), p.end()");
   });
   piece("cells changed", async (p, tab) => {

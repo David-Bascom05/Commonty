@@ -130,6 +130,12 @@ pub enum Sheet {
     /// to before another, or to the end
     Move { session: u64, sheet: String, before: Option<String>, now: f64 },
     Delete { session: u64, sheet: String, now: f64 },
+    /// one made of these cells: "columns", "bars", "lines", "areas", "pie", "ring" or "dots". `place`: a
+    /// column and px into it, a row and px into it, of its first corner and its last
+    Chart { session: u64, sheet: String, area: [u32; 4], kind: String, place: [f64; 8], now: f64 },
+    /// one that is there, by its name in the file, to another place or size
+    ChartPut { session: u64, sheet: String, chart: String, place: [f64; 8], now: f64 },
+    ChartDelete { session: u64, sheet: String, chart: String, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

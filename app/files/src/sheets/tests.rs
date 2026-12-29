@@ -158,6 +158,32 @@ fn sheets_are_put_in_named_moved_taken_out_and_saved() {
 }
 
 #[test]
+fn a_chart_is_made_put_elsewhere_taken_out_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let does = |what: Value| { let mut a = json!({ "session": s, "sheet": "Budget", "now": 46382.5 }); a.as_object_mut().unwrap().extend(what.as_object().unwrap().clone()); ask(&d, a) };
+    let place = json!([9, 0.0, 20, 0.5, 15, 3.0, 30, 0.0]);
+    let out = does(json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "lines", "place": place })).unwrap();
+    let made = out["chart"].as_str().unwrap().to_string();
+    assert!(out["file"].is_string() && out["unsaved"] == true);
+    does(json!({ "do": "chartPut", "chart": made, "place": [1, 0.0, 2, 0.0, 5, 0.0, 9, 0.0] })).unwrap();
+    // what the window makes up is refused
+    for bad in [json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "</c:chart>", "place": place }), json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "pie", "place": [1.5, 0.0, 2, 0.0, 5, 0.0, 9, 0.0] }),
+        json!({ "do": "chart", "area": [4, 0, 0, 2], "kind": "pie", "place": place }), json!({ "do": "chartPut", "chart": "rId99", "place": place }), json!({ "do": "chartPut", "chart": made, "place": [5, 0.0, 2, 0.0, 1, 0.0, 9, 0.0] }), json!({ "do": "chartDelete", "chart": "\"/>" })] {
+        assert!(does(bad.clone()).is_err(), "{bad}");
+    }
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    let mut b = Book::open(d.get_file(N).unwrap()).unwrap();
+    b.chart(0, &commonty_sheets::Chart::Delete { chart: made.clone() }, 0.0).unwrap();
+    // taken out, and back over the save
+    does(json!({ "do": "chartDelete", "chart": made })).unwrap();
+    assert!(does(json!({ "do": "chartDelete", "chart": made })).is_err());
+    assert!(ask(&d, json!({ "do": "undo", "session": s })).unwrap()["file"].is_string());
+    does(json!({ "do": "chartDelete", "chart": made })).unwrap();
+}
+
+#[test]
 fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
     use base64::Engine;
     let tmp = tempfile::tempdir().unwrap();

@@ -129,7 +129,7 @@ export async function floating(zip, name, colours) {
       let is = null;
       // one that can't be read is named, and the cells are shown all the same
       if (start && (end || wide) && own.length === 1 && file?.type === "chart" && zip.has(file.name) && charts.length < MOST_CHARTS) try { is = chart(await zip.read(file.name), colours); } catch (e) { if (!(e instanceof Bad)) throw e; }
-      if (is) charts.push({ is, hues: Array.from({ length: 18 }, (_, i) => accent(i, colours)), from: start, to: end, size: wide, about: (about?.about ?? "").slice(0, 500) }); else left.add("charts");
+      if (is) charts.push({ id, is, hues: Array.from({ length: 18 }, (_, i) => accent(i, colours)), from: start, to: end, size: wide, about: (about?.about ?? "").slice(0, 500) }); else left.add("charts");
     }
   }
   return { charts, left };

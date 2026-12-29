@@ -164,7 +164,7 @@ impl Renames<'_> {
 }
 
 // all files that can be come to from the first one, but by way of `without`
-fn reached(p: &Package, without: Option<&str>) -> Result<BTreeSet<String>, Refused> {
+pub(crate) fn reached(p: &Package, without: Option<&str>) -> Result<BTreeSet<String>, Refused> {
     let (mut seen, mut todo) = (BTreeSet::new(), vec![String::new()]);
     while let Some(f) = todo.pop() {
         for (_, to) in links(p, &f)?.into_values() {
@@ -176,14 +176,17 @@ fn reached(p: &Package, without: Option<&str>) -> Result<BTreeSet<String>, Refus
     }
     Ok(seen)
 }
-fn rels_of(file: &str) -> String {
+pub(crate) fn rels_of(file: &str) -> String {
     let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
     format!("{dir}/_rels/{name}.rels").trim_start_matches('/').to_string()
 }
 // one more at the end of a file's outer element
-fn within(xml: &str, one: &dyn Fn(&str) -> String) -> Result<String, Refused> {
+pub(crate) fn within(xml: &str, one: &dyn Fn(&str) -> String) -> Result<String, Refused> {
     let mut t = Tags::new(xml);
-    let root = t.next()?.filter(|t| t.open && !t.close).ok_or(DAMAGED)?;
+    let root = t.next()?.filter(|t| t.open).ok_or(DAMAGED)?;
+    if root.close {
+        return Ok(format!("{}{}{}</{}{}>{}", &xml[..root.from], root.with(&[], false), one(root.prefix), root.prefix, root.name, &xml[root.to..]));
+    }
     let at = xml.rfind("</").ok_or(DAMAGED)?;
     Ok(format!("{}{}{}", &xml[..at], one(root.prefix), &xml[at..]))
 }

@@ -500,6 +500,9 @@ crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struc
 crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep :: pub texts: Vec<String>
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Add { session: u64, sheet: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Chart { session: u64, sheet: String, area: [u32; 4], kind: String, place: [f64; 8], now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: ChartDelete { session: u64, sheet: String, chart: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: ChartPut { session: u64, sheet: String, chart: String, place: [f64; 8], now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Close { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Delete { session: u64, sheet: String, now: f64 }

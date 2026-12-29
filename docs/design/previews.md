@@ -172,6 +172,8 @@ out its marks from that, with nothing of the page, and `sheets.js` paints them.
   not taken over, and days along an axis stand evenly.
 - A bar or a point says its number under the pointer, or a tap. The chart lies over the
   cells under it, which can be reached by the keys.
+- In the person's own Excel files one can be made, moved, sized and taken out
+  ([sheets-edit.md](sheets-edit.md)).
 - 200 charts to a sheet, 255 series and 100,000 numbers to a chart are the most.
 
 ## One way to read a file

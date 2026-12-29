@@ -77,6 +77,12 @@ A chart in the file is shown where it lies on its sheet. Change a number it uses
 
 Radar, bubble, stock and surface charts are not shown. Neither are some newer kinds, such as maps and waterfalls. What is left out is named above the sheet, and stays in the file.
 
+To make a chart, choose the cells with your numbers, their headings too. Press **Chart** and pick a kind: **Columns**, **Bars**, **Lines**, **Area**, **Pie**, **Doughnut** or **Scatter**.
+
+Press a chart to choose it. Then drag it to move it, or pull a corner to size it. The arrow keys move it too, and with Shift they size it. **Delete chart**, or the Delete key, takes it out. You can undo all of this.
+
+Titles, colors and the kind of a chart can't be changed here yet.
+
 ## Insert or delete rows and columns
 
 1. Choose a cell in the row or column, or several to add as many. Click a row's number or a column's letter to choose all of it.
@@ -123,7 +129,7 @@ If a formula uses a function Commonty doesn't know, the cell keeps the result th
 
 ## What can't be changed here
 
-Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Fonts can't be changed here yet, charts can't be added or changed, and OpenDocument spreadsheets (.ods) open only to read.
+Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Fonts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
 
 ## Go back to an earlier version
 

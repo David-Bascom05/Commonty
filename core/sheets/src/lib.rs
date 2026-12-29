@@ -5,6 +5,9 @@
 //! caller gets bytes, already read back and compared
 #![forbid(unsafe_code)]
 mod book;
+mod charts;
+#[cfg(test)]
+mod charts_tests;
 #[cfg(test)]
 mod edges_tests;
 mod eval;
@@ -43,6 +46,7 @@ mod written;
 mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
+pub use charts::{Chart, Corner, Kind, Place};
 pub use formula::Area;
 pub use find::Seek;
 pub use made::empty;

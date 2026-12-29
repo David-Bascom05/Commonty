@@ -88,7 +88,7 @@ async function charted(side, no) {
     } catch (e) { if (!(e instanceof Bad)) throw e; } // too large to be read beside this one: what Excel last drew stands
   }
   const code = (style) => book.looks[style]?.code, sheets = (name) => { const s = of.get(name); return s ? { grid: s.grid, code } : null; };
-  return had.charts.map((c) => ({ from: c.from, to: c.to, size: c.size, about: c.about, is: now(c, sheets) }));
+  return had.charts.map((c) => ({ id: c.id, from: c.from, to: c.to, size: c.size, about: c.about, is: now(c, sheets) }));
 }
 
 async function answer({ side, no, charts, block, sum, put, words, look: style, filter, fits, find }) {

@@ -41,6 +41,13 @@ adopt("preview-sheets", `
 .pv-sheet .chart { z-index: 2; cursor: default; } .pv-sheet .chart canvas { display: block; width: 100%; height: 100%; }
 .pv-sheet .chart .say { position: absolute; max-width: 240px; padding: 4px 8px; border-radius: var(--r-sm); background: var(--ink); color: var(--paper); font: var(--t-sm)/1.35 var(--sans); pointer-events: none; overflow-wrap: anywhere; }
 .pv-sheet .chart .say[hidden] { display: none; }
+.pv-sheet.may .chart { cursor: move; } .pv-sheet .chart.on { touch-action: none; } .pv-sheet .chart.on::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--focus); pointer-events: none; }
+.pv-sheet .chart.on { display: grid; grid-template: 100% / 100%; } .pv-sheet .chart.on > :is(canvas, .hold) { grid-area: 1 / 1; }
+.pv-sheet .hold { display: none; place-self: center; position: relative; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid var(--paper); background: var(--focus); z-index: 1; } .pv-sheet .chart.on .hold { display: block; }
+.pv-sheet .hold[data-way^=n] { align-self: start; } .pv-sheet .hold[data-way^=s] { align-self: end; } .pv-sheet .hold[data-way$=w] { justify-self: start; } .pv-sheet .hold[data-way$=e] { justify-self: end; }
+.pv-sheet .hold:is([data-way=n], [data-way=s]) { cursor: ns-resize; } .pv-sheet .hold:is([data-way=e], [data-way=w]) { cursor: ew-resize; }
+.pv-sheet .hold:is([data-way=nw], [data-way=se]) { cursor: nwse-resize; } .pv-sheet .hold:is([data-way=ne], [data-way=sw]) { cursor: nesw-resize; }
+@media (pointer: coarse) { .pv-sheet .hold { width: 24px; height: 24px; border-width: 6px; } .pv-sheet .hold:is([data-way=n], [data-way=s], [data-way=e], [data-way=w]) { visibility: hidden; } }
 .pv-sheet .c a { color: inherit; cursor: pointer; }
 .pv-sheets { flex: none; box-sizing: border-box; padding: 0 var(--s4); gap: var(--s5); border: 0; border-top: 1px solid var(--line); background: var(--bar); }
 .pv-sheets button { font-size: var(--t-sm); margin: 0; }
@@ -118,6 +125,15 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       return { css, wide: (text) => wide(text, css) };
     },
     names: () => books[side].names,
+    // the charts of this sheet, and where one lies in px of the sheet; the corners of such a place in the file's cells and px
+    charts: () => charts, lies,
+    edge_of: (c) => lefts[c],
+    corners([x, y, w, h]) {
+      const at_ = (x, y) => { const c = Math.min(find(lefts, x), lefts.length - 2), r = Math.min(find(at.tops, y), at.shown - 1); return [c, (x - lefts[c]) / by, r, y - at.tops[r]]; };
+      return [...at_(x, y), ...at_(x + w, y + h)];
+    },
+    // what of the sheet is in the window, past what stands still
+    seen: () => [lefts[frozen[1]] + over.scrollLeft, at.tops[frozen[0]] + over.scrollTop, over.clientWidth - first - lefts[frozen[1]], over.clientHeight - HEAD - at.tops[frozen[0]]],
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
   const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.finder, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide), el("div", { className: "pv-tabs" }, tabs, edit.adds)] : [over, tabs]));
@@ -201,7 +217,13 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     const e = el("div", { className: "chart", role: "img", ariaLabel: one.about || `Chart${one.is.title ? `: ${one.is.title}` : ""}. ${names}` }, canvas, say);
     const point = (p) => { const b = e.getBoundingClientRect(), x = p.clientX - b.left, y = p.clientY - b.top, t = pointed(hits, x, y); say.hidden = !t; if (!t) return; say.textContent = t.say; say.style.left = `${Math.max(0, Math.min(x + 12, w - say.offsetWidth - 4))}px`; say.style.top = `${y + 14 + say.offsetHeight > h ? Math.max(0, y - say.offsetHeight - 8) : y + 14}px`; };
     e.addEventListener("pointermove", point);
-    e.addEventListener("pointerdown", (p) => { point(p); p.stopPropagation(); }); // the cells under it are not what is meant
+    if (edit && one.id) {
+      e.dataset.chart = one.id;
+      e.append(...["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((way) => { const h = el("div", { className: "hold" }); h.dataset.way = way; return h; }));
+      e.addEventListener("click", (p) => { p.stopPropagation(); edit.picks(one.id); });
+      e.addEventListener("dblclick", (p) => p.stopPropagation());
+    }
+    e.addEventListener("pointerdown", (p) => { point(p); p.stopPropagation(); if (one.id) edit?.grabs(p, one); }); // the cells under it are not what is meant
     e.addEventListener("pointerleave", (p) => { if (p.pointerType !== "touch") say.hidden = true; }); // a finger lifted leaves what it asked for
     if (had.size > 8) had.clear();
     had.set(key, e);
@@ -319,11 +341,11 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     }
     // charts over the cells, each in every pane it reaches into
     for (const one of charts) {
-      const [x, y, w, h] = lies(one);
+      const [x, y, w, h] = edit?.box(one.id) ?? lies(one);
       if (w < 8 || h < 8) continue;
       for (const up of [0, 1]) for (const by_ of [0, 1]) {
         const [a, z] = rows[up], [m, n] = cols[by_];
-        if (a < z && m < n && y < tops[z] && y + h > tops[a] && x < lefts[n] && x + w > lefts[m]) out[up][by_].push(put(up, by_, drawing(one, up, by_, w, h), x, y, w, h));
+        if (a < z && m < n && y < tops[z] && y + h > tops[a] && x < lefts[n] && x + w > lefts[m]) { const e = drawing(one, up, by_, w, h); e.classList.toggle("on", Boolean(one.id) && edit?.picked() === one.id); out[up][by_].push(put(up, by_, e, x, y, w, h)); }
       }
     }
     // the corner stands 2 px out of its cell, but not out of its pane: where what stays in sight ends, or the sheet
@@ -348,7 +370,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         if (at && data.side === at.side && data.no === at.no && kept.has(data.key)) { kept.set(data.key, data.cells); drawnAs = ""; later(); }
         return false;
       }
-      if (data.is === "charts") { due(-1); if (at && data.side === at.side && data.no === at.no) { charts = data.charts.map((c) => ({ ...c, from1904: data.from1904 })); drawnAs = ""; later(); } return false; }
+      if (data.is === "charts") { due(-1); if (at && data.side === at.side && data.no === at.no) { charts = data.charts.map((c) => ({ ...c, from1904: data.from1904 })); edit?.charted(); drawnAs = ""; later(); } return false; }
       if (edit?.heard(data)) return false;
       if (data.is === "changed") {
         if (data.no !== at?.no) return false;

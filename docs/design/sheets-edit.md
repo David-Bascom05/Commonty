@@ -158,6 +158,33 @@ takes one out, in the package as rows are; undo goes back to the workbook before
 - The page is given the file, as with rows. It knows a sheet by its name, so each
   one is still where it was scrolled to.
 
+## Charts
+
+`core/sheets/src/charts.rs` makes one of the cells chosen, puts one elsewhere or
+takes it out, in the package as sheets are; undo goes back to the workbook before.
+The page draws it from the file (previews.md).
+
+- **Chart** offers columns, bars, lines, areas one on the other, a pie, a ring and
+  dots. What is drawn is told from the cells, as Excel does: what there is more of,
+  rows or columns, goes along the axis; a first row of words names the series, a
+  first column of words or days stands along it, one of numbers does so for dots.
+  One cell stands for all those around it; empty ones at the sides are left out, and
+  so is a series without a number, and one of days beside others: 46,000 days would
+  flatten what stands beside them. A pie takes the first.
+- Unlike Excel, a first column of years one after the other (1900 to 2100) stands
+  along the axis, and isn't drawn as numbers.
+- It stands beside all cells that are filled, so it hides none; in the middle of the
+  window where that is far off; and below a chart that is there. One series gives it its title, several a legend.
+- A press chooses a chart. It is dragged, or pulled by its sides; the arrows move it
+  by 10 px, with Shift they size it, and are written once they rest. Delete takes it
+  out, Escape gives up a pull, then lets go. A finger scrolls over a chart until a tap
+  has chosen it.
+- A chart goes by its name in the drawing. One in a group, or beside another in one
+  place, is refused, as is every one of a protected sheet. 20,000 cells to a series
+  and 255 series are the most.
+- Taken out, its files go too, unless something else in the workbook uses them.
+- A chart's kind, cells, title and colors can't be changed yet.
+
 ## Filling
 
 `core/sheets/src/series.rs` goes on from the cells chosen, one way at a time.
@@ -322,6 +349,10 @@ as any other.
 | words replaced become another value than was typed | they are typed anew by the same rules | `what_is_replaced_is_typed_anew` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
+| a chart made or moved changes a cell, or leaves a file Excel calls broken | only the parts that say a chart are written, in the format's order; every cell is compared; LibreOffice draws every kind | `a_chart_is_made_of_the_cells_chosen_and_nothing_else_differs`, `libreoffice_draws_every_kind_from_its_cells`, `real_workbooks_take_charts` |
+| a chart taken out takes something else along, or its numbers stay in the file | the one place that holds it alone goes, with the files only it used | `a_chart_goes_where_it_is_put_and_keeps_all_else`, `real_workbooks_take_charts` |
+| the window, or a cell's words, write XML of their own into a chart | kinds are names of a list, places are numbers within the sheet, words are escaped | `a_chart_that_can_t_be_is_refused_and_changes_nothing`, `a_chart_is_made_put_elsewhere_taken_out_and_saved` (app/files) |
+| Delete takes a chart for a cell, or a cell for a chart | one of them alone is chosen | tests/window/previews.mjs |
 | a sheet taken out is still in the file that is given on | its parts go, and the words only it used | `nothing_of_a_sheet_taken_out_is_left_in_the_file` |
 | the window gives a sheet a name that breaks the file, or that another has | it is held to Excel's rules and escaped | `a_name_that_excel_would_not_open_is_refused` |
 | a new spreadsheet writes over a file, one another device has just sent too | a free name is found as it is written | `a_new_spreadsheet_is_empty_can_be_typed_in_and_writes_over_nothing` (app/files) |

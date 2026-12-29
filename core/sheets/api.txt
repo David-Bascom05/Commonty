@@ -14,6 +14,7 @@ crate: impl std::error::Error for Refused
 crate: impl std::fmt::Display for Refused
 crate: pub fn sum(bytes: &[u8]) -> u32
 crate: pub use book::
+crate: pub use charts::
 crate: pub use filter::
 crate: pub use find::Seek
 crate: pub use formula::Area
@@ -66,6 +67,26 @@ crate::book: impl Column
 crate::book: impl Formula
 crate::book: impl Sheet
 crate::book: pub struct Book
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Place
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Place :: pub from: Corner
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Place :: pub to: Corner
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Areas
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Bars
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Columns
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Dots
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lines
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Pie
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Ring
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Add { area: Area, kind: Kind, place: Place }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Delete { chart: String }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Put { chart: String, place: Place }
+crate::charts: impl Book
+crate::charts: impl Book :: pub fn chart(&mut self, sheet: usize, what: &Chart, now: f64) -> Result<(Changed, Option<String>), Refused>
+crate::charts: impl Files<'_>
+crate::charts: impl Place
+crate::charts: pub type Corner = (u32, f64, u32, f64)
 crate::eval: impl Eval<'_>
 crate::eval: impl Many
 crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep
