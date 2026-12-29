@@ -25,7 +25,7 @@
 .file-chip > .icon { width: 16px; height: 16px; }
 
 .mail-body { flex: 1; min-height: 0; display: flex; }
-.folders { flex-shrink: 0; width: 224px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.folders { position: relative; flex-shrink: 0; width: 224px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .folders > * { flex: none; }
 .folders.closed { display: none; }
 .folder { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font: 500 15px var(--sans); color: var(--ink); cursor: pointer; text-align: left; width: 100%; }

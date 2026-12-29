@@ -560,6 +560,19 @@ await look({
       await p.run(`import("./app.js").then((m) => m.go("mail"))`);
       await mail();
       await see(there("1"), "the list does not come back after the settings");
+      // many folders and a label under them: the column scrolls, never the window under it
+      if (width > 720) {
+        const forty = (act) => p.run(`(async () => { for (let i = 0; i < 40; i++) await window.__TAURI__.core.invoke("mail", { action: ${act} }); })()`);
+        await p.run(`window.__before = window.__labels; window.__labels = ["house"]`);
+        await forty('{ do: "folderMake", name: "Many " + i, within: null }');
+        await mail();
+        await see(`document.querySelectorAll(".folder-line").length > 40`, "forty folders are not listed");
+        if (await p.run(`(() => { const v = document.querySelector("#view"), f = document.querySelector(".folders"); return v.scrollHeight > v.clientHeight || f.scrollHeight <= f.clientHeight; })()`)) found.push("with many folders the window scrolls, or their column does not");
+        await p.run("window.__labels = window.__before");
+        await forty('{ do: "folderRemove", folder: "Many " + i }');
+        await mail();
+        await see(`document.querySelectorAll(".folder-line").length < 10`, "the forty folders stay");
+      }
       if (width > 720) {
         // dragged by the mouse: onto a folder, and let go beside one it stays
         const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);
