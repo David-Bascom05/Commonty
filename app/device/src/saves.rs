@@ -1828,6 +1828,28 @@ impl Saves {
         self.folder().keep_here(self.app, name, bytes)
     }
 
+    /// One kept here that does not open is put beside itself, never deleted,
+    /// so that its name can be kept again
+    pub fn set_aside_here(&self, name: &str) -> Result<(), String> {
+        if !under(self.app, name) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        let at = self.device.storage_dir().join(here_of(name));
+        std::fs::rename(&at, at.with_extension(format!("damaged-{}", now_ms()))).map_err(|e| e.to_string())
+    }
+
+    /// What was kept here is not wanted any more; whether there was any
+    pub fn let_go_here(&self, name: &str) -> Result<bool, String> {
+        if !under(self.app, name) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        match std::fs::remove_file(self.device.storage_dir().join(here_of(name))) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         self.folder().read_here(self.device.read_copy()?.ring(), self.app, name)
     }

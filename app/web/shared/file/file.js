@@ -117,8 +117,11 @@ export function fileViewer({ back, before = [], after = [] }) {
     node, stage, show, stop: end,
     /** the file that is open has another name now */
     named(now) { name.textContent = name.title = now; },
-    /** changed and not saved */
-    holds: () => Boolean(stop?.holds?.()),
+    /** changed and not saved; `ending`: and not kept on this device either, so that it is lost with the app */
+    holds: (ending) => Boolean(stop?.holds?.(ending)),
+    /** what is typed goes to the app now; let go of what is not saved */
+    flush: () => stop?.flush?.(),
+    discard: () => stop?.discard?.(),
     /** the viewer has this key: only Escape is the app's in a PDF, and nothing in what is drawn or played */
     takes: (e) => e.defaultPrevented || stage.dataset.kind === "pdf" || Boolean(e.target.closest?.(".fv-box")),
   };

@@ -2,30 +2,31 @@ use super::*;
 use commonty_app_core::lock::Why;
 use commonty_app_device::testing::{alone, PIN};
 
-const N: &str = "School/Budget.xlsx";
-const FILE: &[u8] = include_bytes!("../../../tauri/src/walk_files/budget.xlsx");
+pub(super) const N: &str = "School/Budget.xlsx";
+pub(super) const FILE: &[u8] = include_bytes!("../../../tauri/src/walk_files/budget.xlsx");
 
-fn device(dir: &std::path::Path) -> Device {
+pub(super) fn device(dir: &std::path::Path) -> Device {
+    crate::register();
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     d.save_file(N, FILE).unwrap();
     d
 }
 // as the window asks it
-fn ask(d: &Device, ask: Value) -> Result<Value, String> {
+pub(super) fn ask(d: &Device, ask: Value) -> Result<Value, String> {
     sheet(d, &serde_json::from_value(ask).unwrap())
 }
-fn opened(d: &Device) -> u64 {
+pub(super) fn opened(d: &Device) -> u64 {
     ask(d, json!({ "do": "open", "name": N, "sum": commonty_sheets::sum(&d.get_file(N).unwrap()) })).unwrap()["session"].as_u64().unwrap()
 }
-fn set(d: &Device, session: u64, cells: Value) -> Result<Value, String> {
+pub(super) fn set(d: &Device, session: u64, cells: Value) -> Result<Value, String> {
     ask(d, json!({ "do": "set", "session": session, "sheet": "Budget", "cells": cells, "order": "mdy", "now": 46382.5 }))
 }
-fn holds(d: &Device, row: u32, column: u32) -> Holds {
+pub(super) fn holds(d: &Device, row: u32, column: u32) -> Holds {
     let b = Book::open(d.get_file(N).unwrap()).unwrap();
     b.value(b.sheet("Budget").unwrap(), row, column)
 }
-fn heads(d: &Device) -> usize {
+pub(super) fn heads(d: &Device) -> usize {
     d.with_client(|c| Ok(c.heads_of(N).len())).unwrap()
 }
 
