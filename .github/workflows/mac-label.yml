@@ -1,0 +1,12 @@
+# Once: how long a job with the label macos-15 waits for a machine
+name: mac-label
+on:
+  push:
+    branches: [ci/macos-15-label]
+permissions: {}
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 2
+    steps:
+      - run: sw_vers && uname -m
