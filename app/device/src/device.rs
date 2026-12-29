@@ -1684,6 +1684,12 @@ impl Device {
             }
         }
         self.offer_records();
+        if let Ok(me) = self.account_key() {
+            self.privnet.mine(me);
+        }
+        if self.bound().is_some_and(|b| b.guest) {
+            self.privnet.let_in(crate::privnet::LetIn { all: true, ..Default::default() });
+        }
         self.privnet.run(self.net.router());
     }
 
@@ -2307,8 +2313,13 @@ impl Device {
     // output goes nowhere when it is started from the desktop): the newest
     // last, the file started again past 256 KB
     pub(crate) fn upload_log(&self, e: &str) {
+        self.log_line("upload.log", e);
+    }
+
+    /// A line in the log `name` beside the device's files, kept as the uploader's is
+    pub fn log_line(&self, name: &str, e: &str) {
         use std::io::Write;
-        let path = self.dir.join("upload.log");
+        let path = self.dir.join(name);
         let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10);
         let f = std::fs::OpenOptions::new().create(true).append(!fresh).write(true).truncate(fresh).open(&path);
         if let Ok(mut f) = f {
