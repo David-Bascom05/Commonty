@@ -23,7 +23,7 @@ use models::{Fetch, Manifest, Stopped};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -179,6 +179,8 @@ pub struct Translate {
     held: AtomicBool,
     /// the voice comes out of the phone's own speaker: nobody is heard meanwhile
     speaking: AtomicBool,
+    /// how many lines typed into the talk are being translated
+    telling: AtomicUsize,
     download: Arc<Download>,
     /// when the running talk last counted as use
     used: Mutex<Option<std::time::Instant>>,
@@ -216,6 +218,7 @@ impl Translate {
             refused: AtomicBool::new(false),
             held: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
+            telling: AtomicUsize::new(0),
             download: Arc::default(),
         }
     }
@@ -348,6 +351,85 @@ impl Translate {
         Ok(())
     }
 
+    /// Typed during a talk, or under one that was stopped: it stands among the
+    /// lines at once as typed, for the other person to read, then translated
+    fn tell(self: &Arc<Self>, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+        if text.chars().count() > TOLD {
+            return Err(format!("At most {TOLD} characters at a time."));
+        }
+        self.able()?;
+        let mut typed = typed::Typed::default();
+        let number = {
+            // under its lock: a lock of the device after this wipes the line
+            let mut talk = lock(&self.talk);
+            if self.over.load(Ordering::SeqCst) {
+                return Err("locked".into());
+            }
+            let Some(mine) = talk.mine().filter(|_| self.running() || !talk.lines.is_empty()) else {
+                return Err("Start first.".into());
+            };
+            let theirs: &Tongue = other(mine).into();
+            let number = talk.tell(text);
+            // they can read it as it is: an address copied in their language
+            if theirs.has(text) {
+                talk.telling(number, text.into(), String::new());
+                return Ok(());
+            }
+            typed.set(text, Some(theirs), mine);
+            number
+        };
+        self.telling.fetch_add(1, Ordering::SeqCst);
+        let telling = Telling(self.clone());
+        if self.aside(move |me| {
+            let telling = telling;
+            me.tell_all(number, typed);
+            drop(telling);
+        }) {
+            Ok(())
+        } else {
+            Err("locked".into())
+        }
+    }
+
+    // line `number`'s pieces, while it stands
+    fn tell_all(self: &Arc<Self>, number: u64, mut typed: typed::Typed) {
+        while let Some(next) = typed.next() {
+            let made = self.write_engine().and_then(|engine| {
+                engine
+                    .write(next.to, &next.text, &mut |made| {
+                        typed.drafted(next.of, made);
+                        let (said, draft) = typed.said();
+                        lock(&self.talk).telling(number, said, draft)
+                    })
+                    .map_err(|e| e.to_string())
+            });
+            match made {
+                Ok(made) => typed.made(&next, made),
+                Err(e) => {
+                    let mut talk = lock(&self.talk);
+                    // what was typed stands as it is; a talk that broke says so itself
+                    if talk.telling(number, String::new(), String::new()) && !self.running() {
+                        talk.error = Some(e);
+                    }
+                    drop(talk);
+                    if !self.running() {
+                        self.unload();
+                    }
+                    break;
+                }
+            }
+            let (said, draft) = typed.said();
+            if !lock(&self.talk).telling(number, said, draft) {
+                break;
+            }
+        }
+        typed.clear();
+    }
+
     // the typed text's pieces, one after another, until none is left
     fn write_all(self: &Arc<Self>) {
         loop {
@@ -398,7 +480,7 @@ impl Translate {
     // held to the end, `starting` keeps a start from taking what is unloaded
     fn unload_if(&self, why: impl FnOnce() -> bool) {
         let Ok(_none_starts) = self.starting.try_lock() else { return };
-        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working;
+        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working || self.telling.load(Ordering::SeqCst) > 0;
         if !used && why() {
             self.unload();
         }
@@ -1021,6 +1103,7 @@ impl Translate {
                 lock(&self.typed).clear();
             }
             "write" => self.write(action["text"].as_str().ok_or("no text")?)?,
+            "tell" => self.tell(action["text"].as_str().ok_or("no text")?)?,
             // the screen was left: a talk goes on, an idle engine does not
             "leave" => {
                 if !self.running() {
@@ -1039,6 +1122,10 @@ impl Translate {
         Ok(self.state(number("talk"), number("rev")))
     }
 }
+
+/// The most characters typed into a talk at once: a sentence or two, or an
+/// address, for the talk's own translations wait meanwhile
+const TOLD: usize = 500;
 
 /// The most characters of a phrase said aloud
 const PHRASE: usize = 200;
@@ -1067,6 +1154,15 @@ impl OfSitting for Mine {
 
 /// The typed text's worker, which a lock may drop before its first step, its
 /// thread there or not: then nobody is translating, and no word stays
+struct Telling(Arc<Translate>);
+
+impl Drop for Telling {
+    fn drop(&mut self) {
+        self.0.telling.fetch_sub(1, Ordering::SeqCst);
+        self.0.let_go();
+    }
+}
+
 struct Unbegun(Option<Arc<Translate>>);
 
 impl Unbegun {

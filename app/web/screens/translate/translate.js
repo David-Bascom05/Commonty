@@ -225,13 +225,15 @@ function line(number, lang, mine) {
   return { node, draw(l) {
     const meant = l.said || l.draft;
     const own = mine || !meant; // as it was said
-    const open = opened.has(key) && meant;
+    const tapped = opened.has(key) && meant;
+    // typed: an address is read as it was written too
+    const open = (tapped || (l.typed && !mine && meant)) && l.said !== l.heard;
     said.className = `tr-line${mine ? " mine" : meant ? "" : " waiting"}`;
-    said.ariaExpanded = String(!!open);
+    said.ariaExpanded = String(!!tapped);
     said.lang = mine || meant ? lang : lang === "en" ? "zh" : "en";
     said.replaceChildren(el("span", { className: "solid", text: own ? l.heard : l.said }), el("span", { className: "grey", text: own ? l.hearing : l.draft }),
       open ? el("span", { className: "tr-original", text: mine ? l.said + l.draft : l.heard + l.hearing }) : "");
-    if (!open || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
+    if (!tapped || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
   } };
 }
 
@@ -287,11 +289,33 @@ function talk() {
   const c = seen.choices;
   const top = c.listenOnly ? null : pane("theirs", c.yours === "en" ? "zh" : "en");
   const between = el("div", { className: "tr-between" }), own = pane("yours", c.yours);
-  return { id: seen.talk, all: [top?.node, between, own.node].filter(Boolean), draw() {
+  // its box stays the same element while the talk goes on around it
+  const tell = c.listenOnly ? null : tells();
+  return { id: seen.talk, tell, all: [top?.node, between, tell?.node, own.node].filter(Boolean), draw() {
     between.replaceChildren(...middle().filter(Boolean));
     top?.draw();
     own.draw();
   } };
+}
+
+// a line typed into the talk, for the other one to read
+let telling = ""; // what stands in its box, over a Stop and a Start; none once shown
+function tells() {
+  const box = el("c-field", { label: "To show them", bare: true, lines: 2, maxlength: 500, placeholder: "Type or paste text" });
+  box.value = telling;
+  box.addEventListener("input", () => { telling = box.value; });
+  const hide = () => { node.hidden = true; };
+  const node = el("div", { className: "tr-tell", hidden: !telling }, box, el("div", { className: "tr-acts" },
+    button("Show", async () => {
+      if (!box.value.trim()) return;
+      const text = box.value;
+      try { await call({ do: "tell", text }); } catch (e) { fail(e); return; }
+      box.value = telling = "";
+      hide();
+      act();
+    }, { size: "small" }),
+    button("Cancel", () => { box.value = telling = ""; hide(); }, { variant: "quiet", size: "small" })));
+  return { node, open() { node.hidden = !node.hidden; if (!node.hidden) box.focus(); } };
 }
 
 function middle() {
@@ -303,6 +327,7 @@ function middle() {
     !seen.running && lines.size ? button("Save", async () => {
       try { const s = await call({ do: "save", when: when() }); toast(`Saved to Files: ${s.saved}`, "long"); } catch (e) { fail(e); }
     }, { variant: "secondary", size: "small" }) : null,
+    c.listenOnly ? null : button("Type", () => talked?.tell?.open(), { variant: "quiet", size: "small", className: "tr-typing", title: "Type something for them to read" }),
     c.listenOnly ? null : button("Turn", () => act({ do: "set", beside: !c.beside }), { variant: "quiet", size: "small", className: "tr-turn", title: c.beside ? "Turn the top half to the person opposite" : "Turn the top half to you" }),
     seen.voice.can ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
     seen.running && seen.voice.can && c.speak ? button("Faster", () => act({ do: "set", faster: !c.faster }), { variant: c.faster ? "primary" : "secondary", size: "small", className: "tr-faster" }) : null,
@@ -386,6 +411,7 @@ function draw() {
   const able = seen.models.ready && seen.models.enoughMemory;
   if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
   if (talking || !able) typing = null;
+  if (!talking) telling = "";
   if (!talking || talked?.id !== seen.talk) talked = null;
   // read while the languages are chosen: Start then waits for less, or nothing
   if (able && !warm && !phrases && !warms) warms = setTimeout(() => { warms = 0; warm = true; ask({ do: "warm" }).catch(() => {}); }, 1000); // Start says what is wrong
@@ -443,6 +469,7 @@ const translate = {
     cool();
     // the words stay in the app, not in the page
     seen = null;
+    telling = "";
     lines = new Map();
     opened = new Set();
   },

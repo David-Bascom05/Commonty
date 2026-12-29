@@ -21,6 +21,8 @@ pub struct Line {
     pub hearing: String,
     pub said: String,
     pub draft: String,
+    /// not spoken: typed during the talk, to be read as it stands
+    pub typed: bool,
     /// when it last changed (Talk::since)
     #[serde(skip)]
     pub rev: u64,
@@ -42,7 +44,12 @@ pub struct Talk {
     mine: Option<Lang>,
     /// the engine counts each sitting's lines from 0: here they go on
     base: u64,
+    /// how many lines were typed, over every talk: no number comes twice
+    told: u64,
 }
+
+/// Typed lines are counted from here, beyond every spoken one
+const TYPED: u64 = 1 << 40;
 
 impl Talk {
     fn line(&mut self, number: u64) -> &mut Line {
@@ -90,6 +97,33 @@ impl Talk {
         }
     }
 
+    /// A line the person typed, for the other one to read, and its number
+    pub fn tell(&mut self, text: &str) -> u64 {
+        self.told += 1;
+        let number = TYPED + self.told;
+        let l = self.line(number);
+        (l.side, l.typed) = (Some(Side::Yours), true);
+        l.heard = text.into();
+        number
+    }
+
+    /// Its translation as far as it is made; false when the line is gone
+    pub fn telling(&mut self, number: u64, said: String, draft: String) -> bool {
+        let there = self.lines.iter().any(|l| l.line == number);
+        if there {
+            let l = self.line(number);
+            l.said.zeroize();
+            l.draft.zeroize();
+            (l.said, l.draft) = (said, draft);
+        }
+        there
+    }
+
+    /// The person's own language, as the talk has it
+    pub fn mine(&self) -> Option<Lang> {
+        self.mine
+    }
+
     /// The lines changed after `rev`
     pub fn since(&self, rev: u64) -> Vec<&Line> {
         self.lines.iter().filter(|l| l.rev > rev).collect()
@@ -101,7 +135,7 @@ impl Talk {
         for l in &self.lines {
             let who = if l.side == Some(Side::Yours) { "You" } else { "Them" };
             out.push_str(&format!("{who}: {}{}\n", l.heard, l.hearing));
-            if !l.said.is_empty() || !l.draft.is_empty() {
+            if (!l.said.is_empty() || !l.draft.is_empty()) && l.said != l.heard {
                 out.push_str(&format!("    {}{}\n", l.said, l.draft));
             }
         }
@@ -111,17 +145,18 @@ impl Talk {
     /// Speech is heard again, of a person whose language is `mine`: under what
     /// was said before, unless that was another's
     pub fn go_on(&mut self, mine: Lang) {
-        let Some(last) = self.lines.iter().map(|l| l.line).max().filter(|_| self.mine == Some(mine)) else {
+        if self.lines.is_empty() || self.mine != Some(mine) {
             return self.clear(Some(mine));
-        };
-        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base: last + 1, ..Talk::default() };
+        }
+        let base = self.lines.iter().filter(|l| !l.typed).map(|l| l.line + 1).max().unwrap_or(self.base);
+        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base, told: self.told, ..Talk::default() };
     }
 
     /// Everything gone, the words wiped; the next talk, of a person whose
     /// language is `mine`
     pub fn clear(&mut self, mine: Option<Lang>) {
         self.lines.iter_mut().for_each(wipe);
-        *self = Talk { id: self.id + 1, mine, ..Talk::default() };
+        *self = Talk { id: self.id + 1, mine, told: self.told, ..Talk::default() };
     }
 }
 

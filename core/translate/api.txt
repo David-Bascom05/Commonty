@@ -48,7 +48,7 @@ crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
-crate::engine: impl Engine :: pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: impl Engine :: pub fn write(&self, to: &'static Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: impl Shared
 crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
 crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
@@ -120,12 +120,14 @@ crate::standin: impl Engine :: pub fn stand_in(plan: Plan) -> Result<Engine, Err
 crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
-crate::standin: pub const WRITTEN: [(&str, &str, &str); 2]
+crate::standin: pub const WRITTEN: [(&str, &str, &str); 3]
 crate::talk: impl Drop for Held
+crate::talk: impl Drop for Piece
 crate::talk: impl Halves
 crate::talk: impl Halves :: pub fn begin(self, begin: Begin) -> bool
 crate::talk: impl Running
 crate::talk: impl Running :: pub fn abandon(&self)
+crate::talk: impl Running :: pub fn ask(&self, to: &'static Tongue, text: &str) -> Option<(Arc<AtomicBool>, Receiver<Answer>)>
 crate::talk: impl Running :: pub fn new(models: Models, talk: Talk, shared: &Arc<Shared>) -> (Running, Halves, Receiver<Event>)
 crate::talk: impl Sound
 crate::talk: impl Sound :: pub fn close(&self)
@@ -133,6 +135,9 @@ crate::talk: impl Sound :: pub fn feed(&self, pcm: &[i16])
 crate::talk: impl Sound :: pub fn mute(&self, on: bool)
 crate::talk: impl<T> Drop for Lent<T>
 crate::talk: impl<T> Lent<T>
+crate::talk: pub enum Answer
+crate::talk: pub enum Answer :: Made(Zeroizing<String>)
+crate::talk: pub enum Answer :: Whole(Result<String, Error>)
 crate::talk: pub struct Halves
 crate::talk: pub struct Running
 crate::talk: pub struct Running :: pub sound: Arc<Sound>
