@@ -385,11 +385,13 @@ function settle() {
   } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
   }
-  if (isOpen() && current?.screen.frame === "app") {
-    // the network came up, or ended, on the page that is there
-    if (lockSays !== lockWords()) header.update({ lockLabel: lockSays = lockWords() });
-    tellNetworkStays();
-  }
+}
+
+// the network came up, or ended, on the page that is there
+function networkSays() {
+  if (!isOpen() || current?.screen.frame !== "app") return;
+  if (lockSays !== lockWords()) header.update({ lockLabel: lockSays = lockWords() });
+  tellNetworkStays();
 }
 
 // Settings writes (Apps, Home's order, the space, an organisation's apps):
@@ -430,6 +432,7 @@ export async function refresh() {
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();
+  networkSays();
   countFriends();
   renderBanner();
   // whether it goes is asked again while it is on

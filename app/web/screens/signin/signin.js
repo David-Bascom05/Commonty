@@ -525,10 +525,11 @@ export function lockCard({ id, state, unlock, below = [], action = "Unlock", ico
 // takes away, so it needs no PIN
 function networkOn() {
   const line = el("div", { className: "network-on" }, icon("globe"), "Private network on",
-    el("button", { type: "button", className: "link", text: "Turn off", onclick: async (e) => {
-      e.target.disabled = true;
+    el("c-button", { className: "link", label: "Turn off", variant: "quiet", onclick: async (e) => {
+      const off = e.currentTarget;
+      off.disabled = true;
       try { await invoke("network_off"); await refresh(); line.remove(); }
-      catch (err) { e.target.disabled = false; toast(err); }
+      catch (err) { off.disabled = false; toast(err); }
     } }));
   return line;
 }

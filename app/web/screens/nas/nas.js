@@ -2,9 +2,10 @@
 // folders are opened to the person's own devices and read, and it is taken away
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { invoke, go, fail, toast, size, when } from "../../app.js";
+import { flowBack } from "../settings/settings.js";
 
 const ask = (action) => invoke("nas", { action });
 
@@ -42,9 +43,9 @@ export function nasSection() {
 const toHardware = () => { go("settings", { tab: "hardware" }); return true; };
 
 function page(back, title, ...children) {
-  return el("div", { className: "flow wide nas" },
-    el("div", {}, el("button", { type: "button", className: "back-link", onclick: back.go }, icon("back"), back.label)), // the .back-link of every app (app.css): no part of the kit yet
-    el("div", { className: "card-in" }, el("h1", { text: title }), ...children));
+  const at = flowBack(back, typeof title === "string" ? el("h1", { text: title }) : title, true, ...children);
+  at.classList.add("nas");
+  return at;
 }
 
 // what goes wrong is said in the page, beside what was pressed
@@ -155,9 +156,7 @@ function whole(p) {
       n.folders.length ? el("div", { className: "card rows" }, ...n.folders.map(row)) : el("div", { className: "empty", text: "It was given no folders" }));
   };
   draw();
-  return el("div", { className: "flow wide nas" },
-    el("div", {}, el("button", { type: "button", className: "back-link", onclick: toHardware }, icon("back"), "Settings")), // the .back-link of every app (app.css): no part of the kit yet
-    el("div", { className: "card-in" }, title, body));
+  return page({ label: "Settings", go: toHardware }, title, body);
 }
 
 // what is in one of its folders

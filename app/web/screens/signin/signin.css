@@ -46,7 +46,7 @@
 .locked h1 { font-size: 22px; font-weight: 700; }
 .locked .state { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-4); }
 .locked .state .icon { width: 14px; height: 14px; }
-.locked .network-on { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; color: var(--ink-4); }
+.locked .network-on { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: var(--t-sm); color: var(--ink-4); }
 .locked .network-on .icon { width: 14px; height: 14px; }
 .locked c-pin, .locked c-button, .locked c-notice { align-self: stretch; }
 /* the same card over a page (Passwords' unlock): the page dimmed behind it */
