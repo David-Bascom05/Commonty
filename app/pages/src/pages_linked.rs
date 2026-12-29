@@ -99,6 +99,15 @@ impl Pages {
         Ok(t)
     }
 
+    /// The pages under a database a link says nothing of, nor of what is below
+    /// them: those of rows its table leaves out, and the templates of rows
+    pub(super) fn hidden_rows(&mut self, db: &PageNode) -> Result<std::collections::HashSet<String>, String> {
+        if db.children.is_empty() { return Ok(Default::default()); }
+        let t = self.table_for(&db.page, true)?;
+        let shown: std::collections::HashSet<String> = t["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str()).map(|r| rows::page_of(&db.page, r)).collect();
+        Ok(db.children.iter().filter(|n| form::of_rows(n) || (n.kind == rows::ROW && !shown.contains(&n.page))).map(|n| n.page.clone()).collect())
+    }
+
     /// `{title, blocks, files: [{path, name}]}`; a block of the kind `file`
     /// names one of them. Null: the page is deleted.
     pub(super) fn shown_outside(&mut self, page: &str, inside: bool) -> Result<Value, String> {
@@ -263,6 +272,60 @@ mod tests {
         // a file for oneself has everything, as before
         let file = p.handle(&json!({ "do": "export", "page": page, "format": "markdown" })).unwrap()["text"].as_str().unwrap().to_string();
         assert!(["SECRET-1", "Ben", "Dan", "GIFT"].iter().all(|n| file.contains(n)), "{file}");
+    }
+
+    #[test]
+    fn a_page_of_a_row_the_first_tab_leaves_out_is_in_no_link_nor_is_what_is_below_it() {
+        let mut p = pages();
+        let (page, _) = first(&mut p);
+        let add = |p: &mut Pages, parent: &str, kind: &str| p.handle(&json!({ "do": "add_page", "parent": parent, "section": "private", "kind": kind })).unwrap()["id"].as_str().unwrap().to_string();
+        let write = |p: &mut Pages, page: &str, title: Option<&str>, text: &str| {
+            let b = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].clone();
+            edit(p, page, json!([{ "do": "set_text", "block": b, "text": text }]));
+            if let Some(t) = title { edit(p, page, json!([{ "do": "set_title", "title": t }])); }
+        };
+        let db = |p: &mut Pages, page: &str, e: Value| { p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).unwrap(); };
+        let guests = add(&mut p, &page, "database");
+        db(&mut p, &guests, json!([{ "do": "add_column", "column": "s", "def": { "name": "Answer", "type": "select", "options": ["yes", "no"] } }]));
+        for (row, name, s) in [("r1", "Ann", "yes"), ("r2", "Ben", "no"), ("r3", "Cleo", "yes")] {
+            db(&mut p, &guests, json!([{ "do": "add_row", "row": row }, { "do": "set_cell", "row": row, "prop": "name", "value": name }, { "do": "set_cell", "row": row, "prop": "s", "value": s }]));
+            let own = p.handle(&json!({ "do": "open_row", "page": guests, "row": row })).unwrap()["id"].as_str().unwrap().to_string();
+            write(&mut p, &own, None, &format!("words of {name}"));
+            // a page below it, and a database with a row that has a page
+            let below = add(&mut p, &own, "page");
+            write(&mut p, &below, Some(&format!("below {name}")), &format!("deep in {name}"));
+            let more = add(&mut p, &own, "database");
+            db(&mut p, &more, json!([{ "do": "add_row", "row": "x" }, { "do": "set_cell", "row": "x", "prop": "name", "value": format!("gift for {name}") }]));
+            let x = p.handle(&json!({ "do": "open_row", "page": more, "row": "x" })).unwrap()["id"].as_str().unwrap().to_string();
+            write(&mut p, &x, None, &format!("bought for {name}"));
+        }
+        let form = p.handle(&json!({ "do": "form_add", "page": guests })).unwrap()["id"].as_str().unwrap().to_string();
+        write(&mut p, &form, Some("TEMPLATE"), "TO-FILL-IN");
+        db(&mut p, &guests, json!([{ "do": "set_view", "view": "first", "set": { "filter": [{ "prop": "s", "how": "is", "value": "yes" }] } }]));
+
+        let line = format!("page:{guests}");
+        for inline in [false, true] {
+            edit(&mut p, &page, json!([{ "do": "set_prop", "block": line, "key": "inline", "value": inline }]));
+            // the page around it, and the database by itself
+            for of in [&page, &guests] {
+                let said = p.shown_outside(of, true).unwrap().to_string();
+                for who in ["Ann", "Cleo"] {
+                    for there in ["words of", "below", "deep in", "gift for", "bought for"] { assert!(said.contains(&format!("{there} {who}")), "{there} {who}: {said}"); }
+                }
+                for not in ["Ben", "TEMPLATE", "TO-FILL-IN"] { assert!(!said.contains(not), "{not}: {said}"); }
+                let alone = p.shown_outside(of, false).unwrap().to_string();
+                assert!(!alone.contains("words of") && !alone.contains("Ben"), "{alone}");
+            }
+        }
+        // shown again in the first tab: its page is there again. Deleted: it is not
+        db(&mut p, &guests, json!([{ "do": "set_view", "view": "first", "set": { "filter": null } }]));
+        assert!(p.shown_outside(&page, true).unwrap().to_string().contains("deep in Ben"));
+        db(&mut p, &guests, json!([{ "do": "delete_row", "row": "r1" }]));
+        assert!(!p.shown_outside(&page, true).unwrap().to_string().contains("Ann"));
+        // a file for oneself is as before
+        db(&mut p, &guests, json!([{ "do": "set_view", "view": "first", "set": { "filter": [{ "prop": "s", "how": "is", "value": "yes" }] } }]));
+        let file = p.handle(&json!({ "do": "export", "page": page, "format": "markdown", "inside": true })).unwrap()["text"].as_str().unwrap().to_string();
+        assert!(file.contains("deep in Ben") && file.contains("deep in Cleo"), "{file}");
     }
 
     // the names of the groups are those the window keeps (groupsOf in groups.js)

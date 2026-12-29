@@ -250,11 +250,15 @@ What waits whole is never dropped for its age.
   oneself has all of it. A column of who made or changed a row is in no link;
   the day it was made or changed is, by UTC. A database of another page, shown
   in this one, is not in the link.
+- A row's own page is a page inside. Where those were chosen, the pages of rows
+  the first tab leaves out are not in the link, nor what is below them, nor the
+  templates of rows.
 - The link follows the page. A page that is deleted is shown to nobody.
 
 | Threat | Test |
 | --- | --- |
 | A link shows a page inside that was not chosen, or a comment | the two tests named in pages.md, T13 |
+| A link shows the page of a row the person hid | `a_page_of_a_row_the_first_tab_leaves_out_is_in_no_link_nor_is_what_is_below_it` |
 | A link tells of a column or a row the person hid | `a_database_in_a_page_shown_outside_is_its_first_tab_no_more_and_no_less`, `a_hidden_group_is_found_by_the_name_the_window_gave_it` |
 | A page's words are run by a stranger's browser | `tests/links/page.mjs`, `written` |
 
