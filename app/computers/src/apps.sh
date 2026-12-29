@@ -120,7 +120,8 @@ if [ "$what" = remove ] || [ "$what" = wipe ]; then
     ours ""
   fi
   if [ "$what" = wipe ]; then
-    try podman unshare rm -rf "$data"
+    # its install may have failed before Podman was there
+    if command -v podman >/dev/null; then try podman unshare rm -rf "$data"; else try rm -rf "$data"; fi
     rm -rf "$me"
   fi
   rm -f "$said"
@@ -213,6 +214,12 @@ printf "%s\n" "$ups" >"$me/ups"
 folders() {
   mkdir -p "$data"
   printf "%s\n" "$keeps" | while read -r k; do if [ ! -d "$data/$k" ]; then mkdir "$data/$k"; chmod 755 "$data/$k"; fi; done
+  printf "%s\n" "$files" | while IFS= read -r l; do
+    case "$l" in
+      "### "*) f="$data/${l#"### "}"; if [ -e "$f" ]; then f=/dev/null; fi ;;
+      ?*) printf "%s\n" "$l" >>"$f" ;;
+    esac
+  done
 }
 # data of an app that never came up belongs to nobody: a first start cut short, as by
 # the power, leaves what the next one trips over. Never what was there before
@@ -261,7 +268,7 @@ begin() {
     --setenv=me="$me" --setenv=all="$all" --setenv=data="$data" --setenv=quadlets="$quadlets" --setenv=store="$store" \
     --setenv=CONTAINERS_STORAGE_CONF="$CONTAINERS_STORAGE_CONF" --setenv=PATH="$PATH" \
     --setenv=rev="${rev:-}" --setenv=series="${series:-}" --setenv=opens="${opens:-}" --setenv=had_port="$(cut -d ' ' -f 3 "$me/is" 2>/dev/null || true)" \
-    --setenv=images="${images:-}" --setenv=envs="${envs:-}" --setenv=units="${units:-}" --setenv=ups="${ups:-}" --setenv=keeps="${keeps:-}" \
+    --setenv=images="${images:-}" --setenv=envs="${envs:-}" --setenv=units="${units:-}" --setenv=ups="${ups:-}" --setenv=keeps="${keeps:-}" --setenv=files="${files:-}" \
     "$(command -v flock)" -o "$all/lock" /bin/sh -c "$job" sh "$what" "$app" || job "$app" # begun by another at the same moment
 }
 

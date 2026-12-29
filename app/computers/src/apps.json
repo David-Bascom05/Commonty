@@ -38,6 +38,30 @@
         "keeps": { "data": "/data" }, "env": { "VALKEY_EXTRA_FLAGS": "--appendonly yes --requirepass @password" },
         "up": ["valkey-cli", "ping"] }
     ] },
+  { "id": "node-red", "name": "Node-RED", "for": "Automations, drawn as a flow", "licence": "Apache-2.0", "source": "https://github.com/node-red/node-red/blob/master/LICENSE",
+    "rev": 1, "series": "5", "memory": 256, "disk": 900, "port": 1880, "opens": 1880, "web": true, "user": "admin",
+    "containers": [
+      { "name": "main", "image": "sha256:00fffe22270e5d7428240f1ba249dcb5ef7559e2744ffe0878d6d5eb94d032c8", "from": ["ghcr.io/node-red/node-red", "docker.io/nodered/node-red"], "tag": "latest",
+        "keeps": { "data": "/data" }, "env": { "NODE_RED_PASSWORD": "@password", "NODE_RED_CREDENTIAL_SECRET": "@key" }, "as_owner": true,
+        "writes": { "data/settings.js": [
+          "// Commonty made this for Node-RED: only the password that Apps copies lets in",
+          "const { createHash, timingSafeEqual } = require('crypto');",
+          "const hash = (s) => createHash('sha256').update(String(s)).digest();",
+          "const { NODE_RED_PASSWORD: password, NODE_RED_CREDENTIAL_SECRET: credentialSecret } = process.env;",
+          "const admin = { username: 'admin', permissions: '*' };",
+          "module.exports = {",
+          "  ...require('/usr/src/node-red/node_modules/node-red/settings.js'),",
+          "  credentialSecret,",
+          "  telemetry: { enabled: false, updateNotification: false },",
+          "  adminAuth: {",
+          "    type: 'credentials',",
+          "    users: async (name) => (name === admin.username ? admin : null),",
+          "    authenticate: async (name, said) => (name === admin.username && password && timingSafeEqual(hash(said), hash(password)) ? admin : null),",
+          "  },",
+          "};"
+        ] },
+        "up": ["node", "/healthcheck.js"] }
+    ] },
   { "id": "wordpress", "name": "WordPress", "for": "Websites and blogs", "licence": "GPL-2.0-or-later", "source": "https://wordpress.org/about/license/",
     "rev": 1, "series": "6", "memory": 512, "disk": 1700, "port": 80, "opens": 8080, "web": true,
     "containers": [

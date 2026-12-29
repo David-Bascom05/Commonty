@@ -59,12 +59,18 @@ pub struct Container {
     pub tag: String,
     /// folders of the app's data, and where it finds them
     pub keeps: BTreeMap<String, String>,
+    /// files its data starts with, line by line; one that is there is its
+    /// owner's and stays
+    #[serde(default)]
+    pub writes: BTreeMap<String, Vec<String>>,
     /// settings; `@password` and `@key` are made on the computer, the same
     /// in all of one app's
     pub env: BTreeMap<String, String>,
-    /// the user and group inside, where it does not start as root
+    /// as the computer's owner themselves, with no other right: root inside is
+    /// the owner outside, and nothing else is given. Not Podman's `keep-id`,
+    /// which wants the folder of all images open to everyone
     #[serde(default)]
-    pub runs_as: Option<u32>,
+    pub as_owner: bool,
     /// a command of its own instead of the image's
     #[serde(default)]
     pub command: Vec<String>,
@@ -106,6 +112,13 @@ impl Recipe {
             if !c.env.iter().all(|(k, v)| plain(k, "_") && (made(v) || plain(v, "-._/:, '$[]();") && !v.contains("$("))) {
                 return no("a setting");
             }
+            // only where the owner's own user writes
+            if !c.writes.iter().all(|(at, lines)| {
+                let into = at.split_once('/').is_some_and(|(k, f)| c.keeps.contains_key(k) && plain(f, "-.") && !f.starts_with('.'));
+                into && c.as_owner && lines.iter().all(|l| !l.is_empty() && !l.starts_with('#') && !l.chars().any(char::is_control))
+            }) {
+                return no("a file");
+            }
             if c.up.is_empty() || !c.up.iter().chain(&c.command).all(|w| plain(w, "-._/:=,")) {
                 return no("a command");
             }
@@ -142,8 +155,8 @@ impl Recipe {
         } else {
             u += &format!("Network=container:{}\n", named(first));
         }
-        if let Some(i) = c.runs_as {
-            u += &format!("UserNS=keep-id:uid={i},gid={i}\n");
+        if c.as_owner {
+            u += "User=0\nGroup=0\nDropCapability=all\n";
         }
         for (k, at) in &c.keeps {
             u += &format!("Volume=%h/apps/{id}/{k}:{at}:Z\n");
@@ -169,10 +182,11 @@ impl Recipe {
         let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
         let lines = |f: &dyn Fn(&Container) -> Vec<String>| quoted(&self.containers.iter().flat_map(f).collect::<Vec<_>>().join("\n"));
         let units: Vec<String> = (0..self.containers.len()).map(|n| format!("### commonty-{}-{}.container\n{}", self.id, self.containers[n].name, self.unit(n))).collect();
-        format!("rev={} series={} opens={}\nimages={}\nenvs={}\nkeeps={}\nups={}\nunits={}\n", self.rev, self.series, self.opens,
+        format!("rev={} series={} opens={}\nimages={}\nenvs={}\nkeeps={}\nfiles={}\nups={}\nunits={}\n", self.rev, self.series, self.opens,
             lines(&|c| vec![format!("{} {} {}", self.local(c), c.image, c.from.join(" "))]),
             lines(&|c| c.env.iter().filter(|(_, v)| made(v)).map(|(k, v)| format!("{} {k} {v}", c.name)).collect()),
             lines(&|c| c.keeps.keys().cloned().collect()),
+            lines(&|c| c.writes.iter().map(|(at, l)| format!("### {at}\n{}", l.join("\n"))).collect()),
             lines(&|c| vec![format!("{}\t{}", c.name, c.up.join(" "))]),
             quoted(units.join("").trim_end()))
     }
@@ -350,6 +364,16 @@ mod tests {
         bad(&|r| drop(r.containers[0].env.insert("A".into(), "$(id)".into())));
         bad(&|r| drop(r.containers[0].env.insert("A".into(), "x\nExec=y".into())));
         bad(&|r| r.containers[0].up = vec!["a;b".into()]);
+        let writes = |at: &'static str, line: &'static str| move |r: &mut Recipe| {
+            r.containers[0].as_owner = true;
+            r.containers[0].writes.insert(at.into(), vec![line.into()]);
+        };
+        let mut r = recipe("postgres").unwrap();
+        writes("data/a.js", "it's")(&mut r);
+        r.check().unwrap();
+        for (at, line) in [("data/../a", "x"), ("data/.profile", "x"), ("a.js", "x"), ("other/a.js", "x"), ("data/a.js", "### b"), ("data/a.js", "a\nb"), ("data/a.js", "")] {
+            bad(&writes(at, line));
+        }
         bad(&|r| r.id = "../x".into());
         assert!(doing("install", "$(id)").is_err());
     }
@@ -363,6 +387,10 @@ mod tests {
             assert!(units[0].contains(&format!("PublishPort=127.0.0.1:@PORT@:{}\n", r.port)));
             assert_eq!(all.matches("NoNewPrivileges=true").count(), units.len());
             assert!(!all.contains("Privileged") && !all.contains("Network=host") && !all.contains("@password") && !all.contains("@key"));
+            for (c, u) in r.containers.iter().zip(&units) {
+                assert_eq!(c.as_owner, u.contains("User=0\nGroup=0\nDropCapability=all\n"));
+                assert!(!u.contains("UserNS="));
+            }
             // several come back after a cut of the power
             assert_eq!(units[0].contains("ExecStartPre=-/usr/bin/podman rm -f -i --depend "), units.len() > 1);
             // nothing of its owner's but its own folders

@@ -1,18 +1,16 @@
 # One-click apps on a computer
 
 A computer's page has **Apps** (2026-12-29): programs installed with one click,
-opened with one, updated and backed up without being asked. Eight of the table
-are built; JupyterLab and Node-RED are to come. For computers of today, over their owner's own
-login, as the desktop is ([compute.md](compute.md)): no box release.
+opened with one, updated and backed up without being asked. All of the table
+are built. For computers of today, over their owner's own login, as the desktop is ([compute.md](compute.md)): no box release.
 
-## The ten
+## The nine
 
 | App | For | Licence | Images | Download |
 |---|---|---|---|---|
 | PostgreSQL 18 | database | PostgreSQL | postgres | 169 MB |
 | MariaDB LTS | database | GPL-2.0 | mariadb | 106 MB |
 | Valkey 9 | cache, queues | BSD-3-Clause | valkey | 47 MB |
-| JupyterLab | notebooks | BSD-3-Clause | jupyter/base-notebook | about 310 MB |
 | Node-RED | automations | Apache-2.0 | node-red | 239 MB |
 | WordPress | a website | GPL-2.0-or-later | wordpress, mariadb | 388 MB |
 | Uptime Kuma | tells when a site is down | MIT | uptime-kuma | 619 MB |
@@ -23,6 +21,7 @@ login, as the desktop is ([compute.md](compute.md)): no box release.
 Chosen for: a free licence, the project's own image for both processors, one
 page or one port, and nothing Commonty does itself (so no Nextcloud, Immich,
 Jellyfin, Gitea or Vaultwarden). Left out for their licence: n8n, Open WebUI.
+Left out as untested: JupyterLab, whose current images are on quay.io alone.
 The app ships none of them, only their names, addresses and hashes: the
 computer fetches each from its maker, unchanged.
 
@@ -34,8 +33,11 @@ computer fetches each from its maker, unchanged.
 - A **recipe** is one entry of a file in this repository: the images by
   SHA-256, the port, the folders it keeps, the memory it needs, how to tell
   that it is up, and which first password it wants (`app/computers/src/apps.json`).
-  It holds no script: the one program that installs reads them all
-  (`apps.sh`), and `apps.rs` holds each to the form before it is used.
+  It holds no script for the computer: the one program that installs reads
+  them all (`apps.sh`), and `apps.rs` holds each to the form before it is used.
+- A recipe may give a settings file its data starts with. It is written once,
+  only where the app runs as the owner's own user, and is the owner's from
+  then on: an update never writes over it.
 - An app of two programs, as Paperless-ngx with its Valkey, shares one network
   of its own: the second is reached at `127.0.0.1` from the first, and by
   nothing else on the computer.
@@ -58,11 +60,17 @@ computer fetches each from its maker, unchanged.
 
 Nothing signs in to Commonty, to a registry or to the app's maker. Where an
 app has a first page that makes its owner, that page opens. Where it wants a
-password before it starts (the databases, WordPress's own database, Jupyter),
+password before it starts (the databases, WordPress's own database, Node-RED),
 the computer makes one, keeps it there readable by its owner alone, and the
 page has **Copy password**. The makers see a download from the box's address.
 What an app sends its maker by itself (a look for updates, usage counts) is
 switched off by the recipe where the app allows it, and named where not.
+
+**Node-RED** has no login unless it is given one, and whoever reaches its
+editor runs programs as its user: any website open in the owner's browser
+could try the forwarded address. So its settings file, from the recipe, lets
+in `admin` with the password the computer made and nobody else. The file reads
+the password from the container's environment and holds none itself.
 
 ## What they send by themselves
 
@@ -73,9 +81,11 @@ starts. Both have a switch in their own settings.
 ## How it is kept up to date
 
 1. A weekly job (`.github/workflows/apps-newer.yml`, `apps_newer.py`) asks
-   Docker Hub for each image's hash and proposes the newer ones of the same
-   series as a draft PR. A person tries them with the data of the version
-   before, and merges it; a release of the app carries it.
+   Docker Hub for each image's hash. Its run's summary has the newer ones of
+   the same series, as the change to `apps.json`, and is red while something
+   is behind or could not be asked for. It changes nothing itself: whoever
+   takes them in tries them with the data of the version before; a release of
+   the app carries them.
 2. The owner's app sees at its daily look that a computer has an older hash.
    It stops that app, copies its folder, starts the new image, and waits until
    it is up. If it is not, the copy and the old image are put back, and the
@@ -92,7 +102,7 @@ is out, and a computer whose owner's app stays closed is not updated.
 ## Built in this order
 
 1. The recipes, the installer and Valkey, on Ubuntu, Debian and Fedora; then
-   the other nine.
+   the other eight.
 2. Updates with the way back and the weekly job (built).
 3. NixOS, once it is shown that Podman runs there without the owner's
    configuration being changed. Until then the page says it is not there yet.
