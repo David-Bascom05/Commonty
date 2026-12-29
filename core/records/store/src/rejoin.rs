@@ -590,6 +590,13 @@ impl Store {
             // of its own: made again once more, after a stop, it is the same
             if op.kind == Kind::Counter {
                 op.member = part(&op.member, &self.replica.log, from);
+                // all that was added from there on, so what is there already may
+                // be the more: written with what is made again only now in it
+                let key = commonty_records::Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
+                let there = self.replica.cells().get(&key).and_then(|v| v.last()?.bytes.as_slice().try_into().ok()).map_or(0, u64::from_le_bytes);
+                if there >= amount(&op) {
+                    continue;
+                }
             }
             // the last change to a cell is the change
             again.retain(|o: &Op| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));
