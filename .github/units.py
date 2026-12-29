@@ -41,6 +41,8 @@ WALKED = {
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
     "commonty-app-updater": ["shell"],
+    # nothing in the window uses it yet: its page brings a section of its own
+    "commonty-app-backup": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
@@ -70,9 +72,11 @@ SCREENS = {
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
     "app/web/shared/pdf": ["files", "pages", "mail"],
+    "app/web/shared/file": ["files", "mail", "git"],
+    "app/web/shared/video": ["files", "photos", "movies"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
-SCREENS |= {"app/web/shared/preview": ["git", "mail"], "app/web/shared/photo": ["photos"],
+SCREENS |= {"app/web/shared/preview": ["git", "mail", "files"], "app/web/shared/photo": ["photos"],
             "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
