@@ -3,10 +3,13 @@
 //! `projects/money/...` for the team's money), so no two devices ever write
 //! one name, and reads everybody's. Records can take its place behind
 //! `commonty_projects::store::Log`
-use commonty_app_device::saves::{Saves, Stamp as SaveStamp, MOST_BYTES};
+use commonty_app_device::saves::{NotSaved, Saves, Stamp as SaveStamp};
 use commonty_projects::store::{Change, Inserted, Log, MemoryLog, Stamp};
 use serde::{Deserialize, Serialize};
 
+/// A longer file is neither written nor read. Projects' own: what core's saves
+/// can take at once may grow, and other devices still read only up to this
+pub const MOST_BYTES: usize = 1 << 20;
 /// A file is written anew with each change until it is this long: what one
 /// change costs to send
 pub const FULL: usize = 64 << 10;
@@ -177,7 +180,11 @@ impl Log for SavedLog {
             let changes: Vec<Change> = self.part.iter().chain(&self.unkept[..take]).cloned().collect();
             let part = Part { v: 1, team: self.at.team.clone(), space: self.space.clone(), changes };
             let bytes = serde_json::to_vec(&part).map_err(|e| e.to_string())?;
-            self.stamp = Some(self.saves.save_now(&self.at.to_string(), &bytes, self.stamp).map_err(|e| e.to_string())?);
+            // the others would pass it by
+            if bytes.len() > MOST_BYTES {
+                return Err(NotSaved::TooLarge.to_string());
+            }
+            self.stamp = Some(self.saves.save(&self.at.to_string(), &bytes, self.stamp).map_err(|e| e.to_string())?);
             self.part = part.changes;
             self.size = size;
             self.unkept.drain(..take);

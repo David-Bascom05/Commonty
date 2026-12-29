@@ -73,8 +73,9 @@ export function hiddenIn(space) {
   return hiding.get(space.id) ?? (spaceList().find((s) => s.id === space.id) ?? space).hidden ?? [];
 }
 
-// The apps an organisation's space shows, which it may hide
-export const SPACE_APPS = ["files", "git", "movies", "pages"];
+// The apps an organisation's space shows, and those of them it may hide (the users service's list)
+export const SPACE_APPS = ["files", "git", "movies", "music", "pages"];
+export const HIDES = ["files", "git", "movies", "pages"];
 // whether a space has one: by its service, and its pages are among its files
 export const inSpace = (key, sections) => SPACE_APPS.includes(key) && sections.includes(key === "pages" ? "files" : key);
 

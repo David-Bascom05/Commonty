@@ -150,5 +150,5 @@ export function folders({ all, at, show, put, place, load, undoes, always }) {
       addEventListener("keydown", key, true);
     });
   }
-  return { column, listed, targets, drags, opens };
+  return { column, listed, targets, drags, opens, always };
 }

@@ -98,6 +98,7 @@ function devStatus(d) {
     s.append(dot("run"), j.paused || j.powerPaused ? "Paused" : "Backing up", el("span", { className: "data", text: j.phase === 1 ? ` ${pct}%` : "" }));
     return s;
   }
+  if (d.here && V?.off) { s.append(dot("bad"), "Off"); return s; }
   const list = d.backups ?? [];
   if (!list.length) { s.append(dot(""), "No backups yet"); return s; }
   if (list.some((b) => b.check?.state === "bad")) { s.append(dot("bad"), "One damaged"); return s; }
@@ -408,6 +409,7 @@ function deviceView() {
       el("div", { className: "t" }, el("h1", {}, d.name, d.here ? badge("green", "This computer") : null, d.old ? badge("grey", "Removed") : null), el("span", { className: "meta", text: d.meta })),
       el("div", { className: "buttons" }, ...buttons)),
     V?.settingsError ? notice("warn", `${V.settingsError}. Nothing was changed; it is tried again by itself.`) : null,
+    d.here && V?.off ? notice("warn", "Backups are off. Choose folders again.") : null,
     delAll, tabList.length ? tabs : null, ...body,
   ];
 }

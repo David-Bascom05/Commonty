@@ -323,6 +323,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "mark", "id": id, "read": true, "spam": null }),
         json!({ "do": "markAll", "ids": [id], "archived": true }),
         json!({ "do": "label", "ids": [id], "label": "x", "on": true }),
+        json!({ "do": "star", "ids": [id], "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "people" }),
         json!({ "do": "attach" }),
@@ -336,8 +337,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "checkSend", "to": "bob", "subject": "x", "body": "y" }),
         json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
+        json!({ "do": "saveAll", "id": id }),
         json!({ "do": "look", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
+        json!({ "do": "pictures", "id": id }),
+        json!({ "do": "print", "id": id, "when": "x", "pictures": true }),
         json!({ "do": "aliases" }),
         json!({ "do": "makeAlias", "name": "shop.k7d2" }),
         json!({ "do": "switchAlias", "name": "shop.k7d2", "on": false }),
@@ -415,7 +419,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
             "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview", "live",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "numberable", "numbered", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "each", "numberable", "numbered", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
@@ -461,21 +465,21 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("music", &[
             "open", "named", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
-            "prefs", "radio", "remove", "restore", "trash", "emptyTrash", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
-            "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
+            "prefs", "listening", "timesPlayed", "forgetListening", "sound", "radio", "remove", "restore", "trash", "emptyTrash", "importPick", "importState", "foldersView", "foldersAdd", "foldersRemove", "foldersNow", "playlistPick", "playlistRead", "playlistSave", "playlist",
+            "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastWarm", "podcastPlace",
             "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "podcastCover", "serverCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "catalogueWarm", "cataloguePlay",
-            "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
+            "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "serverWarm", "subsonic",
         ]),
         ("movies", &[
-            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
-            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
+            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "convert", "convertStop",
+            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "words", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
             "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {

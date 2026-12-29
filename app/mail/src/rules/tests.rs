@@ -6,7 +6,7 @@ fn entry(from: &str, address: &str, subject: &str) -> Entry {
 }
 
 fn takes(rule: MailRule, e: &Entry) -> bool {
-    ready(rule).left(e) == Some(0)
+    ready(rule, "commonty.org").left(e) == Some(0)
 }
 
 #[test]
@@ -25,10 +25,26 @@ fn a_filter_takes_all_it_asks_for_and_no_name_within_another() {
     assert!(takes(MailRule { subject: Some("Your Order".into()), ..all.clone() }, &e));
     assert!(!takes(MailRule { subject: Some("order".into()), to: Some("other".into()), ..all }, &e));
     // the text decides what the list does not say
-    assert_eq!(ready(MailRule { words: Some("order receipt".into()), ..Default::default() }).left(&e).map(u32::count_ones), Some(1));
+    assert_eq!(ready(MailRule { words: Some("order receipt".into()), ..Default::default() }, "commonty.org").left(&e).map(u32::count_ones), Some(1));
     let mut sent = e.clone();
     sent.sent = true;
     assert!(!takes(from("SHOP"), &sent));
+}
+
+// the list has a member without an address: the whole one means them, and nobody
+// outside who has the same name
+#[test]
+fn a_members_whole_address_is_that_member_alone() {
+    let from = |f: &str| MailRule { from: Some(f.into()), ..Default::default() };
+    let bob = entry("bob", "", "x");
+    for f in ["bob@commonty.org", " Bob@Commonty.org ", "@commonty.org"] {
+        assert!(takes(from(f), &bob), "{f}");
+    }
+    for f in ["bob@example.org", "bobby@commonty.org", "ob@commonty.org", "bob@notcommonty.org", "commonty.org"] {
+        assert!(!takes(from(f), &bob), "{f}");
+    }
+    assert!(!takes(from("bob@commonty.org"), &entry("bob", "bob@example.org", "x")));
+    assert!(!takes(from("@commonty.org"), &entry("bob", "bob@example.org", "x")));
 }
 
 #[test]
@@ -40,7 +56,7 @@ fn what_is_done_is_done_once_and_no_forged_sender_leaves_spam() {
         rule("2", MailRule { folder: Some("Home".into()), label: Some("buys".into()), not_spam: true, ..Default::default() }),
         rule("3", MailRule { from: None, words: Some("receipt".into()), label: Some("paid".into()), ..Default::default() }),
     ].into() };
-    let now = Now { rules: rules.rules.values().cloned().map(ready).collect(), folders: Arc::new(there) };
+    let now = Now { rules: rules.rules.values().cloned().map(|r| ready(r, "commonty.org")).collect(), folders: Arc::new(there) };
     let mut e = entry("Shop", "a@shop.example", "Hello");
     (e.spam, e.labels) = (Some(true), vec!["filtered".into()]);
     let mut forged = e.clone();

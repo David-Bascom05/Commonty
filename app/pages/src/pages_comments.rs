@@ -9,6 +9,7 @@
 // answer itself, also stands by itself (`entries`, `<thread>/<device>-<when>`): of two people
 // who answer, change or delete at once in one thread, neither undoes the other
 use super::*;
+use crate::now_ms;
 
 pub const MAX_COMMENT: usize = 10_000;
 const MAX_REPLIES: usize = 500;
@@ -22,10 +23,6 @@ const ALONE: &str = "entries";
 pub fn comments_id(page: &DocId) -> DocId {
     let h = Sha256::digest([b"commonty pages comments v1/".as_slice(), page].concat());
     h[..16].try_into().unwrap()
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
 }
 
 // an answer's name: who wrote it and when

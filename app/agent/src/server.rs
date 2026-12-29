@@ -324,6 +324,8 @@ impl Server {
                     if self.open.fetch_add(1, Ordering::SeqCst) >= MOST_CONNECTIONS {
                         self.open.fetch_sub(1, Ordering::SeqCst);
                         say(&mut s, Answer::Error("too many programs are connected".into()));
+                        #[cfg(unix)]
+                        s.closer().close();
                         continue;
                     }
                     let me = self.clone();

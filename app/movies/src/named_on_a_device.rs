@@ -8,7 +8,7 @@ fn a_film_that_came_in_has_a_name_in_files_until_it_is_in_trash() {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let d = that_knows(tmp.path(), KNOWN[0]);
-    d.movies_import_picked(vec![crate::no_wait::film(tmp.path())], false).unwrap();
+    d.movies_import_picked(vec![crate::e2e_no_wait::film(tmp.path())], false).unwrap();
     d.movies_import_run(&json!({ "titles": [{ "at": 0 }] })).unwrap();
     let named = || d.movies(&json!({ "do": "named" })).unwrap().as_array().unwrap().clone();
     let of = named();
