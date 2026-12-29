@@ -12,7 +12,7 @@ use commonty_storage::keys::Ring;
 use commonty_storage::Error;
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const FOLDER: &str = "held";
 // of the disk, left free when a file is kept here: it is there twice while it
@@ -140,8 +140,9 @@ fn give_once(s: &Sitting, app: &'static str) -> Result<(), String> {
             d.read_copy()?.resolve(&name).map_err(|e| e.to_string())?;
             crate::plans::changed(&d.dir, &name);
             s.memory_of(app, |l: &mut Left| l.names.insert(name.clone()));
-            // the person let it go while it went in
-            if !k.let_go(&name)? {
+            // the person let it go while it went in; never taken for that: a lock,
+            // or a folder set aside by a sign-in again
+            if !taken_out(&file)? && s.now() {
                 d.saves(app).delete(&name)?;
             }
             Ok(())
@@ -149,6 +150,19 @@ fn give_once(s: &Sitting, app: &'static str) -> Result<(), String> {
         done = done.and(one());
     }
     done
+}
+
+// A kept file storage has now goes from here. No: a person let it go before. An
+// error where that is not known, as its folder is gone or cannot be looked at
+fn taken_out(file: &Path) -> Result<bool, String> {
+    let error = |e: std::io::Error| format!("a file kept here, in storage now, did not go: {e}");
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let folder = file.parent().ok_or("a file in no folder")?;
+            std::fs::read_dir(folder).map(|_| false).map_err(error)
+        }
+        done => done.map(|()| true).map_err(error),
+    }
 }
 
 impl Device {
@@ -392,6 +406,23 @@ mod tests {
     }
 
     // the app ended while a sync had the storage
+    // Only a file missing from its folder was let go: what cannot be looked at
+    // was not, or storage's would be deleted for it
+    #[test]
+    fn a_kept_file_that_cannot_be_looked_at_was_not_let_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("files");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("a");
+        assert_eq!(taken_out(&file), Ok(false));
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(taken_out(&file), Ok(true));
+        std::fs::create_dir(&file).unwrap();
+        assert!(taken_out(&file).is_err(), "something is there");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(taken_out(&file).is_err(), "the folder was set aside");
+    }
+
     #[test]
     fn what_an_app_that_ended_left_goes_into_storage_after() {
         let tmp = tempfile::tempdir().unwrap();
