@@ -96,6 +96,9 @@ fn unix() -> u64 {
 
 struct Page {
     files: HashMap<String, (Bytes, &'static str)>,
+    /// Those that lie beside them as `.gz`, for browsers that take it: nothing
+    /// on the way may (`no-transform`).
+    small: HashMap<String, Bytes>,
     /// Of all of them: under it a file never changes.
     version: String,
     html: Bytes,
@@ -115,7 +118,7 @@ impl Page {
     /// Read whole at the start: a name asked for is looked up, never a path.
     fn read(dir: &std::path::Path) -> Result<Page, String> {
         let html = std::fs::read_to_string(dir.join("index.html")).map_err(|e| format!("the page: {e}"))?;
-        let (mut files, mut dirs, mut all) = (HashMap::new(), vec![(dir.to_path_buf(), String::new())], 0);
+        let (mut files, mut small, mut dirs, mut all) = (HashMap::new(), HashMap::new(), vec![(dir.to_path_buf(), String::new())], 0);
         while let Some((at, name)) = dirs.pop() {
             for entry in std::fs::read_dir(&at).map_err(|e| format!("the page: {e}"))? {
                 let path = entry.map_err(|e| e.to_string())?.path();
@@ -123,13 +126,16 @@ impl Page {
                 let name = format!("{name}{own}");
                 if path.is_dir() {
                     dirs.push((path, format!("{name}/")));
-                } else if let Some(kind) = kind(&name) {
+                } else if let Some((of, kind)) = name.strip_suffix(".gz").map_or_else(|| Some((None, kind(&name)?)), |of| Some((Some(of), kind(of)?))) {
                     let bytes = std::fs::read(&path).map_err(|e| format!("the page: {e}"))?;
                     all += bytes.len() as u64;
                     if all > MOST_PAGE {
                         return Err("the page's files are too large".into());
                     }
-                    files.insert(name, (Bytes::from(bytes), kind));
+                    match of {
+                        Some(of) => drop(small.insert(of.to_string(), Bytes::from(bytes))),
+                        None => drop(files.insert(name, (Bytes::from(bytes), kind))),
+                    }
                 }
             }
         }
@@ -138,7 +144,7 @@ impl Page {
         let each = names.iter().flat_map(|n| [digest(n.as_bytes()), digest(&files[n].0)]);
         let version = hex::encode(digest(&each.chain([digest(html.as_bytes())]).flatten().collect::<Vec<u8>>()))[..16].to_string();
         let html = html.replace("\"/_/", &format!("\"/_/v-{version}/")).into();
-        Ok(Page { files, version, html })
+        Ok(Page { files, small, version, html })
     }
 }
 
@@ -200,7 +206,7 @@ async fn page(State(to): State<Arc<Served>>) -> Response {
     r
 }
 
-async fn file(State(to): State<Arc<Served>>, Path(name): Path<String>) -> Response {
+async fn file(State(to): State<Arc<Served>>, Path(name): Path<String>, asked: HeaderMap) -> Response {
     // a page of another version, open since before an update, gets this one's
     let (known, name) = match name.strip_prefix("v-").and_then(|n| n.split_once('/')) {
         Some((version, rest)) => (version == to.page.version, rest),
@@ -208,7 +214,15 @@ async fn file(State(to): State<Arc<Served>>, Path(name): Path<String>) -> Respon
     };
     let Some((bytes, kind)) = to.page.files.get(name) else { return said(StatusCode::NOT_FOUND) };
     let keep = if known { "public, max-age=31536000, immutable, no-transform" } else { "no-cache, no-transform" };
-    let mut r = answer(StatusCode::OK, bytes.clone(), kind, keep);
+    let small = to.page.small.get(name);
+    let takes = asked.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).any(|v| v.trim() == "gzip");
+    let mut r = answer(StatusCode::OK, small.filter(|_| takes).unwrap_or(bytes).clone(), kind, keep);
+    if small.is_some() {
+        r.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        if takes {
+            r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+    }
     // the page's service worker, which plays films, is for the page at /
     r.headers_mut().insert("service-worker-allowed", HeaderValue::from_static("/"));
     r

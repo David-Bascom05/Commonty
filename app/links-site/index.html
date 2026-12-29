@@ -5,10 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Commonty</title>
+  <link rel="stylesheet" href="/_/site/first.css">
   <link rel="preload" href="/_/fonts/PublicSans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/_/kit/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/_/kit/kit.css">
-  <link rel="stylesheet" href="/_/site/page.css">
   <link rel="modulepreload" href="/_/kit/dom.js">
   <link rel="modulepreload" href="/_/kit/button.js">
   <link rel="modulepreload" href="/_/kit/field.js">
@@ -21,10 +20,15 @@
   <link rel="modulepreload" href="/_/site/opens.js">
   <link rel="modulepreload" href="/_/site/save.js">
   <link rel="modulepreload" href="/_/site/adds.js">
+  <link rel="preload" href="/_/kit/icons/download.svg" as="image" type="image/svg+xml" crossorigin>
+  <link rel="preload" href="/_/kit/icons/file.svg" as="image" type="image/svg+xml" crossorigin>
   <script type="module" src="/_/site/page.js"></script>
 </head>
 <body>
   <main id="view"><div class="lk-mid"><span class="c-spin"></span></div></main>
+  <!-- after what is seen first, which does not wait for them; the script does -->
+  <link rel="stylesheet" href="/_/kit/kit.css">
+  <link rel="stylesheet" href="/_/site/page.css">
   <noscript><p class="lk-mid">This page opens a sealed link and needs JavaScript.</p></noscript>
   <div class="lk-below"><div id="adding" role="status"></div><div id="saving" role="status"></div></div>
 </body>

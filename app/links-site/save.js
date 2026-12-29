@@ -86,7 +86,9 @@ export async function zip(files, write, told = () => {}) {
     await put(record([[4, 0x04034b50], [2, 45], [2, 0x808], [2, 0], [2, 0], [2, 0x21], [4, 0], [4, FULL], [4, FULL], [2, named.length], [2, 20]],
       named, record([[2, 1], [2, 16], [8, 0], [8, 0]])));
     let c = FULL, size = 0;
-    for await (const piece of f.pieces()) { c = crc(c, piece); size += piece.length; await put(piece); told(n += piece.length); }
+    const before = n;
+    // (how far it is, also within a piece)
+    for await (const piece of f.pieces((here) => told(before + here))) { c = crc(c, piece); size += piece.length; await put(piece); told(n += piece.length); }
     c = (c ^ FULL) >>> 0;
     await put(record([[4, 0x08074b50], [4, c], [8, size], [8, size]]));
     entries.push(record([[4, 0x02014b50], [2, 45], [2, 45], [2, 0x808], [2, 0], [2, 0], [2, 0x21], [4, c], [4, FULL], [4, FULL], [2, named.length], [2, 28], [2, 0], [2, 0], [2, 0], [4, 0], [4, FULL]],
@@ -104,7 +106,7 @@ export async function saveAll(opened, title, items, signal, told) {
   const size = items.reduce((n, i) => n + i.parts.whole.size, 0);
   const to = await sink(`${base(inside(title))}.zip`, size);
   try {
-    await zip(items.map((i) => ({ name: i.name, pieces: () => opened.pieces(i.parts.whole, signal) })), (b) => to.write(b), told);
+    await zip(items.map((i) => ({ name: i.name, pieces: (come) => opened.pieces(i.parts.whole, signal, far(i.parts.whole, come)) })), (b) => to.write(b), told);
     signal.throwIfAborted();
     await to.done();
   } catch (e) { await to.drop(); throw e; }
