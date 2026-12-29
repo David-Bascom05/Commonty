@@ -2,7 +2,7 @@
 //! thread that answers as xdg-desktop-portal does (Requests with a Response
 //! signal each, the session handle as a string). The real desktops are tried
 //! on the laptop; this holds the protocol as the portal documents it.
-use commonty_voice_portal::{bind, keyboard, register, Edge, Error};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, press, presses, Edge, Error, Sign};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -11,6 +11,9 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 type BindBody<'a> = (ObjectPath<'a>, Vec<(String, HashMap<String, OwnedValue>)>, String, HashMap<String, OwnedValue>);
+
+/// app, the one replaced, icon, title, body, actions, hints, how long
+type NoticeBody = (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedValue>, i32);
 
 const NAME: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -58,8 +61,8 @@ struct Log {
     decline_next_start: bool,
     /// Start is answered a moment later
     slow: bool,
-    /// the apps that said who they are (the registry)
-    registered: Vec<String>,
+    /// who said which app they are (the registry): the connection and the app
+    registered: Vec<(String, String)>,
     /// what the desktop answers to a bind: None sends no list; Some(trigger) binds it as that, Some("") not at all
     assign: Option<String>,
     /// what SelectDevices was given
@@ -73,6 +76,8 @@ struct Fake {
     conn: Connection,
     log: Arc<Mutex<Log>>,
 }
+
+const APP: &str = "org.commonty.app";
 
 fn fake(address: &str) -> Fake {
     let conn = zbus::blocking::connection::Builder::address(address).unwrap().name(NAME).unwrap().build().unwrap();
@@ -95,6 +100,10 @@ fn fake(address: &str) -> Fake {
             };
             let token_of = |opts: &HashMap<String, OwnedValue>| <&str>::try_from(&**opts.get("handle_token").unwrap()).unwrap().to_string();
             match member.as_str() {
+                // as portal 1.21: it asks for no app it has no name for, and knows the app by the connection
+                "CreateSession" if !l.lock().unwrap().registered.iter().any(|(who, app)| *who == sender && app == APP) => {
+                    c.reply_error(&header, "org.freedesktop.portal.Error.NotAllowed", &"An app id is required").unwrap();
+                }
                 "CreateSession" => {
                     let opts: HashMap<String, OwnedValue> = msg.body().deserialize().map(|(o,): (HashMap<String, OwnedValue>,)| o).unwrap();
                     let st = <&str>::try_from(&**opts.get("session_handle_token").unwrap()).unwrap().to_string();
@@ -146,7 +155,7 @@ fn fake(address: &str) -> Fake {
                 }
                 "Register" if iface == "org.freedesktop.host.portal.Registry" => {
                     let (app, _o): (String, HashMap<String, OwnedValue>) = msg.body().deserialize().unwrap();
-                    l.lock().unwrap().registered.push(app);
+                    l.lock().unwrap().registered.push((sender.clone(), app));
                     c.reply(&header, &()).unwrap();
                 }
                 "NotifyKeyboardKeysym" if iface == "org.freedesktop.portal.RemoteDesktop" => {
@@ -169,7 +178,7 @@ fn signal(f: &Fake, name: &str, session: &str, id: &str) {
 fn the_shortcut_is_bound_once_and_its_press_and_release_come_and_nothing_else() {
     let b = bus();
     let f = fake(&b.1);
-    let (mut sc, closer) = bind(Some(&b.1), "dictate", "Dictate: hold to talk", "CTRL+ALT+space").expect("bound");
+    let (mut sc, closer) = bind(Some(&b.1), APP, "dictate", "Dictate: hold to talk", "CTRL+ALT+space").expect("bound");
     assert_eq!(f.log.lock().unwrap().bound, [("dictate".into(), "Dictate: hold to talk".into(), "CTRL+ALT+space".into())]);
     let session = f.log.lock().unwrap().sessions[0].clone();
     // another shortcut of this session, and a session that is not ours: neither is heard
@@ -205,11 +214,11 @@ fn another_program_on_the_bus_is_not_the_portal() {
         }
     });
     f.log.lock().unwrap().slow = true;
-    assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined), "the portal's answer counts");
+    assert_eq!(keyboard(Some(&b.1), APP, None).err(), Some(Error::Declined), "the portal's answer counts");
     f.log.lock().unwrap().slow = false;
 
     // nor does its press of the shortcut
-    let (mut sc, _closer) = bind(Some(&b.1), "dictate", "d", "CTRL+x").unwrap();
+    let (mut sc, _closer) = bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").unwrap();
     let session = f.log.lock().unwrap().sessions.last().unwrap().clone();
     let press = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
     let me = sc.connection().unique_name().unwrap().to_string();
@@ -225,35 +234,49 @@ fn another_program_on_the_bus_is_not_the_portal() {
 fn keys_are_typed_by_keysym_press_then_release_and_a_no_is_a_no() {
     let b = bus();
     let f = fake(&b.1);
-    let (kb, _closer, _token) = keyboard(Some(&b.1), None).expect("a keyboard session");
-    kb.text("Hi\n你").unwrap();
+    let (kb, _closer, _token) = keyboard(Some(&b.1), APP, None).expect("a keyboard session");
+    for k in [keysym('H'), keysym('i'), 0xff0d, keysym('你')] {
+        kb.key(k).unwrap();
+    }
     let keys = f.log.lock().unwrap().keys.clone();
     assert_eq!(keys, [(72, 1), (72, 0), (105, 1), (105, 0), (0xff0d, 1), (0xff0d, 0), (0x0100_0000 + 0x4F60, 1), (0x0100_0000 + 0x4F60, 0)]);
+    // the desktop ends the session, as the person may by its sharing sign: not one key more. Another program's word is not taken
+    let session = f.log.lock().unwrap().sessions.last().unwrap().clone();
+    let closed = |c: &Connection| c.emit_signal(None::<&str>, session.as_str(), "org.freedesktop.portal.Session", "Closed", &(HashMap::<&str, Value>::new(),)).unwrap();
+    let other = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
+    closed(&other);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    kb.key(65).unwrap();
+    closed(&f.conn);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while kb.key(65).is_ok() {
+        assert!(std::time::Instant::now() < end, "it types on");
+    }
+    let typed = f.log.lock().unwrap().keys.len();
+    assert!(kb.key(65).is_err() && f.log.lock().unwrap().keys.len() == typed);
     // the person said no to the keyboard
     f.log.lock().unwrap().decline_next_start = true;
-    assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined));
+    assert_eq!(keyboard(Some(&b.1), APP, None).err(), Some(Error::Declined));
 }
 
 #[test]
 fn no_portal_on_the_bus_is_told_so() {
     let b = bus();
     // nothing owns the portal's name here
-    assert!(matches!(bind(Some(&b.1), "dictate", "d", "CTRL+x").err(), Some(Error::NoPortal | Error::Failed(_))));
+    assert!(matches!(bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").err(), Some(Error::NoPortal | Error::Failed(_))));
 }
 
 #[test]
 fn the_app_says_who_it_is_and_the_trigger_the_person_chose_is_reported() {
     let b = bus();
     let f = fake(&b.1);
-    register(Some(&b.1), "org.commonty.app");
-    assert_eq!(f.log.lock().unwrap().registered, ["org.commonty.app"]);
     // the person changed the trigger in the desktop's own dialog
     f.log.lock().unwrap().assign = Some("Ctrl+Super+D".into());
-    let (sc, _c) = bind(Some(&b.1), "dictate", "Dictate: hold to talk", "CTRL+ALT+space").unwrap();
+    let (sc, _c) = bind(Some(&b.1), APP, "dictate", "Dictate: hold to talk", "CTRL+ALT+space").unwrap();
     assert_eq!(sc.trigger.as_deref(), Some("Ctrl+Super+D"));
     // a desktop that sends no list is taken to have bound it, with no trigger to show
     f.log.lock().unwrap().assign = None;
-    let (sc2, _c2) = bind(Some(&b.1), "dictate", "d", "CTRL+x").unwrap();
+    let (sc2, _c2) = bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").unwrap();
     assert_eq!(sc2.trigger, None);
 }
 
@@ -262,7 +285,7 @@ fn a_shortcut_the_person_took_out_of_the_list_is_not_bound() {
     let b = bus();
     let f = fake(&b.1);
     f.log.lock().unwrap().assign = Some(String::new());
-    assert_eq!(bind(Some(&b.1), "dictate", "d", "CTRL+x").err(), Some(Error::NotBound));
+    assert_eq!(bind(Some(&b.1), APP, "dictate", "d", "CTRL+x").err(), Some(Error::NotBound));
 }
 
 #[test]
@@ -271,13 +294,145 @@ fn the_keyboard_session_is_kept_by_a_token_and_a_keyboard_not_allowed_is_a_no() 
     let f = fake(&b.1);
     f.log.lock().unwrap().devices = Some(1);
     f.log.lock().unwrap().next_token = Some("tok-1".into());
-    let (_kb, c1, token) = keyboard(Some(&b.1), None).unwrap();
+    let (_kb, c1, token) = keyboard(Some(&b.1), APP, None).unwrap();
     assert_eq!(token.as_deref(), Some("tok-1"));
     drop(c1);
     // the next start gives the token back and asks for it to be kept (persist mode 2: until revoked)
-    let (_kb2, _c2, _t) = keyboard(Some(&b.1), token.as_deref()).unwrap();
+    let (_kb2, _c2, _t) = keyboard(Some(&b.1), APP, token.as_deref()).unwrap();
     assert_eq!(f.log.lock().unwrap().select, [(2, None), (2, Some("tok-1".to_string()))]);
     // the person allowed the session but not the keyboard
     f.log.lock().unwrap().devices = Some(0);
-    assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined));
+    assert_eq!(keyboard(Some(&b.1), APP, None).err(), Some(Error::Declined));
+}
+
+#[test]
+fn a_desktop_that_does_not_know_the_program_says_so() {
+    let b = bus();
+    let _f = fake(&b.1);
+    assert_eq!(bind(Some(&b.1), "org.other.app", "dictate", "d", "CTRL+x").err(), Some(Error::Unknown));
+}
+
+#[test]
+fn the_persons_layout_is_back_after_the_typing_however_it_ends() {
+    let b = bus();
+    assert!(first_layout(Some(&b.1)).is_err(), "nobody to ask: nothing is typed");
+    let conn = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().name("org.kde.keyboard").unwrap().build().unwrap();
+    // the layout in use, and every change of it
+    let now = Arc::new(Mutex::new((1u32, vec![])));
+    let (c, n, incoming) = (conn.clone(), now.clone(), MessageIterator::from(conn.clone()));
+    std::thread::spawn(move || for msg in incoming.flatten() {
+        let h = msg.header();
+        match h.member().map(|m| m.to_string()).as_deref() {
+            Some("getLayout") => c.reply(&h, &n.lock().unwrap().0).unwrap(),
+            Some("setLayout") => {
+                let to: u32 = msg.body().deserialize().unwrap();
+                let mut n = n.lock().unwrap();
+                // there are three
+                if to < 3 {
+                    n.0 = to;
+                    n.1.push(to);
+                }
+                c.reply(&h, &(to < 3)).unwrap()
+            }
+            _ => continue,
+        };
+    });
+    let first = first_layout(Some(&b.1)).unwrap();
+    assert_eq!(now.lock().unwrap().0, 0);
+    drop(first);
+    assert_eq!(*now.lock().unwrap(), (1, vec![0, 1]));
+    // an error, or a lock, in the middle
+    let ended = (|| -> Result<(), ()> {
+        let _first = first_layout(Some(&b.1)).map_err(drop)?;
+        Err(())
+    })();
+    assert!(ended.is_err() && now.lock().unwrap().0 == 1);
+    // KWin makes a map for a character once more after the person's layout is back, which puts them on the first
+    let first = first_layout(Some(&b.1)).unwrap();
+    first.through().unwrap();
+    let n = now.clone();
+    let late = std::thread::spawn(move || {
+        while n.lock().unwrap().0 == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        n.lock().unwrap().0 = 0;
+    });
+    drop(first);
+    late.join().unwrap();
+    assert_eq!(now.lock().unwrap().0, 1);
+    // the first is in use: nothing is changed
+    *now.lock().unwrap() = (0, vec![]);
+    drop(first_layout(Some(&b.1)).unwrap());
+    assert_eq!(*now.lock().unwrap(), (0, vec![]));
+}
+
+#[test]
+fn a_press_reaches_the_app_that_listens_and_one_that_is_closed_is_told_so() {
+    let bus = bus();
+    assert!(!press(Some(&bus.1)).unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (mut heard, answering) = presses(Some(&bus.1)).unwrap();
+    let waits = std::thread::spawn(move || while heard.wait() {
+        tx.send(()).unwrap();
+    });
+    assert!(press(Some(&bus.1)).unwrap() && press(Some(&bus.1)).unwrap());
+    let soon = std::time::Duration::from_secs(5);
+    assert!(rx.recv_timeout(soon).is_ok() && rx.recv_timeout(soon).is_ok());
+    // a second app does not take it from the first
+    assert!(presses(Some(&bus.1)).is_err());
+    // nothing but a press is answered, and it presses nothing
+    let other = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().build().unwrap();
+    assert!(other.call_method(Some("org.commonty.app.Dictation"), "/org/commonty/app/Dictation", Some("org.commonty.app.Dictation"), "Text", &()).is_err());
+    assert!(rx.try_recv().is_err());
+    drop(answering);
+    waits.join().unwrap();
+    assert!(!press(Some(&bus.1)).unwrap());
+}
+
+#[test]
+fn the_sign_is_one_notice_whose_words_change_and_which_is_taken_down() {
+    let bus = bus();
+    let conn = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().name("org.freedesktop.Notifications").unwrap().build().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let calls = MessageIterator::from(conn.clone());
+    std::thread::spawn(move || for m in calls.flatten() {
+        let h = m.header();
+        match h.member().map(|m| m.to_string()).as_deref() {
+            Some("Notify") => {
+                let (_, replaces, _, title, body, _, hints, expire): NoticeBody = m.body().deserialize().unwrap();
+                conn.reply(&h, &7u32).unwrap();
+                tx.send(format!("{replaces} {title}: {body} {} {expire}", u8::try_from(&hints["urgency"]).unwrap())).unwrap();
+            }
+            Some("CloseNotification") => {
+                conn.reply(&h, &()).unwrap();
+                tx.send(format!("closed {}", m.body().deserialize::<u32>().unwrap())).unwrap();
+            }
+            _ => {}
+        }
+    });
+    let mut sign = Sign::new(Some(&bus.1), "org.commonty.app").unwrap();
+    sign.show("Listening", "Press F9 to stop", true);
+    sign.show("Dictation", "Nothing was heard", false);
+    drop(sign);
+    let said: Vec<String> = (0..3).map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).collect();
+    assert_eq!(said, ["0 Listening: Press F9 to stop 2 0", "7 Dictation: Nothing was heard 1 6000", "closed 7"]);
+}
+
+#[test]
+fn the_version_of_kde_s_window_manager_is_read_and_no_other_desktop_has_one() {
+    let bus = bus();
+    assert_eq!(kwin(Some(&bus.1)), None);
+    let conn = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().name("org.kde.KWin").unwrap().build().unwrap();
+    let calls = MessageIterator::from(conn.clone());
+    std::thread::spawn(move || {
+        // as KWin 6.6.4 writes it, a later one, and one that says nothing of the kind
+        let mut answers = ["KWin Support Information:\n\nVersion\n=======\nKWin version: 6.6.4\nQt Version: 6.10.2\n", "KWin version: 7.0.80\n", "nothing"].into_iter();
+        for m in calls.flatten() {
+            let h = m.header();
+            if h.member().is_some_and(|m| m.as_str() == "supportInformation") {
+                conn.reply(&h, &answers.next().unwrap_or_default()).unwrap();
+            }
+        }
+    });
+    assert_eq!([kwin(Some(&bus.1)), kwin(Some(&bus.1)), kwin(Some(&bus.1))], [Some((6, 6)), Some((7, 0)), None]);
 }

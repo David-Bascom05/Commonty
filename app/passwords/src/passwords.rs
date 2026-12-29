@@ -171,7 +171,7 @@ impl Host for PwHost {
     }
 
     fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
-        Some(Arc::new(crate::icons::Web))
+        Some(Arc::new(commonty_web::Web::default()))
     }
 
     fn data_dir(&self) -> Option<std::path::PathBuf> {
@@ -799,7 +799,7 @@ impl PasswordsExt for Device {
             Some("leaks") if !self.settings().passwords_leaks => Err("looking for leaked passwords is off".into()),
             Some("leaks") => {
                 let api = p.api().ok_or("the app is still starting")?;
-                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::icons::leaks_with)
+                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::checks::leaks_with)
             }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
@@ -1440,7 +1440,7 @@ mod tests {
         *service.lock().unwrap() = Some(0);
         d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
         wait("the password noted", &seen);
-        for ends in [&|| crate::Passwords.revoked(), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+        for ends in [&|| crate::Passwords.revoked(&d), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
             d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
             super::locked(&d.dir);
             assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");

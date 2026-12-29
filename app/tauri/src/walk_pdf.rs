@@ -200,7 +200,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         if action["replace"] != true {
             return Ok(json!({ "name": "lease (redacted).pdf" }));
         }
-        let new = Viewer::open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let new = sessions().get(id).ok_or("this PDF is not open")?.made(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }

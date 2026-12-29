@@ -13,9 +13,9 @@ use commonty_voice::typing;
 use commonty_voice_typemac::{active_app, keys_held, paste_text, run as tap_run, type_plan, Edge as MEdge, Error as MError};
 use std::time::{Duration, Instant};
 
-struct Mac;
+struct Mac<'a>(&'a Sitting);
 
-impl Platform for Mac {
+impl Platform for Mac<'_> {
     fn active_app(&mut self) -> Option<String> {
         active_app()
     }
@@ -25,8 +25,9 @@ impl Platform for Mac {
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
-        type_plan(&typing::plan(text, mode)).map_err(|e| match e {
+        type_plan(&typing::plan(text, mode), &|| working(self.0)).map_err(|e| match e {
             MError::SecureInput | MError::NeedsAccessibility => TypeError::Refused(e.to_string()),
+            MError::Stopped => TypeError::Refused(format!("{e}: what you said is in your history")),
             _ => TypeError::Unsuitable,
         })
     }
@@ -45,7 +46,7 @@ fn chord_of(device: &Device, id: &str) -> Option<String> {
 pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
-    let mut platform = Mac;
+    let mut platform = Mac(sitting);
     let mut dictator = Dictator::default();
     while working(sitting) {
         let Some(chord) = chord_of(device, &id) else {
