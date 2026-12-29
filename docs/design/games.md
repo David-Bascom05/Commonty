@@ -543,8 +543,11 @@ its config like any other setting.
     world the server plays, by its newest backup, so it needs a backup first.
     A Sons of the Forest world that was played alone has to be saved as a
     multiplayer game first.
-  - Not yet: Project Zomboid and V Rising (need a box release), TShock, and
-    Satisfactory, whose server takes a save in the game itself.
+  - V Rising: the last of the world's numbered saves, with a number after all
+    of the server's own, since the server plays the last. It needs a backup
+    first, and a world saved by the same version of the game.
+  - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
+    whose server takes a save in the game itself.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.

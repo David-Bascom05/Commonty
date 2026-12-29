@@ -423,6 +423,8 @@ pub enum Uploads {
     Vintage,
     /// a folder with SaveData.zip, by the save's number (Sons of the Forest)
     Sons,
+    /// numbered saves, of which the server plays the last (V Rising)
+    Rising,
 }
 
 /// What a server plays, for a world to be laid out as its own
@@ -432,6 +434,8 @@ pub struct Plays {
     pub set: Vec<String>,
     /// the files of its newest backup, where `Uploads::by_own` asks for them
     pub own: Vec<String>,
+    /// when it is put on, in seconds
+    pub at: u64,
 }
 
 // the save every dedicated server of Enshrouded plays
@@ -462,8 +466,7 @@ impl Uploads {
             "core-keeper" => Some(Uploads::Keeper),
             "vintage-story" => Some(Uploads::Vintage),
             "sons-of-the-forest" => Some(Uploads::Sons),
-            // not V Rising: it plays its folder's last save, and a box puts a
-            // world of it beside the one that is there
+            "v-rising" | "v-rising-bepinex" => Some(Uploads::Rising),
             // not Satisfactory: its saves lie beside what the server knows of
             // its owner, and it takes a save in the game itself
             _ => None,
@@ -473,7 +476,7 @@ impl Uploads {
     /// The settings that say which world the server plays
     pub fn settings(self) -> &'static [&'static str] {
         match self {
-            Uploads::Java | Uploads::Enshrouded | Uploads::Palworld | Uploads::SevenDays | Uploads::Starve | Uploads::Vintage => &[],
+            Uploads::Java | Uploads::Enshrouded | Uploads::Palworld | Uploads::SevenDays | Uploads::Starve | Uploads::Vintage | Uploads::Rising => &[],
             Uploads::Keeper => &["WORLD_INDEX"],
             Uploads::Sons => &["SAVE_SLOT"],
             Uploads::Bedrock => &["WORLDNAME"],
@@ -487,7 +490,7 @@ impl Uploads {
 
     /// Whether only the world a server has says where one of its own lies
     pub fn by_own(self) -> bool {
-        matches!(self, Uploads::Palworld | Uploads::SevenDays | Uploads::Keeper | Uploads::Vintage | Uploads::Sons)
+        matches!(self, Uploads::Palworld | Uploads::SevenDays | Uploads::Keeper | Uploads::Vintage | Uploads::Sons | Uploads::Rising)
     }
 }
 
@@ -541,6 +544,7 @@ fn repack_within<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(mos
         Uploads::Keeper => keeper_world(world, &plays.own, &names)?,
         Uploads::Vintage => vintage_world(&plays.own, &names)?,
         Uploads::Sons => sons_world(world, &plays.own, &names)?,
+        Uploads::Rising => rising_world(plays.at, &plays.own, &names)?,
     };
     let mut to = zip::ZipWriter::new(out);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
@@ -742,6 +746,45 @@ fn vintage_world(own: &[String], names: &Names) -> Put {
     Ok(put)
 }
 
+// a save's number, and what follows it: AutoSave_12.save.gz
+fn autosave(f: &str) -> Option<(u64, &str)> {
+    let (n, end) = f.strip_prefix("AutoSave_")?.split_once('.')?;
+    matches!(end, "save" | "save.gz").then(|| n.parse().ok().map(|n| (n, end))).flatten()
+}
+
+fn rising_world(at: u64, own: &[String], names: &Names) -> Put {
+    // .../Saves/v4/<world>/: the number is the game's way to keep saves
+    let version = |d: &str| d.trim_end_matches('/').rsplit('/').nth(1).and_then(|v| v.strip_prefix('v')?.parse::<u64>().ok());
+    let mut ours: Vec<(Option<u64>, &str)> = own.iter().map(|n| split(n)).filter(|(_, f)| autosave(f).is_some()).map(|(d, _)| (version(d), d)).collect();
+    ours.sort_unstable();
+    ours.dedup();
+    let Some((kept, to)) = ours.last().copied() else { return Err(NO_WORLD_YET.into()) };
+    if ours.iter().filter(|(v, _)| *v == kept).count() > 1 {
+        return Err("the server has more than one world, and does not say which it plays".into());
+    }
+    let mut worlds: Vec<&str> = names.iter().map(|(_, n)| split(n)).filter(|(_, f)| autosave(f).is_some()).map(|(d, _)| d).collect();
+    worlds.sort_unstable();
+    worlds.dedup();
+    let from = the_one(&worlds, "no V Rising world in that zip: it holds no file such as AutoSave_12.save.gz")?;
+    match (version(from), kept) {
+        (Some(theirs), Some(ours)) if theirs != ours => return Err(format!("that world was saved by another version of V Rising (v{theirs}), and this server keeps v{ours}")),
+        _ => {}
+    }
+    let last = names.iter().filter(|(_, n)| split(n).0 == from).filter_map(|(i, n)| autosave(split(n).1).map(|(n, end)| (n, *i, end))).max();
+    let (_, i, end) = last.ok_or("no V Rising world in that zip")?;
+    // the box puts it beside the server's own saves, which go on being made
+    // until then: seconds pass faster than a server saves, so a number made of
+    // them comes after all of its own, those since an earlier upload too
+    let most = own.iter().map(|n| split(n)).filter(|(d, _)| *d == to).filter_map(|(_, f)| autosave(f)).map(|(n, _)| n).max().unwrap_or(0);
+    let number = at.saturating_sub(RISING_FROM).max(most + 100_000);
+    let mut put = vec![(i, format!("{to}AutoSave_{number}.{end}"))];
+    put.extend(names.iter().filter(|(_, n)| split(n).0 == from && matches!(split(n).1, "SessionId.json" | "StartDate.json")).map(|(i, n)| (*i, format!("{to}{}", split(n).1))));
+    Ok(put)
+}
+
+// the start of 2026: the numbers stay small
+const RISING_FROM: u64 = 1_767_225_600;
+
 fn sons_world(slot: &str, own: &[String], names: &Names) -> Put {
     let of_slot: Vec<String> = own.iter().filter(|n| split(n).0.ends_with(&format!("/{slot}/"))).cloned().collect();
     let to = own_place(&of_slot, "SaveData.zip")?;
@@ -838,7 +881,7 @@ impl Games {
         let games = catalogue();
         let game = games.game(&k.game);
         let kind = Uploads::of(&k.game).ok_or("this game takes no uploaded world")?;
-        let mut plays = Plays::default();
+        let mut plays = Plays { at: src.now(), ..Plays::default() };
         if !kind.settings().is_empty() {
             let heard = self.settings_heard(&**src, id);
             if heard.is_null() {
@@ -910,10 +953,14 @@ mod tests {
     }
 
     fn zip_of(names: &[&str]) -> std::io::Cursor<Vec<u8>> {
+        zip_with(&names.iter().map(|n| (*n, "x")).collect::<Vec<_>>())
+    }
+
+    fn zip_with(files: &[(&str, &str)]) -> std::io::Cursor<Vec<u8>> {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for n in names {
+        for (n, holds) in files {
             z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
-            z.write_all(b"x").unwrap();
+            z.write_all(holds.as_bytes()).unwrap();
         }
         let mut c = z.finish().unwrap();
         c.set_position(0);
@@ -922,7 +969,7 @@ mod tests {
 
     fn laid(kind: Uploads, names: &[&str]) -> Result<Vec<String>, String> {
         let own = [".local/share/7DaysToDie/Saves/Navezgane/My Game/main.ttw", "Pal/Saved/SaveGames/0/AB12/Level.sav", "Pal/Saved/SaveGames/0/AB12/backup/world/1/Level.sav"];
-        let plays = Plays { set: if kind == Uploads::Rust { vec!["4000".into(), "77".into()] } else { vec!["Midgard".into()] }, own: own.map(String::from).to_vec() };
+        let plays = Plays { set: if kind == Uploads::Rust { vec!["4000".into(), "77".into()] } else { vec!["Midgard".into()] }, own: own.map(String::from).to_vec(), at: 0 };
         let out = repack(kind, &plays, zip_of(names), std::io::Cursor::new(Vec::new()))?;
         let mut got: Vec<String> = zip::ZipArchive::new(out).unwrap().file_names().map(|n| n.unwrap().to_string()).collect();
         got.sort();
@@ -930,7 +977,7 @@ mod tests {
     }
 
     fn laid_as(kind: Uploads, set: &[&str], own: &[&str], names: &[&str]) -> Result<Vec<String>, String> {
-        let plays = Plays { set: set.iter().map(|s| s.to_string()).collect(), own: own.iter().map(|s| s.to_string()).collect() };
+        let plays = Plays { set: set.iter().map(|s| s.to_string()).collect(), own: own.iter().map(|s| s.to_string()).collect(), at: RISING_FROM + 5_000_000 };
         let out = repack(kind, &plays, zip_of(names), std::io::Cursor::new(Vec::new()))?;
         let mut got: Vec<String> = zip::ZipArchive::new(out).unwrap().file_names().map(|n| n.unwrap().to_string()).collect();
         got.sort();
@@ -1022,6 +1069,25 @@ mod tests {
         assert!(vintage(&["data/serverconfig.json"], &["b.vcdbs"]).unwrap_err().contains("back it up"));
         assert!(vintage(&saves, &["a.vcdbs", "b.vcdbs"]).unwrap_err().contains("more than one"));
 
+        let rising = |own: &[&str], names: &[&str]| laid_as(Rising, &[], own, names);
+        let saves = |v: &str, f: &str| format!("save-data/Saves/{v}/world1/{f}");
+        let (old, own) = (saves("v3", "AutoSave_900.save"), saves("v4", "AutoSave_41.save.gz"));
+        let theirs = ["v4/abc/AutoSave_9.save.gz", "v4/abc/AutoSave_10.save.gz", "v4/abc/SessionId.json", "v4/abc/ServerHostSettings.json"];
+        assert_eq!(rising(&[&old, &own], &theirs).unwrap(), [saves("v4", "AutoSave_5000000.save.gz"), saves("v4", "SessionId.json")]);
+        // which of theirs: the last by number, not by name
+        let z = repack(Rising, &Plays { own: vec![own.clone()], ..Plays::default() }, zip_with(&[("AutoSave_9.save.gz", "old"), ("AutoSave_10.save.gz", "new")]), std::io::Cursor::new(Vec::new())).unwrap();
+        let mut z = zip::ZipArchive::new(z).unwrap();
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut z.by_index(0).unwrap(), &mut got).unwrap();
+        assert_eq!((z.len(), got.as_str()), (1, "new"));
+        // a clock that is behind: still after the server's own
+        assert_eq!(rising(&[&saves("v4", "AutoSave_6000000.save.gz")], &["AutoSave_1.save"]).unwrap(), [saves("v4", "AutoSave_6100000.save")]);
+        assert!(rising(&[&own], &["Saves/v3/w/AutoSave_1.save"]).unwrap_err().contains("another version"));
+        assert!(rising(&[&own, "save-data/Saves/v4/world2/AutoSave_1.save.gz"], &theirs).unwrap_err().contains("which it plays"));
+        assert!(rising(&["save-data/Settings/ServerHostSettings.json"], &theirs).unwrap_err().contains("back it up"));
+        assert!(rising(&[&own], &["a/AutoSave_1.save", "b/AutoSave_1.save"]).unwrap_err().contains("more than one"));
+        assert!(rising(&[&own], &["AutoSave_x.save", "photo.png"]).unwrap_err().contains("no V Rising world"));
+
         let at = |f: &str| format!("serverconfig/Saves/DedicatedServer/Multiplayer/0000000001/{f}");
         let sons = |names: &[&str]| laid_as(Sons, &["0000000001"], &[&at("SaveData.zip"), "serverconfig/Saves/DedicatedServer/Multiplayer/0000000002/SaveData.zip"], names);
         assert_eq!(sons(&["Multiplayer/1430/SaveData.zip", "Multiplayer/1430/SaveDataThumbnail.png", "MultiplayerClient/77/SaveData.zip"]).unwrap(), [at("SaveData.zip"), at("SaveDataThumbnail.png")]);
@@ -1037,7 +1103,7 @@ mod tests {
     fn a_world_goes_where_the_catalogue_keeps_it() {
         let save = zip_of(&["old/level.dat0"]);
         let whole = save.get_ref().clone();
-        let out = repack(Uploads::Factorio, &Plays { set: vec!["Base".into()], own: vec![] }, save, std::io::Cursor::new(Vec::new())).unwrap();
+        let out = repack(Uploads::Factorio, &Plays { set: vec!["Base".into()], ..Plays::default() }, save, std::io::Cursor::new(Vec::new())).unwrap();
         let mut z = zip::ZipArchive::new(out).unwrap();
         let mut got = Vec::new();
         std::io::Read::read_to_end(&mut z.by_index(0).unwrap(), &mut got).unwrap();
@@ -1069,6 +1135,8 @@ mod tests {
             ("don-t-starve-together", "-persistent_storage_root /home/container/DoNotStarveTogether -conf_dir config -cluster server "),
             ("core-keeper", "-world {{WORLD_INDEX}} "),
             ("vintage-story", "--dataPath ./data "),
+            ("v-rising", "-persistentDataPath save-data"),
+            ("v-rising-bepinex", "-persistentDataPath save-data "),
             ("sons-of-the-forest", "-dedicatedserver.SaveSlot \"{{SAVE_SLOT}}\""),
         ] {
             let game = games.game(id).unwrap();
@@ -1087,7 +1155,7 @@ mod tests {
         for bad in ["../a", "world/../../a", "/etc/passwd"] {
             assert!(laid(Uploads::Java, &["level.dat", bad]).is_err(), "{bad}");
         }
-        for other in ["v-rising", "satisfactory", "rust-autowipe", "project-zomboid", "terraria-tshock", "cs2"] {
+        for other in ["satisfactory", "rust-autowipe", "project-zomboid", "terraria-tshock", "cs2"] {
             assert_eq!(Uploads::of(other), None);
         }
         assert!(repack(Uploads::Java, &Plays::default(), std::io::Cursor::new(b"not a zip".to_vec()), std::io::Cursor::new(Vec::new())).is_err());
