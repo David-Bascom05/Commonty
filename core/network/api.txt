@@ -344,9 +344,27 @@ crate::netkey: pub fn is_token(t: &str) -> bool
 crate::netkey: pub fn sign(account: Key, device: Key, by: impl Fn(&[u8]) -> [u8; 64], own: Option<&SigningKey>, number: u64) -> Rec
 crate::netkey: pub fn sign_until(account: Key, device: Key, by: impl Fn(&[u8]) -> [u8; 64], own: Option<&SigningKey>, number: u64, until: u64) -> Rec
 crate::netkey: pub fn token(chain: &[u8], rec: &Rec) -> String
+crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State
+crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State :: pub devices: usize
+crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State :: pub on: bool
+crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State :: pub today: u64
+crate::out: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Ask
+crate::out: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Ask :: Allow { on: bool }
+crate::out: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Ask :: State
+crate::out: pub const DEVICE: way::Ends
+crate::out: pub const MOST_DEVICES: usize
+crate::out: pub const NAMES: [IpAddr; 2]
+crate::out: pub const SAY: &[u8]
+crate::out: pub mod frames
 crate::out: pub mod link
 crate::out: pub mod share
 crate::out: pub mod way
+crate::out::frames: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame
+crate::out::frames: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Home(Vec<IpAddr>)
+crate::out::frames: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Line(Line)
+crate::out::frames: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Packet(Bytes)
+crate::out::frames: pub async fn read(from: &mut(impl AsyncRead + Unpin)) -> Result<Frame>
+crate::out::frames: pub async fn write(to: &mut(impl AsyncWrite + Unpin), f: &Frame) -> Result<()>
 crate::out::link: pub async fn carry(conn: Conn, mut out: mpsc::Receiver<Bytes>, into: mpsc::Sender<Bytes>)
 crate::out::link: pub async fn tell(conn: Conn, share: Arc<Share>, way: u64)
 crate::out::link: pub const ALPN: &[u8]

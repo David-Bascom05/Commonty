@@ -317,6 +317,7 @@ MAY = {
     "core/storage/net/src/service.rs": {SPENT: "search"},
     "core/storage/net/src/home.rs": {OWN: "serve"},
     "core/storage/net/src/shared.rs": {CARRIES: "delete perform"},
+    "core/storage/net/src/way_out/program.rs": {OWN: "run"},
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
     "core/storage/store/src/cli.rs": {ASKED: "run"},

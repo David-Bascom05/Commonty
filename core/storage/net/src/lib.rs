@@ -15,6 +15,8 @@ pub mod compute_now;
 pub mod game;
 #[cfg(target_os = "linux")]
 pub mod home;
+#[cfg(target_os = "linux")]
+pub mod way_out;
 pub mod home_list;
 pub mod config;
 pub mod copies;

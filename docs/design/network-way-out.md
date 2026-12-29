@@ -1,6 +1,8 @@
 # Internet through home
 
-Design, 2026-12-29. No code yet. David decided the points at the end.
+Design, 2026-12-29. David decided the points at the end. The box's side is
+built and off on every box (`commonty.storage.wayOut`); a device cannot use it
+yet.
 It builds on [compute.md](compute.md), Networking, and on
 [network-locked.md](network-locked.md).
 
@@ -14,7 +16,10 @@ anonymous browsing.
 1. Once per box, in Settings, Network: "Let my devices use this box's
    internet". Off until then. The page says whose connection it is: "Sites you
    visit see this home's address. So does whoever has the internet contract
-   here, if somebody complains." An unlocked device signs this.
+   here, if somebody complains." Only an unlocked device can say this: it is
+   asked over a connection of the device's own key, which is there only while
+   Commonty is unlocked. It stands until a device switches it off or the box
+   changes hands, also when the device that said it is removed.
 2. On the device: "Internet through home", and which box if there are several.
    The first time, the system asks its own question (Android's VPN, an
    administrator on a computer).
@@ -96,8 +101,27 @@ share the one limit, both what goes to them and what they send to a site. A
 line first used while others fill it is learned too low, and corrected once it
 is free.
 
-**The box's end** (`core/network/src/out/way.rs`) is not switched on anywhere.
-Each connection is opened to the site first and only then answered to the
+**On the box** two programs share the work, so that neither has both a key and
+the internet:
+
+- The storage service (`core/storage/net/src/way_out`) holds the connections. It
+  lets in the owner's own devices only, by their own key or, while locked, by
+  their network key, and looks each second whether they still may. One through a
+  relay for more than ten seconds is ended. It counts bytes a day in memory and
+  writes nothing down.
+- `commonty-storage-box way-out` opens the connections, as a user of its own
+  that can read none of the box's files. It refuses private addresses, port 25
+  and the home's address as seen from outside, where many routers show their
+  settings page. A firewall for that user, which must be loaded first, refuses
+  the same and the home's networks as they are now, also on public addresses.
+  IPv6 is refused for the whole /56 around the box, as a home's other networks
+  lie there. Names go to the name servers the box itself asks: port 53 of the
+  home's router is the one thing in the home it reaches.
+
+If the box does not know its home's address from outside yet, that address is
+not refused.
+
+**The box's end of a connection** (`core/network/src/out/way.rs`). Each connection is opened to the site first and only then answered to the
 device, so a refusal is the site's own. Memory: at most 59 MiB of windows each
 way for a device's 1024 connections.
 
@@ -174,23 +198,25 @@ to a nearer place than the device's, which favours it.
   connection to <box>. Internet through home does not work here."
 - Any promise to get round a country's or a service's rules.
 
-## Threats, each with its test (none written)
+## Threats, each with its test
+
+Those of the device's side have none yet.
 
 | Threat | Test |
 |---|---|
 | a packet or a name leaves beside the tunnel: at the start, at the end, when the box or the app dies, at a change of network | a machine test records everything on the device's outer link: only the tunnel |
 | IPv6 leaks where the home has none | the same, with IPv6 on the Wi-Fi alone |
 | the Wi-Fi hands out routes or a name server of its own | the same, with a hostile DHCP server |
-| somebody else's device, a removed one, a network key that asks to switch it on | each refused by the box |
-| the way out reaches the home, the router, the box or the fleet's addresses | the `compute-egress` test's lists, for this program's user |
-| a name that resolves to an address at home | refused by the address, after it is resolved |
+| somebody else's device, a removed one, a network key that asks to switch it on | `only_the_owners_own_devices_use_it_and_a_locked_one_changes_nothing` (`core/storage/net/tests/way_out.rs`) |
+| the way out reaches the home, the router, the box or the fleet's addresses | `tests/network/way-out-box.py`: program and firewall together, and the firewall alone |
+| a name that resolves to an address at home | the same: every address is judged when it is connected to |
 | the box keeps a history | after a day of use no file and no log line on it names a site |
 | the box's own work starves | a repair and an open film keep their speed beside a full download |
 
 ## Order
 
-Measured, the two queues mended, and the limit built. Next Linux, where a machine
-can test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
+Measured, the two queues mended, the limit and the box's side built. Next the
+device on Linux, where a machine can test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
 [never sets a default route](network-windows.md). A Mac needs its first
 interface at all. The box's side needs a box release.
 

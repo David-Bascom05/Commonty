@@ -113,6 +113,8 @@ fn a_peer_let_in_for_the_networks_speaks_only_their_protocol() {
     let net_only = Peer { kind: PeerKind::Device, name: "x".into(), owner: NET_ONLY.into() };
     let member = Peer { kind: PeerKind::Device, name: "x".into(), owner: "alice".into() };
     assert!(!only_network(&net_only, ALPN));
+    assert!(!only_network(&net_only, b"commonty/way-out/1"));
+    assert!(only_network(&net_only, commonty_network::out::SAY), "a locked device switches nothing on");
     assert!(only_network(&net_only, b"commonty/feed/1"));
     assert!(!only_network(&member, b"commonty/feed/1"));
     assert_eq!(ALPN, b"commonty/net/1");

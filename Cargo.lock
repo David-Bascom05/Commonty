@@ -3298,11 +3298,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "bytes",
  "clap",
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
+ "commonty-compute-core",
  "commonty-feed",
  "commonty-nas",
  "commonty-network",

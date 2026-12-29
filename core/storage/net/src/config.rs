@@ -158,6 +158,10 @@ pub struct BoxConfig {
     pub home_devices: Option<PathBuf>,
     #[serde(default)]
     pub home_owner: Option<PathBuf>,
+    // the way-out program's socket: with it and `home_owner`, the owner's
+    // devices use this box's internet once they allowed it (way_out.rs)
+    #[serde(default)]
+    pub way_out: Option<PathBuf>,
     // the box's AI service (os/services/ai): with it, the devices of the
     // box's owner, and no one else's, are answered by its model (ai.rs)
     #[serde(default)]

@@ -52,6 +52,16 @@ enum Command {
     /// storage service on this socket (home.rs); reads no settings
     #[cfg(target_os = "linux")]
     Home { socket: PathBuf },
+    /// Opens the connections of the box owner's devices to the internet, for
+    /// the storage service on this socket (way_out.rs); reads no settings
+    #[cfg(target_os = "linux")]
+    WayOut { socket: PathBuf },
+    /// The firewall that program runs behind, for `nft -f -`
+    #[cfg(target_os = "linux")]
+    WayOutFirewall { uid: u32 },
+    /// The home's networks and name servers in that firewall, as they are now
+    #[cfg(target_os = "linux")]
+    WayOutHome,
 }
 
 fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
@@ -93,6 +103,22 @@ fn run(cli: Cli) -> Result<(), Error> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         return rt.block_on(commonty_storage_net::home::serve(socket)).map_err(Error::Refused);
     }
+    #[cfg(target_os = "linux")]
+    match &cli.command {
+        Command::WayOut { socket } => {
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+            return rt.block_on(commonty_storage_net::way_out::program::run(socket)).map_err(Error::Refused);
+        }
+        Command::WayOutFirewall { uid } => {
+            print!("{}", commonty_storage_net::way_out::program::firewall(*uid));
+            return Ok(());
+        }
+        Command::WayOutHome => {
+            print!("{}", commonty_storage_net::way_out::program::home().map_err(Error::Refused)?);
+            return Ok(());
+        }
+        _ => {}
+    }
     let cfg = BoxConfig::load(&cli.config)?;
     match cli.command {
         Command::Key => {
@@ -100,7 +126,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("{}", hex(&key.verifying_key().to_bytes()));
         }
         #[cfg(target_os = "linux")]
-        Command::Home { .. } => unreachable!("answered before the settings are read"),
+        Command::Home { .. } | Command::WayOut { .. } | Command::WayOutFirewall { .. } | Command::WayOutHome => unreachable!("answered before the settings are read"),
         Command::Peers => {
             let base = cfg
                 .worker
@@ -674,6 +700,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     first: Arc::new(commonty_storage_net::link::BoxTrust { boxes: boxes.clone(), servers: disk_servers.clone() }),
                     net: net_trust.clone(),
                 });
+                #[cfg(target_os = "linux")]
+                let way = Arc::new(std::sync::OnceLock::new());
+                #[cfg(target_os = "linux")]
+                let trust = Arc::new(commonty_storage_net::way_out::Trusts { others: trust, way: way.clone() });
                 let mut c = commonty_transport::iroh::Config::new(key.to_bytes(), trust);
                 c.alpns = vec![
                     commonty_storage_net::link::ALPN.to_vec(),
@@ -696,6 +726,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                 #[cfg(target_os = "linux")]
                 if keeper.is_some() && cfg.home_devices.is_some() {
                     c.alpns.push(commonty_storage_net::home::ALPN.to_vec());
+                }
+                #[cfg(target_os = "linux")]
+                if keeper.is_some() && cfg.way_out.is_some() && cfg.home_owner.is_some() {
+                    c.alpns.push(commonty_network::out::link::ALPN.to_vec());
+                    c.alpns.push(commonty_network::out::SAY.to_vec());
                 }
                 if cfg.ai.is_some() {
                     c.alpns.push(commonty_storage_net::ai::ALPN.to_vec());
@@ -863,6 +898,17 @@ fn run(cli: Cli) -> Result<(), Error> {
                     rt.spawn(h.clone().follow());
                     eprintln!("home: devices the owner switched on, through {}", sock.display());
                     extra.push((commonty_storage_net::home::ALPN, Arc::new(move |conn| Box::pin(h.clone().answer(conn)))));
+                }
+                #[cfg(target_os = "linux")]
+                if let (Some(sock), Some(owner), Some(k)) = (&cfg.way_out, &cfg.home_owner, &keeper) {
+                    let t = t.clone();
+                    let w = commonty_storage_net::way_out::WayOut::new(sock.clone(), owner.clone(), cfg.key_file.with_file_name("way-out.json"), k.clone(), Arc::new(move || commonty_transport::Transport::addr(&*t).direct.iter().map(|a| a.ip()).collect()));
+                    let _ = way.set(w.clone());
+                    eprintln!("way out: the owner's devices, once allowed, through {}", sock.display());
+                    for alpn in [commonty_network::out::link::ALPN, commonty_network::out::SAY] {
+                        let w = w.clone();
+                        extra.push((alpn, Arc::new(move |conn| Box::pin(w.clone().answer(conn)))));
+                    }
                 }
                 if let Some(paths) = cfg.ai.clone() {
                     eprintln!("AI: the owner's asks through {}", paths.answer.display());

@@ -158,6 +158,9 @@ async fn serve_all_budget(
         let by_network = by_network || conn.alpn() == crate::home::ALPN;
         let by_network = by_network && network.as_ref().is_some_and(|r| r.device(&conn.key()));
         let by_network = by_network || conn.alpn() == commonty_network::net_records::ALPN;
+        // refused there unless the key is of the box owner's own device
+        #[cfg(target_os = "linux")]
+        let by_network = by_network || conn.alpn() == commonty_network::out::SAY && network.as_ref().is_some_and(|r| r.device(&conn.key()));
         if !by_network && commonty_network::only_network(conn.peer(), conn.alpn()) {
             conn.close("only the private networks for this key");
             continue;

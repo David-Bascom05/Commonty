@@ -51,10 +51,48 @@ fn now() -> u64 {
 }
 
 // None: this box has no owner. Err: whether it has is not known now
-fn owner_space(file: &Path) -> std::io::Result<Option<[u8; 32]>> {
+pub(crate) fn owner_space(file: &Path) -> std::io::Result<Option<[u8; 32]>> {
     let Some(b) = commonty_storage::kept::read(file)? else { return Ok(None) };
     let v: Value = serde_json::from_slice(&b)?;
     Ok(v["space"].as_str().and_then(crate::wire::unhex32))
+}
+
+/// Answers a connection's asks, one JSON a stream, so many at once and a
+/// minute
+pub(crate) async fn answer_asks<F>(conn: Conn, one: impl Fn(Vec<u8>) -> F + Send + Sync + 'static)
+where
+    F: std::future::Future<Output = Result<Value, String>> + Send + 'static,
+{
+    let at_once = Arc::new(tokio::sync::Semaphore::new(PER_CONN));
+    let mut minute = (Instant::now(), 0u32);
+    let one = Arc::new(one);
+    while let Ok(mut s) = conn.accept().await {
+        if minute.0.elapsed() >= Duration::from_secs(60) {
+            minute = (Instant::now(), 0);
+        }
+        minute.1 += 1;
+        if minute.1 > PER_MINUTE {
+            continue;
+        }
+        let Ok(permit) = at_once.clone().try_acquire_owned() else { continue };
+        let one = one.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(ASK_TIME, async {
+                let mut ask = Vec::new();
+                if (&mut s.recv).take(ASK_MAX).read_to_end(&mut ask).await.is_err() {
+                    return;
+                }
+                let v = match one(ask).await {
+                    Ok(v) => json!({ "ok": v }),
+                    Err(e) => json!({ "error": e }),
+                };
+                let _ = s.send.write_all(format!("{v}\n").as_bytes()).await;
+                let _ = s.send.shutdown().await;
+            })
+            .await;
+            drop(permit);
+        });
+    }
 }
 
 type Running = HashMap<(NetId, String), (String, Vec<u16>, Arc<Stack>)>;
@@ -129,35 +167,11 @@ impl Home {
             return;
         }
         let peer = conn.key();
-        let at_once = Arc::new(tokio::sync::Semaphore::new(PER_CONN));
-        let mut minute = (Instant::now(), 0u32);
-        while let Ok(mut s) = conn.accept().await {
-            if minute.0.elapsed() >= Duration::from_secs(60) {
-                minute = (Instant::now(), 0);
-            }
-            minute.1 += 1;
-            if minute.1 > PER_MINUTE {
-                continue;
-            }
-            let Ok(permit) = at_once.clone().try_acquire_owned() else { continue };
+        answer_asks(conn, move |ask| {
             let me = self.clone();
-            tokio::spawn(async move {
-                let _ = tokio::time::timeout(ASK_TIME, async {
-                    let mut ask = Vec::new();
-                    if (&mut s.recv).take(ASK_MAX).read_to_end(&mut ask).await.is_err() {
-                        return;
-                    }
-                    let v = match me.one(&ask, &peer).await {
-                        Ok(v) => json!({ "ok": v }),
-                        Err(e) => json!({ "error": e }),
-                    };
-                    let _ = s.send.write_all(format!("{v}\n").as_bytes()).await;
-                    let _ = s.send.shutdown().await;
-                })
-                .await;
-                drop(permit);
-            });
-        }
+            async move { me.one(&ask, &peer).await }
+        })
+        .await
     }
 
     /// One ask of the device whose proven key is `peer`

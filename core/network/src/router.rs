@@ -26,9 +26,10 @@ pub const ALPN: &[u8] = commonty_transport::NETWORKS;
 pub const NET_ONLY: &str = "commonty/net only";
 
 /// Whether a connection must be refused: a peer let in only for the
-/// networks, on any protocol but theirs.
+/// networks, on any protocol but theirs and an owner's way out, which asks
+/// for itself whose key it is (a device that is locked goes on using it).
 pub fn only_network(peer: &Peer, alpn: &[u8]) -> bool {
-    peer.owner == NET_ONLY && alpn != ALPN
+    peer.owner == NET_ONLY && alpn != ALPN && alpn != crate::out::link::ALPN
 }
 
 // packets on their way to all peers, at most

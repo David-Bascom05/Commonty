@@ -185,7 +185,46 @@ pub fn lan_update(table: &str, lan4: &[String], lan6: &[String]) -> String {
 /// `mining4` and `mining6` are the sets the box keeps filled from the fleet's
 /// mining-pool list.
 pub fn nft(table: &str, uids: (u32, u32)) -> String {
-    let uid = format!("{}-{}", uids.0, uids.1);
+    let ports: Vec<u16> = MAIL_PORTS.iter().chain(MINING_PORTS.iter()).copied().collect();
+    rules(table, &format!("{}-{}", uids.0, uids.1), "", "  set mining4 { type ipv4_addr; flags interval; }\n  set mining6 { type ipv6_addr; flags interval; }\n", &["ip daddr @mining4", "ip6 daddr @mining6"], &ports)
+}
+
+/// The table for the program that is the way to the internet of the box
+/// owner's own devices (docs/design/network-way-out.md), run as the user
+/// `uid`: the same without mining pools, and names asked of the servers the
+/// box itself asks (`names4`, `names6`), which mostly are the home's router.
+pub fn nft_way_out(table: &str, uid: u32) -> String {
+    let names = format!(
+        "    meta skuid {uid} ip daddr @names4 meta l4proto {{ tcp, udp }} th dport 53 accept
+    meta skuid {uid} ip6 daddr @names6 meta l4proto {{ tcp, udp }} th dport 53 accept\n"
+    );
+    rules(table, &uid.to_string(), &names, "  set names4 { type ipv4_addr; }\n  set names6 { type ipv6_addr; }\n", &[], &MAIL_PORTS)
+}
+
+/// The nft commands that set the name servers in the way out's table
+pub fn names_update(table: &str, names: &[IpAddr]) -> String {
+    let mut s = String::new();
+    for (set, of) in [("names4", true), ("names6", false)] {
+        s += &format!("flush set inet {table} {set}\n");
+        for a in names.iter().filter(|a| a.is_ipv4() == of) {
+            s += &format!("add element inet {table} {set} {{ {a} }}\n");
+        }
+    }
+    s
+}
+
+/// An IPv6 network on the box's link, as wide as what a provider gives one
+/// home: another of the home's networks lies beside it, behind the router
+pub fn whole_home(net: &str) -> String {
+    let Some((a, len)) = net.split_once('/') else { return net.into() };
+    match (a.parse::<Ipv6Addr>(), len.parse::<u8>()) {
+        (Ok(a), Ok(len)) if len > 56 && public_v6(a) => format!("{}/56", Ipv6Addr::from(u128::from(a) >> 72 << 72)),
+        _ => net.into(),
+    }
+}
+
+// `first` goes before every refusal; `more` are addresses refused besides
+fn rules(table: &str, uid: &str, first: &str, sets: &str, more: &[&str], ports: &[u16]) -> String {
     let mut v4 = Vec::new();
     for (n, l) in V4_PRIVATE {
         v4.push(format!("{}.{}.{}.{}/{}", n[0], n[1], n[2], n[3], l));
@@ -194,24 +233,21 @@ pub fn nft(table: &str, uids: (u32, u32)) -> String {
     for (n, l) in V6_PRIVATE.iter().skip(1) {
         v6.push(format!("{}/{}", Ipv6Addr::new(n[0], n[1], 0, 0, 0, 0, 0, 0), l));
     }
-    let ports: Vec<String> = MAIL_PORTS.iter().chain(MINING_PORTS.iter()).map(|p| p.to_string()).collect();
+    let ports: Vec<String> = ports.iter().map(|p| p.to_string()).collect();
+    let more: String = more.iter().map(|m| format!("    meta skuid {uid} {m} reject with icmpx admin-prohibited\n")).collect();
     format!(
         "table inet {table} {{
-  set mining4 {{ type ipv4_addr; flags interval; }}
-  set mining6 {{ type ipv6_addr; flags interval; }}
-  set lan4 {{ type ipv4_addr; flags interval; auto-merge; }}
+{sets}  set lan4 {{ type ipv4_addr; flags interval; auto-merge; }}
   set lan6 {{ type ipv6_addr; flags interval; auto-merge; }}
   chain output {{
     type filter hook output priority filter - 1; policy accept;
-    meta skuid {uid} fib daddr type local reject with icmpx admin-prohibited
+{first}    meta skuid {uid} fib daddr type local reject with icmpx admin-prohibited
     meta skuid {uid} ip daddr @lan4 reject with icmpx admin-prohibited
     meta skuid {uid} ip6 daddr @lan6 reject with icmpx admin-prohibited
     meta skuid {uid} fib daddr type {{ broadcast, multicast, anycast }} reject with icmpx admin-prohibited
     meta skuid {uid} ip daddr {{ {v4} }} reject with icmpx admin-prohibited
     meta skuid {uid} ip6 daddr {{ {v6} }} reject with icmpx admin-prohibited
-    meta skuid {uid} ip daddr @mining4 reject with icmpx admin-prohibited
-    meta skuid {uid} ip6 daddr @mining6 reject with icmpx admin-prohibited
-    meta skuid {uid} tcp dport {{ {ports} }} reject with icmpx admin-prohibited
+{more}    meta skuid {uid} tcp dport {{ {ports} }} reject with icmpx admin-prohibited
     meta skuid {uid} udp dport {{ {ports} }} reject with icmpx admin-prohibited
   }}
 }}
@@ -270,6 +306,20 @@ mod tests {
         assert!(t.contains("meta skuid 62500-63499 fib daddr type local reject"), "never the box itself, loopback included");
         assert_eq!(t.matches("meta skuid 62500-63499").count(), 10, "every rule is the computers' users'");
         assert!(t.contains("@lan4") && t.contains("@lan6"));
+    }
+
+    #[test]
+    fn the_way_out_asks_names_and_reaches_no_other_port_of_the_home() {
+        let t = nft_way_out("w", 990);
+        let (names, first) = (t.find("@names6").unwrap(), t.find("reject").unwrap());
+        assert!(names < first && t.matches("accept\n").count() == 2 && t.matches("th dport 53 accept").count() == 2);
+        assert!(t.contains("tcp dport { 25 } reject") && !t.contains("mining") && !t.contains("3333"));
+        assert_eq!(t.matches("meta skuid 990").count(), 10);
+        let u = names_update("w", &[v("192.168.1.1"), v("fd00::1")]);
+        assert_eq!(u, "flush set inet w names4\nadd element inet w names4 { 192.168.1.1 }\nflush set inet w names6\nadd element inet w names6 { fd00::1 }\n");
+        for (net, whole) in [("2a02:1234:5678:9abc::/64", "2a02:1234:5678:9a00::/56"), ("2a02:1234::/32", "2a02:1234::/32"), ("fe80::/64", "fe80::/64"), ("fd00:1:2:3::/64", "fd00:1:2:3::/64")] {
+            assert_eq!(whole_home(net), whole);
+        }
     }
 
     #[test]

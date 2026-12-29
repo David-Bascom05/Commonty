@@ -27,6 +27,7 @@ commonty-transport = { path = "../../transport", features = ["relay"] }
 commonty-feed = { path = "../../feed" }
 commonty-people = { path = "../../people" }
 commonty-network = { path = "../../network" }
+commonty-compute-core = { path = "../../compute/core" }
 # converting a video for its owner (docs/design/movies.md, Playing)
 commonty-storage-convert = { path = "../convert" }
 hex = "0.4"
@@ -51,6 +52,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+bytes = "1"
 commonty-records = { path = "../../records/core" }
 tokio = { version = "1", features = ["test-util"] }
 sha2 = "0.10"

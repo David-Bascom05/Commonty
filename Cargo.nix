@@ -12728,6 +12728,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -12843,6 +12847,10 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
           {
             name = "commonty-records";
             packageId = "commonty-records";
