@@ -176,7 +176,7 @@ fn unsent(d: &Arc<Device>) {
     each(&[
         &|| {
             d.save_file("notes.txt", b"ann's notes, from the laptop").unwrap();
-            d.upload_bytes(vec![("laptop.txt".into(), b"written on the laptop".to_vec())], "").unwrap();
+            d.upload_bytes(vec![("laptop.txt".into(), b"written on the laptop".to_vec())], "", None).unwrap();
             until("not in", || d.things().unwrap().iter().any(|f| f.name == "laptop.txt"));
             files(d, json!({ "do": "delete", "names": ["empty"] }));
         },
@@ -235,7 +235,7 @@ fn later(d: &Arc<Device>) {
         &|| {
             d.save_file("notes.txt", b"ann's notes, 200 days later").unwrap();
             d.save_file("empty", b"not empty any more").unwrap();
-            d.upload_bytes(vec![("later.txt".into(), b"written later".to_vec())], "").unwrap();
+            d.upload_bytes(vec![("later.txt".into(), b"written later".to_vec())], "", None).unwrap();
             until("not in", || d.things().unwrap().iter().any(|f| f.name == "later.txt"));
         },
         &|| {

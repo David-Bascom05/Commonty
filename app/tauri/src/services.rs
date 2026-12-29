@@ -30,8 +30,10 @@ pub fn register() {
     commonty_app_passwords::register();
     commonty_app_git::register();
     commonty_app_games::register();
+    commonty_app_translate::register();
     commonty_app_updater::register();
     commonty_app_projects::register();
+    commonty_app_projects::beside(Box::new(crate::projects::Beside));
     commonty_app_people::register();
     commonty_app_files::register();
     commonty_app_ai::register();

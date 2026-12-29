@@ -8,6 +8,7 @@
 import { el, icon } from "../kit/dom.js";
 import { empty, member, words, guided, applyAll, asked, chip, failed } from "./model.js";
 import { out, watch, wears } from "./corner.js";
+import { barEnds } from "./bar.js";
 import { helps } from "./help.js";
 import { guides } from "../screens/docs/stub.js";
 import { unpack } from "../screens/docs/guide.js";
@@ -287,6 +288,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   // way back. Neither it nor a press on him as he peeks opens the panel
   function pressed() { if (tucked) tuck(false); else toggle(); }
   let fresh = 0;
+  // the bar of the page he stands on ends above him
+  const bar = barEnds(root, on, () => tucked);
   function put(t, ms = 6000) {
     tucked = t;
     still();
@@ -302,6 +305,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     if (t) fresh = setTimeout(() => root.classList.remove("m-fresh"), ms);
     came = performance.now();
     out(!t);
+    bar.look();
   }
   const told = (t) => invoke("monty", { action: { do: t ? "tuck" : "untuck" } }).catch(() => { /* he still moves */ });
   function tuck(t, keys = false) {
@@ -416,7 +420,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   put(kept.get(), 2000);
   document.body.append(root);
   watch(on, pushes);
+  bar.look();
   const timer = setInterval(tickFace, 5000);
   tickFace(true);
-  return { unmount() { clearInterval(timer); for (const t of [fresh, looking]) clearTimeout(t); out(false); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
+  return { unmount() { clearInterval(timer); for (const t of [fresh, looking]) clearTimeout(t); out(false); bar.stop(); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
 }

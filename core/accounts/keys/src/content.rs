@@ -68,6 +68,16 @@ struct Manifest {
     // each file's signed entry; files from before file keys have none
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     entries: BTreeMap<String, FileEntry>,
+    // a file that was renamed: what its author signed, under the name it had.
+    // App 0.14 passes over it, and leaves it out when it changes the item
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    renamed: BTreeMap<String, Renamed>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Renamed {
+    name: String,
+    // none: a file from before entries, whose author nothing says
+    entry: Option<FileEntry>,
 }
 /// Which space key: the key set's place, epoch and generation.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -172,6 +182,8 @@ pub struct Content<'a> {
     recovery_work_budget: u64,
     recovery_scrub: bool,
     store_first: bool,
+    /// how a second version is called (set_second)
+    second: Option<String>,
     recovery_known:BTreeSet<String>,
     recovery_frontier:BTreeSet<String>,
     recovery_sources:BTreeMap<String,String>,
@@ -181,9 +193,29 @@ pub struct Content<'a> {
 type Checked = (Key, Key, u64, u64, u64, KeyId);
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 fn digest(bytes: &[u8]) -> Key { *blake3::hash(bytes).as_bytes() }
+// where a deleted file of an item stands: under when, and the name it had. A
+// file of the item like any other, so an app that does not know of it (0.14)
+// shows it, and loses it no more than another
+const TRASH: &str = ".commonty/trash/";
+/// The name of the file or folder `name` in its item's Trash, deleted at `at`
+pub fn trash_name(name: &str, at: u64) -> String { format!("{TRASH}{at}/{name}") }
+/// When what stands under `name` was deleted, and the name it had; None: it
+/// is not in Trash
+pub fn trashed(name: &str) -> Option<(u64, &str)> {
+    let (at, name) = name.strip_prefix(TRASH)?.split_once('/')?;
+    Some((at.parse().ok()?, name))
+}
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4096 && !name.contains(['\\', '\0'])
         && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+/// `plan.txt` as `plan (note).txt`: the note before the ending, in the name's
+/// last part alone
+pub fn with_note(name: &str, note: &str) -> String {
+    let start = name.rfind('/').map_or(0, |i| i + 1);
+    // a name that begins with its only dot has no ending
+    let dot = name[start..].rfind('.').filter(|i| *i > 0).map_or(name.len(), |i| start + i);
+    format!("{} ({note}){}", &name[..dot], &name[dot..])
 }
 fn derived(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Key {
     let mut context = b"commonty shared content data v1\0".to_vec();
@@ -413,7 +445,7 @@ impl<'a> Content<'a> {
             (manifest, Some(under), bytes.len() as u64)
         } else {
             (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new(),
-                chain: Vec::new(), entries: BTreeMap::new() }, None, 0)
+                chain: Vec::new(), entries: BTreeMap::new(), renamed: BTreeMap::new() }, None, 0)
         };
         let mut reader_keys=BTreeMap::new();
         reader_keys.insert(current.clone(),reader);
@@ -424,7 +456,7 @@ impl<'a> Content<'a> {
             }
         }
         Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, reader_keys, current, key,
-            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,store_first:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
+            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,store_first:false,second:None,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
     }
 
     pub fn authorize_creation(&mut self,creation:&Creation)->Result<(),String>{
@@ -435,23 +467,50 @@ impl<'a> Content<'a> {
     /// The app's: a write is stored as best it can be and protected after
     /// (maintain_recovery), never refused for want of protection
     pub fn set_store_first(&mut self){self.store_first=true;}
+    /// What stands in the name of a file saved over one that somebody else
+    /// changed meanwhile: "Ann's version, 26 Dec 16.20". Without it the name
+    /// is the edit's number
+    pub fn set_second(&mut self, note: &str) { self.second = Some(note.into()); }
+    // The name such a file is kept under: the one it has already, by `same`,
+    // as when the answer to its first commit was lost; else one that is free
+    fn second_name(&self, name: &str, id: &Key, same: impl Fn(&str) -> bool) -> String {
+        let numbered = format!("{name}.conflict-{}", hex::encode(id));
+        let Some(note) = self.second.as_ref().filter(|_| !same(&numbered)) else { return numbered };
+        let mut n = 1u64;
+        loop {
+            let at = if n == 1 { with_note(name, note) } else { with_note(name, &format!("{note}, {n}")) };
+            if same(&at) || !self.manifest.logical.files.contains_key(&at) { return at; }
+            n += 1;
+        }
+    }
     pub fn recovery_protected(&self)->bool{commonty_storage::protection::ON && self.recovery_protected_somewhere()}
     fn recovery_protected_somewhere(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
     /// Who wrote a file: its signed entry's account, once checked against
     /// the access record (Write at the entry's ordered position). None for a
-    /// file from before entries, whose author nothing says.
+    /// file from before entries, whose author nothing says. Another name does
+    /// not make it another's: what its author signed goes with it.
     pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
-        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
-        match self.manifest.entries.get(name) {
-            Some(entry) => {
-                self.check_author(name, file, entry)?;
-                Ok(Some(entry.author.account))
-            }
-            None => Ok(None),
-        }
+        Ok(self.signed(name)?.map(|(account, _)| account))
     }
+    /// The same, with the length of the access record it was judged at: what
+    /// the author might do then is read from the record up to there.
+    pub fn signed(&self, name: &str) -> Result<Option<(Key, u64)>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        let (name, entry) = match self.manifest.renamed.get(name) {
+            Some(r) => (r.name.as_str(), r.entry.as_ref()),
+            None => (name, self.manifest.entries.get(name)),
+        };
+        let Some(entry) = entry else { return Ok(None) };
+        self.check_author(name, file, entry)?;
+        Ok(Some((entry.author.account, entry.author.access)))
+    }
+    /// The item's files, without what is in its Trash
     pub fn entries(&self) -> Vec<Entry> {
+        self.every_entry().into_iter().filter(|e| trashed(&e.name).is_none()).collect()
+    }
+    /// With what is in its Trash too, under the names it has there (`trashed`)
+    pub fn every_entry(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
     pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String> {
@@ -682,6 +741,7 @@ impl<'a> Content<'a> {
         }
         self.manifest.logical.files.insert(name.into(), File { size, time, chunks: ids });
         self.manifest.entries.remove(name);
+        self.manifest.renamed.remove(name);
         self.pending.insert(name.into());
         Ok(())
     }
@@ -692,7 +752,30 @@ impl<'a> Content<'a> {
         if !self.write { return Err("you may only read this shared item".into()); }
         self.manifest.logical.files.remove(name).ok_or("no such shared file")?;
         self.manifest.entries.remove(name);
+        self.manifest.renamed.remove(name);
         self.pending.remove(name);
+        Ok(())
+    }
+    /// The same file under another name: its bytes, size and time stay, and no
+    /// chunk is written. Whoever renames it signs its entry, which holds its name
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        if !valid_name(to) { return Err("invalid shared filename".into()); }
+        if self.manifest.logical.files.contains_key(to) { return Err("a shared file has this name".into()); }
+        let file = self.manifest.logical.files.remove(from).ok_or("no such shared file")?;
+        self.manifest.logical.files.insert(to.into(), file);
+        let entry = self.manifest.entries.remove(from);
+        let first = self.manifest.renamed.remove(from);
+        // written here just now: signed once, under its new name
+        if self.pending.remove(from) && first.is_none() {
+            self.pending.insert(to.into());
+            return Ok(());
+        }
+        match first.unwrap_or_else(|| Renamed { name: from.into(), entry }) {
+            // its author's own again
+            Renamed { name, entry: Some(entry) } if name == to => { self.manifest.entries.insert(name, entry); }
+            r => { self.manifest.renamed.insert(to.into(), r); self.pending.insert(to.into()); }
+        }
         Ok(())
     }
     /// Commit all pending file/ref edits atomically. For a CAS conflict, reopen
@@ -727,6 +810,7 @@ impl<'a> Content<'a> {
         self.manifest.chunks.retain(|id, _| live.contains(id));
         let files = &self.manifest.logical.files;
         self.manifest.entries.retain(|name, _| files.contains_key(name));
+        self.manifest.renamed.retain(|name, _| files.contains_key(name));
         let before = (self.manifest.entries.clone(), self.manifest.chain.clone());
         let result = self.seal_and_commit(operation);
         if result.is_err() { (self.manifest.entries, self.manifest.chain) = before; }
@@ -1052,6 +1136,19 @@ impl Content<'_> {
         edit.base = self.file_fingerprint(name)?;
         Ok(edit)
     }
+    /// What tells a file as it is now from what it is later: its bytes and its
+    /// time, not its name. None: no such file
+    pub fn mark(&self, name: &str) -> Result<Option<Key>, String> { self.file_fingerprint(name) }
+    /// The name the file of this mark has; None if none has it, or several
+    pub fn marked(&self, mark: &Key) -> Result<Option<String>, String> {
+        let mut found = None;
+        for name in self.manifest.logical.files.keys().filter(|n| trashed(n).is_none()) {
+            if self.file_fingerprint(name)?.as_ref() != Some(mark) { continue; }
+            if found.is_some() { return Ok(None); }
+            found = Some(name.clone());
+        }
+        Ok(found)
+    }
     fn file_fingerprint(&self, name: &str) -> Result<Option<Key>, String> {
         self.manifest.logical.files.get(name).map(|f| serde_json::to_vec(f).map(|b| digest(&b)).map_err(err)).transpose()
     }
@@ -1071,7 +1168,7 @@ impl Content<'_> {
         let name = if self.file_fingerprint(&edit.name)? == edit.base {
             edit.name.clone()
         } else {
-            format!("{}.conflict-{}", edit.name, hex::encode(edit.id))
+            self.second_name(&edit.name, &edit.id, |n| self.contains_edit(n, edit))
         };
         if self.contains_edit(&name, edit) { return Ok(name); }
         // Never overwrite even a malicious/conflicting file at the reserved
@@ -1107,6 +1204,23 @@ mod tests {
     fn id(epoch: u64) -> KeyId { KeyId { place: "00".into(), epoch, generation: 0 } }
     fn chunk(key: &Key) -> Chunk {
         Chunk { size: 1, sealed: 41, piece_len: 21, pieces: vec![], disks: vec![], commit: Some(crypto::key_commit(key)), key: Some(*key), epoch: None }
+    }
+
+    // App 0.14 reads the list of an item in which a file was renamed: it knows
+    // a file and its entry, and nothing of the name before
+    #[test]
+    fn an_older_app_reads_an_item_with_a_renamed_file() {
+        #[derive(Deserialize)]
+        struct Older { logical: Logical, chunks: BTreeMap<String, Chunk>, #[serde(default)] chain: Vec<ChainLink>, #[serde(default)] entries: BTreeMap<String, FileEntry> }
+        let entry = FileEntry { id: [1; 32], purpose: PURPOSE_ORIGINAL.into(), epoch: id(1), wrap: String::new(), commit: [2; 32], body: String::new(),
+            author: Author { account: [3; 32], by: [4; 32], at: 1, names: 1, access: 1, signature: String::new() } };
+        let file = File { size: 1, time: 1, chunks: vec![] };
+        let mut m = Manifest { logical: Logical { salt: [0; 32], files: [("new".to_string(), file)].into() }, chunks: BTreeMap::new(), chain: vec![],
+            entries: [("new".to_string(), entry.clone())].into(), renamed: BTreeMap::new() };
+        assert!(!serde_json::to_string(&m).unwrap().contains("renamed"), "nothing new is stored where nothing was renamed");
+        m.renamed.insert("new".into(), Renamed { name: "old".into(), entry: Some(entry) });
+        let older: Older = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(older.logical.files.contains_key("new") && older.entries.contains_key("new") && older.chunks.is_empty() && older.chain.is_empty());
     }
 
     // A wrap moved to another file, another namespace, another epoch or
