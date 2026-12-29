@@ -73,7 +73,11 @@ crate::crypt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Locked :: Pa
 crate::crypt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Locked :: Unknown
 crate::crypt: impl Aes
 crate::crypt: impl Crypt
+crate::crypt: impl Crypt :: pub fn may_seal(&self) -> bool
+crate::crypt: impl Crypt :: pub fn of(self, dict: Option<ObjId>) -> Crypt
 crate::crypt: impl Crypt :: pub fn open(enc: &Dict, id0: &[u8], dict: Option<ObjId>, password: &str) -> Result<Crypt, Locked>
+crate::crypt: impl Crypt :: pub fn seal_stream(&self, id: ObjId, data: &[u8]) -> Option<Vec<u8>>
+crate::crypt: impl Crypt :: pub fn seal_strings(&self, id: ObjId, o: &Object) -> Option<Object>
 crate::crypt: impl Crypt :: pub fn stream(&self, id: ObjId, data: &[u8]) -> Vec<u8>
 crate::crypt: impl Crypt :: pub fn strings(&self, id: ObjId, o: &Object) -> Object
 crate::crypt: impl Old<'_>
@@ -107,19 +111,24 @@ crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning
 crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning :: pub at: usize
 crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning :: pub what: String
 crate::document: impl Document
+crate::document: impl Document :: pub fn changed(&self, data: impl Into<Arc<Vec<u8>>>, cancel: &Cancel) -> Result<Document>
 crate::document: impl Document :: pub fn data(&self) -> &[u8]
 crate::document: impl Document :: pub fn dict_get(&self, d: &Dict, key: &str) -> Option<Arc<Object>>
 crate::document: impl Document :: pub fn get(&self, id: ObjId) -> Result<Arc<Object>>
+crate::document: impl Document :: pub fn has_lock(&self) -> bool
 crate::document: impl Document :: pub fn header(&self) -> &Header
 crate::document: impl Document :: pub fn limits(&self) -> &Limits
 crate::document: impl Document :: pub fn locate(&self, num: u32) -> Option<&Located>
 crate::document: impl Document :: pub fn located(&self) -> impl Iterator<Item = &Located>
+crate::document: impl Document :: pub fn lock_dict(&self) -> Option<Dict>
+crate::document: impl Document :: pub fn may_seal(&self) -> bool
 crate::document: impl Document :: pub fn open(data: impl Into<Arc<Vec<u8>>>, limits: Limits, cancel: &Cancel) -> Result<Document>
 crate::document: impl Document :: pub fn open_with(data: impl Into<Arc<Vec<u8>>>, password: &str, limits: Limits, cancel: &Cancel) -> Result<Document>
 crate::document: impl Document :: pub fn raw(&self, num: u32) -> Option<&[u8]>
 crate::document: impl Document :: pub fn resolve(&self, o: &Object) -> Arc<Object>
 crate::document: impl Document :: pub fn revisions(&self) -> &[Revision]
 crate::document: impl Document :: pub fn root(&self) -> Option<ObjId>
+crate::document: impl Document :: pub fn sealed<'a>(&self, id: ObjId, o: &'a Object) -> Option<Cow<'a, Object>>
 crate::document: impl Document :: pub fn size(&self) -> u32
 crate::document: impl Document :: pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>>
 crate::document: impl Document :: pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded>
@@ -331,6 +340,7 @@ crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal
 crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal :: Address(String)
 crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal :: Page(usize, Option<f64>)
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub at: ObjId
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub depth: usize
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub goal: Option<Goal>
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub title: String
@@ -486,6 +496,7 @@ crate::raster: impl Bitmap :: pub fn paint(&mut self, cov: &[u8], rgb: [u8; 3], 
 crate::raster: impl Bitmap :: pub fn pixel(&self, x: usize, y: usize) -> [u8; 4]
 crate::raster: impl Bitmap :: pub fn put(&mut self, o: usize, rgb: [f64; 3], k: f64)
 crate::raster: impl Bitmap :: pub fn to_png(&self) -> Result<Vec<u8>>
+crate::raster: impl Bitmap :: pub fn to_small_png(&self) -> Result<Vec<u8>>
 crate::raster: impl Blend
 crate::raster: impl Blend :: pub fn blend_rgb(self, b: [f64; 3], s: [f64; 3]) -> [f64; 3]
 crate::raster: impl Blend :: pub fn named(n: &str) -> Blend
@@ -523,10 +534,12 @@ crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line :: pub glyphs: Vec<TextGlyph>
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line :: pub text: String
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub along: (f64, f64)
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub size: f64
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub text: String
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub x0: f64
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub x1: f64
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub y1: f64
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub y: f64
 crate::text: impl Document
 crate::text: impl Document :: pub fn page_content(&self, page: &Page, cancel: &Cancel) -> Result<Vec<u8>>
@@ -542,6 +555,9 @@ crate::text: impl PageText
 crate::text: impl PageText :: pub fn lines(&self) -> Vec<Line>
 crate::text: impl PageText :: pub fn plain(&self) -> String
 crate::text: impl Run<'_>
+crate::text: impl TextGlyph
+crate::text: impl TextGlyph :: pub fn bounds(&self) -> [f64; 4]
+crate::text: impl TextGlyph :: pub fn level(&self) -> (f64, f64, f64)
 crate::type1: #[derive(Debug)] pub struct Type1
 crate::type1: #[derive(Debug)] pub struct Type1 :: pub encoding: HashMap<u8, String>
 crate::type1: impl Run<'_>

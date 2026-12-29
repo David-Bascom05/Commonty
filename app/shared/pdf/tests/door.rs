@@ -129,9 +129,9 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
     assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["pages"], json!([{ "w": 200.0, "h": 100.0 }]));
     // asked of one that is open: an error without the password
     assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
-    // the bytes a copy is made of are the locked file's, and it cannot be changed yet
+    // the bytes a copy is made of are the locked file's. This one has no cross-reference data, and that alone keeps it from being changed
     assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
-    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save without the password"));
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("damaged"));
     // locked ones count to the most that are open, and a lock drops them
     let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
     assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));
@@ -381,6 +381,21 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
 }
 
 #[test]
+fn the_white_edges_are_found_part_by_part_or_on_one_page() {
+    let s = Sessions::new();
+    // the same page with a box on it in place of its word, which lies off the page
+    let (word, drawn) = ("BT /F1 12 Tf 72 700 Td (Hello) Tj ET", format!("{:36}", "0 g 60 260 80 40 re f"));
+    let id = s.open(String::from_utf8(file()).unwrap().replace(word, &drawn).into_bytes(), &Cancel::new()).unwrap();
+    let ask = |id: u64, from: usize, one: bool| s.handle(&json!({ "do": "edges", "session": id, "from": from, "one": one })).unwrap();
+    // turned by a quarter: 10 points are left around it
+    let all = json!({ "pages": [[0, [250.0, 50.0, 310.0, 150.0]]], "next": null });
+    assert_eq!((ask(id, 0, false), ask(id, 0, true)), (all.clone(), all));
+    assert_eq!(ask(id, 99, false), json!({ "pages": [], "next": null }));
+    let bare = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(ask(bare, 0, false), json!({ "pages": [[0, null]], "next": null }));
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
@@ -462,4 +477,82 @@ fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     // work that was never done, as when the device was locked, keeps nobody waiting
     drop(v.begin(Some((900.0, 1.0))));
     assert!(v.picture(Which::Begun, &Cancel::new()).is_err());
+}
+
+// pages of 300 by 400 with this content each
+fn pages(content: &[&str]) -> Vec<u8> {
+    let n = content.len();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {n} /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>", (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for (i, c) in content.iter().enumerate() {
+        objs.push(format!("<< /Type /Page /Parent 2 0 R /Contents {} 0 R >>", 5 + 2 * i));
+        objs.push(format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len()));
+    }
+    let (mut out, mut rows) = (b"%PDF-1.4\n".to_vec(), String::new());
+    for (i, o) in objs.iter().enumerate() {
+        rows += &format!("{:010} 00000 n \n", out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let (at, size) = (out.len(), objs.len() + 1);
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n{rows}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+fn compared(was: &[&str], now: &[&str]) -> (Value, Vec<Value>) {
+    let s = Sessions::new();
+    let (a, b) = (s.open(pages(was), &Cancel::new()).unwrap(), s.open(pages(now), &Cancel::new()).unwrap());
+    let r = s.handle(&json!({ "do": "compare", "session": b, "with": a })).unwrap();
+    let looks = r["pages"].as_array().unwrap().iter().map(|p| s.handle(&json!({ "do": "compareLook", "session": b, "with": a, "was": p[0], "now": p[1] })).unwrap()["boxes"].clone()).collect();
+    (r, looks)
+}
+
+#[test]
+fn two_versions_are_told_apart_by_their_words_and_their_looks() {
+    let one = "BT /F1 12 Tf 40 340 Td (The rent is 850 euros a month) Tj ET";
+    let two = "BT /F1 12 Tf 40 340 Td (The house has three rooms and a garden) Tj ET";
+    let box_ = "100 100 40 30 re f";
+    // the same twice, however it is written
+    let (r, looks) = compared(&[one, two, box_], &["BT /F1 12 Tf 40 340 Td (The rent) Tj ( is 850 euros a month) Tj ET", two, box_]);
+    assert_eq!((&r["changes"], &r["pages"], &looks), (&json!([]), &json!([[0, 0], [1, 1], [2, 2]]), &vec![json!([]); 3]));
+    // a word is another, a page came in before, and a drawing moved on a page that stayed
+    let now = [two, &one.replace("850", "900"), &format!("{} 200 200 40 30 re f", two.replace("house", "flat")), box_];
+    let was = [one, &format!("{} 60 200 40 30 re f", two.replace("house", "flat")), box_];
+    let (r, looks) = compared(&was, &now);
+    let said: Vec<_> = r["changes"].as_array().unwrap().iter().map(|c| (c["was"]["text"].as_str().unwrap(), c["now"]["text"].as_str().unwrap(), c["now"]["page"].as_u64().unwrap())).collect();
+    assert_eq!(said, [("", "The house has three rooms and a garden", 0), ("850", "900", 1)]);
+    assert_eq!(r["pages"], json!([[0, 1], [1, 2], [2, 3]]));
+    // the word that changed is no other look; the drawing is, where it was and where it is
+    assert_eq!((&looks[0], &looks[2]), (&json!([]), &json!([])));
+    assert_eq!(looks[1], json!([[56.0, 168.0, 104.0, 200.0], [200.0, 168.0, 240.0, 200.0]]));
+    // a page without words that only one has, and nothing at all against something
+    let (r, _) = compared(&[one], &[one, box_]);
+    assert_eq!((&r["changes"], &r["alone"]), (&json!([]), &json!({ "was": [], "now": [1] })));
+    let (r, _) = compared(&[""], &[one]);
+    assert_eq!(r["changes"][0]["was"], json!({ "page": 0, "down": 0.0, "boxes": [], "text": "" }));
+}
+
+#[test]
+fn every_place_of_a_name_is_found_however_it_is_set() {
+    let s = Sessions::new();
+    let first = "BT /F1 12 Tf 14 TL 40 340 Td (Between Ann Smith, owner, and ANN) Tj T* (SMITH\\'s blacksmith Annsmithson.) Tj ET";
+    // letters set apart one by one, and a line up the page
+    let second = "BT /F1 12 Tf 40 340 Td 6 Tc (Ann Smith) Tj ET BT /F1 12 Tf 0 1 -1 0 200 100 Tm (for Ann Smith) Tj ET";
+    let id = s.open(pages(&[first, "", second]), &Cancel::new()).unwrap();
+    let ask = |text: &str, inside: bool| s.handle(&json!({ "do": "places", "session": id, "text": text, "inside": inside })).unwrap();
+    let r = ask(" ann  smith", false);
+    let boxes: Vec<(usize, [f64; 4])> = serde_json::from_value(r["boxes"].clone()).unwrap();
+    // on the first page one of them ends a line, and is two boxes
+    assert_eq!((boxes.iter().filter(|b| b.0 == 0).count(), &r["next"]), (3, &json!(null)), "{r}");
+    let up = boxes.last().unwrap().1;
+    assert!(boxes.last().unwrap().0 == 2 && up[3] - up[1] > 40.0 && up[2] - up[0] < 14.0, "{r}");
+    let level: Vec<_> = boxes.iter().filter(|b| b.0 == 2 && b.1[2] < 180.0).collect();
+    assert!(level.iter().map(|b| b.1[2] - b.1[0]).sum::<f64>() > 80.0, "{r}");
+    assert_eq!(ask("smith", false)["boxes"].as_array().unwrap().iter().filter(|b| b[0] == 0).count(), 2);
+    assert_eq!(ask("smith", true)["boxes"].as_array().unwrap().iter().filter(|b| b[0] == 0).count(), 4);
+    for none in ["", "  ", "Jones"] {
+        assert_eq!(ask(none, true), json!({ "boxes": [], "next": null }));
+    }
 }

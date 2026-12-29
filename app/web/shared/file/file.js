@@ -6,7 +6,7 @@
 //   const v = fileViewer({ back, before, after });  v.show(file);
 //
 // An app hands over a file as what can be had of it, and leaves out what can't:
-//   name    its path; the last part is shown
+//   name    its path; the last part is shown, or `title` where the name is not one to read
 //   size    in bytes, if known
 //   note    a word beside the name ("2 of 7")
 //   id      which bytes these are: another one for a changed file
@@ -17,7 +17,9 @@
 //   shapes()  the same for what the app makes of a 3D file or a DWG
 //   beside(path)  the address of another file, for one that names others
 //   picture()  the address of a picture of it, as the device draws it
+//   away()  whether it is not on this device, asked when the app gave none of it
 //   found   what a search found in it, to open it there (found.js)
+//   sheet(ask)  what a change of an Excel file is asked of (preview/sheets-edit.js), where it may be changed
 //   pdf(room)  opens it as a PDF: what `mountPdf` is handed, with its session
 "use strict";
 
@@ -59,6 +61,7 @@ adopt("file", `
 `);
 
 const lastOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+const titleOf = (file) => file.title ?? lastOf(file.name);
 const bytes = (n) => { let u = 0; for (; n >= 1000 && u < 4; u++) n /= 1000; return `${u ? n.toFixed(1) : n} ${["B", "KB", "MB", "GB", "TB"][u]}`; };
 
 /** A button of the bar, for an app's own too */
@@ -75,17 +78,17 @@ export function fileViewer({ back, before = [], after = [] }) {
   let stop = null, saves = null, turn = 0;
   const end = () => { turn++; stop?.(); stop = saves = null; };
 
-  const card = (file) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: lastOf(file.name) }),
+  const card = (file) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: titleOf(file) }),
     el("span", { text: [kindOf(file.name, true), ...[file.size].filter((n) => n !== undefined && n !== null).map(bytes)].join(", ") }));
-  const failed = (e, again) => {
+  const failed = (e, away, again) => {
     import("../../kit/empty.js");
-    return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: again }) }));
+    return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, ...(away ? { icon: "download", title: "Not on this device" } : { failure: e }), action: el("c-button", { label: "Try again", variant: "secondary", onclick: again }) }));
   };
 
   function show(file) {
     end();
     const mine = turn;
-    name.textContent = name.title = lastOf(file.name);
+    name.textContent = name.title = titleOf(file);
     count.textContent = file.note ?? "";
     saves = file.save;
     save.hidden = !saves;
@@ -93,7 +96,11 @@ export function fileViewer({ back, before = [], after = [] }) {
     stage.dataset.kind = kindOf(file.name); // no style name: `mail` and `other` are Mail's own
     // what the app itself answered is said, and asked again; an Error is the
     // viewer's own: this file is not one it shows
-    const cannot = (e) => { if (mine === turn) stage.replaceChildren(e === undefined || e instanceof Error ? card(file) : failed(e, () => show(file))); };
+    const cannot = (e) => {
+      if (mine !== turn) return;
+      if (e === undefined || e instanceof Error) { stage.replaceChildren(card(file)); return; }
+      Promise.resolve(file.away?.()).then((away) => { if (mine === turn) stage.replaceChildren(failed(e, away, () => show(file))); });
+    };
     const view = viewerOf(file.name);
     if (!view) { cannot(); return; }
     // drawn into a box of its own: one that comes late is in no page
@@ -108,6 +115,8 @@ export function fileViewer({ back, before = [], after = [] }) {
   }
   return {
     node, stage, show, stop: end,
+    /** the file that is open has another name now */
+    named(now) { name.textContent = name.title = now; },
     /** changed and not saved */
     holds: () => Boolean(stop?.holds?.()),
     /** the viewer has this key: only Escape is the app's in a PDF, and nothing in what is drawn or played */

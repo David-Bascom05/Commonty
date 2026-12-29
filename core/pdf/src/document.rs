@@ -107,6 +107,12 @@ fn header_of(data: &[u8]) -> Result<Header> {
     Ok(Header { at, major, minor, span: Span::new(at, end) })
 }
 
+// what a locked file is opened with: a password, or the key a file with this very lock was opened with
+enum Key<'a> {
+    Password(&'a str),
+    Held(&'a crate::crypt::Crypt, Dict),
+}
+
 impl Document {
     /// Reads `data` as a PDF, to the limits and stopping when `cancel` says.
     /// A file with a damaged cross-reference is read by scanning it
@@ -117,8 +123,20 @@ impl Document {
 
     /// The same of a file that wants a password (`Error::Encrypted`), the user's or the owner's. It is not kept
     pub fn open_with(data: impl Into<Arc<Vec<u8>>>, password: &str, limits: Limits, cancel: &Cancel) -> Result<Document> {
-        // as they came: a copy of a large file takes as long as reading it
-        let data = data.into();
+        Self::open_by(data.into(), Key::Password(password), limits, cancel)
+    }
+
+    /// This file as it was changed: opened with the key this one was opened with, if it has the same lock
+    pub fn changed(&self, data: impl Into<Arc<Vec<u8>>>, cancel: &Cancel) -> Result<Document> {
+        let key = match &self.crypt {
+            Some(c) => Key::Held(c, self.lock_dict().ok_or(Error::Cipher)?),
+            None => Key::Password(""),
+        };
+        Self::open_by(data.into(), key, self.limits.clone(), cancel)
+    }
+
+    // `data` as it came: a copy of a large file takes as long as reading it
+    fn open_by(data: Arc<Vec<u8>>, key: Key, limits: Limits, cancel: &Cancel) -> Result<Document> {
         cancel.check()?;
         if data.len() > limits.file_bytes {
             return Err(Error::Limit("file size"));
@@ -136,7 +154,7 @@ impl Document {
         };
         doc.warnings = warnings;
         if let Some(enc) = doc.trailer.get(&Name::new("Encrypt")).cloned() {
-            doc.unlock(&enc, password)?;
+            doc.unlock(&enc, key)?;
         }
         if doc.root().is_none() {
             return Err(Error::Syntax { at: 0, what: "the file has no document catalog" });
@@ -346,7 +364,7 @@ impl Document {
 
     // an encrypted file: the key from the password, every string opened where it lies, and each stream's
     // owner noted for when its bytes are asked for. A file that wants another password stays `Encrypted`
-    fn unlock(&mut self, enc: &Object, password: &str) -> Result<()> {
+    fn unlock(&mut self, enc: &Object, key: Key) -> Result<()> {
         let enc_id = enc.as_ref();
         let dict = match &*self.resolve(enc) {
             Object::Dict(d) => d.clone(),
@@ -359,10 +377,14 @@ impl Document {
             },
             _ => vec![],
         };
-        let c = crate::crypt::Crypt::open(&dict, &id0, enc_id, password).map_err(|e| match e {
-            crate::crypt::Locked::Password => Error::Encrypted,
-            crate::crypt::Locked::Unknown => Error::Cipher,
-        })?;
+        let c = match key {
+            Key::Password(password) => crate::crypt::Crypt::open(&dict, &id0, enc_id, password).map_err(|e| match e {
+                crate::crypt::Locked::Password => Error::Encrypted,
+                crate::crypt::Locked::Unknown => Error::Cipher,
+            })?,
+            Key::Held(c, of) if of == dict => c.clone().of(enc_id),
+            Key::Held(..) => return Err(Error::Encrypted),
+        };
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         for (num, obj) in &self.parsed {
             let id = self.index.get(num).map_or(ObjId::new(*num, 0), |l| l.id);
@@ -395,6 +417,37 @@ impl Document {
             _ => false,
         };
         !has_crypt
+    }
+
+    /// Whether the file has a lock, one that any password opens or none
+    pub fn has_lock(&self) -> bool {
+        self.crypt.is_some()
+    }
+
+    /// Whether what is added to the file can be locked as the rest is
+    pub fn may_seal(&self) -> bool {
+        self.crypt.as_ref().is_none_or(|c| c.may_seal())
+    }
+
+    /// The dictionary that says how the file is locked
+    pub fn lock_dict(&self) -> Option<Dict> {
+        self.resolve(self.trailer.get(&Name::new("Encrypt"))?).as_dict().cloned()
+    }
+
+    /// `o` as it is written into this file as object `id`: locked, if the file is. A stream's bytes are given open
+    /// in it (`Owned`), and its length is set. None: it cannot be
+    pub fn sealed<'a>(&self, id: ObjId, o: &'a Object) -> Option<Cow<'a, Object>> {
+        let Some(c) = &self.crypt else { return Some(Cow::Borrowed(o)) };
+        let mut new = c.seal_strings(id, o)?;
+        if let (Object::Stream(new), Object::Stream(was)) = (&mut new, o) {
+            let StreamData::Owned(data) = &was.data else { return None };
+            if self.stream_is_encrypted(&was.dict) {
+                let data = c.seal_stream(id, data)?;
+                new.dict.insert(Name::new("Length"), Object::Int(data.len() as i64));
+                new.data = StreamData::Owned(data);
+            }
+        }
+        Some(Cow::Owned(new))
     }
 
     fn open_objstm(&self, num: u32) -> Result<Arc<ObjStm>> {

@@ -194,10 +194,21 @@ it opened, the user's password or the owner's. A wrong one is an answer and not 
 
 The password is never kept: the field is emptied as it is read, the shell wipes it once it was tried, and it stands in
 no error, log or setting. What stays in memory is the key made from it, with the open PDF, until that is closed or the
-app locked. A file opened again asks again. A copy saved has the file's own bytes, so it wants the password too. Such
-a file cannot be changed yet.
+app locked. A file opened again asks again. A copy saved has the file's own bytes, so it wants the password too, and
+so does one that was changed (`docs/design/pdf-edit.md`, A password).
 
 A file with a handler or a version of another kind (public keys) says that it cannot be read here.
+
+### Two pages, and the whole screen
+
+Two pages side by side is a grid of two columns, the first page alone in the second one if it is a cover. It is a way to look and no change to the PDF, and
+the next PDF opens as the last was left, until the app is closed. The page being read is the left one of the two.
+
+Small pages at the side (`small.js`) go where the contents list and the comments do, one of the three at a time. Only those near are asked for.
+
+Full screen (`full.js`) is the viewer's own element on the whole screen, by the web view's own way, so the kit's popups open over it. Each page, or two, has
+one screenful, so a turn is a scroll by the view's height. While it is on, the keys and the wheel turn pages and nothing else of the viewer has them.
+It is offered while reading, and only where the web view can do it. If the system refuses it all the same, the viewer fills the app's window.
 
 ### Where it opens
 

@@ -15,7 +15,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS). Whatever walks, the
 # shell is walked too, on every machine, and "home" on one
-SECTIONS = ["shell", "home", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "home", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -33,14 +33,20 @@ WALKED = {
     "commonty-app-computers": ["computers"],
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
+    "commonty-app-translate": ["translate"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
+    "commonty-app-dictation": ["dictation"],
     "commonty-app-projects": ["projects"],
     "commonty-app-people": ["shell"],
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # casting: the player's TV button
+    "commonty-shared-cast": ["movies"],
+    # nothing of it shows in the walk: its own tests and the device's hold it
+    "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
     # nothing in the window uses it yet: its page brings a section of its own
     "commonty-app-backup": ["shell"],
@@ -61,17 +67,23 @@ SCREENS = {
     "app/web/screens/passwords": ["passwords"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
+    "app/web/screens/dictation": ["dictation"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
+    "app/web/screens/translate": ["translate"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
+    # a TV's own page, which no walk shows: tests/default.nix, tv-window
+    "app/web/screens/tv": [],
+    "app/web/tv.html": [],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
+    "app/web/shared/notify": ["shell", "projects"],
     "app/web/shared/pdf": ["files", "pages", "mail"],
     "app/web/shared/file": ["files", "mail", "git"],
     "app/web/shared/video": ["files", "photos", "movies"],
@@ -89,6 +101,7 @@ WALK_FILES = {
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_pdf.rs": ["files"],
     "app/tauri/src/walk_music.rs": ["music"],
+    "app/tauri/src/walk_dictation.rs": ["dictation"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
@@ -284,11 +297,12 @@ def plan(files, names, deps, walked=None):
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
 # these. Measured on GitHub's machines, 2026-12-28, nine whole walks (Movies
-# with its player's own window); org's is from 2026-12-26
+# with its player's own window); org's is from 2026-12-26,
+# dictation's and translate's from another machine
 SHARDS = 5
 SECONDS = {"home": 83, "mail": 37, "photos": 230, "movies": 234, "files": 93, "git": 102, "settings": 81, "games": 115,
            "computers": 66, "org": 10, "passwords": 211, "pages": 140, "projects": 184, "music": 162,
-           "ai": 38}
+           "ai": 38, "dictation": 50, "translate": 30}
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301

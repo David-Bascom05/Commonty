@@ -161,6 +161,7 @@ pub fn stamped(text: &str, size: f64) -> Result<Stamped, Refused> {
 /// A word of a page, to be marked. Words of one line that follow one another have the same `run`
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
+    pub text: String,
     pub bounds: Bounds,
     pub run: usize,
 }
@@ -199,32 +200,36 @@ pub(crate) fn to_view(page: &Page, b: Bounds) -> Bounds {
 pub fn words(text: &PageText, page: &Page) -> Vec<Word> {
     let mut out: Vec<Word> = vec![];
     // the word being read: its box in the page's own space, and its line
-    let mut word: Option<Bounds> = None;
+    let mut word: Option<(String, Bounds)> = None;
     let mut run = 0;
-    let mut last: Option<(f64, f64, f64)> = None;
+    // where the letter before ended, on which baseline, how large it was and which way it read
+    let mut last: Option<(f64, f64, f64, (f64, f64))> = None;
     for g in &text.glyphs {
         if out.len() >= MOST * 5 {
             break;
         }
-        // text that does not run across the page as written has no width here
-        if g.size <= 0.0 || g.x1 <= g.x0 {
+        let (from, to, base) = g.level();
+        if g.size <= 0.0 || to <= from {
             continue;
         }
-        let same_line = last.is_some_and(|(_, y, size)| (y - g.y).abs() <= 0.3 * size.max(g.size));
-        let gap = last.map_or(0.0, |(x, _, _)| g.x0 - x);
+        let same_line = last.is_some_and(|(_, y, size, along)| along == g.along && (y - base).abs() <= 0.3 * size.max(g.size));
+        let gap = last.map_or(0.0, |(x, ..)| from - x);
         let new_run = !same_line || gap > 2.0 * g.size || gap < -0.5 * g.size;
         let space = g.text.trim().is_empty();
         if new_run || space || gap > 0.25 * g.size {
-            out.extend(word.take().map(|b| Word { bounds: to_view(page, b), run }));
+            out.extend(word.take().map(|(text, b)| Word { text, bounds: to_view(page, b), run }));
         }
         run += usize::from(new_run && last.is_some());
-        last = Some((g.x1, g.y, g.size));
+        last = Some((to, base, g.size, g.along));
         if !space {
-            let b = [g.x0, g.y - 0.2 * g.size, g.x1, g.y + 0.8 * g.size];
-            word = Some(word.map_or(b, |w| [w[0].min(b[0]), w[1].min(b[1]), w[2].max(b[2]), w[3].max(b[3])]));
+            let b = g.bounds();
+            word = Some(match word {
+                None => (g.text.clone(), b),
+                Some((text, w)) => (text + &g.text, [w[0].min(b[0]), w[1].min(b[1]), w[2].max(b[2]), w[3].max(b[3])]),
+            });
         }
     }
-    out.extend(word.map(|b| Word { bounds: to_view(page, b), run }));
+    out.extend(word.map(|(text, b)| Word { text, bounds: to_view(page, b), run }));
     out
 }
 
@@ -613,7 +618,7 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
 // the update made and read back; where words were taken off, the file then
 // written anew without them
 pub(crate) fn finish(doc: &Document, pages: &[Page], out: Out, words_went: bool, dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
-    let new = Document::open(append(doc, &out.changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &out.changed)?, cancel)?;
     check(doc, &new, &out.changed)?;
     let (root, there) = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?;
     if !there.iter().map(|p| p.id).eq(pages.iter().map(|p| p.id)) {

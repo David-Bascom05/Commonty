@@ -117,7 +117,7 @@ class Shared(unittest.TestCase):
 
     def test_a_step_of_the_walk_walks_its_section(self):
         rs = changes.WALK_RS
-        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "Docs": set(), "Locked": set(), "PhonePhotos": {"photos"},
+        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "Docs": set(), "ForgotPin": set(), "PhonePhotos": {"photos"},
                                "SettingsAccount": {"settings", "org"}}.items():
             out = self.app({rs: (f'        s("{step}", "', f'        s("{step}", " ')})
             self.assertEqual(out["walk"], sections | {"home"}, step)
