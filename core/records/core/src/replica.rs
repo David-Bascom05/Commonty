@@ -785,6 +785,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let mut fold = std::mem::take(&mut self.fold);
             self.advance(&mut fold, None);
             self.fold = fold;
+            if self.held_up() {
+                self.refold();
+            }
         }
         self.settle();
         self.shed();
@@ -1060,8 +1063,29 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let mut fold = self.base_fold();
         self.advance(&mut fold, None);
         self.fold = fold;
+        while self.held_up() {
+            let mut fold = self.base_fold();
+            self.advance(&mut fold, None);
+            self.fold = fold;
+        }
         self.settle();
         self.shed();
+    }
+
+    /// Whether this log's own next batch waits for one of another log that can
+    /// never count: its writer makes that again in a new log and ends the old
+    /// one, but may be away for long. What was written here stands meanwhile, as
+    /// it does over what is not here yet ([`Replica::find_lacking`]): noted so
+    fn held_up(&mut self) -> bool {
+        let own = (self.log, count(&self.fold.applied, &self.log));
+        let Some(b) = self.held.get(&own).filter(|v| v.len() == 1).map(|v| &v[0].batch) else { return false };
+        let ends: Vec<(LogId, u64)> = b.seen.iter().filter_map(|(log, c)| {
+            let at = count(&self.fold.applied, log);
+            let waits = *log != own.0 && at < (*c).min(self.upto(log)) && !self.lacking.contains_key(log);
+            (waits && self.never_from(log) == Some(at)).then_some((*log, at))
+        }).collect();
+        self.lacking.extend(ends.iter().copied());
+        !ends.is_empty()
     }
 
     /// The highest number this device has seen on a batch

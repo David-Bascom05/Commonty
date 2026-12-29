@@ -640,6 +640,7 @@ Each was red before its mend.
 | 140 | C1 | A device had read what one self of a folder sent under a number, and another self's counted there, which said something else. What the device wrote after that was made again in a new log, and took the place of what it had never seen, unasked: a value kept beside others, or a text. Seen is now what stood in the batch it read, not the number |
 | 141 | C1 | A sync broke off after it had read that what the device wrote stood on another self of a folder, and before the device had begun a new log. Until a sync went through it showed none of that, and refused all it was to write. It begins the new log by itself now, with no box |
 | 142 | C2 | Of two selves of a folder the first batch of one came alone, and counted as long as what follows was not here. That then named the other's, but the first was not taken back until the app was opened again: it showed something else before than after |
+| 143 | C3 | A device wrote on a batch that can never count, as its writer stood on the self of a folder that does not. Until that writer came back and closed its log, the device showed none of what it wrote after, and could write no more |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

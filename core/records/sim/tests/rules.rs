@@ -928,3 +928,36 @@ fn of_two_selves_the_same_counts_in_any_order() {
         }
     }
 }
+
+/// A device wrote on what another did, and that one stood on the self of a
+/// folder that does not count. Its writer makes it again once it comes back.
+/// Until then this device shows what it wrote and goes on writing, and once the
+/// other's log is closed everybody shows it
+#[test]
+fn what_stands_on_a_batch_that_never_counts_shows_and_stops_nobody() {
+    let mut acc = access(&[A, B, H]);
+    let mut a = device(A, &acc);
+    let (mut one, mut two, mut h) = (Liar::new(B), Liar::new(B), Liar::new(H));
+    one.say(1, &[], None, vec![op("one", "one")], &mut [&mut a]);
+    h.say(2, &[(B, 1)], None, vec![op("h", "on one")], &mut [&mut a]);
+    a.raise(9);
+    put(&mut a, "a", "own");
+    assert_eq!(value(&a, "a").as_deref(), Some("own"));
+    // the self that counts numbered higher than what H wrote
+    let mut unread = device(C, &acc);
+    two.say(3, &[], None, vec![op("two", "two")], &mut [&mut unread]);
+    acc.remove(B, two.n, two.prev);
+    a.set_access(acc.clone());
+    give(&unread, &mut a);
+    assert_eq!(value(&a, "a").as_deref(), Some("own"), "its own is not shown");
+    a.write(vec![op("more", "more")], 0).expect("it may write");
+    assert_eq!(value(&a, "more").as_deref(), Some("more"));
+    // H comes back and ends its log before what never counts
+    acc.remove(H, 0, [0; 32]);
+    a.set_access(acc.clone());
+    let mut c = device(C, &acc);
+    give(&a, &mut c);
+    for d in [&a, &c] {
+        assert_eq!(["a", "more", "two", "one", "h"].map(|f| value(d, f).is_some()), [true, true, true, false, false]);
+    }
+}
