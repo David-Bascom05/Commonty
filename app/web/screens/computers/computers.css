@@ -63,6 +63,7 @@
 .cp-field { display: flex; flex-direction: column; gap: 7px; }
 .cp-with { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
 .cp-with .lab { display: block; }
+.cp-with .note { font-size: var(--t-sm); color: var(--ink-2); }
 .cp-pop .lab { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .cp-images { display: flex; flex-wrap: wrap; gap: 8px; }
 .cp-image { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 1px solid var(--line); border-radius: var(--r-sm);
