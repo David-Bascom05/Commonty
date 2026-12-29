@@ -1046,7 +1046,11 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::RuleLook { rule } => json!(crate::rules::look(self, rule.clone())?),
-            Mail::RuleRun { rule } => json!({ "count": crate::rules::run(self, rule.clone())? }),
+            Mail::RuleRun { rule } => {
+                let (count, run) = crate::rules::run(self, rule.clone())?;
+                json!({ "count": count, "run": run })
+            }
+            Mail::RuleUndo { run } => json!({ "count": crate::rules::undo(self, *run)? }),
             Mail::FolderRemove { folder } => {
                 let (folders, was) = crate::folders::remove(self, folder)?;
                 json!({ "folders": folders, "was": was })

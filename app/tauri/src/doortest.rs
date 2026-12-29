@@ -360,6 +360,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "ruleRemove", "id": "x" }),
         json!({ "do": "ruleLook", "rule": { "from": "bo", "archive": true } }),
         json!({ "do": "ruleRun", "rule": { "from": "bo", "archive": true } }),
+        json!({ "do": "ruleUndo", "run": 1 }),
         json!({ "do": "bringOld" }),
         json!({ "do": "bringFrom", "address": "a@example.invalid", "password": "x", "server": null }),
         json!({ "do": "oldState" }),

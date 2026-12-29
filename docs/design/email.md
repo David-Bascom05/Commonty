@@ -249,7 +249,9 @@ whichever device takes it in; what the person does with the message afterwards
 stands. Where two name a folder, one of them does, the same on every device.
 "Never in Spam" is for mail whose sender is proved: a forged one stays there.
 Mail that is here already is left alone unless the person asks; then a message
-whose text is not on the device is counted and not fetched. An older app leaves
+whose text is not on the device is counted and not fetched. That run has Undo
+until the next one or the lock: what it changed goes back, but for what was
+changed again since, and the filter stays. An older app leaves
 the file alone and does nothing by it.
 
 **Old mail.** Brought in from another mailbox by IMAP, or on a computer from an
