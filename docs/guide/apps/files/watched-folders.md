@@ -16,6 +16,7 @@ The files go into a folder of the same name in Files. Commonty looks for new one
 ## What happens to a file
 
 - You change it on the computer: Files gets a new version of it.
+- Another document is saved under the same name, as a scanner does: Files keeps both, each as a file of its own.
 - You change it on the computer and in Files: both versions are kept.
 - You delete it on the computer: it stays in Files.
 - You delete it in Files: it stays on the computer, and comes back to Files only if you change it there.

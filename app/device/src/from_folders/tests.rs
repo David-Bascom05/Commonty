@@ -107,6 +107,40 @@ fn what_was_renamed_in_files_is_followed_there() {
     assert_eq!(names(&d), ["Scans/after.txt"]);
 }
 
+// a scanner calls each one scan.pdf: the next is no version of the last, by
+// whatever name the person has that in Files
+#[test]
+fn another_document_under_an_old_name_is_a_file_of_its_own() {
+    for (renamed, in_place) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let f = src.path().join("Scans/scan.txt");
+        write(&f, "the lease of the house");
+        let d = device(tmp.path());
+        watch(&d, &src.path().join("Scans"));
+        look(&d);
+        let first = if renamed { "Scans/Lease.txt" } else { "Scans/scan.txt" };
+        if renamed { arrange(&d, json!({ "do": "rename", "name": "Scans/scan.txt", "to": first })); }
+        let next = |what: &str| {
+            if !in_place { std::fs::remove_file(&f).unwrap(); }
+            write(&f, what);
+            look(&d);
+        };
+        next("a bill for the water");
+        let second = if renamed { "Scans/scan.txt" } else { "Scans/scan (2).txt" };
+        let two = [(first.to_string(), "the lease of the house".to_string()), (second.into(), "a bill for the water".into())];
+        assert_eq!(all(&d).into_iter().collect::<BTreeSet<_>>(), two.clone().into(), "renamed {renamed}, in place {in_place}");
+        // and a third; then what is added to that one is its next version
+        next("minutes of the meeting");
+        next("minutes of the meeting, signed");
+        let had = all(&d);
+        assert!(had.len() == 3 && two.iter().all(|t| had.contains(t)) && had.iter().any(|h| h.1 == "minutes of the meeting, signed"), "{had:?}");
+        // the app was killed before any of it was noted: nothing is in twice
+        change(&d.this_sitting().unwrap(), |k| { *k = Kept::default(); k.watched.add(vec![f.parent().unwrap().into()]); Ok(()) }).unwrap();
+        look(&d);
+        assert_eq!(all(&d), had);
+    }
+}
+
 #[test]
 fn nothing_in_files_is_written_over_and_nothing_comes_twice() {
     let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

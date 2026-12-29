@@ -9,9 +9,10 @@ use crate::files::free;
 use crate::sitting::{OfSitting, Sitting};
 use crate::uploads::{is_in, Taken};
 use crate::uploads_folder::{self as folder, Folder, Known};
+use commonty_app_core::names;
 use commonty_shared_take::watched::{New, Progress, Take, Watched};
 use commonty_storage::boxes::atomic_write;
-use commonty_storage::client::{Since, ALLOWANCE_FULL};
+use commonty_storage::client::{Client, Since, ALLOWANCE_FULL};
 use commonty_storage::keys::seal_to;
 use commonty_storage::{kept, VersionId};
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,19 @@ use zeroize::Zeroizing;
 /// Its name in the device's folder
 const KEPT: &str = "from-folders";
 
+mod same;
+
+/// Where a file went that came from here: its place in storage and the version
+/// made of it, which is followed through renames; and when the file on the
+/// disk was made, which another saved in its place does not have
+#[derive(Clone, Serialize, Deserialize)]
+struct Got {
+    at: String,
+    device: u64,
+    seq: u64,
+    born: Option<Duration>,
+}
+
 #[derive(Default)]
 struct Pass {
     now: Progress,
@@ -43,10 +57,8 @@ impl OfSitting for Pass {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Kept {
     watched: Watched,
-    /// where each file went that came from here: its place in storage and the
-    /// version made of it, which is followed through renames
     #[serde(default)]
-    got: BTreeMap<PathBuf, (String, u64, u64)>,
+    got: BTreeMap<PathBuf, Got>,
     /// what each folder is called in Files, and what it is known by there
     #[serde(default)]
     dirs: BTreeMap<PathBuf, (String, Known)>,
@@ -54,7 +66,7 @@ struct Kept {
 
 impl Kept {
     // what a pass got to know, for the folders there are now
-    fn learn(&mut self, known: &Watched, got: &BTreeMap<PathBuf, (String, u64, u64)>, dirs: &BTreeMap<PathBuf, (String, Known)>) {
+    fn learn(&mut self, known: &Watched, got: &BTreeMap<PathBuf, Got>, dirs: &BTreeMap<PathBuf, (String, Known)>) {
         self.watched.learn(known);
         (self.got, self.dirs) = (got.clone(), dirs.clone());
         self.only_watched();
@@ -187,7 +199,7 @@ struct Taking<'a> {
     sitting: &'a Sitting,
     folders: Vec<PathBuf>,
     never: Vec<PathBuf>,
-    got: RefCell<BTreeMap<PathBuf, (String, u64, u64)>>,
+    got: RefCell<BTreeMap<PathBuf, Got>>,
     dirs: RefCell<BTreeMap<PathBuf, (String, Known)>>,
     taken: RefCell<Taken>,
     // files whose names are no text: they cannot be kept here, and are said
@@ -241,19 +253,20 @@ impl Taking<'_> {
 
     fn file(&self, new: &New) -> Result<(), String> {
         let d = self.sitting.device();
-        let mut got = self.got.borrow().get(&new.path).cloned();
+        let born = born(&new.path);
         // changed here: the next version of what came from it, wherever that
         // is called to, and beside what was changed there since
-        if let Some((at, device, seq)) = got.take() {
+        let got = self.got.borrow().get(&new.path).cloned();
+        if let Some(got) = got {
             let (at, base) = {
                 let c = d.read_copy()?;
-                let (at, base) = c.followed(&at, VersionId { device, seq });
+                let (at, base) = c.followed(&got.at, VersionId { device: got.device, seq: got.seq });
                 let there = base.map_or_else(|| !c.heads_of(&at).is_empty(), |b| c.since(&at, b) != Since::Gone);
-                if there { (Some(at), base) } else { (None, None) }
+                if there && same_one(&c, &got, new, born)? { (Some(at), base) } else { (None, None) }
             };
             if let Some(at) = at {
                 let id = self.store(new, &at, base)?;
-                self.got.borrow_mut().insert(new.path.clone(), (at, id.device, id.seq));
+                self.got.borrow_mut().insert(new.path.clone(), Got { at, device: id.device, seq: id.seq, born });
                 return Ok(());
             }
         }
@@ -262,8 +275,11 @@ impl Taking<'_> {
         let name = self.dir(root, dir, &mut above)? + &new.name;
         let mut taken = self.taken.borrow_mut();
         // there with the same bytes, as after a crash or when the folder was
-        // looked through before: that is the one
-        let (at, id) = if taken.has(d, &name)? && is_in(d, &name, &new.path) {
+        // looked through before: that is the one, by its name or beside it
+        taken.has(d, &name)?;
+        let beside = std::iter::once(name.clone()).chain((2..).map(|n| names::numbered(&name, n)));
+        let there = beside.take_while(|n| taken.names.contains(n)).find(|n| is_in(d, n, &new.path));
+        let (at, id) = if let Some(name) = there {
             let c = d.read_copy()?;
             let v = c.resolve(&persons_file(&c, &name)?).map_err(|e| e.to_string())?.clone();
             (String::from_utf8_lossy(&v.path).into_owned(), v.id)
@@ -274,7 +290,7 @@ impl Taking<'_> {
             taken.names.insert(to);
             (at, id)
         };
-        self.got.borrow_mut().insert(new.path.clone(), (at, id.device, id.seq));
+        self.got.borrow_mut().insert(new.path.clone(), Got { at, device: id.device, seq: id.seq, born });
         let c = d.read_copy()?;
         for (dir, name) in above {
             if let Some(known) = folder::know(&c, &name) { self.dirs.borrow_mut().insert(dir, (name, known)); }
@@ -327,6 +343,22 @@ impl Taking<'_> {
         self.new.set(true);
         Ok(id)
     }
+}
+
+fn born(p: &Path) -> Option<Duration> {
+    std::fs::metadata(p).ok()?.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()
+}
+
+// whether `new` is still the document that was taken (same.rs). One whose
+// bytes cannot be had now is looked at again in the next pass
+fn same_one(c: &Client, got: &Got, new: &New, born: Option<Duration>) -> Result<bool, String> {
+    let mut was = match c.reader_of(&got.at, VersionId { device: got.device, seq: got.seq }) {
+        Ok(was) => was,
+        Err(commonty_storage::Error::NotFound(_)) => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut is = File::open(&new.path).map_err(|e| e.to_string())?;
+    same::same(&new.name, born.is_some() && born == got.born, &mut was, &mut is).map_err(|e| e.to_string())
 }
 
 // the file's bytes, an error where it is no longer the one that was looked at:

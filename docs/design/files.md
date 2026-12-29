@@ -193,6 +193,11 @@ through (`app/shared/take`, `watched.rs`). Computers only.
 - A file changed on the computer is the next version of the one made from it,
   on top of the version that was taken: what was changed in Files since stands
   beside it.
+- Another document saved under an old name is a file of its own (`same.rs`): a
+  scanner calls each one `scan.pdf`. It is the same one when three quarters of
+  what was taken stand in it still, or, in the same file on the disk, half of
+  its lines, or when it is of a kind its program writes anew at each save
+  (Word, Excel, a drawing). In doubt there are two files.
 - Hidden files, links, a browser's unfinished downloads and what programs
   leave for themselves stay out. A file changed in the last minute waits.
 - What the person uploads goes first. With no room the pass ends.
@@ -203,6 +208,7 @@ through (`app/shared/take`, `watched.rs`). Computers only.
 | What could go wrong | What holds it | Test (`from_folders/tests.rs`) |
 |---|---|---|
 | a file in Files is written over | a new file goes beside one of its name, a changed one on the version it came from | `nothing_in_files_is_written_over_and_nothing_comes_twice`, `what_is_new_or_changed_comes_in_once_and_the_folder_is_only_read` |
+| another document under an old name takes the old one's place, or that of what it was renamed to | it is compared with what was taken | `another_document_under_an_old_name_is_a_file_of_its_own`, `a_change_is_told_from_another_document` (`same.rs`) |
 | a file comes in twice after a crash | one there of its name with the same bytes is the one | the first of these |
 | something renamed in Files comes back under its old name | the version it became is followed | `what_was_renamed_in_files_is_followed_there` |
 | Commonty's own folder is watched and comes into itself without end | it is refused, and left out inside another | `files_never_comes_into_itself_and_no_file_is_in_two_folders` |
