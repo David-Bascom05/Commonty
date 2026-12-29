@@ -743,6 +743,35 @@ fn notes_reach_all_and_stay_over_long_histories_with_new_keys() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// With two boxes, a folder put back and new keys: once another batch counts under
+/// a number, that a box holds this device's own there proves nothing. Its notes
+/// stay
+#[test]
+fn own_notes_outlast_a_long_history_with_two_boxes() {
+    found(13200496, &TWO_BOXES);
+}
+
+const TWO_BOXES: [(&str, u64); 7] = [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_KINDS", 1), ("BETWEEN_BOXES", 1)];
+
+/// A value kept beside others in a shared record stays, or is asked about
+#[test]
+fn a_kept_value_outlasts_a_long_history_with_new_keys() {
+    found(13201244, &TWO_BOXES);
+}
+
+/// Plays made again under the new keys, and counted later by a checkpoint of
+/// those who lack them, are counted once
+#[test]
+fn a_play_made_again_and_settled_after_that_is_counted_once() {
+    found(13700965, &TWO_BOXES);
+}
+
+/// The app's copy shows what the records give as a device opens with new keys
+#[test]
+fn the_apps_copy_follows_as_new_keys_come() {
+    found(13600047, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_KINDS", 0)]);
+}
+
 /// Plays, over weeks and with new keys, are not counted twice
 #[test]
 fn plays_are_counted_once_over_a_long_history_with_new_keys() {
