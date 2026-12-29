@@ -4,15 +4,13 @@
 //! program of the computer, and all of it taken away again
 #![cfg(windows)]
 use commonty_adapter::place::{DLL, PROGRAM, SERVICE};
-use commonty_adapter::pipe::{connect, me, Door};
+use commonty_adapter::pipe::{connect, me, Door, Rights};
 use commonty_adapter::{carry, is_person};
 use std::process::Command;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
 use tokio::sync::mpsc;
-
-const ADMINISTRATORS: &str = "S-1-5-32-544";
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
 
 // Wine, by which this is tried where there is no Windows, keeps neither the
 // owner nor the rights of a pipe
@@ -23,19 +21,23 @@ fn wine() -> bool {
     unsafe { GetModuleHandleA(s!("ntdll.dll")).is_ok_and(|m| GetProcAddress(m, s!("wine_get_version")).is_some()) }
 }
 
-// what an administrator makes may be the group's
-async fn mine(name: &str) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-    if wine() {
-        return ClientOptions::new().open(name);
-    }
-    match connect(name, &me()?).await {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => connect(name, ADMINISTRATORS).await,
-        r => r,
-    }
+// both ends of a pipe that is this account's, whatever its rights: the
+// service's own is the system's to make
+async fn both_ends(name: &str) -> (NamedPipeServer, NamedPipeClient) {
+    let who = me().unwrap();
+    let rights = Rights::of(&format!("O:{who}D:(A;;GA;;;{who})")).unwrap();
+    let mut sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: rights.0 .0, bInheritHandle: false.into() };
+    // SAFETY: the attributes and the descriptor in them outlive the call
+    let b = unsafe { ServerOptions::new().create_with_security_attributes_raw(name, &mut sa as *mut _ as *mut _) }.unwrap();
+    let a = if wine() { ClientOptions::new().open(name) } else { connect(name, &who).await }.unwrap();
+    b.connect().await.unwrap();
+    (b, a)
 }
 
+// The service's end is the system's alone to make, whoever asks. Who gets in at
+// the other: tests/real.rs, where the service runs
 #[tokio::test]
-async fn the_pipe_is_for_its_people_and_only_the_service_has_its_ends() {
+async fn nobody_but_the_system_opens_the_services_door() {
     let who = me().unwrap();
     assert!(is_person(&who), "{who}");
     if wine() {
@@ -43,37 +45,12 @@ async fn the_pipe_is_for_its_people_and_only_the_service_has_its_ends() {
         return;
     }
     let name = format!(r"\\.\pipe\commonty-adapter-test-{}", std::process::id());
-    let mut door = Door::open(&name, &who).unwrap();
-    // the name is taken: neither a second service nor another program has it
-    assert!(Door::open(&name, &who).is_err());
-    let e = ServerOptions::new().create(&name).expect_err("a person makes another end of the pipe");
-    assert_eq!(e.raw_os_error(), Some(5), "{e}");
-    // nor does one that asks for more than to read and write get in
-    assert!(ClientOptions::new().open(&name).is_err());
-
-    let n = name.clone();
-    let app = tokio::spawn(async move {
-        let mut s = mine(&n).await.unwrap();
-        s.write_all(b"ping").await.unwrap();
-        let mut b = [0; 4];
-        s.read_exact(&mut b).await.unwrap();
-        b
-    });
-    let mut s = door.accept().await.unwrap();
-    let mut b = [0; 4];
-    s.read_exact(&mut b).await.unwrap();
-    s.write_all(&b).await.unwrap();
-    assert_eq!(&app.await.unwrap(), b"ping");
-
+    const INVALID_OWNER: i32 = 1307;
+    assert_eq!(Door::open(&name, &who).err().and_then(|e| e.raw_os_error()), Some(INVALID_OWNER));
     // a pipe that is not the system's is not taken for the service's
+    let _other = ServerOptions::new().create(&name).unwrap();
     let e = connect(&name, commonty_adapter::pipe::SYSTEM).await.unwrap_err();
-    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
-    drop((door, s));
-
-    // one set up for somebody else
-    let other = "S-1-5-21-1-2-3-1001".to_string();
-    let _door = Door::open(&name, &other).unwrap();
-    assert_eq!(mine(&name).await.unwrap_err().raw_os_error(), Some(5));
+    assert_eq!((e.kind(), e.raw_os_error()), (std::io::ErrorKind::PermissionDenied, None));
 }
 
 // both ways at once, as a network is used: a pipe opened for one at a time
@@ -81,9 +58,7 @@ async fn the_pipe_is_for_its_people_and_only_the_service_has_its_ends() {
 #[tokio::test(flavor = "multi_thread")]
 async fn packets_go_both_ways_at_once() {
     let name = format!(r"\\.\pipe\commonty-adapter-both-{}", std::process::id());
-    let mut door = Door::open(&name, &me().unwrap()).unwrap();
-    let app = tokio::spawn(async move { mine(&name).await.unwrap() });
-    let (b, a) = (door.accept().await.unwrap(), app.await.unwrap());
+    let (b, a) = both_ends(&name).await;
     let ((atx, arx), (btx, brx)) = (mpsc::channel(64), mpsc::channel(64));
     let ((agot, mut ga), (bgot, mut gb)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
     tokio::spawn(carry(a, arx, move |p| drop(agot.send(p))));

@@ -2,13 +2,18 @@
 //! as administrator, on a machine there to be changed (COMMONTY_ADAPTER_REAL=1)
 #![cfg(windows)]
 use commonty_adapter::ask::{join, Why};
-use commonty_adapter::pipe::me;
+use commonty_adapter::pipe::{connect, me, NAME, SYSTEM};
 use commonty_adapter::{carry, Plan};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs, UdpSocket};
 use std::process::Command;
 use std::time::{Duration, Instant};
+use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
 use tokio::sync::mpsc;
 
+mod people;
+use people::{administrator, block_on, Somebody, Token, LOW};
+
+const DENIED: i32 = 5;
 const ME: &str = "fd5a:1111:2222::abc";
 const PEER: &str = "fd5a:1111:2222::9";
 const ME4: Ipv4Addr = Ipv4Addr::new(100, 99, 1, 2);
@@ -95,16 +100,83 @@ fn until(what: &str, f: impl Fn() -> bool) {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn every_program_reaches_the_network_and_nothing_stays_after() {
-    if std::env::var_os("COMMONTY_ADAPTER_REAL").is_none_or(|v| v != "1") {
+fn real() -> bool {
+    let is = std::env::var_os("COMMONTY_ADAPTER_REAL").is_some_and(|v| v == "1");
+    if !is {
         eprintln!("skipped: COMMONTY_ADAPTER_REAL is not 1");
+    }
+    is
+}
+
+// what the person's program says it ended with when all of it held: one that
+// skipped would end with 0
+const HELD: u32 = 42;
+
+// The service is set up by an administrator, and used by the same person's
+// program without an administrator's rights, as the app runs
+#[test]
+fn every_program_reaches_the_network_and_nothing_stays_after() {
+    if !real() {
         return;
     }
+    assert!(administrator(None), "this runs as administrator");
     let plan = Plan::of(ME.parse().unwrap(), Some(ME4)).unwrap();
-    assert!(matches!(join(&plan).await, Err(Why::NotSetUp)));
+    assert!(matches!(block_on(join(&plan)), Err(Why::NotSetUp)));
     let who = me().unwrap();
     program(&["install", &who]);
+    who_gets_in(&plan);
+    assert_eq!(Token::own().ordinary().runs("the_persons_program_without_an_administrators_rights"), HELD);
+
+    // the app gone: adapter, routes and names with it
+    until("the adapter goes", || shell("Get-NetAdapter -IncludeHidden -Name 'Commonty*' -ErrorAction SilentlyContinue").is_empty());
+    until("the names go", || shell("Get-DnsClientNrptRule | Where-Object Namespace -eq '.internal'").is_empty());
+    program(&["remove", &who]);
+    assert!(!std::path::Path::new(r"C:\Program Files\Commonty Network").exists());
+    assert!(shell("Get-Service CommontyNetwork -ErrorAction SilentlyContinue").is_empty());
+}
+
+// at the pipe of the service that runs, with a token of each kind
+fn who_gets_in(plan: &Plan) {
+    let own = Token::own();
+    let (ordinary, low) = (own.ordinary(), own.ordinary().at(LOW));
+    assert!(administrator(Some(&own)) && !administrator(Some(&ordinary)) && !administrator(Some(&low)));
+    let somebody = Somebody::new();
+    let other = somebody.token();
+    assert!(!administrator(Some(&other)));
+
+    let open = || block_on(connect(NAME, SYSTEM)).map(drop).map_err(|e| e.raw_os_error());
+    // the service started by the person, and its one more end made each time
+    drop(ordinary.acts(|| block_on(join(plan))).unwrap());
+    for (what, t) in [("with an administrator's rights", &own), ("without", &ordinary), ("again", &ordinary)] {
+        assert_eq!(t.acts(open), Ok(()), "{what}");
+    }
+    for (what, t) in [("another person of the computer", &other), ("a program at low integrity", &low)] {
+        assert_eq!(t.acts(open), Err(Some(DENIED)), "{what}");
+        // nor to read alone, which would take up an end
+        let e = t.acts(|| block_on(async { ClientOptions::new().write(false).open(NAME) }).map(drop).map_err(|e| e.raw_os_error()));
+        assert_eq!(e, Err(Some(DENIED)), "{what}, to read");
+    }
+    assert!(matches!(other.acts(|| block_on(join(plan))), Err(Why::NotSetUp)), "nor does another person start it");
+    // whoever they are, they make no end of it
+    for t in [&own, &ordinary, &other, &low] {
+        assert!(t.acts(|| block_on(async { ServerOptions::new().create(NAME) }).is_err()));
+    }
+}
+
+#[test]
+fn the_persons_program_without_an_administrators_rights() {
+    // started by the test above, with a token it made
+    if !real() || administrator(None) {
+        return;
+    }
+    assert!(!commonty_adapter::place::anothers(&me().unwrap()).unwrap());
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(the_network_for_every_program());
+    std::process::exit(HELD as i32);
+}
+
+async fn the_network_for_every_program() {
+    let plan = Plan::of(ME.parse().unwrap(), Some(ME4)).unwrap();
     let defaults = || shell("(Get-NetRoute -DestinationPrefix '0.0.0.0/0','::/0' -ErrorAction SilentlyContinue | Sort-Object ifIndex | Out-String)");
     let before = defaults();
 
@@ -145,16 +217,6 @@ async fn every_program_reaches_the_network_and_nothing_stays_after() {
     tx.send(give(&mut p, [8, 8, 8, 8])).await.unwrap();
     assert!(s.recv_from(&mut [0; 100]).is_err(), "a packet that says it is from the internet");
 
-    // the app gone, however it went: adapter, routes and names with it
     carried.abort();
     let _ = carried.await;
-    tokio::task::spawn_blocking(move || {
-        until("the adapter goes", || shell("Get-NetAdapter -IncludeHidden -Name 'Commonty*' -ErrorAction SilentlyContinue").is_empty());
-        until("the names go", || shell("Get-DnsClientNrptRule | Where-Object Namespace -eq '.internal'").is_empty());
-        program(&["remove", &who]);
-        assert!(!std::path::Path::new(r"C:\Program Files\Commonty Network").exists());
-        assert!(shell("Get-Service CommontyNetwork -ErrorAction SilentlyContinue").is_empty());
-    })
-    .await
-    .unwrap();
 }

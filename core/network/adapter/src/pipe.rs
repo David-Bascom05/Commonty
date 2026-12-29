@@ -108,7 +108,15 @@ impl Door {
     }
 
     pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
-        self.next.connect().await?;
+        // whoever opened it and was gone before it was listened at: it is made
+        // ready for another, or nobody would get in any more
+        const GONE: i32 = 232;
+        while let Err(e) = self.next.connect().await {
+            if e.raw_os_error() != Some(GONE) {
+                return Err(e);
+            }
+            self.next.disconnect()?;
+        }
         // the next end before this one is handed on, so the name is never free
         let next = end(&self.name, &self.rights, false)?;
         Ok(std::mem::replace(&mut self.next, next))

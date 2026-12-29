@@ -205,9 +205,12 @@ pub fn is_person(sid: &str) -> bool {
 /// Who may use the service's pipe: the person it was set up for, to read and
 /// write and no more. What they get leaves out making another end of the pipe
 /// (0x4), with which one of them could answer another in the service's place.
+/// It is the system's own: named, as what a service makes is otherwise the
+/// administrators' as a group, and only the system can name it. A program of
+/// theirs that Windows keeps at a low integrity level neither reads nor writes.
 pub fn pipe_rights(who: &str) -> String {
     let theirs = if is_person(who) { format!("(A;;0x12019b;;;{who})") } else { String::new() };
-    format!("D:P(A;;GA;;;SY){theirs}")
+    format!("O:SYD:P(A;;GA;;;SY){theirs}S:(ML;;NRNWNX;;;ME)")
 }
 
 /// Who may do what with the service: the same person may start it and ask
@@ -337,9 +340,9 @@ mod tests {
             assert!(!is_person(no), "{no}");
         }
         for no in ["S-1-1-0", "S-1-5-21-1-2-3-4)(A;;GA;;;WD"] {
-            assert_eq!((pipe_rights(no).as_str(), service_rights(no).as_str()), ("D:P(A;;GA;;;SY)", "D:P(A;;GA;;;SY)(A;;GA;;;BA)"));
+            assert_eq!((pipe_rights(no).as_str(), service_rights(no).as_str()), ("O:SYD:P(A;;GA;;;SY)S:(ML;;NRNWNX;;;ME)", "D:P(A;;GA;;;SY)(A;;GA;;;BA)"));
         }
-        assert_eq!(pipe_rights(&me), format!("D:P(A;;GA;;;SY)(A;;0x12019b;;;{me})"));
+        assert_eq!(pipe_rights(&me), format!("O:SYD:P(A;;GA;;;SY)(A;;0x12019b;;;{me})S:(ML;;NRNWNX;;;ME)"));
         assert_eq!(service_rights(&me), format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPRC;;;{me})"));
     }
 }

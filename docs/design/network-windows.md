@@ -47,8 +47,9 @@ adapter; the rule for names stays until its next start, and until then
 
 The Windows account of the one person it was set up for, by the pipe's
 permissions, which Windows enforces: no other account on the computer, no
-other computer, no program Windows runs in a sandbox. Only the
-account of a person is taken at the set-up, never a group.
+other computer, no program Windows runs in a sandbox or at a low integrity level.
+Only the account of a person is taken at the set-up, never a group. The app
+itself runs without an administrator's rights.
 
 **One person of a computer.** The adapters and the rule for names are the whole
 computer's. A second person who could ask as well could take the first one's
@@ -59,7 +60,7 @@ too. It is free again when that person removes the app, or their account is take
 off the computer.
 
 The app checks the other end too: the pipe must belong to Windows' own system
-account. A program that took the name first gets nothing, and nobody who may
+account, which the service names as its owner and nobody else can. A program that took the name first gets nothing, and nobody who may
 use the pipe can make another end of it and answer in the service's place.
 
 **What this does not stop, plainly.** Windows tells the service whose program
@@ -124,7 +125,9 @@ the network works there by address, not by name.
 | packets put in as from the internet or this computer, or taken for elsewhere | `packets_are_between_this_computer_and_its_network_alone`; `tests/real.rs` |
 | a second person of the computer takes the first one's range or names | `it_is_set_up_for_one_person_and_taken_away_whole`; the pipe's permissions below |
 | other files put in the place of ours after the administrator's yes; another driver file | `replaced_after_the_yes`, in the same test: the program stopped at its first step, its files swapped |
-| another account uses the pipe; a program poses as the service | `the_pipe_is_for_its_people_and_only_the_service_has_its_ends` |
+| another account, or a program at low integrity, uses the pipe or makes an end of it | `who_gets_in` (`tests/real.rs`): the running service asked with a token of each kind |
+| the app has no administrator's rights, and it must work | `the_persons_program_without_an_administrators_rights`: the whole network, by a program without them |
+| a program poses as the service | `nobody_but_the_system_opens_the_services_door` |
 | a group, or a text that adds permissions, given as the account | `only_people_are_let_in_and_nothing_else_gets_into_the_rights` |
 | something stays when the app ends, or after removal | `every_program_reaches_the_network_and_nothing_stays_after`, `it_is_set_up_for_one_person_and_taken_away_whole` |
 
