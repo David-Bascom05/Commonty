@@ -319,6 +319,10 @@ pub struct Parts {
     // the sitting whose keep records are being signed, and one more: they
     // are counted from 0; 0: none
     keeping: std::sync::atomic::AtomicU64,
+    // the account's box keys as this sitting knows them, and whether the
+    // admin's is being looked after (box_keys.rs, control.rs)
+    pub(crate) box_keys: Mutex<crate::box_keys::Known>,
+    pub(crate) admin_looking: std::sync::atomic::AtomicBool,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
     // never from the disk. None for a file that could not be read: unknown,
@@ -723,6 +727,8 @@ impl Device {
             sender: Default::default(),
             homes_short: Default::default(),
             keeping: Default::default(),
+            box_keys: Default::default(),
+            admin_looking: Default::default(),
             status_files: Mutex::new(StatusFiles { unread: Some(None) }),
             lost: Default::default(),
             views: Default::default(),
@@ -1446,11 +1452,13 @@ impl Device {
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
         let (asked, began) = (now(), std::time::Instant::now());
+        let (mut keys_before, mut told, mut took_in) = (None, false, false);
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
             }
             client.keeps_elsewhere = true;
+            keys_before = self.box_keys_before(client);
             client.sync_take()
         })?;
         steps.done("taken in");
@@ -1460,6 +1468,8 @@ impl Device {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
                 Some(Ok(done)) => {
                     whole = done.whole;
+                    took_in = done.took_in();
+                    told = took_in && done.published > 0;
                     self.note_heard_whole(whole, began);
                     if done.took_in() && !self.giving.left_calls() {
                         self.took_in(asked);
@@ -1476,7 +1486,13 @@ impl Device {
         // asked before the feed follows with it, nobody kept from the client
         #[cfg(target_os = "android")]
         self.push_handle();
-        let after = self.client_away(wait, |client| self.after_sync(client))?;
+        let after = self.client_away(wait, |client| {
+            let out = self.after_sync(client);
+            if out.is_ok() && !reading_only {
+                self.box_keys_synced(client, keys_before, told, took_in);
+            }
+            out
+        })?;
         steps.done("after it");
         // asks the users service: the client is back
         if let (Ok(_), Ok(view)) = (&after, self.read_copy()) {
@@ -1496,6 +1512,7 @@ impl Device {
         steps.done("services");
         if after.is_ok() {
             self.sign_keeps_behind();
+            self.admin_key_behind();
         }
         Some(after.map(|_| whole))
     }
