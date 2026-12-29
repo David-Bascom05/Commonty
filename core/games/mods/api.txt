@@ -34,6 +34,7 @@ crate: pub fn file_name_of(url: &str) -> Option<String>
 crate: pub fn sha256(bytes: &[u8]) -> String
 crate: pub fn with_dependencies(first: &str, pick: &mut dyn FnMut(&str) -> Picked) -> Result<Vec<File>, Error>
 crate: pub mod ficsit
+crate: pub mod hangar
 crate: pub mod modrinth
 crate: pub mod named
 crate: pub mod thunderstore
@@ -50,6 +51,11 @@ crate::ficsit: pub fn reference_ok(r: &str) -> bool
 crate::ficsit: pub fn search(answer: &Value, build: &str) -> Result<Vec<Found>, Error>
 crate::ficsit: pub fn search_url(q: &str) -> String
 crate::ficsit: pub type Mods = BTreeMap<String, Mod>
+crate::hangar: pub const API: &str
+crate::hangar: pub fn pick(project: &str, answer: &Value, game: Option<&str>) -> Result<(File, Vec<String>), Error>
+crate::hangar: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
+crate::hangar: pub fn search_url(q: &str, game: Option<&str>) -> String
+crate::hangar: pub fn versions_url(project: &str) -> Option<String>
 crate::modrinth: pub fn against(versions: &Value, loader: &str, game_version: &str, held: &str) -> std::cmp::Ordering
 crate::modrinth: pub fn file_url(sha512: &str) -> String
 crate::modrinth: pub fn pick(project: &str, versions: &Value, loader: &str, game_version: &str) -> Result<(File, Vec<String>), Error>
