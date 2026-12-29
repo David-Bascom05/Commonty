@@ -84,6 +84,7 @@ fn wants_of(v: &Video, name: String, still: Option<String>, wants: &mut Vec<Want
     wants.push(Want {
         name: format!("{name}.{}", v.container),
         version: format!("{}.1", v.content),
+        thing: None,
         size: v.size,
         about: json!({ "length": v.duration_ms, "sound": sound }),
         from: From::Read(Box::new(read), Box::new(small)),
@@ -96,6 +97,6 @@ fn wants_of(v: &Video, name: String, still: Option<String>, wants: &mut Vec<Want
         names.insert(named.clone());
         let from = stored.clone();
         let made = move |d: &Device| Ok(vec![(WHOLE.to_string(), crate::movies::subtitle_of(d, &from)?)]);
-        wants.push(Want { name: named, version: format!("{stored}.1"), size: 100 << 10, about: json!({ "language": language }), from: From::Made(Box::new(made)) });
+        wants.push(Want { name: named, version: format!("{stored}.1"), thing: None, size: 100 << 10, about: json!({ "language": language }), from: From::Made(Box::new(made)) });
     }
 }

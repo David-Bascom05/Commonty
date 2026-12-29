@@ -10,6 +10,14 @@ use commonty_app_device::testing::links::*;
 use commonty_photos_core::exif;
 use serde_json::{json, Value};
 
+/// Where a photo's original is kept.
+fn with_name(d: &Device, id: &str) -> String {
+    let p = crate::photos::library_of(d).unwrap();
+    let id = commonty_photos_core::fingerprint::parse(id).unwrap();
+    let content = p.read().get(&id, false).unwrap().content.clone();
+    format!("photos/o/{content}")
+}
+
 fn jpeg(shade: u8, place: bool) -> Vec<u8> {
     let img = image::RgbImage::from_fn(640, 480, |x, y| image::Rgb([x as u8, y as u8, shade]));
     let mut out = Vec::new();
@@ -188,12 +196,27 @@ fn a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were
     let at = |x: f32| img.get_pixel((img.width() as f32 * x) as u32, (img.height() as f32 * 0.45) as u32).0[0] as i32;
     assert!((at(0.44) - at(0.45)).abs() <= 4 && (at(0.90) - at(0.95)).abs() > 8);
 
-    // he takes one of his out: it leaves the link, with nobody opening Photos
+    // he adds a photo and a film that nobody can read, and one that all can, and
+    // takes one of his out: it leaves the link, with nobody opening Photos
+    let more = ravi.photos_add(vec![("torn.jpg".into(), jpeg(20, false), 1_700_000_700), ("torn.mp4".into(), [&film[..], b"torn"].concat(), 1_700_000_800), ("late.jpg".into(), jpeg(10, false), 1_700_000_900)]).unwrap();
+    put(ravi, &format!("photos/s/{}", id(&more, 1)), &jpeg(30, false));
+    for n in [0, 1] {
+        let name = with_name(ravi, &id(&more, n));
+        put(ravi, &name, b"torn");
+    }
+    sync(ravi);
+    ravi.photos(&json!({ "do": "sharedAdd", "album": album, "ids": [id(&more, 0), id(&more, 1), id(&more, 2)] })).unwrap();
     ravi.photos(&json!({ "do": "sharedRemove", "album": album, "ids": [id(&added, 0)] })).unwrap();
     until("what is taken out of the album leaves the link", || {
         ann.links_now();
-        (opened(w.site, &address, None).ok()?.0.items.len() == 2).then_some(())
+        let list = opened(w.site, &address, None).ok()?.0;
+        (list.items.len() == 3 && list.items.iter().all(|i| i.name != photo) && list.coming == 2).then_some(())
     });
+    let said = until("the two are named", || link(ann, &link_id).filter(|l| l["failed"].is_string()));
+    let said = said["failed"].as_str().unwrap().to_string();
+    assert!(said.starts_with("“2023-11-1") && said.contains(" and 1 more could not be read"), "{said}");
+    ravi.photos(&json!({ "do": "sharedRemove", "album": album, "ids": [id(&more, 0), id(&more, 1)] })).unwrap();
+    assert!(ready(ann, &link_id)["failed"].is_null());
 
     // he manages it for a while, and makes a link of his own
     org(json!({ "do": "setRole", "id": family, "person": him, "role": "admin", "pin": PIN }));

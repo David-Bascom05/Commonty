@@ -15,6 +15,7 @@ use commonty_photos_store::library::{read_original, Photos, MOST_READ};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 type Id = [u8; 32];
 
@@ -71,7 +72,7 @@ fn shared(device: &Device, album: &str) -> Result<(String, Vec<Want>), String> {
     let entries: Vec<&Value> = v["entries"].as_array().into_iter().flatten().collect();
     let theirs = |e: &&&Value| e["mine"] != true;
     let ids: Vec<&str> = entries.iter().filter(theirs).filter(|e| e["media"] == 1).filter_map(|e| e["id"].as_str()).collect();
-    let sizes = sizes(device, album, &ids)?;
+    let sizes = sizes(device, album, &ids);
     let lib = library_now(device)?;
     let lib = lib.read();
     let mut all: Vec<(i64, Id, &Value)> = entries.into_iter().filter_map(|e| Some((e["taken"].as_i64()?, e["id"].as_str().and_then(fingerprint::parse)?, e))).collect();
@@ -79,30 +80,37 @@ fn shared(device: &Device, album: &str) -> Result<(String, Vec<Want>), String> {
     let mut names = BTreeSet::new();
     let wants = all.into_iter().filter_map(|(_, id, e)| match e["mine"] == true {
         true => lib.get(&id, false).filter(|i| i.trashed.is_none() && !i.hidden).map(|i| want(&lib, i, &mut names)),
-        false => Some(theirs_as_given(album, e, sizes.get(e["id"].as_str()?).copied(), &mut names)),
+        false => Some(theirs_as_given(album, e, sizes.get(e["id"].as_str()?).cloned(), &mut names)),
     });
     Ok((title, wants.collect()))
 }
 
-/// How long each of these videos is: a few asked side by side the first time.
-fn sizes(device: &Device, album: &str, ids: &[&str]) -> Result<BTreeMap<String, u64>, String> {
+/// How long each of these videos is, or why it is not known: a few asked side
+/// by side the first time. Where none answers the rest is not asked now.
+fn sizes(device: &Device, album: &str, ids: &[&str]) -> BTreeMap<String, Result<u64, String>> {
+    let began = Instant::now();
     let mut out = BTreeMap::new();
     for some in ids.chunks(8) {
         let got: Vec<Result<u64, String>> = std::thread::scope(|s| {
             let asked: Vec<_> = some.iter().map(|id| s.spawn(|| device.shared_video_size(album, id))).collect();
             asked.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("a video could not be read".into()))).collect()
         });
-        for (id, n) in some.iter().zip(got) {
-            out.insert(id.to_string(), n?);
+        let none = got.iter().all(Result::is_err) && began.elapsed() > Duration::from_secs(20);
+        out.extend(some.iter().map(|id| id.to_string()).zip(got));
+        if none {
+            break;
         }
     }
-    Ok(out)
+    for id in ids {
+        out.entry(id.to_string()).or_insert_with(|| Err("a video could not be read".into()));
+    }
+    out
 }
 
 /// Another member's photo. An entry has no name: it is called by when it was
 /// taken. What it says of itself is a member's word and goes no further than
 /// these numbers and one of these endings.
-fn theirs_as_given(album: &str, e: &Value, size: Option<u64>, names: &mut BTreeSet<String>) -> Want {
+fn theirs_as_given(album: &str, e: &Value, size: Option<Result<u64, String>>, names: &mut BTreeSet<String>) -> Want {
     let (album, id) = (album.to_string(), e["id"].as_str().unwrap_or_default().to_string());
     let kind = e["kind"].as_str().unwrap_or_default().to_ascii_lowercase();
     let n = |k: &str| e[k].as_i64().unwrap_or(0);
@@ -110,6 +118,7 @@ fn theirs_as_given(album: &str, e: &Value, size: Option<u64>, names: &mut BTreeS
     let ((y, m, d), s) = (civil(at.div_euclid(86_400)), at.rem_euclid(86_400));
     let taken = format!("{y:04}-{m:02}-{d:02} {:02}.{:02}.{:02}", s / 3600, s / 60 % 60, s % 60);
     let version = format!("{id}.shared.1");
+    let thing = Some(id.clone());
     let mut about = json!({ "w": n("width"), "h": n("height") });
     let part = move |album: &str, id: &str, what: &str| format!("{album}/{what}/{id}");
     let tile = e["tile"].as_str().map(|t| part(&album, &format!("{id}-{t}"), "t"));
@@ -117,6 +126,11 @@ fn theirs_as_given(album: &str, e: &Value, size: Option<u64>, names: &mut BTreeS
     if let Some(size) = size {
         about["length"] = json!(n("duration"));
         let end = ["mp4", "mov", "m4v", "webm", "mkv", "avi"].into_iter().find(|x| *x == kind).unwrap_or("mp4");
+        // named to the person by the links, and nothing else waits for it
+        let size = match size {
+            Ok(n) => n,
+            Err(e) => return Want { name: free(format!("{taken}.{end}"), names), version, thing: thing.clone(), size: 0, about, from: From::Made(Box::new(move |_| Err(e.clone()))) },
+        };
         let (index, at) = (Arc::new(Mutex::new(None)), part(&album, &id, "m"));
         let read = move |d: &Device, from: u64, to: u64| {
             film(&index, size, &|from, len| {
@@ -124,7 +138,7 @@ fn theirs_as_given(album: &str, e: &Value, size: Option<u64>, names: &mut BTreeS
                 if got.total == size { Ok(got.bytes) } else { Err("it changed meanwhile".into()) }
             }, from, to)
         };
-        return Want { name: free(format!("{taken}.{end}"), names), version, size, about, from: From::Read(Box::new(read), Box::new(small)) };
+        return Want { name: free(format!("{taken}.{end}"), names), version, thing: thing.clone(), size, about, from: From::Read(Box::new(read), Box::new(small)) };
     }
     let end = match kind.as_str() {
         "jpg" | "jpeg" => Some("jpg"),
@@ -142,7 +156,7 @@ fn theirs_as_given(album: &str, e: &Value, size: Option<u64>, names: &mut BTreeS
         Ok(made)
     }));
     // about what a photo is, until it is made
-    Want { name: free(format!("{taken}.{}", end.unwrap_or("jpg")), names), version, size: 3 << 20, about, from }
+    Want { name: free(format!("{taken}.{}", end.unwrap_or("jpg")), names), version, thing: thing.clone(), size: 3 << 20, about, from }
 }
 
 /// A photo without its place, or an error.
@@ -200,7 +214,7 @@ fn want(lib: &Photos, i: &Item, names: &mut BTreeSet<String>) -> Want {
     };
     // the number at the end: how a photo is made ready for a link. Another way
     // is another version
-    Want { name: free(name, names), version: format!("{}.{}.1", hex::encode(id), edit.unwrap_or(0)), size: i.bytes, about, from }
+    Want { name: free(name, names), version: format!("{}.{}.1", hex::encode(id), edit.unwrap_or(0)), thing: Some(hex::encode(id)), size: i.bytes, about, from }
 }
 
 /// `IMG_1.jpg` twice in one album is two photos.
