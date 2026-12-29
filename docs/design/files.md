@@ -220,13 +220,17 @@ system's dialog, several or a folder into the folder chosen.
   is not saved.
 - One that is not saved is told with why, and can be tried again; the rest go on.
 - A lock or Stop ends it; what is saved stays.
-- On a phone: one file at a time, 500 MB at most.
+- On a phone: one file at a time, of any size. Its dialog gives a place without
+  a path, and nothing can be written beside that: a part of a file is there while
+  it comes. One that nobody will finish (Stop, a lock) is taken away again; if the
+  phone ends the app in the middle, it stays.
 
 | What could go wrong | What holds it | Test (`downloads.rs`) |
 |---|---|---|
 | a file's name leads out of the folder chosen | each part is made a plain name | `names_stay_inside_the_folder_chosen` |
 | a file of the computer is written over | the name is held before it is taken | `files_and_folders_are_saved_whole_and_over_nothing` |
 | half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
+| half a file stays on the phone | the place takes it away again unless it is whole | `into_a_place_without_a_path_a_file_is_saved_whole_or_not_at_all` |
 | a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
 | a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |
 

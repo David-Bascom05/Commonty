@@ -1500,10 +1500,6 @@ mod sitting_tests {
     }
 }
 
-// what a phone saves out of Files is all in memory
-#[cfg(any(target_os = "android", test))]
-const PHONE_MOST: u64 = 500 << 20;
-
 #[cfg(test)]
 mod phone_limits {
     // `read_whole` takes bytes. A bare number there reads like megabytes, and
@@ -1517,7 +1513,6 @@ mod phone_limits {
         for limit in limits {
             assert!(limit.chars().all(|c| c.is_ascii_uppercase() || c == '_'), "a phone may pick at most {limit} bytes: give the limit a name");
         }
-        assert_eq!(super::PHONE_MOST, 500 * 1024 * 1024);
     }
 }
 
@@ -1576,10 +1571,9 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(target_os = "android")]
         {
             let (Some(n), Some(name)) = (one, name) else { return Err("One file at a time on a phone".into()) };
-            let bytes = device.file_whole(n, PHONE_MOST)?;
-            return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
-                Err(e) if e != "not saved" => Err(e),
-                _ => device.uploads(),
+            return match commonty_app_device::android::save_place(&name, commonty_app_core::message::mime_for(&name))? {
+                Some(place) => device.download_given(n, place),
+                None => device.uploads(),
             };
         }
     }

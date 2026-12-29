@@ -126,6 +126,29 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     answer(json).map(|_| ())
 }
 
+/// A place for a large file, picked in the system's dialog: written part by
+/// part (downloads.rs). None: the person picked none
+pub fn save_place(name: &str, mime: &str) -> Result<Option<crate::downloads::Given>, String> {
+    let picked = match call("createFile", &serde_json::json!({ "name": name, "mime": mime }).to_string()) {
+        Err(e) if e == "not saved" => return Ok(None),
+        picked => picked?,
+    };
+    let uri = picked["uri"].as_str().ok_or("no place to save it")?.to_string();
+    let gone = uri.clone();
+    let remove = move || {
+        // the phone may take its time, and what lets go of the place does not wait
+        let uri = gone.clone();
+        std::thread::spawn(move || call("deleteFile", &uri).map_err(|e| eprintln!("half a file stays on the phone: {e}")));
+    };
+    Ok(Some(crate::downloads::Given::new(move || opened("writeFile", &uri), remove)))
+}
+
+// what the phone opened and let go of (Phone.kt): this file's alone, closed with it
+fn opened(how: &str, uri: &str) -> std::io::Result<std::fs::File> {
+    let fd = call(how, uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
+    Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+}
+
 /// The file `save` wrote last, in the app the person opens such files with
 pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
 
@@ -136,11 +159,7 @@ pub fn pick_files() -> Result<Vec<Picked>, String> {
     let list = picked["files"].as_array().cloned().unwrap_or_default();
     Ok(list.iter().filter_map(|f| {
         let (name, uri) = (f["name"].as_str()?, f["uri"].as_str()?.to_string());
-        Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || {
-            let fd = call("openFile", &uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
-            // the phone let go of it (Phone.kt): this file's alone, closed with it
-            Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
-        }))
+        Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || opened("openFile", &uri)))
     }).collect())
 }
 

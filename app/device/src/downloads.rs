@@ -7,12 +7,44 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
+
+type Open = Box<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>;
+
+/// A place the phone's dialog gave: no path, and nothing can be written beside
+/// it. So it holds a part of the file while that comes; a part that nobody
+/// will finish goes with this
+pub struct Given {
+    open: Open,
+    remove: Box<dyn Fn() + Send + Sync>,
+    whole: AtomicBool,
+}
+
+impl Given {
+    /// `open`: to write from its start, what was in it gone
+    pub fn new(open: impl Fn() -> std::io::Result<std::fs::File> + Send + Sync + 'static, remove: impl Fn() + Send + Sync + 'static) -> Given {
+        Given { open: Box::new(open), remove: Box::new(remove), whole: AtomicBool::new(false) }
+    }
+}
+
+impl Drop for Given {
+    fn drop(&mut self) {
+        if !*self.whole.get_mut() { (self.remove)(); }
+    }
+}
+
+#[derive(Clone)]
+enum To {
+    Path(PathBuf),
+    Given(Arc<Given>),
+}
 
 #[derive(Clone)]
 struct Job {
     name: String,
-    to: PathBuf,
+    to: To,
     size: u64,
     time: u64,
     // the person chose this very name in the dialog, which asked about one there
@@ -115,28 +147,27 @@ impl Drop for Part {
     }
 }
 
-// written beside its place, then put there: never half a file under its name
+fn said(e: std::io::Error) -> String {
+    e.to_string()
+}
+
 fn save(s: &Sitting, round: u64, job: &Job) -> Result<(), String> {
-    let said = |e: std::io::Error| e.to_string();
-    let c = s.device().read_copy()?;
-    let at = persons_file(&c, &job.name)?;
-    let mut from = c.reader(&at).map_err(|e| e.to_string())?;
-    let dir = job.to.parent().ok_or("no such folder")?;
+    let to = match &job.to {
+        To::Path(to) => to,
+        To::Given(place) => {
+            let mut file = (place.open)().map_err(said)?;
+            write(s, round, job, &mut file)?;
+            // a cloud app on the phone gives a stream, which has no disk to ask
+            if file.metadata().is_ok_and(|m| m.is_file()) { file.sync_all().map_err(said)?; }
+            place.whole.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+    };
+    // written beside its place, then put there: never half a file under its name
+    let dir = to.parent().ok_or("no such folder")?;
     std::fs::create_dir_all(dir).map_err(said)?;
     let mut part = Part::new(dir).map_err(said)?;
-    let mut buf = vec![0; 1 << 20];
-    loop {
-        // stopped, or locked
-        if s.memory(|o: &mut Out| o.round == round) != Some(true) {
-            return Err("stopped".into());
-        }
-        let n = from.read(&mut buf).map_err(said)?;
-        if n == 0 {
-            break;
-        }
-        part.file.write_all(&buf[..n]).map_err(said)?;
-        s.memory(|o: &mut Out| o.now += n as u64);
-    }
+    write(s, round, job, &mut part.file)?;
     // a disk that keeps no such date still keeps the file
     if let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(job.time)) {
         let _ = part.file.set_modified(t);
@@ -145,15 +176,34 @@ fn save(s: &Sitting, round: u64, job: &Job) -> Result<(), String> {
     part.file.sync_all().map_err(said)?;
     if !job.over {
         // held for this file, then taken: never over another
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&job.to).map_err(said)?;
+        std::fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(said)?;
     }
-    std::fs::rename(&part.at, &job.to).map_err(|e| {
+    std::fs::rename(&part.at, to).map_err(|e| {
         if !job.over {
-            let _ = std::fs::remove_file(&job.to);
+            let _ = std::fs::remove_file(to);
         }
         said(e)
     })?;
     Ok(())
+}
+
+fn write(s: &Sitting, round: u64, job: &Job, to: &mut std::fs::File) -> Result<(), String> {
+    let c = s.device().read_copy()?;
+    let at = persons_file(&c, &job.name)?;
+    let mut from = c.reader(&at).map_err(|e| e.to_string())?;
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        // stopped, or locked
+        if s.memory(|o: &mut Out| o.round == round) != Some(true) {
+            return Err("stopped".into());
+        }
+        let n = from.read(&mut buf).map_err(said)?;
+        if n == 0 {
+            return Ok(());
+        }
+        to.write_all(&buf[..n]).map_err(said)?;
+        s.memory(|o: &mut Out| o.now += n as u64);
+    }
 }
 
 fn run(s: &Sitting) {
@@ -193,7 +243,7 @@ impl Device {
         let things: Vec<(&str, u64, u64)> = l["things"].as_array().into_iter().flatten()
             .filter_map(|t| Some((t["name"].as_str()?, t["size"].as_u64()?, t["time"].as_u64()?))).collect();
         let empty: Vec<&str> = l["folders"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let mut taken: BTreeSet<String> = out(self, |o| o.jobs.iter().map(|j| key(&j.to)).collect())?;
+        let mut taken: BTreeSet<String> = out(self, |o| o.jobs.iter().filter_map(|j| if let To::Path(to) = &j.to { Some(key(to)) } else { None }).collect())?;
         let mut jobs = Vec::new();
         for name in names {
             let bare = name.trim_end_matches('/');
@@ -203,7 +253,7 @@ impl Device {
             taken.insert(key(&top));
             if !folder {
                 let (n, size, time) = things.iter().find(|t| t.0 == name).ok_or_else(|| format!("{name}: no such file"))?;
-                jobs.push(Job { name: n.to_string(), to: top, size: *size, time: *time, over: false });
+                jobs.push(Job { name: n.to_string(), to: To::Path(top), size: *size, time: *time, over: false });
                 continue;
             }
             std::fs::create_dir_all(&top).map_err(|e| e.to_string())?;
@@ -222,7 +272,7 @@ impl Device {
                 let (dir, file) = (to.parent().unwrap_or(&top), to.file_name().unwrap_or_default().to_string_lossy());
                 let to = free(dir, &file, false, &taken);
                 taken.insert(key(&to));
-                jobs.push(Job { name: n.to_string(), to, size: *size, time: *time, over: false });
+                jobs.push(Job { name: n.to_string(), to: To::Path(to), size: *size, time: *time, over: false });
             }
         }
         self.downloads_go(jobs)
@@ -230,6 +280,15 @@ impl Device {
 
     /// One file saved as the very place the person chose
     pub fn download_as(&self, name: &str, to: PathBuf) -> Result<Value, String> {
+        self.download_to(name, To::Path(to))
+    }
+
+    /// The same, where the phone's dialog gave a place without a path
+    pub fn download_given(&self, name: &str, to: Given) -> Result<Value, String> {
+        self.download_to(name, To::Given(Arc::new(to)))
+    }
+
+    fn download_to(&self, name: &str, to: To) -> Result<Value, String> {
         let l = self.files(&crate::files::Action::List {})?;
         let t = l["things"].as_array().into_iter().flatten().find(|t| t["name"] == name).ok_or_else(|| format!("{name}: no such file"))?;
         let job = Job { name: name.into(), to, size: t["size"].as_u64().unwrap_or(0), time: t["time"].as_u64().unwrap_or(0), over: true };
@@ -320,6 +379,41 @@ mod tests {
         all
     }
 
+    // as a phone gives it: a place to write to, no path. A part of a file goes
+    // once nobody will finish it, and never a whole one
+    #[test]
+    fn into_a_place_without_a_path_a_file_is_saved_whole_or_not_at_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let film: Vec<u8> = (0..9_000_000u32).map(|i| (i % 251) as u8).collect();
+        put(&d, &[("film.mkv", &film), ("a.txt", b"a")]);
+        let at = tmp.path().join("given");
+        let given = |full: Arc<AtomicBool>| {
+            std::fs::write(&at, "").unwrap();
+            let (to, gone) = (at.clone(), at.clone());
+            let open = move || if full.load(Ordering::Relaxed) { std::fs::OpenOptions::new().write(true).open("/dev/full") } else { std::fs::File::create(&to) };
+            Given::new(open, move || drop(std::fs::remove_file(&gone)))
+        };
+        let full = Arc::new(AtomicBool::new(false));
+        d.download_given("film.mkv", given(full.clone())).unwrap();
+        assert_eq!((quiet(&d)["done"].clone(), std::fs::read(&at).unwrap() == film), (json!(1), true));
+        // no room: told, and tried again at the same place
+        full.store(true, Ordering::Relaxed);
+        d.download_given("a.txt", given(full.clone())).unwrap();
+        assert_eq!((quiet(&d)["missing"].clone(), at.exists()), (json!(1), true));
+        full.store(false, Ordering::Relaxed);
+        d.downloads_retry().unwrap();
+        assert_eq!((quiet(&d)["missing"].clone(), std::fs::read(&at).unwrap()), (json!(0), b"a".to_vec()));
+        // not tried again, or locked: nothing is left there
+        for locked in [false, true] {
+            full.store(true, Ordering::Relaxed);
+            d.download_given("a.txt", given(full.clone())).unwrap();
+            quiet(&d);
+            if locked { d.lock(Why::Asked) } else { d.downloads_stop().map(drop).unwrap() }
+            assert!(!at.exists(), "locked {locked}");
+        }
+    }
+
     // whole, dated, its empty folders too, and beside what is there already
     #[test]
     fn files_and_folders_are_saved_whole_and_over_nothing() {
@@ -374,7 +468,7 @@ mod tests {
         std::fs::create_dir(&into).unwrap();
         std::fs::write(tmp.path().join("wall"), "").unwrap();
         // a folder that is a file: nothing can be saved in it
-        let job = |name: &str, to: PathBuf| Job { name: name.into(), to, size: 1, time: 1, over: false };
+        let job = |name: &str, to: PathBuf| Job { name: name.into(), to: To::Path(to), size: 1, time: 1, over: false };
         d.downloads_go(vec![job("a", tmp.path().join("wall/a")), job("b", into.join("b"))]).unwrap();
         let v = quiet(&d);
         assert_eq!((&v["done"], &v["missing"], &v["failed"][0]["name"]), (&json!(1), &json!(1), &json!("a")), "{v}");

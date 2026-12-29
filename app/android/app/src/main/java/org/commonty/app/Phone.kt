@@ -157,6 +157,39 @@ object Phone {
         }
     }
 
+    // A place for a file, picked in the system's dialog; written to by `writeFile`.
+    // Only Rust sees it, not the window
+    @JvmStatic
+    fun createFile(context: Context, what: String): String {
+        val file = JSONObject(what)
+        val mime = file.getString("mime")
+        val uri = ask(ActivityResultContracts.CreateDocument(mime), file.getString("name")).getOrElse { return failure(it.message) }
+            ?: return failure("not saved")
+        saved = uri to mime
+        return JSONObject().put("uri", uri.toString()).toString()
+    }
+
+    // It, to write from its start; Rust closes it
+    @JvmStatic
+    fun writeFile(context: Context, uri: String): String = descriptor(context, uri, "wt")
+
+    // Half a file nobody will finish
+    @JvmStatic
+    fun deleteFile(context: Context, uri: String): String =
+        try {
+            if (android.provider.DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(uri))) ok() else failure("it stays there")
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
+    private fun descriptor(context: Context, uri: String, mode: String): String =
+        try {
+            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), mode)
+            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
     // the file written last, and what it is
     @Volatile
     private var saved: Pair<Uri, String>? = null
@@ -202,13 +235,7 @@ object Phone {
 
     // A picked file, opened to be read: {"fd": n}, Rust's from here on
     @JvmStatic
-    fun openFile(context: Context, uri: String): String =
-        try {
-            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
-            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
-        } catch (e: Exception) {
-            failure(e.message)
-        }
+    fun openFile(context: Context, uri: String): String = descriptor(context, uri, "r")
 
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic

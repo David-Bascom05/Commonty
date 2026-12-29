@@ -137,6 +137,7 @@ crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
+crate::android: pub fn save_place(name: &str, mime: &str) -> Result<Option<crate::downloads::Given>, String>
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
 crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn test_run() -> bool
@@ -429,14 +430,19 @@ crate::devkey: pub fn sealed_with_passwords_keys(dir: &Path) -> bool
 crate::devkey: pub struct HeldKey(FileDeviceKey)
 crate::downloads: impl Device
 crate::downloads: impl Device :: pub fn download_as(&self, name: &str, to: PathBuf) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn download_given(&self, name: &str, to: Given) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn download_into(&self, names: &[String], into: &Path) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn downloads(&self) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn downloads_retry(&self) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn downloads_stop(&self) -> Result<Value, String>
+crate::downloads: impl Drop for Given
 crate::downloads: impl Drop for Part
+crate::downloads: impl Given
+crate::downloads: impl Given :: pub fn new(open: impl Fn() -> std::io::Result<std::fs::File> + Send + Sync + 'static, remove: impl Fn() + Send + Sync + 'static) -> Given
 crate::downloads: impl OfSitting for Out
 crate::downloads: impl Part
 crate::downloads: pub fn file_name(name: &str) -> String
+crate::downloads: pub struct Given
 crate::emoji: impl Device
 crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value, String>
 crate::emoji: impl Device :: pub fn emoji_picture(&self, id: &str) -> Result<(String, Vec<u8>), String>
