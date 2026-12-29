@@ -55,6 +55,11 @@ impl Server {
         std::fs::create_dir_all(&layout.server)?;
         let console = Console::with_log(layout.state.join("game.log"))?;
         let folder = Folder::open(&layout.server)?;
+        match crate::mods::undo(&folder) {
+            Ok(true) => console.push("== mods a change of a mod was cut off: the one before is back, so add the new one again"),
+            Ok(false) => {}
+            Err(e) => console.push(&format!("== mods a change of a mod was cut off and is not undone: {e}")),
+        }
         Ok(Server {
             spec,
             layout,
@@ -199,6 +204,12 @@ impl Server {
         }
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
+        }
+        // after the settings, which name the world
+        if self.spec.game.mods.as_ref().is_some_and(|m| m.kind == commonty_games_core::catalogue::Lies::Packs) {
+            for p in crate::packs::tell(&self.folder) {
+                self.console.push(&format!("== mods {p}"));
+            }
         }
         if let Some(enable) = self.spec.game.rcon.as_ref().and_then(|r| r.enable.as_ref()) {
             for p in files::rewrite_all(&self.folder, enable, &env) {

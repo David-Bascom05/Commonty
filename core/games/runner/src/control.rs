@@ -39,7 +39,7 @@ pub enum Request {
     Mods,
     ModInstall { name: String, bytes_b64: String },
     // one of any size, a piece at a time; the last says the whole's sha256
-    ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
+    ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool, #[serde(default)] over: bool },
     // one the game fetches itself, by its id at the catalogue's site; `names`
     // as its page says it goes by in the game. Not `id`: that is the request's own
     ModId { #[serde(rename = "mod")] id: String, #[serde(default)] title: String, #[serde(default)] names: Vec<String> },
@@ -262,8 +262,9 @@ impl Control {
     }
 
     /// A piece of a mod coming in at `offset`; the last one, with the whole's
-    /// sha256, puts it in the mod folder.
-    fn mod_write(&self, name: &str, offset: u64, bytes_b64: &str, sha256: Option<&str>, replace: bool) -> Result<Value, String> {
+    /// sha256, puts it in the mod folder. `replace`: one added here, and one
+    /// a person laid there themselves
+    fn mod_write(&self, name: &str, offset: u64, bytes_b64: &str, sha256: Option<&str>, replace: (bool, bool)) -> Result<Value, String> {
         let io = |e: std::io::Error| e.to_string();
         let m = self.mods_of()?;
         let _one = self.incoming.lock().unwrap();
@@ -279,7 +280,7 @@ impl Control {
                 return Err("the mod did not come whole: its hash is another".to_string());
             }
             f.rewind().map_err(io)?;
-            mods::install_from(&self.server.folder, m, name, f, replace).map_err(io)
+            mods::install_over(&self.server.folder, m, name, f, replace.0, replace.1).map_err(io)
         })();
         let _ = self.transfer.remove(MOD);
         let put = put?;
@@ -343,7 +344,7 @@ impl Control {
             // `pieces`: it takes mods with mod-write; `files`: as the
             // catalogue says they lie, those a person puts in too; `ids`: mod-id
             Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true, "files": true, "ids": true}),
-            Request::ModWrite { name, offset, bytes_b64, end, sha256, replace } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), replace)?,
+            Request::ModWrite { name, offset, bytes_b64, end, sha256, replace, over } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), (replace, over))?,
             Request::ModInstall { name, bytes_b64 } => {
                 let bytes = base64_decode(&bytes_b64).ok_or("not base64")?;
                 let _one = self.incoming.lock().unwrap();
@@ -521,7 +522,7 @@ mod tests {
         let sum: String = Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
         let (a, b) = file.split_at(file.len() / 2);
         let put = |offset: usize, bytes: &[u8], end: bool, sha256: &str| {
-            c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true })
+            c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true, over: false })
         };
         let on = || c.handle(Request::Mods).unwrap();
         assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true, "files": true, "ids": true}));

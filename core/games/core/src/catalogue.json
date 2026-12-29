@@ -2363,6 +2363,15 @@
    "egg": "games-steamcmd/counter_strike/counter_strike_2/egg-pterodactyl-counter--strike2.json",
    "id": "counter-strike-2",
    "memory_mib": 4096,
+   "mods": {
+    "ext": [
+     "vpk"
+    ],
+    "folder": "game/csgo/maps",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Counter-Strike 2",
    "ports": {
     "SERVER_PORT": 27015,
@@ -7318,6 +7327,17 @@
    "id": "minecraft-bedrock",
    "join": "In Minecraft, choose Play, then Servers, then Add Server: the address, then the port.",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "mcaddon",
+     "mcpack",
+     "zip"
+    ],
+    "folder": "behavior_packs",
+    "kind": "packs",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Minecraft Bedrock",
    "ports": {
     "SERVER_PORT": 19132
@@ -10059,6 +10079,17 @@
    "id": "palworld",
    "join": "In Palworld, choose Join Multiplayer Game, and paste the address in the box at the bottom.",
    "memory_mib": 16384,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "Pal/Content/Paks/~mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Palworld",
    "ports": {
     "RCON_PORT": 25575,
@@ -16195,6 +16226,17 @@
    "egg": "games-steamcmd/svencoop/egg-sven-co-op.json",
    "id": "sven-co-op",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "bsp",
+     "cfg",
+     "res"
+    ],
+    "folder": "svencoop_addon/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Sven Co-op",
    "ports": {
     "SERVER_PORT": 27015

@@ -5,8 +5,8 @@
 //! box reads a save out as one zip archive, and puts one back as a new save,
 //! a piece at a time (control.rs, backup-read and backup-write).
 use crate::confined::Folder;
-use crate::{mods, shipped};
-use commonty_games_core::catalogue::Game;
+use crate::{mods, packs, shipped};
+use commonty_games_core::catalogue::{Game, Lies};
 use serde::Serialize;
 use std::io::{Read, Seek, Write};
 
@@ -39,11 +39,14 @@ fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String, u64
 /// The folders a backup leaves out though the server has files of its own in
 /// them, for its owner to be told
 pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static str>> {
+    let unread = game.mods.as_ref().is_some_and(|m| m.kind == Lies::Packs) && !packs::readable(server);
+    let mut out = if unread { vec!["behavior_packs", "resource_packs"] } else { vec![] };
     if !game.world.is_empty() {
-        return Ok(vec![]);
+        return Ok(out);
     }
     let own = shipped::own(server)?;
-    Ok(NOT_WORLD.iter().copied().filter(|n| own.iter().any(|(path, _)| within(path, n))).collect())
+    out.extend(NOT_WORLD.iter().copied().filter(|n| own.iter().any(|(path, _)| within(path, n))));
+    Ok(out)
 }
 
 /// The game's own settings files, as its recipe names them
@@ -76,8 +79,7 @@ pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Re
     let files = all_files(game, server)?;
     let dir = dir_of(n);
     for path in &files {
-        let bytes = server.read(path)?;
-        saves.write(&format!("{dir}/{path}"), &bytes)?;
+        server.copy_to(path, saves, &format!("{dir}/{path}"))?;
     }
     saves.write(&format!("{dir}/.complete"), now().to_string().as_bytes())?;
     Ok((n, files.len()))
@@ -224,7 +226,7 @@ pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io:
         if rel == ".complete" || (beside && !world) {
             continue;
         }
-        server.write(rel, &saves.read(&path)?)?;
+        saves.copy_to(&path, server, rel)?;
         count += 1;
     }
     if let Some(m) = &game.mods {
