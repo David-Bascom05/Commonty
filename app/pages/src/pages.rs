@@ -4222,6 +4222,24 @@ pub(crate) mod tests {
             { "do": "set_prop", "block": b, "key": "size", "value": name.len() }]));
         path
     }
+    // kept on this device (pages_here.rs): what its lines and cells name, its icon and its cover
+    #[test]
+    fn a_kept_page_has_every_file_it_shows() {
+        let (ma, _, files) = two();
+        let mut p = Pages::new(ma.device());
+        let (page, _) = first(&mut p);
+        let line = put_file(&mut p, &files, &page, "one.pdf");
+        let (icon, cover) = (file_path(&page, &format!("{}.png", "ab".repeat(16))).unwrap(), file_path(&page, "sea.jpg").unwrap());
+        edit(&mut p, &page, json!([{ "do": "set_icon", "own": icon }, { "do": "set_look", "key": "cover", "value": json!({ "file": cover, "y": 30 }).to_string() }]));
+        let db = p.handle(&json!({ "do": "add_page", "section": "private", "parent": page, "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let cell = file_path(&db, "bill.pdf").unwrap();
+        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "f", "def": { "name": "Papers", "type": "text", "as": "files" } }, { "do": "add_row", "row": "r" }, { "do": "set_cell", "row": "r", "prop": "f", "value": [{ "id": cell, "name": "bill.pdf" }] }] })).unwrap();
+        for id in [&page, "all"] {
+            let kept: std::collections::BTreeSet<String> = p.kept_pages(id).unwrap().iter().flat_map(|n| p.all_files_of(n)).collect();
+            for f in [&line, &icon, &cover, &cell] { assert!(kept.contains(f), "{id}: {f} of {kept:?}"); }
+        }
+    }
+
     #[test]
     fn a_files_name_is_its_pages_alone() {
         let page = "ab".repeat(16);
