@@ -391,6 +391,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         part().or(held).or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
     }
 
+    /// The changes of this log's own batches from `from` on, as they were written
+    pub fn own_from(&self, from: u64) -> Vec<Op> {
+        self.held.range((self.log, from)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some(self.ops(&self.log, *n, v.iter().find(|h| h.own)?).into_owned())).flatten().collect()
+    }
+
     fn own_ops(&self, n: u64) -> Option<std::borrow::Cow<'_, [Op]>> {
         let held = self.held.get(&(self.log, n))?.iter().find(|h| h.own)?;
         Some(self.ops(&self.log, n, held))

@@ -37,6 +37,13 @@ pub struct Unsent {
     pub value: Option<Vec<u8>>,
 }
 
+/// When a count asked about was written, and what its log had counted then
+#[derive(Clone, Debug)]
+struct Count {
+    time: u64,
+    total: u64,
+}
+
 /// What a journal that would not open gave up
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recovered {
@@ -155,6 +162,14 @@ fn latest(ops: Vec<Op>) -> Vec<Op> {
         last.push(op);
     }
     last
+}
+
+fn same_cell(a: &Op, b: &Op) -> bool {
+    a.kind == b.kind && a.table == b.table && a.record == b.record && a.field == b.field && a.member == b.member
+}
+
+fn amount(o: &Op) -> u64 {
+    o.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
 }
 
 impl Store {
@@ -295,14 +310,18 @@ impl Store {
         unsure.extend(safe);
         if !unsure.is_empty() {
             // apart from the rest: were it let in again, it makes them again itself
-            self.keep_asked("asked", &unsure)?;
+            self.keep_asked("asked", &self.replica, &unsure)?;
         }
         self.keep_local("told", &self.replica.log)
     }
 
     /// The changes waiting for the person, after this device came back
     pub fn unsent(&self) -> Vec<Unsent> {
-        let plain = [self.read_local("unsent"), self.read_local("asked")].concat();
+        ["unsent", "asked"].iter().flat_map(|name| self.questions(name)).map(|q| q.0).collect()
+    }
+
+    fn questions(&self, name: &str) -> Vec<(Unsent, Count)> {
+        let plain = self.read_local(name);
         let mut r = Reader(&plain);
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         std::iter::from_fn(|| {
@@ -314,7 +333,7 @@ impl Store {
                 0 => None,
                 _ => Some(r.bytes()?.to_vec()),
             };
-            Some(Unsent { table, record, field, member, value })
+            Some((Unsent { table, record, field, member, value }, Count { time: r.varint()?, total: r.varint()? }))
         })
         .collect()
     }
@@ -325,13 +344,20 @@ impl Store {
         self.keep_local("unsent", &[])
     }
 
-    fn keep_unsent(&self, more: &[Op]) -> Result<(), Error> {
-        self.keep_asked("unsent", more)
+    /// `old`: the log they were written in
+    fn keep_asked(&self, name: &str, old: &Replica<Journal, crate::seal::Keys>, more: &[Op]) -> Result<(), Error> {
+        let written = if more.iter().any(|o| o.kind == Kind::Counter) { old.own_from(0) } else { Vec::new() };
+        let new = more.iter().map(|op| {
+            let total = written.iter().rev().find(|o| o.time == op.time && same_cell(o, op)).map_or(0, amount);
+            (Unsent { table: op.table.clone(), record: op.record, field: op.field.clone(), member: op.member.clone(), value: op.value.clone() }, Count { time: op.time, total })
+        });
+        let all: Vec<_> = self.questions(name).into_iter().chain(new).collect();
+        self.keep_questions(name, &all)
     }
 
-    fn keep_asked(&self, name: &str, more: &[Op]) -> Result<(), Error> {
-        let mut w = Writer(self.read_local(name));
-        for op in more {
+    fn keep_questions(&self, name: &str, all: &[(Unsent, Count)]) -> Result<(), Error> {
+        let mut w = Writer::default();
+        for (op, count) in all {
             w.bytes(op.table.as_bytes());
             w.raw(&op.record);
             w.bytes(op.field.as_bytes());
@@ -340,8 +366,49 @@ impl Store {
             if let Some(v) = &op.value {
                 w.bytes(v);
             }
+            w.varint(count.time);
+            w.varint(count.total);
         }
         self.keep_local(name, &w.0)
+    }
+
+    /// Takes back the questions that what is here by now answers: the value
+    /// shows, or the count is in the log it was written in, or another self of
+    /// this folder made it again
+    pub(crate) fn answered(&self) -> Result<(), Error> {
+        let me = self.keys.device.public();
+        // the logs this folder wrote in: what they hold was here as it was asked
+        let mine = self.read_local("mine");
+        let mine: Vec<LogId> = mine.chunks_exact(16).filter_map(|l| l.try_into().ok()).chain([self.replica.log]).collect();
+        let others: Vec<&LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && !mine.contains(log)).map(|x| x.0).collect();
+        for name in ["unsent", "asked"] {
+            let asked = self.questions(name);
+            let open = |(q, count): &(Unsent, Count)| {
+                let cells = self.replica.cells();
+                if cells.is_deleted(&q.table, &q.record) {
+                    return true;
+                }
+                !cells.record(&q.table, &q.record).iter().filter(|(key, _)| *key.field == *q.field).any(|(key, values)| {
+                    let Some(there) = values.last() else { return false };
+                    if key.kind != Kind::Counter {
+                        return key.member == q.member && Some(&there.bytes) == q.value.as_ref();
+                    }
+                    let number = |b: &[u8]| b.try_into().map_or(0, u64::from_le_bytes);
+                    let (is, added) = (number(&there.bytes), number(q.value.as_deref().unwrap_or_default()));
+                    if key.member == q.member {
+                        return there.time == count.time && is == count.total && count.total > 0;
+                    }
+                    // from which batch on it was made again there is not told
+                    let to = self.signed_to.get(q.member.as_slice()).copied().unwrap_or(0);
+                    there.time >= count.time && is >= added && others.iter().any(|log| key.member.starts_with(*log) && (0..=to).any(|n| part(&q.member, log, n) == key.member))
+                })
+            };
+            let left: Vec<_> = asked.iter().filter(|q| open(q)).cloned().collect();
+            if left.len() < asked.len() {
+                self.keep_questions(name, &left)?;
+            }
+        }
+        Ok(())
     }
 
 
@@ -412,6 +479,58 @@ impl Store {
                 _ => safe.push(op),
             }
         }
+        self.make_again(old, safe, unsure, from, counted)
+    }
+
+    /// Makes again what another self of this folder wrote in `old`, from its
+    /// batch `from` on, and that counts for nobody. That one may be gone, where
+    /// the folder was put back from a copy, so it is not left to it. Were it
+    /// still there, it would make the same again: that harms nothing, but a count
+    /// would add up twice. So the person is asked about those, until the count is
+    /// seen to be there ([`Store::answered`])
+    fn remake_other(&mut self, old: &Replica<Journal, crate::seal::Keys>, theirs: &[(u64, Vec<u8>)], from: u64) -> Result<(), Error> {
+        let log = old.log;
+        let mut other = self.laid_out(log)?;
+        other.take_over(old);
+        let apart = theirs.iter().map(|x| x.0).min().unwrap_or(u64::MAX);
+        let before = old.batches().filter(|(l, n, sealed)| *l == log && *n < apart && old.wrote(l, *n, sealed)).map(|(_, n, sealed)| (n, sealed.to_vec()));
+        for (n, sealed) in before.chain(theirs.iter().cloned()) {
+            other.take_back(n, &sealed);
+        }
+        let mine = old.own_from(0);
+        let twin = |o: &Op| mine.iter().any(|m| m.time == o.time && m.value == o.value && same_cell(m, o));
+        let written = other.own_from(0);
+        let (safe, unsure) = other.unsent(from, &self.replica).ok_or(Error::Keys)?;
+        let (counts, safe): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| o.kind == Kind::Counter);
+        let (more, unsure): (Vec<Op>, Vec<Op>) = unsure.into_iter().partition(|o| o.kind == Kind::Counter);
+        let safe: Vec<Op> = safe.into_iter().filter(|o| !twin(o)).collect();
+        let mut unsure: Vec<Op> = unsure.into_iter().filter(|o| !twin(o)).collect();
+        for mut op in latest(counts.into_iter().chain(more).collect()) {
+            // both went on from the same: what was written here too is no question
+            let of_it = |o: &&Op| same_cell(o, &op);
+            let total = written.iter().rev().find(|o| of_it(o) && o.time == op.time).map_or(0, amount);
+            let both = written.iter().rev().filter(of_it).find(|o| twin(o)).map(amount);
+            let more = both.map_or(amount(&op), |both| total.saturating_sub(both).min(amount(&op)));
+            op.value = Some(more.to_le_bytes().to_vec());
+            unsure.push(op);
+        }
+        self.make_again(&other, safe, unsure, from, true)?;
+        drop(other);
+        std::fs::remove_file(self.dir.join("again"))?;
+        Ok(())
+    }
+
+    /// An empty store of `log`, to read what was written in it
+    fn laid_out(&self, log: LogId) -> Result<Replica<Journal, crate::seal::Keys>, Error> {
+        let path = self.dir.join("again");
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        Ok(Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?)
+    }
+
+    fn make_again(&mut self, old: &Replica<Journal, crate::seal::Keys>, safe: Vec<Op>, mut unsure: Vec<Op>, from: u64, counted: bool) -> Result<(), Error> {
         let mut again = Vec::new();
         // the version of a table is no person's: the highest stands
         let version = |o: &Op| o.value.as_deref().and_then(|v| v.try_into().ok()).map_or(0, u64::from_le_bytes);
@@ -422,7 +541,7 @@ impl Store {
         // person says
         let (safe, doubtful): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| counted || o.kind != Kind::Counter);
         if !doubtful.is_empty() {
-            self.keep_unsent(&latest(doubtful))?;
+            self.keep_asked("unsent", old, &latest(doubtful))?;
         }
         for mut op in safe.into_iter().chain(versions) {
             // what was added stands beside the new log's own count, under a name
@@ -440,7 +559,7 @@ impl Store {
         // an amount of nothing needs no word
         unsure.retain(|o| o.kind != Kind::Counter || o.value.as_deref() != Some(&[0; 8]));
         if !unsure.is_empty() {
-            self.keep_unsent(&latest(unsure))?;
+            self.keep_asked("unsent", old, &latest(unsure))?;
         }
         Ok(())
     }
@@ -576,12 +695,7 @@ impl Syncing<'_> {
                 continue;
             }
             // no journal: only what is held here, laid out to be read as that log
-            let path = self.dir.join("again");
-            match std::fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
-            let mut old = Replica::open(log, Journal::new(path.clone())?, self.keys.clone(), own(&self.chain, log))?;
+            let mut old = self.laid_out(log)?;
             old.take_over(&self.replica);
             let batches: Vec<(u64, Vec<u8>)> = self.replica.batches().filter(|x| x.0 == log && x.1 < to).map(|x| (x.1, x.2.to_vec())).collect();
             for (n, sealed) in &batches {
@@ -592,7 +706,7 @@ impl Syncing<'_> {
             drop(old);
             done.insert(log, from);
             self.keep_shut_done(&done)?;
-            std::fs::remove_file(path)?;
+            std::fs::remove_file(self.dir.join("again"))?;
         }
         Ok(())
     }
@@ -689,6 +803,7 @@ impl Store {
             self.keys.expect(&self.chain, &[self.replica.log]);
             return Err(e);
         }
+        self.keep_local("mine", &[self.read_local("mine"), old.log.to_vec()].concat())?;
         sure(&self.dir, atomic_write(&self.dir, "log", &log, None))?;
         // whether all that was sent counts is not known yet: the journal stays
         // until the log's close is read
@@ -736,8 +851,8 @@ impl Store {
         // closed below what was taken to count, by a device that had not read
         // all of it: that part is made again too
         // what a damaged journal lost of that is still where it was sent, and so
-        // is what was sent before the folder was put back. Not past where a copy
-        // of this device went its own way: it makes that again itself
+        // is what was sent before the folder was put back. Past where another self
+        // of this folder went its own way, that one's is made again apart
         // But where what that copy wrote can never count, it may be gone too: the
         // folder may have been put back from it
         let here: BTreeMap<u64, bool> = old.batches().filter(|x| x.0 == log).fold(BTreeMap::new(), |mut here, (_, n, sealed)| {
@@ -752,6 +867,7 @@ impl Store {
         // once: the log may have to be gone over again
         let mut done = self.read_local("back");
         let again = done.chunks_exact(16).any(|l| l == log);
+        let theirs: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| !again && !gone && **n >= apart).flat_map(|(n, there)| there.iter().filter(|s| !mine(*n, s)).map(|s| (*n, s.clone()))).collect();
         // what was written here is made again already, or below
         let back: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| !again && **n < apart && (gone || !wrote(**n))).filter_map(|(n, there)| {
             // of two, one is a copy's, which makes it again itself
@@ -761,6 +877,9 @@ impl Store {
                 _ => None,
             }
         }).collect();
+        if !theirs.is_empty() {
+            self.remake_other(&old, &theirs, end)?;
+        }
         if cut < sent || !back.is_empty() {
             let missing = back.iter().any(|x| !here.contains_key(&x.0)) || (cut..sent).any(|n| !here.contains_key(&n));
             old.drop_own_from(sent);
@@ -768,10 +887,14 @@ impl Store {
                 old.take_back(*n, sealed);
             }
             self.remake(&old, end, listed && !missing && !gone, true)?;
-            if !back.is_empty() || missing {
+            if theirs.is_empty() && (!back.is_empty() || missing) {
                 done.extend_from_slice(&log);
                 self.keep_local("back", &done)?;
             }
+        }
+        if !theirs.is_empty() {
+            done.extend_from_slice(&log);
+            self.keep_local("back", &done)?;
         }
         Ok((over && self.on_disk(), cut))
     }

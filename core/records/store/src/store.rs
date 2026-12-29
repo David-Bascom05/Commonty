@@ -1087,6 +1087,7 @@ impl Syncing<'_> {
         if listed {
             self.shut_since()?;
         }
+        self.answered()?;
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
         if self.replica.stuck() && self.tried() == 0 {
