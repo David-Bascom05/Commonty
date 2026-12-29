@@ -2415,7 +2415,7 @@ function projectRow(p, from) {
 function drawProjects() {
   const m = meta(place.team);
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${teamHome(place.team)?.name ?? ""} · Projects` }),
-    el("c-button", { className: "pj-make", label: "New project", icon: "plus", size: "tiny", onclick: () => newProject() })));
+    el("c-button", { className: "pj-make alone", label: "New project", icon: "plus", size: "tiny", onclick: () => newProject() })));
   if (!m) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   const rows = (roadmapAns?.projects ?? []).filter((p) => p.team === place.team);
   const known = m?.projects ?? [];
@@ -2515,7 +2515,8 @@ function drawProject() {
   const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h2", { text: "Issues" }), displayFor(s)),
     ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
-  box.append(bar, el("div", { className: "pj-doc" }, head, links.projectSection(p.id, m.id), desc, miles, ups, issuesBox));
+  box.append(bar, el("div", { className: "pj-doc" },
+    el("div", { className: "pj-doc-cols" }, el("div", { className: "pj-doc-main" }, head, links.projectSection(p.id, m.id), desc, ups), miles), issuesBox));
   return box;
 }
 
