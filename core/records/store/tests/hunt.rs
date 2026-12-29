@@ -4970,3 +4970,62 @@ fn what_is_written_where_a_record_was_cleaned_up_shows_the_same_everywhere() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A deleted note is brought back while another renames it, not having heard of
+/// either. The new name stands everywhere, and beats the old whoever wrote more
+#[test]
+fn a_note_brought_back_keeps_the_name_another_gave_it_meanwhile() {
+    let mut wrong = Vec::new();
+    for way in 0..8 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
+        let round = |all: &mut [Db]| all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
+        let id = add(&mut all[0], "old");
+        all[0].edit(&T, |e| e.put(id, LEFT, "old")).unwrap();
+        round(&mut all);
+        round(&mut all);
+        all[0].edit(&T, |e| e.delete(id)).unwrap();
+        round(&mut all[..2]);
+        round(&mut all[..2]);
+        // a clean-up is offered over the deletion, which the third may have heard of
+        all[0].checkpoint(&boxes).unwrap();
+        round(&mut all[..2]);
+        if on(0) {
+            round(&mut all);
+            round(&mut all);
+        }
+        for _ in 0..if on(1) { 5 } else { 0 } {
+            add(&mut all[1], "more");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        let rename = |db: &mut Db| db.edit(&T, |e| {
+            if on(0) {
+                e.restore(id);
+            }
+            e.put(id, A, "new");
+            e.put(id, LEFT, "new");
+        }).unwrap();
+        let back = |db: &mut Db| db.edit(&T, |e| e.restore(id)).unwrap();
+        rename(&mut all[2]);
+        std::thread::sleep(Duration::from_millis(2));
+        back(&mut all[1]);
+        // and the next clean-up may come before or after they meet
+        if on(2) {
+            let _ = all[0].checkpoint(&boxes);
+        }
+        for _ in 0..4 {
+            round(&mut all);
+            let _ = all[0].checkpoint(&boxes);
+        }
+        for (i, db) in all.iter().enumerate() {
+            let shows = (db.list(&T, 30).contains(&id), db.text(&T, id, A), db.text(&T, id, LEFT));
+            if shows != (true, Some("new".into()), Some("new".into())) {
+                wrong.push(format!("way {way:03b}: {i} shows {shows:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
