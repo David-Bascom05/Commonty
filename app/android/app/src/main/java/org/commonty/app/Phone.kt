@@ -16,6 +16,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.Settings
@@ -38,6 +39,7 @@ object Phone {
     private const val MOST_FILES = 20_000 // of a folder picked, as Import takes
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
+    private const val NOTE_MOST = 10 * 60 * 1000L
     private const val APP_NOTE = 40
     private const val NOTE_KEY = "org.commonty.note"
     private val keys = AtomicInteger()
@@ -130,7 +132,64 @@ object Phone {
     @Volatile
     private var link: String? = null
 
+    // What a mail's notice was pressed for: {id, act}. Kept in memory, a few
+    // minutes at most, until the unlocked app takes it, once
+    private class Note(val id: String, val act: String, val at: Long)
+
+    @Volatile
+    private var mailNote: Note? = null
+
+    @Volatile
+    private var archive: Note? = null
+
+    // what an intent of the notice's says; another app can send one too, but
+    // knows no message's id, and Rust checks the shape of it again
+    private fun noted(intent: Intent?): Note? {
+        val id = intent?.getStringExtra(Notify.ID) ?: return null
+        return Note(id, intent.getStringExtra(Notify.ACT) ?: "open", SystemClock.elapsedRealtime())
+    }
+
+    private fun taken(n: Note?): String =
+        if (n == null || SystemClock.elapsedRealtime() - n.at > NOTE_MOST) ok()
+        else JSONObject().put("id", n.id).put("act", n.act).toString()
+
+    @JvmStatic
+    fun openedNote(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val n = mailNote
+        mailNote = null
+        return taken(n)
+    }
+
+    // Archive pressed in the notice of an app unlocked off the screen: Rust
+    // asks each second, as for a push
+    @JvmStatic
+    fun archiveNoted(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val n = archive
+        archive = null
+        return taken(n)
+    }
+
+    // locked meanwhile, or ended: only the app itself can ask who it is, and
+    // a notice's button may not open it. The notice stays and says so
+    class NoteArchive : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val n = noted(intent) ?: return
+            if (unlocked) {
+                archive = n
+                Notify.done(context, n.id)
+            } else {
+                Notify.unlockFirst(context, n.id)
+            }
+        }
+    }
+
     fun opened(intent: Intent?) {
+        noted(intent)?.let {
+            mailNote = it
+            // taken once: the activity made anew comes with the same intent
+            intent?.removeExtra(Notify.ID)
+            return
+        }
         intent?.getStringExtra(NOTE_KEY)?.let { note = it }
         val data = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
         val add = (data.scheme == "https" && data.host == "commonty.org" && data.path == "/add") ||
@@ -247,14 +306,19 @@ object Phone {
 
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic
-    fun notifyMail(context: Context, howMany: String): String {
-        val count = howMany.toIntOrNull() ?: return failure("not a number")
+    fun notifyMail(context: Context, said: String): String {
+        val mail = try { JSONObject(said) } catch (e: Exception) { return failure(e.message) }
+        val count = mail.optInt("count")
         val manager = NotificationManagerCompat.from(context)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.POST_NOTIFICATIONS).getOrDefault(false)
             if (!granted) return failure("notifications are off")
+        }
+        if (mail.has("id")) {
+            Notify.unlocked(context, mail.getString("id"), mail.optString("who").take(64), mail.optString("subject").take(120), mail.optBoolean("reply"))
+            return ok()
         }
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(MAIL_CHANNEL, "New mail", NotificationManager.IMPORTANCE_DEFAULT)

@@ -32,7 +32,7 @@ impl Service for Passwords {
     fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         passwords::left();
     }
     // after the unlock's sync, and whenever one changes: the folders shared with the member
