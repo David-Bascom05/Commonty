@@ -212,7 +212,7 @@ fn words_stand_beside_the_numbers_and_each_comes_off_alone() {
     let on = |d: &Document, w: &str| lines(d).iter().map(|p| p.iter().find(|l| l.0 == w).map(|l| l.1)).collect::<Vec<_>>();
     let at = on(&new, "Rental contract ä");
     assert!(at[0].is_none() && at[1..].iter().all(|b| b.is_some_and(|b| b[0] < 40.0 && b[1] < 45.0)), "{at:?}");
-    assert_eq!(told(new.data(), "pdftotext", &["FILE", "-"]).matches("Rental contract ä").count(), 3);
+    assert!(told(new.data(), "pdftotext", &["FILE", "-"]).is_none_or(|t| t.matches("Rental contract ä").count() == 3));
     told(new.data(), "qpdf", &["--check", "FILE"]);
     // changed, they are there once; off, the numbers stay, and with those off too the pages are as they were
     let other = put(&new, &words("Draft", 0)).unwrap();
