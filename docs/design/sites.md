@@ -152,8 +152,9 @@ say so. The others need nothing.
   that does not is stopped, and why is said to the sites program.
 
 - **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
-  program for each connection to a socket that only the sites program may open,
-  32 at most, for 16 servers and those that are ending. Each runs as a user of its own, made for it, without a
+  program when the sites program, and nobody else, connects to a free place's
+  socket. There are 32 places, for 16 servers and those that are ending, and
+  each runs as a user of its own, made while it runs, without a
   capability, a network or a device but `/dev/kvm`. A server has one processor
   and 512 MB; the program that holds its VM is stopped past 256 MB more. All
   together get a quarter of the box's memory at most, and none is started where

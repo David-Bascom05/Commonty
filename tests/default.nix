@@ -727,7 +727,7 @@ in
     assert pkgs.lib.hasInfix "daddr 127.0.0.1 tcp dport { 7490, 7495 } accept" noDoor.networking.nftables.tables.commonty-control-tunnel.content;
     assert noDoor.users.users.commonty-control-tunnel.uid != door.users.users.commonty-sites-tunnel.uid;
     # no box runs a site's server yet
-    assert !box.commonty.sites.servers.enable && !(box.systemd.services ? "commonty-site-server@") && !(box.systemd.sockets ? commonty-site-server);
+    assert !box.commonty.sites.servers.enable && !(box.systemd.services ? "commonty-site-server-1@") && !(box.systemd.sockets ? commonty-site-server-1);
     # no visitor is sent to a box the fleet's file does not list
     assert owners.commonty.storage.copies.member_sites.boxes == [ service.usersOwner ];
     pkgs.runCommand "sites-config" { } ''

@@ -1,6 +1,6 @@
-//! Runs one site's server: systemd starts it for each connection to its
-//! socket, that connection its standard input (docs/design/sites.md, A site
-//! with a server).
+//! Runs one site's server: systemd starts it for each connection to a place's
+//! socket, that connection its standard input (docs/design/sites.md, A site with
+//! a server).
 
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]

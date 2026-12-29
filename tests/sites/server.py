@@ -35,14 +35,18 @@ with tarfile.open(fileobj=packed, mode='w:gz') as t:
 archive = packed.getvalue()
 command = word if word.startswith('exit') else f'WORD={word} ' + ('npm start' if one == 'a' else 'node server.js')
 head = json.dumps(dict(deployment=one * 64, start=dict(folder='web app', command=command), size=len(archive))).encode()
-asked = socket.socket(socket.AF_UNIX); asked.settimeout(100)
 began = time.monotonic()
-asked.connect('/run/commonty-site-server.sock')
-try:
-    asked.sendall(head.ljust(8192, b'\\0') + archive)
-    line = asked.makefile().readline().strip()
-except OSError as e:
-    line = f'closed {e}'
+line = 'every place is taken'
+# one that has just ended may have its place for a moment
+while line == 'every place is taken' and time.monotonic() - began < 2:
+    for place in sorted(os.listdir('/run/commonty-site-places')):
+        asked = socket.socket(socket.AF_UNIX); asked.settimeout(100)
+        asked.connect('/run/commonty-site-places/' + place)
+        says = asked.makefile()
+        if says.readline() == 'here\\n':
+            asked.sendall(head.ljust(8192, b'\\0') + archive)
+            line = says.readline().strip()
+            break
 print(json.dumps([line, round(time.monotonic() - began, 2)]), flush=True)
 if line != 'up': sys.exit(3)
 asked.settimeout(0.2)
@@ -73,7 +77,7 @@ def begin(one, word):
 def said(one, lines):
     box.wait_until_succeeds(f"test $(wc -l < /tmp/{one}.out) -ge {lines} || grep -q Traceback /tmp/{one}.out", timeout=110)
     if "Traceback" in (all := box.succeed(f"cat /tmp/{one}.out")):
-        raise Exception(all + box.succeed(f"ls -laR {WITHIN}; journalctl --no-pager -u 'commonty-site-server@*'"))
+        raise Exception(all + box.succeed(f"ls -laR {WITHIN}; journalctl --no-pager -u 'commonty-site-server-*'"))
     return box.succeed(f"sed -n {lines}p /tmp/{one}.out").strip()
 
 
@@ -96,7 +100,7 @@ with subtest("a server starts, answers, and reaches nothing"):
     begin("a", "first")
     up, took = json.loads(said("a", 1))
     if up != "up":
-        print(box.succeed("journalctl --no-pager -u 'commonty-site-server@*'"))
+        print(box.succeed("journalctl --no-pager -u 'commonty-site-server-*'"))
     t.assertEqual(up, "up")
     print(f"the first server answered after {took} s")
     tell("a", "/a?b=c")
@@ -120,7 +124,7 @@ with subtest("the box opened no port, and the archive's space is free"):
 
 with subtest("nobody else asks for one or gets to one"):
     box.succeed("useradd --system other 2>/dev/null || true")
-    for path in ("/run/commonty-site-server.sock", f"{WITHIN}/{'a' * 64}/vsock.sock"):
+    for path in ("/run/commonty-site-places/1.sock", "/run/commonty-site-places/2.sock", f"{WITHIN}/{'a' * 64}/vsock.sock"):
         no = box.fail(f"runuser -u other -- python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('{path}')\" 2>&1")
         t.assertIn("PermissionError", no)
 
@@ -130,7 +134,7 @@ with subtest("all together have a limit of their own"):
     t.assertLess(int(box.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-siteservers.slice/memory.max")), total * 0.3)
 
 with subtest("the program and its VM are nobody's in particular"):
-    main = box.succeed("systemctl show -P MainPID $(systemctl list-units --plain --no-legend 'commonty-site-server@*' | cut -d' ' -f1)").strip()
+    main = box.succeed("systemctl show -P MainPID $(systemctl list-units --plain --no-legend 'commonty-site-server-*' | cut -d' ' -f1)").strip()
     for pid in box.succeed(f"echo {main}; pgrep -P {main}").split():
         status = box.succeed(f"cat /proc/{pid}/status")
         t.assertIn("CapEff:\t0000000000000000", status)
@@ -148,8 +152,10 @@ with subtest("a second runs beside it, a third is not taken"):
     up, took = json.loads(said("b", 1))
     t.assertEqual(up, "up")
     print(f"the second server answered after {took} s")
+    # a visitor waits for it: about 1.4 s, so twice that is a fault
+    t.assertLess(took, 3)
     begin("c", "third")
-    t.assertNotEqual(json.loads(said("c", 1))[0], "up")
+    t.assertEqual(json.loads(said("c", 1))[0], "every place is taken")
     tell("b", "/")
     tell("a", "/")
     t.assertEqual(json.loads(said("b", 2))["word"], "second")
