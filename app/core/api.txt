@@ -471,6 +471,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Imag
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Last { repo: String, at: Option<String>, path: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Left { keep: Option<bool>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Library
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: LibraryAdd { repo: String, path: String, at: String, follow: Option<String>, visibility: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: LibraryChange { name: String, change: serde_json::Value }

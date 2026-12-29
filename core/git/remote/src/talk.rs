@@ -15,12 +15,12 @@
 use crate::area::Area;
 use crate::record::{hex, id_of, unhex32, Key, Meta};
 use commonty_git_core::collab::{
-    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
+    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header,
     Header, Open, Rec, Ref, MOST_PAYLOAD,
 };
 use commonty_git_core::wire::Out;
 // what the number counter signs, for a counter of the app's own tests
-pub use commonty_git_core::collab::number_message;
+pub use commonty_git_core::collab::{number_message, Body, Field, Set};
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -138,9 +138,10 @@ pub fn open(bytes: &[u8], rid: &[u8; 16], space: &Key, author_signers: &dyn Fn(&
             candidates.push(r);
         }
     }
+    candidates.extend(signers.left.devices().filter(|d| d[..4] == header.device));
     candidates
         .into_iter()
-        .find(|d| signers.accepts(d) && verify(d, &msg, &sig))
+        .find(|d| signers.counts(d, || id_of(bytes)) && verify(d, &msg, &sig))
         .ok_or("not signed by a device of its author")?;
     let plain = if header.compressed { decompress(stored).ok_or("its records do not decompress")? } else { stored.to_vec() };
     // compressed only when that is smaller, so one batch has one form

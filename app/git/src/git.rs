@@ -120,6 +120,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Paths { .. }
         | Action::About { .. }
         | Action::Activity
+        | Action::Left { .. }
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
@@ -397,6 +398,9 @@ impl GitExt for Device {
             }
             a => a,
         };
+        if let Action::Left { keep } = &action {
+            return crate::left::answer(self, *keep);
+        }
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;
