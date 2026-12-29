@@ -587,6 +587,23 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// What others of the folders `log` was written in put under numbers where,
+    /// now that it is closed, another batch counts: each line of them by itself,
+    /// in order
+    pub fn passed_over(&self, log: &LogId) -> Vec<Vec<(u64, Vec<u8>)>> {
+        let Some((end, _)) = self.access.cut(log) else { return Vec::new() };
+        let under = || self.held.range((*log, 0)..(*log, end)).filter(|(_, v)| v.len() > 1);
+        let lost: BTreeMap<Hash, (u64, &Held)> = under().filter_map(|((_, n), v)| Some((*n, v, self.chosen(log, *n)?.hash))).flat_map(|(n, v, counts)| v.iter().filter(move |h| h.hash != counts).map(move |h| (h.hash, (n, h)))).collect();
+        let followed: BTreeSet<Hash> = lost.values().map(|(_, h)| h.batch.prev).collect();
+        let last = lost.keys().filter(|hash| !followed.contains(*hash));
+        last.map(|hash| {
+            let mut line: Vec<(u64, Vec<u8>)> = std::iter::successors(lost.get(hash), |(_, h)| lost.get(&h.batch.prev)).map(|(n, h)| (*n, h.sealed.clone())).collect();
+            line.reverse();
+            line
+        })
+        .collect()
+    }
+
     /// The batches held of a closed log: before its end those that count, not
     /// what another self of its writer has under the same numbers
     pub fn closed_batches(&self, log: &LogId) -> Vec<(u64, Vec<u8>)> {

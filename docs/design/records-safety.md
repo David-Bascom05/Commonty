@@ -629,6 +629,7 @@ Each was red before its mend.
 | 129 | C1 | A note was held by a later self of the folder and by the one put back, and counted in the later one's batch, so the new log did not make it again. With the new keys that batch turned out to lie past where its log was closed, and the note was passed over as written here and made again already. What was not made again then is made again now |
 | 130 | C1 | A later self of the folder had sent another batch under a number, which a checkpoint counted and the box let go. Put back, the folder sent a note under that number, and as the box showed only this one, it was taken for the one that counts: the note was gone. Where the log was closed on another batch, what the box holds proves nothing any more, and all from there is made again |
 | 131 | C3 | A log was closed unheard, and the others stood on the first checkpoint its writer had settled while that one had settled a second: a play the first counts was added to itself once more in the new log. What stands there as in the device's own checkpoint now counts already; where another amount stands there, the person is asked |
+| 132 | C1 | A folder was put back twice from one copy, and each of the two selves before had reached another box, under the same number. One counts; the other, which had synced without an error too, was made again by nobody. It is made again now, or asked about |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

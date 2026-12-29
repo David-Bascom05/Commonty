@@ -214,6 +214,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_shut_out(&sel
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_whole_to(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name: &Hash) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn passed_over(&self, log: &LogId) -> Vec<Vec<(u64, Vec<u8>)>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn read_only(&mut self)

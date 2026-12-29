@@ -777,6 +777,37 @@ impl Syncing<'_> {
             self.note_made(log, batches.iter().filter(|x| x.0 >= from).map(|(n, sealed)| tag(*n, sealed)))?;
             std::fs::remove_file(self.dir.join("again"))?;
         }
+        self.passed_over()
+    }
+
+    /// Makes again what two or more other selves of this folder wrote under the
+    /// same numbers of an earlier log, but for those that count: each had
+    /// reached another box, and the folder was put back from before both. One of
+    /// them may be a copy still there, which makes it again itself: so of counts
+    /// the person is asked
+    fn passed_over(&mut self) -> Result<(), Error> {
+        let me = self.keys.device.public();
+        let closing = self.read_local("close");
+        let mine: Vec<LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != self.replica.log).map(|x| *x.0).collect();
+        for log in mine.into_iter().filter(|log| !closing.chunks_exact(24).any(|c| c.starts_with(log))) {
+            for line in self.replica.passed_over(&log) {
+                let done = self.made_again().remove(&log).unwrap_or_default();
+                let line: Vec<(u64, Vec<u8>)> = line.into_iter().filter(|(n, sealed)| !done.contains(&tag(*n, sealed))).collect();
+                let Some(from) = line.first().map(|x| x.0) else { continue };
+                let mut other = self.laid_out(log)?;
+                other.take_over(&self.replica);
+                for (n, sealed) in self.replica.closed_batches(&log).iter().filter(|x| x.0 < from).chain(&line) {
+                    other.take_back(*n, sealed);
+                }
+                let (safe, mut unsure) = other.unsent(from, &self.replica).ok_or(Error::Keys)?;
+                let (counts, safe): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| o.kind == Kind::Counter);
+                unsure.extend(latest(counts));
+                self.make_again(&other, safe, unsure, from, true)?;
+                drop(other);
+                self.note_made(log, line.iter().map(|(n, sealed)| tag(*n, sealed)))?;
+                std::fs::remove_file(self.dir.join("again"))?;
+            }
+        }
         Ok(())
     }
 
