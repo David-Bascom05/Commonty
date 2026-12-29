@@ -5835,3 +5835,81 @@ fn plays_found_on_the_box_outlast_a_checkpoint_that_shuts_their_log_out() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// Plays are under a checkpoint of the new keys, and off the box. A folder put
+/// back from before them all, without those keys, takes their writer for long
+/// silent and closes its log as if nothing of it counted. The writer, put back
+/// too, does not count them again unasked
+#[test]
+fn a_log_closed_by_one_who_cannot_read_the_checkpoint_keeps_its_plays() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
+        for db in [&mut b, &mut c, &mut a] {
+            sync(db, &boxes, days(0));
+        }
+        drop(c);
+        copy_dir(&home("c"), &home("copy of c"));
+        let mut c = open_with_keys(&home("c"), 13, 0);
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(0));
+        drop(c);
+        for n in 0..2 {
+            b.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+            if on(0) || n == 1 {
+                sync(&mut b, &boxes, days(1));
+            }
+        }
+        if on(1) {
+            sync(&mut a, &boxes, days(1));
+            b.checkpoint(&boxes).unwrap();
+            a.checkpoint(&boxes).unwrap();
+        }
+        drop(b);
+        copy_dir(&home("b"), &home("copy of b"));
+        drop(a);
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        // nothing is heard of the third: its log is closed, and checkpoints settle
+        for n in [2, 40, 80, 120, 160, 200, 201, 202, 203] {
+            add(&mut a, "of a");
+            sync(&mut a, &boxes, days(n));
+            b.checkpoint(&boxes).unwrap();
+            a.checkpoint(&boxes).unwrap();
+            sync(&mut b, &boxes, days(n));
+        }
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy of c"), &home("c"));
+        let mut c = open_with_keys(&home("c"), 13, 0);
+        for n in if on(2) { &[204][..] } else { &[204, 300] } {
+            let _ = c.syncer().unwrap().sync_at(&boxes, days(*n));
+            c.refresh().unwrap();
+        }
+        if on(3) {
+            sync(&mut a, &boxes, days(300));
+        }
+        if !on(4) {
+            drop(b);
+            std::fs::remove_dir_all(home("b")).unwrap();
+            copy_dir(&home("copy of b"), &home("b"));
+            b = open_with_keys(&home("b"), 12, 1);
+        }
+        drop(c);
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        for _ in 0..5 {
+            for db in [&mut c, &mut b, &mut a] {
+                sync(db, &boxes, days(301));
+            }
+        }
+        let total = [&a, &b, &c].map(|db| db.total(&T, [7; 16], PLAYS));
+        let asked = b.unsent().iter().filter(|u| u.field == "plays").count();
+        if total.iter().any(|t| *t > 2 || *t < 2 && asked == 0) {
+            wrong.push(format!("way {way:05b}: {total:?} of 2 plays, asked {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
