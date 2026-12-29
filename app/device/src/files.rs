@@ -172,7 +172,7 @@ impl Linkable {
             let cut = if from.len() == 1 && is_folder(name) { name.len() } else { parent(name).len() };
             for (e, version) in self.0[begins..].iter().take_while(|(e, _)| is(e)) {
                 if let Some(v) = version {
-                    out.push(crate::links::Want { name: e.shown[cut..].to_string(), version: version_said(*v), size: e.size, about: Value::Null, from: crate::links::From::Stored(e.stored.clone()) });
+                    out.push(crate::links::Want { name: e.shown[cut..].to_string(), version: version_said(*v), thing: None, size: e.size, about: Value::Null, from: crate::links::From::Stored(e.stored.clone()) });
                 }
             }
         }
