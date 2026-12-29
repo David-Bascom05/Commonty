@@ -7,7 +7,8 @@
 //! the caller gets it: nothing here touches a disk.
 //!
 //! A file is only changed when it reads without guessing. One that was
-//! repaired, whose page tree has holes, or that is encrypted is refused.
+//! repaired or whose page tree has holes is refused. One with a password keeps it: whatever is
+//! written into it is locked with its own key.
 #![forbid(unsafe_code)]
 
 mod anew;
@@ -28,6 +29,7 @@ mod lighter;
 mod lock;
 mod made;
 mod marks;
+mod parted;
 mod photo;
 mod redact;
 mod retype;
@@ -55,6 +57,7 @@ pub use lighter::{lighter, Detail};
 pub use lock::{lock, unlock, MOST_PASSWORD, SEAL_RANDOM};
 pub use made::{make, Made, Making, Of, LEAST_FIELD};
 pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
+pub use parted::{parted, Part};
 pub use photo::{pictured, Photo, MOST_FILE};
 pub use redact::{redact, Redacted};
 pub use retype::{retype, typed, Typed};
@@ -69,7 +72,7 @@ use std::fmt;
 pub enum Refused {
     /// the file has a fault that adding to it could make worse: which
     Damaged(&'static str),
-    /// encrypted: what is added would have to be too
+    /// locked in a way that what is added could not be, or a locked PDF whose pages would go into another
     Encrypted,
     /// the arrangement is the file's own
     Unchanged,
@@ -96,7 +99,7 @@ impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refused::Damaged(what) => write!(f, "the file is damaged: {what}"),
-            Refused::Encrypted => write!(f, "the file is encrypted"),
+            Refused::Encrypted => write!(f, "its lock cannot be kept"),
             Refused::Unchanged => write!(f, "nothing was changed"),
             Refused::OtherFile => write!(f, "these changes are not for this file"),
             Refused::TooMuch => write!(f, "more than one save takes"),

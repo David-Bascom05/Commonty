@@ -51,7 +51,7 @@ its size), and a page seen whole again is seen so only after the save.
 ## Numbers and a watermark (`running.rs`)
 
 `app/web/shared/pdf/running.js`, under More. A line at the top or the bottom of each page with its number (also of how many, with six
-digits, or after words of the person's), or large pale words across every page. They are drawn after the page's own content, as artifacts,
+digits, or after words of the person's), the same words at the top or the bottom of each page, or large pale words across every page. They are drawn after the page's own content, as artifacts,
 which no reader reads aloud. The mark in the artifact and a font by our name say they are ours, so they are changed and taken off again,
 also after the page's text was changed. Taken off, the file is written anew without them.
 
@@ -62,6 +62,11 @@ also after the page's text was changed. Taken off, the file is written anew with
 - A watermark is words from corner to corner, or one picture (JPEG or PNG) for all pages, as wide or high as three fifths of the page, upright and pale.
   A PDF has one of the two. Edit pictures does not offer it: it is taken off where it was put on.
 - A signed PDF is refused.
+
+## Split by size (`parted.rs`)
+
+Under More, Split into several PDFs, beside so many pages each and the contents list. Pages share fonts and pictures, so what some of them weigh is
+not the sum of each: every part is measured as it would be saved, with as many pages as fit. A page that is larger alone becomes a part of its own, and that is said.
 
 ## The contents list (`contents.rs`)
 
@@ -266,7 +271,16 @@ Under More: Save with a password, and, for a PDF opened with one, Save without t
   the other program to keep, so they are not offered.
 - The key, the salts and what each string starts from come from the system's random numbers. The password goes to the shell once,
   is in no error, and is wiped after use, there and in the window's fields.
-- A PDF with a password still cannot be changed itself; the refusal says how to go on.
+- A PDF with a password is changed as any other and keeps its lock, whichever of the kinds we read it has (`held.rs` runs every
+  tool on each). Only two places write a PDF, an update and a file written anew, and both lock what they write with the
+  file's own key; what was made is read back with that key, so the password is not asked for again and not kept.
+  At no moment is there an open file. A pages view, a redaction or a smaller copy made of a locked PDF is locked too.
+- What each string and stream starts from is a hash of the key, the place and the text, so no random numbers are wanted.
+  The oldest kind (RC4) has the same key stream for every version of an object: whoever has two versions of such a file
+  learns something of what differs. It is so in every program; a new password here makes it AES-256.
+- Refused: a file whose attached files are locked otherwise than the rest, and the pages of a locked PDF put into another one,
+  where they would be open.
+- Whether a PDF says that it may not be changed is not asked, as before: whoever can open it can also free it.
 
 ## A smaller copy (`lighter.rs`)
 
@@ -295,7 +309,7 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 - Words nobody sees go, but not those over a scan and outside the boxes. Layers that are off go.
 - Looks of annotations and form answers become part of the page; web links outside the boxes stay unless the address
   holds a removed word. A black box is painted last.
-- Refused, never guessed: damaged or encrypted files, fonts whose letters cannot be placed for sure.
+- Refused, never guessed: damaged files, fonts whose letters cannot be placed for sure.
 - A photo that stays loses its place, date, comment and small picture, and whatever stands after its end.
 - Read back: pages and sizes the same, no letter left in a box, pages drawn and compared outside the boxes. Removed
   words still found elsewhere are told to the person, with their pages, before anything is written.
@@ -312,7 +326,7 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 | A damaged file is made worse | refused when anything had to be guessed: repaired cross-reference, a revision loop, bytes before the header, an object not closed |
 | A page our reader skipped is lost for good | refused when the page tree has a hole |
 | A hostile file costs time or memory | the parser's `Limits` and `Cancel`; object numbers past 8,388,607 refused; each object stream decoded once |
-| New parts of an encrypted file are left in the clear | refused until they can be encrypted |
+| New parts of an encrypted file are left in the clear | every writer locks them; the test looks for them in the bytes |
 | A wrong file is handed on | read back: each object is what was asked, or where it was; the pages are right |
 | Words of a deleted page stay in the file | written anew from what is still used; a test looks for them in every place they can be |
 | Words of a deleted or changed note stay in the file | written anew as well; a test looks for them. A signed file keeps them, and the guide says so |
@@ -340,7 +354,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pages turned, moved, taken out | yes | yes | same |
 | PDFs joined | yes | yes | same |
 | Pages taken into a PDF of their own | yes | yes | same |
-| Split into many files, by pages, size or bookmarks | yes | yes | same, not by size |
+| Split into many files, by pages, size or bookmarks | yes | yes | same |
 | Crop | yes | yes, white edges by itself | different: by hand |
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
 | Watermark | words or a picture | words or a picture | same: words across the page or a picture in its middle |
@@ -384,18 +398,14 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Word, Excel and PowerPoint made from a PDF, or a PDF from those | both, PowerPoint ? | not built here: belongs to the documents app | large |
 | Signing with a certificate | both | built, not in the app: waits for the owner | small |
 | Asking others to sign, in an order, and seeing who has | Acrobat | not built | large: mail, or a service of ours |
-| Changing a PDF that has a password | ? | not built: a copy without the password can be changed | middle |
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| Small pages at the side while reading | ? | partly built: they are in the Pages view, which takes the place of the page | small |
 | Fonts and colours of a form field | ? | not built: one font, one look | small |
 | Links put on a page, changed or taken off | ? | not built: links are followed | middle |
-| Any words at the top or bottom of each page | Acrobat | partly built: words before a page number | small |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
 | White edges cropped by themselves | Stirling PDF | not built: cropped by hand | small |
-| Split by size | both | not built: by pages or by the contents list | small |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
 | Layers turned on and off | Acrobat ? | not built: shown as the file says | small |

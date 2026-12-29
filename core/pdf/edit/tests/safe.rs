@@ -125,14 +125,15 @@ fn trailer_xref(f: &[u8]) -> usize {
 }
 
 #[test]
-fn an_encrypted_file_is_refused() {
+fn a_file_locked_without_a_password_is_changed_and_stays_so() {
     // the standard handler with an empty password and RC4: only what the reader asks for
     let f = table(&objects(2));
     let d = match Document::open(encrypted(&f), Limits::default(), &Cancel::new()) {
         Ok(d) => d,
         Err(e) => panic!("the test's own file: {e}"),
     };
-    assert_eq!(deleted(&d).err(), Some(Refused::Encrypted));
+    let new = deleted(&d).unwrap();
+    assert!(new.has_lock() && Document::open(new.data().to_vec(), Limits::default(), &Cancel::new()).unwrap().has_lock());
 }
 
 fn encrypted(f: &[u8]) -> Vec<u8> {

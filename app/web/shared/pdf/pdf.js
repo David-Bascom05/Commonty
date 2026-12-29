@@ -49,8 +49,9 @@ import { attachedFiles } from "./attached.js";
 import { pdfDetails } from "./details.js";
 import { pagesAsPictures } from "./pictures.js";
 import { sheetCopy } from "./sheets.js";
+import { smallPages } from "./small.js";
 import { splitPdf } from "./split.js";
-import { pageNumbers, pageWatermark } from "./running.js";
+import { pageNumbers, pageWatermark, pageWords } from "./running.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 import { pdfShift } from "./shift.js";
@@ -132,6 +133,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Several pages on a sheet", icon: "grid", many: true, open: () => sheetCopy({ ask, onSaved: saved }) },
     { label: "Change the contents list", icon: "list", open: () => openContents() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
+    { label: "Words on every page", icon: "text", open: () => openRuns("words") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
     { label: "Attached files", icon: "file", open: () => openAttached() },
     { label: "Details", icon: "info", open: () => openDetails() },
@@ -143,6 +145,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const looks = () => [
     ...(sizes.length > 1 ? [{ label: "Two pages side by side", icon: "spread", checked: Boolean(two), many: true, onpick: () => beside(two ? "" : "pair") }] : []),
     ...(sizes.length > 1 && two ? [{ label: "First page by itself", icon: "file", checked: two === "cover", many: true, onpick: () => beside(two === "cover" ? "pair" : "cover") }] : []),
+    ...(sizes.length > 1 ? [{ label: "Small pages at the side", icon: "all", checked: listed === "small", many: true, disabled: Boolean(mode), onpick: () => listTo(listed === "small" ? null : "small") }] : []),
     ...(document.fullscreenEnabled ? [{ label: "Full screen", icon: "full", hint: "Ctrl+L", disabled: !sizes.length || Boolean(mode), onpick: fullOn }] : [])];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
@@ -404,8 +407,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     } });
   }
 
-  // beside the pages: the contents list or the comments, each read when it is first shown
-  let headings = null, listed = null, telling = 0;
+  // beside the pages: the contents list, the comments or the pages themselves, each read when it is first shown
+  let small = null, headings = null, listed = null, telling = 0;
   async function listTo(what) {
     if (what === "contents" && !headings) {
       try { headings = (await ask({ do: "contents" })).contents; }
@@ -415,9 +418,11 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     listed = what;
     lists.pressed = what === "contents";
     remarks.pressed = what === "comments";
-    side.ariaLabel = what === "comments" ? "Comments" : "Contents";
+    side.ariaLabel = { comments: "Comments", small: "Small pages" }[what] ?? "Contents";
     side.hidden = !what;
     telling += 1;
+    small?.close();
+    small = null;
     if (what !== "comments") marks.tell(null);
     if (what === "contents") {
       side.replaceChildren(...headings.map((h) => h.page === undefined
@@ -427,6 +432,10 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
           aside();
           follow(h.page, h.down);
         } })));
+      headed();
+    } else if (what === "small") {
+      small = smallPages(side, { sizes, onpick: (page) => { aside(); turnTo(page); },
+        picture: (page, width) => marked(session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / sizes[page].w).toFixed(3)) });
       headed();
     } else if (what === "comments") await tellAll(telling);
   }
@@ -455,11 +464,11 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     }
     if (!side.children.length) side.append(el("span", { text: "No comments in this PDF." }));
   }
-  // the heading being read under
+  // the heading being read under, or the small page being read
   function headed() {
-    if (listed !== "contents" || !headings || !sizes.length) return;
+    if (!(listed === "small" || (listed === "contents" && headings)) || !sizes.length) return;
     const { i, fy } = spot(40), down = fy * sizes[i].h;
-    const now = headings.findLastIndex((h) => h.page < i || (h.page === i && (h.down ?? 0) <= down));
+    const now = small ? i : headings.findLastIndex((h) => h.page < i || (h.page === i && (h.down ?? 0) <= down));
     const was = side.querySelector("[aria-current]"), is = side.children[now];
     if (was === is) return;
     if (was) was.ariaCurrent = null;
@@ -953,7 +962,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. A line on its pages would break the signature." })); return; }
       const had = (await ask({ do: "runs" }))[kind];
       if (closed) return;
-      (kind === "numbers" ? pageNumbers : pageWatermark)({ ask, count: sizes.length, had, picture: (n) => tileUrl(session, "photo", n), onSaved: resaved });
+      ({ numbers: pageNumbers, words: pageWords, watermark: pageWatermark })[kind]({ ask, count: sizes.length, had, picture: (n) => tileUrl(session, "photo", n), onSaved: resaved });
     } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   function openMake() {
@@ -1101,6 +1110,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     if (closed) return;
     closed = true;
     observer?.disconnect();
+    small?.close();
     widths.disconnect();
     room.disconnect();
     row.disconnect();

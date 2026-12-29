@@ -11,7 +11,7 @@ fn watermark(text: &str) -> Running {
     Running::Watermark { text: text.into() }
 }
 fn put(d: &Document, what: &Running) -> Result<Document, Refused> {
-    let which = if matches!(what, Running::Numbers { .. }) { Runs::Numbers } else { Runs::Watermark };
+    let which = match what { Running::Numbers { .. } => Runs::Numbers, Running::Words { .. } => Runs::Words, _ => Runs::Watermark };
     run(d, which, Some(what), &Cancel::new()).map(|n| open(n.data().to_vec()))
 }
 fn off(d: &Document, which: Runs) -> Document {
@@ -225,4 +225,25 @@ fn what_cannot_be_is_refused() {
     }
     assert_eq!(run(&d, Runs::Watermark, Some(&numbers("{n}", false, 1, 0, 1)), &Cancel::new()).err(), Some(Refused::OtherFile));
     assert!(has(&put(&d, &numbers("{n}", false, 1, 0, u32::MAX)).unwrap(), Runs::Numbers));
+}
+
+#[test]
+fn words_stand_beside_the_numbers_and_each_comes_off_alone() {
+    let d = open(table(&objects(4)));
+    let words = |text: &str, from| Running::Words { text: text.into(), top: true, side: 0, size: 10.0, from };
+    let new = put(&put(&d, &numbers("{n}", false, 1, 0, 1)).unwrap(), &words("Rental contract ä", 1)).unwrap();
+    let on = |d: &Document, w: &str| lines(d).iter().map(|p| p.iter().find(|l| l.0 == w).map(|l| l.1)).collect::<Vec<_>>();
+    let at = on(&new, "Rental contract ä");
+    assert!(at[0].is_none() && at[1..].iter().all(|b| b.is_some_and(|b| b[0] < 40.0 && b[1] < 45.0)), "{at:?}");
+    assert_eq!(told(new.data(), "pdftotext", &["FILE", "-"]).matches("Rental contract ä").count(), 3);
+    told(new.data(), "qpdf", &["--check", "FILE"]);
+    // changed, they are there once; off, the numbers stay, and with those off too the pages are as they were
+    let other = put(&new, &words("Draft", 0)).unwrap();
+    assert!(on(&other, "Draft").iter().all(Option::is_some) && on(&other, "Rental contract ä").iter().all(Option::is_none));
+    let bare = off(&other, Runs::Words);
+    assert!(!has(&bare, Runs::Words) && has(&bare, Runs::Numbers) && on(&bare, "2")[1].is_some());
+    assert_eq!(dots(&off(&bare, Runs::Numbers)), dots(&d));
+    for bad in [words("  ", 0), words("A", 4), words("\u{4e2d}", 0)] {
+        assert!(put(&d, &bad).is_err());
+    }
 }

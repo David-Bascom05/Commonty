@@ -618,7 +618,7 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
 // the update made and read back; where words were taken off, the file then
 // written anew without them
 pub(crate) fn finish(doc: &Document, pages: &[Page], out: Out, words_went: bool, dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
-    let new = Document::open(append(doc, &out.changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &out.changed)?, cancel)?;
     check(doc, &new, &out.changed)?;
     let (root, there) = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?;
     if !there.iter().map(|p| p.id).eq(pages.iter().map(|p| p.id)) {
