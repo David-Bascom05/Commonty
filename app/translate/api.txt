@@ -2,6 +2,7 @@
 crate: #[cfg(target_os = "android")] pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String>
 crate: #[cfg(target_os = "android")] pub use selftest::run as phone_test
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub beside: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub faster: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub into: String
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub listen_only: bool

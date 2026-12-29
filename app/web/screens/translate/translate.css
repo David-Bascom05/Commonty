@@ -4,10 +4,12 @@
 .tr-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 460px; margin: 0 auto; padding: 24px 20px; }
 .tr-screen progress { width: 100%; accent-color: var(--green); }
 .tr-said { text-align: center; color: var(--ink-2); font-size: var(--t); }
-.tr-langs { display: flex; align-items: center; gap: 10px; }
-.tr-who { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); }
-.tr-who span { font-size: var(--t-sm); color: var(--ink-3); }
-.tr-who b { font-size: var(--t-lg); }
+/* as the talk is on the screen: them above, you below */
+.tr-langs { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.tr-who { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tr-who > div { display: flex; flex-direction: column; min-width: 0; }
+.tr-who > div span { font-size: var(--t-sm); color: var(--ink-3); }
+.tr-langs .tr-who c-select { flex: none; width: 176px; }
 .tr-switch { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: var(--t); }
 
 /* longer than the window: it scrolls, and nothing is squeezed */
@@ -15,7 +17,8 @@
 .tr-screen.typing > * { flex: none; }
 /* right to left where its language is */
 .tr-screen.typing textarea { unicode-bidi: plaintext; }
-.tr-screen.typing c-select { align-self: center; }
+.tr-into { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.tr-means.turned { transform: rotate(180deg); }
 /* what the typed text means: its lines as typed */
 .tr-means { min-height: 44px; font-size: var(--tr-text); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .tr-means .grey { color: var(--ink-3); }
@@ -28,6 +31,7 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-screen.running { padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 .tr-pane { flex: 1; min-height: 0; overflow-y: auto; background: var(--paper); padding: 16px 18px; }
 .tr-pane.theirs { transform: rotate(180deg); }
+.tr-pane.theirs.beside { transform: none; }
 .tr-lines { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; gap: 10px; }
 .tr-line { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--ink); font-family: var(--sans); font-size: var(--tr-text); line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
 .tr-line .grey, .tr-line.waiting .solid { color: var(--ink-3); }

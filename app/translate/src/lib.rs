@@ -80,6 +80,8 @@ pub struct Choices {
     pub own_speaker: bool,
     /// the voice may go up to `voice::FASTEST` in ordinary talk too
     pub faster: bool,
+    /// the two sit side by side: the other person's half is not turned round
+    pub beside: bool,
     /// the language picked for typed text (`Tongue::code`); empty: the other
     /// one of the two
     pub into: String,
@@ -87,7 +89,7 @@ pub struct Choices {
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false, faster: false, into: String::new() }
+        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false, faster: false, beside: false, into: String::new() }
     }
 }
 
@@ -782,7 +784,7 @@ impl Translate {
         let typed = {
             let t = lock(&self.typed);
             let (said, draft) = t.said();
-            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name]).collect::<Vec<_>>(), "working": t.working, "error": t.error })
+            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.working, "error": t.error })
         };
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };
@@ -840,6 +842,9 @@ impl Translate {
                 }
                 if let Some(b) = action["faster"].as_bool() {
                     c.faster = b;
+                }
+                if let Some(b) = action["beside"].as_bool() {
+                    c.beside = b;
                 }
                 if let Some(into) = action["into"].as_str().and_then(Tongue::of) {
                     c.into = into.code.into();
