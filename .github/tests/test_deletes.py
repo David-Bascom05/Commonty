@@ -75,6 +75,7 @@ MAY = {
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/held.rs": {"storage has it on its disk": "taken_out", "the person let it go while it went from here into storage: its kept file is missing from a folder that reads, with the app still unlocked": "give_once"},
     "app/device/src/on_tv.rs": {
         "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
         "a copy of a picture the TV's list no longer names": "keep_only",
