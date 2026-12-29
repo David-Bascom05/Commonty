@@ -36,6 +36,10 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   // an app it has a file of (KDE, an AppImage), the file is made
   const keyRow = el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
     end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) });
+  // the second shortcut, only where there is one (X11, Windows)
+  const commandRow = el("c-row", { icon: "key", title: "Command shortcut", hidden: true, meta: "Hold it and say what to do with the text selected in any app: shorter, fix the grammar, as a list, as an email",
+    end: field("Command shortcut", { value: d.command_hotkey, maxlength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) });
+  const commandNote = el("c-notice", { hidden: true });
   const KEY_NAMES = { Scroll_Lock: "Scroll Lock" };
   const name = (k) => KEY_NAMES[k] ?? k;
   const ownRow = el("div", { className: "dic-own", hidden: true });
@@ -61,7 +65,15 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     }
     if (own.key) {
       const remove = el("c-button", { label: "Remove", size: "small", variant: "secondary", onclick: () => change(remove, { do: "dropShortcut" }) });
-      ownRow.replaceChildren(el("c-row", { icon: "key", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop. Stay in the window and press no keys until it has written", end: remove }));
+      const of = "command", rest = own.keys.filter((k) => k !== own.key);
+      const pick = el("c-select", { bare: true, size: "small", label: "Key for selected text", value: rest[0], options: rest.map((k) => ({ value: k, label: name(k) })) });
+      const second = own.command
+        ? el("c-button", { label: "Remove", size: "small", variant: "secondary", onclick: () => change(second, { do: "dropShortcut", of }) })
+        : el("c-button", { label: "Set up", size: "small", onclick: () => change(second, { do: "setShortcut", key: pick.value, of }) });
+      const selectedRow = el("c-row", { icon: "key", title: own.command ? `Selected text: ${name(own.command)}` : "Shortcut for selected text",
+        meta: own.command ? `Select text in any app, press ${name(own.command)} and say what to do with it. Commonty shows the answer; press ${name(own.command)} in the text again to put it there`
+          : "Choose a key and press Set up; then select text in any app, press the key and say what to do with it", end: el("span", { className: "dic-fix" }, own.command ? null : pick, second) });
+      ownRow.replaceChildren(el("c-row", { icon: "key", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop. Stay in the window and press no keys until it has written", end: remove }), selectedRow);
       return;
     }
     const pick = el("c-select", { bare: true, size: "small", label: "Key", value: own.keys[0], options: own.keys.map((k) => ({ value: k, label: name(k) })) });
@@ -70,8 +82,11 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   };
   const tellKey = async () => {
     try {
-      const { hotkey, trigger, own } = await ask({ do: "status" });
+      const { hotkey, trigger, own, command } = await ask({ do: "status" });
       drawOwn(own);
+      commandRow.hidden = !command;
+      commandNote.hidden = !command || command === "on";
+      if (!commandNote.hidden && commandNote.text !== command) commandNote.update({ tone: "warn", text: command });
       // a shortcut the desktop gave (Wayland: the person may have changed it in the desktop's own dialog) is shown as it is
       const text = hotkey && hotkey !== "on" ? hotkey : trigger ? `Your desktop set the shortcut as ${trigger}.` : "";
       keyNote.hidden = !text;
@@ -138,8 +153,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
         end: toggle("Clean up Chinese too", !!a.clean_up_chinese, (on) => saveAccount({ clean_up_chinese: on })) }),
       el("c-row", { icon: "clock", title: "Keep what you dictate",
         end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) })),
-    block("This device", keyNote, el("div", { className: "card rows" },
-      keyRow, ownRow,
+    block("This device", keyNote, commandNote, el("div", { className: "card rows" },
+      keyRow, ownRow, commandRow,
       modelRow,
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }))),

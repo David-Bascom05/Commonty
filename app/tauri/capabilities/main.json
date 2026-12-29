@@ -18,6 +18,7 @@
     "allow-manage",
     "allow-mail",
     "allow-monty",
+    "allow-rewrite",
     "allow-set-setting",
     "allow-my-boxes",
     "allow-rename-box",

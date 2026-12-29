@@ -13,15 +13,25 @@ crate: impl Typer :: pub fn chord(&mut self, mods: &[c_ulong], keysym: c_ulong, 
 crate: impl Typer :: pub fn hold(&mut self, keysym: c_ulong, down: bool) -> Result<(), Error>
 crate: impl Typer :: pub fn keys_held(&self) -> bool
 crate: impl Typer :: pub fn open(display: Option<&str>) -> Result<Typer, Error>
+crate: impl Typer :: pub fn paste(&mut self, display: Option<&str>, text: &str) -> Result<(), String>
 crate: impl Typer :: pub fn pointer_to(&mut self, x: i32, y: i32)
 crate: impl Typer :: pub fn symbol_of(&self, keycode: u32) -> u64
 crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
+crate: pub mod clipboard
 crate: pub mod hotkey
 crate: pub mod since
 crate: pub struct Typer
 crate: unsafe impl Send for Typer
+crate::clipboard: impl Clip
+crate::clipboard: impl Drop for Clip
+crate::clipboard: pub fn paste(display: Option<&str>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>
+crate::front: impl Typer
+crate::front: impl Typer :: pub fn go_to(&mut self, window: u64, wait: Duration) -> bool
+crate::front: impl Typer :: pub fn select_back(&mut self, n: usize, still: &dyn Fn() -> bool) -> Result<(), Error>
+crate::front: impl Typer :: pub fn to_the_end(&mut self) -> Result<(), Error>
+crate::front: impl Typer :: pub fn window(&self) -> Option<u64>
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoDisplay
 crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLibraries
@@ -37,9 +47,12 @@ crate::hotkey: impl Drop for Hotkey
 crate::hotkey: impl Hotkey
 crate::hotkey: impl Hotkey :: pub fn grab(display: Option<&str>, chord: &str) -> Result<Hotkey, Error>
 crate::hotkey: impl Hotkey :: pub fn next(&mut self, wait: Duration) -> Option<Edge>
+crate::hotkey: pub fn next_of(keys: &mut[&mut Hotkey], wait: Duration) -> Option<(usize, Edge)>
 crate::hotkey: pub fn parse(s: &str) -> Option<Chord>
 crate::hotkey: pub struct Hotkey
 crate::hotkey: unsafe impl Send for Hotkey
+crate::selected: impl Typer
+crate::selected: impl Typer :: pub fn selected(&self) -> Result<String, Unread>
 crate::since: impl Seen
 crate::since: impl Since
 crate::since: impl Since :: pub fn now(display: Option<&str>, chord: &str) -> Option<Since>

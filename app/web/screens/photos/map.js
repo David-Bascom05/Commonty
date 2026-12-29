@@ -7,6 +7,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileBase } from "./photos.js";
 import { land, layers } from "./mapstyle.js";
@@ -218,10 +219,9 @@ function make([m, s], list) {
       ...look(),
     });
     this.map = map;
-    let soon = 0;
-    const seen = new ResizeObserver(() => { cancelAnimationFrame(soon); soon = requestAnimationFrame(() => { if (box.isConnected && !this.away) this.size(); }); });
+    const seen = watchSizes(() => { if (box.isConnected && !this.away) this.size(); });
     seen.observe(box);
-    map.once("remove", () => { cancelAnimationFrame(soon); seen.disconnect(); });
+    map.once("remove", () => seen.disconnect());
     map.on("zoomend", () => { box.dataset.zoom = map.getZoom().toFixed(2); });
     // the photos and the rest of the map after the land is on screen: what
     // draws them takes a while to build, and would hold the first frame up

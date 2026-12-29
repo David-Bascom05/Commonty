@@ -5,6 +5,8 @@
 //! keys. Both are asked over D-Bus by `zbus`; nothing here reads the keyboard
 //! apart from the one shortcut the desktop reports. A connection is ended by
 //! its `Closer`, so a thread waiting on it ends when the sitting does.
+pub mod clipboard;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -105,12 +107,13 @@ impl Drop for Closer {
 }
 
 pub struct Shortcut {
-    /// what the desktop says the shortcut is now ("Ctrl+Alt+Space"), as the person chose it in its dialog
-    pub trigger: Option<String>,
+    /// What the desktop says each shortcut is now ("Ctrl+Alt+Space"), as the person chose it in its dialog; "" where it does not say.
+    /// None: it did not give that one. The first is always given
+    pub given: Vec<Option<String>>,
     conn: Connection,
     portal: String,
     session: String,
-    id: String,
+    ids: Vec<String>,
     signals: MessageIterator,
 }
 
@@ -188,9 +191,9 @@ fn app_bus(address: Option<&str>, app_id: &str) -> Result<Connection, Error> {
     Ok(conn)
 }
 
-/// Binds one shortcut (`id`, shown to the person as `description`, with the trigger
-/// the app would like, such as "CTRL+ALT+space") and listens for it.
-pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error> {
+/// Binds shortcuts, in one question, and listens for them. Each: its id, what the person is shown, and the trigger the app would
+/// like, such as "CTRL+ALT+space". The first is the one that is needed.
+pub fn bind(address: Option<&str>, app_id: &str, wanted: &[(&str, &str, &str)]) -> Result<(Shortcut, Closer), Error> {
     let conn = app_bus(address, app_id)?;
     let closer = Closer(Some(conn.clone()));
     let portal = owner(&conn)?;
@@ -206,33 +209,36 @@ pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, tr
         &(HashMap::from([("handle_token", Value::from(first.as_str())), ("session_handle_token", Value::from(session_token.as_str()))]),),
     )?;
     let session = session_of(&results)?;
-    let shortcut: (&str, HashMap<&str, Value>) = (id, HashMap::from([("description", Value::from(description)), ("preferred_trigger", Value::from(trigger))]));
+    let shortcuts: Vec<(&str, HashMap<&str, Value>)> = wanted.iter().map(|(id, description, trigger)| (*id, HashMap::from([("description", Value::from(*description)), ("preferred_trigger", Value::from(*trigger))]))).collect();
     let bound = ask(
         &conn,
         &portal,
         SHORTCUTS,
         "BindShortcuts",
         &handle,
-        &(ObjectPath::try_from(session.as_str()).map_err(failed)?, vec![shortcut], "", HashMap::from([("handle_token", Value::from(handle.as_str()))])),
+        &(ObjectPath::try_from(session.as_str()).map_err(failed)?, shortcuts, "", HashMap::from([("handle_token", Value::from(handle.as_str()))])),
     )?;
     // the desktop answers with the shortcuts it bound and what each is now: the person may have changed the
     // trigger or taken the shortcut out in its dialog. A desktop that sends no list is taken to have bound it.
-    let trigger = match bound.get("shortcuts") {
-        None => None,
+    let given = match bound.get("shortcuts") {
+        None => vec![Some(String::new()); wanted.len()],
         Some(list) => {
             let list: Vec<(String, HashMap<String, OwnedValue>)> = list.try_clone().ok().and_then(|v| v.try_into().ok()).unwrap_or_default();
-            let mine = list.into_iter().find(|(name, _)| name == id).ok_or(Error::NotBound)?;
-            mine.1.get("trigger_description").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string).filter(|t| !t.is_empty())
+            let now = |(id, ..): &(&str, &str, &str)| list.iter().find(|(name, _)| name == id).map(|s| s.1.get("trigger_description").and_then(|v| <&str>::try_from(&**v).ok()).unwrap_or_default().to_string());
+            wanted.iter().map(now).collect()
         }
     };
+    if given.first().is_none_or(Option::is_none) {
+        return Err(Error::NotBound);
+    }
     let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal.as_str()).map_err(failed)?.interface(SHORTCUTS).map_err(failed)?.build();
     let signals = MessageIterator::for_match_rule(rule, &conn, Some(16)).map_err(failed)?;
-    Ok((Shortcut { trigger, conn, portal, session, id: id.to_string(), signals }, closer))
+    Ok((Shortcut { given, conn, portal, session, ids: wanted.iter().map(|w| w.0.to_string()).collect(), signals }, closer))
 }
 
 impl Shortcut {
-    /// The next press or release of the shortcut; None once the connection is closed.
-    pub fn wait(&mut self) -> Option<Edge> {
+    /// The next press or release, and which shortcut's, by its place in what was wanted; None once the connection is closed.
+    pub fn wait(&mut self) -> Option<(usize, Edge)> {
         loop {
             let msg = self.signals.next()?.ok()?;
             if !from(&msg, &self.portal) {
@@ -247,9 +253,12 @@ impl Shortcut {
             };
             let body = msg.body();
             let Ok((session, id, _time, _opts)) = body.deserialize::<(ObjectPath, String, u64, HashMap<String, OwnedValue>)>() else { continue };
-            // only this session's, and only the one shortcut
-            if session.as_str() == self.session && id == self.id {
-                return Some(edge);
+            // only this session's, and only its own shortcuts
+            if session.as_str() != self.session {
+                continue;
+            }
+            if let Some(which) = self.ids.iter().position(|i| *i == id) {
+                return Some((which, edge));
             }
         }
     }
@@ -396,6 +405,18 @@ impl Drop for FirstLayout {
     }
 }
 
+/// Left and right Ctrl, Shift, Alt and Super, as the keyboard numbers them
+const HELD: [i32; 8] = [29, 97, 42, 54, 56, 100, 125, 126];
+pub const CONTROL: i32 = 29;
+pub const SHIFT: i32 = 42;
+pub const LEFT: i32 = 105;
+pub const RIGHT: i32 = 106;
+
+/// Which of KDE's layouts is in use, from 0.
+pub fn layout_in_use(address: Option<&str>) -> Option<u32> {
+    layouts(&session_bus(address).ok()?, "getLayout", &()).ok()?.body().deserialize().ok()
+}
+
 /// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.
 pub fn keysym(c: char) -> i32 {
     if (c as u32) < 0x100 { c as i32 } else { 0x0100_0000 + c as i32 }
@@ -417,14 +438,47 @@ impl Keyboard {
 
     /// Presses and releases one key by its keysym (X's keysym numbers: ASCII is the character).
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
+        self.hold(keysym, true)?;
+        self.hold(keysym, false)
+    }
+
+    /// Presses a key down, or lets it go.
+    pub fn hold(&self, keysym: i32, down: bool) -> Result<(), Error> {
+        self.notify("NotifyKeyboardKeysym", keysym, down)
+    }
+
+    /// The same by the key's own number (evdev's). In KDE only this is a key held for the ones that follow: for each keysym KWin sets the
+    /// held ones aside, so that Ctrl and v by keysym are the letter v.
+    pub fn hold_code(&self, code: i32, down: bool) -> Result<(), Error> {
+        self.notify("NotifyKeyboardKeycode", code, down)
+    }
+
+    /// Presses `keys` one after the other with `with` held, by their numbers, whatever the person still holds of the shortcut: KWin has
+    /// one state for every keyboard, so Ctrl, Alt, Shift and Super are let go in it first. `still` is asked before each key.
+    pub fn with_held(&self, with: i32, keys: &[i32], still: &dyn Fn() -> bool) -> Result<(), Error> {
+        for held in HELD {
+            self.hold_code(held, false)?;
+        }
+        if !still() {
+            return Err(Error::Ended);
+        }
+        self.hold_code(with, true)?;
+        let done = keys.iter().try_for_each(|k| {
+            if !still() {
+                return Err(Error::Ended);
+            }
+            self.hold_code(*k, true)?;
+            self.hold_code(*k, false)
+        });
+        self.hold_code(with, false).and(done)
+    }
+
+    fn notify(&self, method: &str, key: i32, down: bool) -> Result<(), Error> {
         let session = ObjectPath::try_from(self.session.as_str()).map_err(failed)?;
         if self.ended.load(Ordering::Relaxed) {
             return Err(Error::Failed("it closed Dictation's keyboard".into()));
         }
-        for state in [1u32, 0u32] {
-            self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, state)).map_err(failed)?;
-        }
-        Ok(())
+        self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), method, &(&session, HashMap::<&str, Value>::new(), key, u32::from(down))).map_err(failed).map(drop)
     }
 }
 
@@ -446,6 +500,24 @@ pub struct Presses {
     calls: MessageIterator,
 }
 
+/// Which shortcut of the person's own it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Dictate,
+    /// the one for the selected text
+    Command,
+}
+
+impl Pressed {
+    /// What is called for it.
+    pub fn method(self) -> &'static str {
+        match self {
+            Pressed::Dictate => "Press",
+            Pressed::Command => "Command",
+        }
+    }
+}
+
 /// Takes the name for as long as the closer is kept.
 pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error> {
     let conn = session_bus(address)?;
@@ -455,20 +527,21 @@ pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error> {
 }
 
 impl Presses {
-    /// Waits for the next press. False once the closer is dropped. A caller learns only that it was heard.
-    pub fn wait(&mut self) -> bool {
+    /// Waits for the next press. None once the closer is dropped. A caller learns only that it was heard.
+    pub fn wait(&mut self) -> Option<Pressed> {
         while let Some(Ok(msg)) = self.calls.next() {
             let h = msg.header();
             if h.message_type() != zbus::message::Type::MethodCall {
                 continue;
             }
-            if h.member().is_some_and(|m| m.as_str() == "Press") && h.path().is_some_and(|p| p.as_str() == DICTATION_PATH) {
+            let which = [Pressed::Dictate, Pressed::Command].into_iter().find(|p| h.member().is_some_and(|m| m.as_str() == p.method()));
+            if let Some(which) = which.filter(|_| h.path().is_some_and(|p| p.as_str() == DICTATION_PATH)) {
                 let _ = self.conn.reply(&h, &());
-                return true;
+                return Some(which);
             }
-            let _ = self.conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press");
+            let _ = self.conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press and Command");
         }
-        false
+        None
     }
 }
 
