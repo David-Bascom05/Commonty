@@ -1826,6 +1826,12 @@ const readSignature = async () => {
 window.addEventListener("commonty-opened", readSignature);
 window.addEventListener("commonty-locked", () => { signature = ""; });
 
+// a phone's keyboard came up over a reply: its words stay in sight
+window.addEventListener("resize", () => {
+  const at = document.activeElement;
+  if (at?.matches(".reply textarea, .reply input")) at.scrollIntoView({ block: "nearest" });
+});
+
 // What a mail is written in: a screen of its own, or a part below
 // `under`, the message it answers. `over`: what follows once it is sent, closed or
 // discarded

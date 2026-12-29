@@ -1371,7 +1371,7 @@ mod tests {
         let s: Mail = serde_json::from_str(r#"{"do":"save","id":"x","index":2}"#).unwrap();
         assert_eq!(s, Mail::Save { id: "x".into(), index: 2 });
         // the window names no file: attaching takes nothing but the request
-        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![] });
+        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![], photos: false });
         let o: Mail = serde_json::from_str(r#"{"do":"openLink","id":"x","index":0}"#).unwrap();
         assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
         let i: Admin = serde_json::from_str(r#"{"do":"invite","email":"a@b.c"}"#).unwrap();
