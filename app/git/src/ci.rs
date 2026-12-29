@@ -915,24 +915,36 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(o.stdout)
 }
 
-/// Why the job cannot run, when it uses an action from a private repository of
-/// this account, which its box cannot fetch. `bare` holds the job's commit
+/// Why the job cannot run, when it uses an action from a private repository,
+/// of this account or another member's, which its box cannot fetch. `bare`
+/// holds the job's commit
 pub(crate) fn out_of_reach(c: &mut dyn commonty_git::storage::Storage, local: &commonty_git::app::Local, bare: &std::path::Path, spec: &commonty_git::dispatch::JobSpec) -> Result<Option<String>, String> {
     use commonty_ci_workflow::actions::{key, parse, used, Source, Uses};
     let workflow = git_in(bare, &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
     // links followed, as the engine follows them
     let mut read = |path: &str| file_at(bare, &spec.commit, path);
-    let mine: Vec<_> = used(&workflow, &spec.job_name, &mut read)?.into_iter().filter(|(owner, ..)| owner.eq_ignore_ascii_case(&local.username)).collect();
+    let pins = spec.actions.as_ref().map(|l| &l.pins);
+    let pinned = |owner: &str, repo: &str, uses: &str| match parse(uses) {
+        Ok(Uses::Remote { reference, .. }) => pins.and_then(|p| p.get(&key(false, owner, repo, &reference))),
+        _ => None,
+    };
+    let (mine, others): (Vec<_>, Vec<_>) = used(&workflow, &spec.job_name, &mut read)?.into_iter().partition(|(owner, ..)| owner.eq_ignore_ascii_case(&local.username));
+    // the workflow's own were looked for when it was pushed; what an action in
+    // the repository uses is in no lock
+    for (owner, repo, uses) in others {
+        if pinned(&owner, &repo, &uses).is_none() {
+            // while the members cannot be told the job waits
+            if let Some(why) = commonty_git::actions::hidden(local, &owner, &repo)? {
+                return Ok(Some(why));
+            }
+        }
+    }
     if mine.is_empty() {
         return Ok(None);
     }
     let held = commonty_git::repo::list(c);
-    let pins = spec.actions.as_ref().map(|l| &l.pins);
     Ok(mine.into_iter().find_map(|(owner, repo, uses)| {
-        let pinned = match parse(&uses) {
-            Ok(Uses::Remote { reference, .. }) => pins.and_then(|p| p.get(&key(false, &owner, &repo, &reference))),
-            _ => None,
-        };
+        let pinned = pinned(&owner, &repo, &uses);
         // copied from GitHub: its public name there, whatever has it here
         if pinned.is_some_and(|p| matches!(p.source, Source::GitHub { .. })) {
             return None;

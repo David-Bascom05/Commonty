@@ -1078,6 +1078,13 @@ Threats, and the test for each:
   uses one's action, itself or through an action of its own repository, is
   not sent and fails saying so (`out_of_reach` in `app/git/src/ci.rs`).
 - Our own core actions (`commonty/checkout` and the rest) are on Commonty.
+- An owner's name that is a member's here (the names log, checked whole) is
+  that member: when owner/repo is not public here, the workflow fails with
+  "this repository is private or does not exist" and GitHub is not asked. Nor
+  is it while the members cannot be told. The same is looked at again before
+  a job is sent, for what an action of its own repository uses (`hidden` in
+  `core/git/remote/src/actions.rs`). GitHub's of that name is written
+  github.com/owner/repo.
 - GitHub's actions are the fallback: on first use one is copied into
   Commonty and pinned to the exact commit, and later updates are shown,
   never taken silently. The copy is a public repository of the member who

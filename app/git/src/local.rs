@@ -24,7 +24,15 @@ pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     // the names counter's key: pull requests are read with it, by the CI
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;
-    l
+    named(device, l)
+}
+
+/// `local`, knowing the members by the names log, read when first asked
+pub fn named(device: &Device, local: Local) -> Local {
+    match device.users() {
+        Ok(users) => local.with_names(crate::git::NamesLog::of(users)),
+        Err(_) => local,
+    }
 }
 
 /// `local`, with which a new issue or pull request takes its number as the

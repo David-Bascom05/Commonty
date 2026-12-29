@@ -58,6 +58,7 @@ crate::actions: pub fn add(c: &mut dyn Storage, local: &Local, repo: &str, uses:
 crate::actions: pub fn core() -> Vec<(String, String)>
 crate::actions: pub fn for_workflows(c: &mut dyn Storage, local: &Local, repo: &str, files: &[(String, Vec<u8>)]) -> Result<(Lock, Vec<(String, String)>), String>
 crate::actions: pub fn github_public(api: &str, owner: &str, repo: &str) -> Result<(), String>
+crate::actions: pub fn hidden(local: &Local, owner: &str, repo: &str) -> Result<Option<String>, String>
 crate::actions: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Pinned>, String>
 crate::actions: pub fn lock(c: &mut dyn Storage, repo: &str) -> Result<Lock, String>
 crate::actions: pub fn ls_remote(url: &str, reference: &str) -> Result<Option<String>, String>
