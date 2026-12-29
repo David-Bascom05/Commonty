@@ -89,6 +89,10 @@ fn room() -> Room {
     tv.step().unwrap();
     assert_eq!(tv.shows().state, "in");
     let key = does(Manage::Tvs).tvs.unwrap()[0].key.clone();
+    // as the app runs it: an album's save goes into storage by it, and the TV
+    // follows what is stored
+    let sends = laptop.clone();
+    std::thread::spawn(move || sends.upload_loop());
     Room { page: TvPage::new(tv, vec![Box::new(TvPhotos::default())]), w, laptop, key }
 }
 
