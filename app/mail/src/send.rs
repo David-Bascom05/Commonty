@@ -776,7 +776,7 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
         Ok(opened)
     })?;
     let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
-    let said = [(entry.id.clone(), message::text_of(&opened.raw))].into();
+    let said = [(entry.id.clone(), message::searched(&opened.raw))].into();
     // a send tried again: the copy is there
     if lists::here(d, &last_list(d, account)).is_ok_and(|(index, _)| index.all().iter().any(|e| e.id == entry.id)) {
         return Ok(());
