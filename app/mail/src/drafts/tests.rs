@@ -1,5 +1,6 @@
 //! What Mail's drafts rely on from core's saves, with Mail's names and text
 use super::*;
+use commonty_app_core::commands::Had;
 use commonty_app_device::saves::{folder, Folder, MOST_BYTES};
 use commonty_storage::boxes::MemStore;
 use commonty_storage::catalog::BoxRec;
@@ -213,4 +214,72 @@ fn a_second_window_is_told_and_overwrites_nothing() {
     assert_eq!(saved(&at, "one three", Some(first)), Err(NotSaved::Changed));
     assert_eq!(saved(&at, "other", None), Err(NotSaved::Changed));
     assert_eq!(texts(&a), ["one two"]);
+}
+
+// a forward locked before its files were in: the draft names the message they
+// are of, until it is saved with them; one of an older version names none
+#[test]
+fn a_draft_whose_files_are_missing_says_so_until_they_are_in() {
+    let whole = |files_of: Option<&str>| serde_json::to_value(DraftText { subject: "Fwd: x".into(), files_of: files_of.map(Into::into), ..Default::default() }).unwrap();
+    assert_eq!(whole(Some("2"))["filesOf"], "2");
+    assert!(whole(None).get("filesOf").is_none(), "saved as before");
+    let old: DraftText = serde_json::from_str(r#"{"to":"bob","subject":"s","body":"b","files":[]}"#).unwrap();
+    assert_eq!(old.files_of, None);
+}
+
+// an older version opens a draft whole or not at all
+#[test]
+fn a_draft_with_more_than_a_to_is_not_for_older_versions_and_a_plain_one_is_as_before() {
+    let plain = DraftText { to: "bob".into(), subject: "Garden".into(), body: "at ten".into(), files: vec![DraftFile { name: "a.txt".into(), mime: "text/plain".into(), size: 1, hash: "ab".repeat(32) }], ..DraftText::default() };
+    let had = Had { name: "bob".into(), account: "cd".into(), ..Had::default() };
+    let more = [
+        DraftText { cc: "carol".into(), ..plain.clone() },
+        DraftText { bcc: "frank".into(), ..plain.clone() },
+        DraftText { answers: Some("ef".repeat(16)), ..plain.clone() },
+        DraftText { files_of: Some("ef".repeat(16)), ..plain.clone() },
+        DraftText { begun: Some(Begun { words: "w".into(), had: vec![had] }), ..plain.clone() },
+        DraftText { goes: true, ..plain.clone() },
+    ];
+    for t in &more {
+        let bytes = encode(t).unwrap();
+        assert!(older::decode(&bytes).is_none(), "an older version opens it, and saves it without the rest: {t:?}");
+        assert_eq!(decode(&bytes).unwrap().text, *t);
+        // saved as any other, before this form: read as it is
+        let flat = serde_json::to_vec(&Draft { text: t.clone(), at: 7 }).unwrap();
+        assert_eq!(decode(&flat).unwrap().text, *t);
+    }
+    // a form of a later version is refused here the same way
+    let mut next: serde_json::Value = serde_json::from_slice(&encode(&more[0]).unwrap()).unwrap();
+    next["form"] = 2.into();
+    assert!(decode(&serde_json::to_vec(&next).unwrap()).is_none());
+    // one of theirs, byte for byte what is saved here
+    let theirs = older::encode(&older::Draft { text: older::DraftText { to: plain.to.clone(), subject: plain.subject.clone(), body: plain.body.clone(), files: plain.files.clone() }, at: 7 });
+    let read = decode(&theirs).unwrap();
+    assert_eq!((&read.text, read.at), (&plain, 7));
+    assert_eq!(bytes_as_saved(read).unwrap(), theirs);
+}
+
+// a phone on an older version had the draft open before Cc came to it
+#[test]
+fn an_older_version_that_types_on_it_takes_nothing_away() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (mut a, mut b) = two(tmp.path());
+    let first = save(&a, "one", None);
+    send(&mut a);
+    send(&mut b);
+    let open_there = stamp(&b);
+    let whole = DraftText { cc: "carol".into(), body: "two".into(), ..DraftText::default() };
+    folder(a.dir()).save("mail", NAME, &encode(&whole).unwrap(), Some(first), true).unwrap();
+    let typed = older::encode(&older::Draft { text: older::DraftText { body: "three".into(), ..Default::default() }, at: 9 });
+    folder(b.dir()).save("mail", NAME, &typed, Some(open_there), true).unwrap();
+    for _ in 0..2 {
+        send(&mut a);
+        send(&mut b);
+    }
+    for c in [&a, &b] {
+        let at = folder(c.dir());
+        let read = at.read(c, "mail", NAME).unwrap().unwrap();
+        let all: Vec<_> = std::iter::once(read.bytes.clone()).chain(read.others.iter().map(|o| at.bytes(c, "mail", NAME, o.stamp).unwrap())).map(|b| decode(&b).unwrap().text).collect();
+        assert!(all.len() == 2 && all.contains(&whole) && all.iter().any(|t| t.body == "three"), "{all:?}");
+    }
 }

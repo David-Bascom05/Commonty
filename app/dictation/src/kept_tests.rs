@@ -152,6 +152,23 @@ fn with_no_speech_model_here_nothing_is_recorded() {
     d.lock(commonty_app_core::lock::Why::Asked);
 }
 
+#[test]
+fn a_model_that_came_takes_back_that_it_was_missing_and_nothing_else() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let told = || ask(&d, json!({ "do": "status" })).unwrap()["notice"].clone();
+    // by the shortcut
+    notice(&d, can_hear(&d).unwrap_err());
+    assert!(told().as_str().unwrap().contains("speech model"));
+    model_came(&sitting(&d).unwrap());
+    assert_eq!(told(), Value::Null);
+    notice(&d, "What you said was not kept in your history: full.".into());
+    model_came(&sitting(&d).unwrap());
+    assert!(told().as_str().unwrap().contains("not kept"));
+}
+
 // an engine that hears "Good morning." and, while it is at it, does `meanwhile`
 struct Hears<F>(F);
 impl<F: Fn() + Send + Sync> commonty_ai_runtime::backend::Backend for Hears<F> {

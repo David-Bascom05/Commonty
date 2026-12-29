@@ -47,6 +47,12 @@ pub trait Host {
     fn talking(&self) -> bool {
         false
     }
+    /// What was typed is now before the cursor; "": that is not known, a text was typed in part
+    fn typed(&mut self, _text: &str) {}
+    /// The text typed last, where it is known to stand right before the cursor still
+    fn before(&mut self) -> Option<String> {
+        None
+    }
     /// Whether Ctrl, Alt, Shift or Super is held down now, also where the system cannot say
     fn keys_held(&mut self) -> bool;
     /// Types it, or refuses where the sitting the recording began in is over by now, or Dictation is off; so does `paste_text`
@@ -204,8 +210,10 @@ impl Said {
         if text.is_empty() {
             return;
         }
+        let text = if h.before().is_some_and(|b| crate::typing::spaced(&b, &text)) { format!(" {text}") } else { text };
+        h.typed("");
         match h.type_text(&text, mode) {
-            Ok(()) => {}
+            Ok(()) => h.typed(&text),
             Err(TypeError::Refused(why)) => h.note(&why),
             Err(TypeError::Unsuitable) => {
                 // the clipboard, for the text only a paste can carry; never into a terminal, or what may be one
@@ -243,6 +251,9 @@ mod tests {
         unread: bool,
         /// the person says never for every app, once the keys are let go
         then_never: bool,
+        /// the text typed last, and whether it is known to stand before the cursor still
+        last: String,
+        stands: bool,
     }
 
     impl Host for Fake {
@@ -287,6 +298,12 @@ mod tests {
             self.finished.push(app.map(String::from));
             Ok(self.said.clone())
         }
+        fn typed(&mut self, text: &str) {
+            self.last = text.into();
+        }
+        fn before(&mut self) -> Option<String> {
+            self.stands.then(|| self.last.clone())
+        }
         fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
             self.typed.push((text.into(), mode));
             match self.type_result.take() {
@@ -324,6 +341,22 @@ mod tests {
         assert_eq!(f.finished, [app("Firefox")]);
         assert_eq!(f.typed, [("hello there".to_string(), Mode::Clean)]);
         assert!(f.pasted.is_empty() && f.notes.is_empty());
+    }
+
+    #[test]
+    fn a_space_stands_between_two_dictations_only_where_nothing_came_between() {
+        let mut f = Fake { app: vec![app("Firefox")], said: "One.".into(), stands: true, ..Default::default() };
+        press_release(&mut f);
+        press_release(&mut f);
+        f.stands = false;
+        press_release(&mut f);
+        // typed in part: what stands there is not known
+        f.stands = true;
+        f.type_result = Some(TypeError::Refused("locked".into()));
+        press_release(&mut f);
+        press_release(&mut f);
+        let typed: Vec<_> = f.typed.iter().map(|t| t.0.as_str()).collect();
+        assert_eq!(typed, ["One.", " One.", "One.", " One.", "One."]);
     }
 
     #[test]

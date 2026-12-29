@@ -13,6 +13,29 @@ import { exposure, lens, measure, place } from "./facts.js";
 import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
+// a turned video, fitted to its stage the other way round: when its size is
+// known, and whenever the stage changes size. It takes no room before it is
+// measured: at its full size it spills over the page, whose scroll bar then
+// makes the stage narrower, and wider again once the video is fitted
+export function fitTurned(stage, v, deg) {
+  const quarter = deg === 90 || deg === 270;
+  const pad = 32;
+  const fit = () => {
+    if (!stage.isConnected) { seen.disconnect(); return; }
+    const box = stage.getBoundingClientRect();
+    const [w, h] = [v.videoWidth, v.videoHeight];
+    const s = w && h ? Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h)) : 0;
+    v.style.width = `${w * s}px`;
+    v.style.height = `${h * s}px`;
+  };
+  const seen = new ResizeObserver(fit);
+  v.style.width = v.style.height = "0";
+  v.style.maxWidth = v.style.maxHeight = "none";
+  fit();
+  seen.observe(stage);
+  v.addEventListener("resize", fit);
+}
+
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
 // this window cannot play says so and offers the original (`download`, the
@@ -37,21 +60,7 @@ export function playIn(stage, url, id, opened, download) {
   // turned in the viewer when the window does not turn it: fitted to the
   // stage the other way round
   const turned = (deg) => {
-    const quarter = deg === 90 || deg === 270;
-    const pad = 32;
-    // fitted again whenever the stage changes size (a window made smaller)
-    const fit = () => {
-      if (!stage.isConnected) { seen.disconnect(); return; }
-      const box = stage.getBoundingClientRect();
-      const [w, h] = [v.videoWidth, v.videoHeight];
-      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
-      v.style.width = `${w * s}px`;
-      v.style.height = `${h * s}px`;
-    };
-    const seen = new ResizeObserver(fit);
-    v.style.maxWidth = v.style.maxHeight = "none";
-    fit();
-    seen.observe(stage);
+    fitTurned(stage, v, deg);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
     // the window's own controls would turn with the picture: these stay upright
@@ -211,8 +220,9 @@ export const photo = {
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
-    // added) stays what is shown, alone, never replaced by another
-    ready().then(() => p.among ?? month(view, p.month)).catch((e) => { fail(e); return []; }).then((entries) => {
+    // added) stays what is shown, alone, never replaced by another; so does one
+    // opened from another app, which knows no month
+    ready().then(() => p.among ?? (p.month === undefined ? [] : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));

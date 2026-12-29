@@ -13,6 +13,8 @@ struct Said {
     // the other device the last recording went to, which has a model
     // what is being recorded: "dictate" or "meeting"
     recording: Option<String>,
+    // the next stop goes wrong
+    stuck: bool,
     /// one that failed waits for another try
     kept: bool,
     history: Vec<Value>,
@@ -38,6 +40,7 @@ fn begin() -> Said {
         faster: false,
         left: true,
         recording: None,
+        stuck: false,
         kept: false,
         history: vec![
             json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
@@ -136,8 +139,15 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.recording = Some(asked("mode"));
             Ok(json!({ "recording": true }))
         }
+        "stuck" => {
+            s.stuck = true;
+            Ok(json!({ "ok": true }))
+        }
         "stop" => {
             let mode = s.recording.take().ok_or("Not recording")?;
+            if std::mem::take(&mut s.stuck) {
+                return Err("The speech engine stopped".into());
+            }
             if mode == "meeting" {
                 s.texts.push(text("m2", "meeting", "", "Good morning", "Good morning."));
             } else {

@@ -545,7 +545,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             json!({ "do": "madeUsed", "password": password })
         }
         Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
-        Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+        Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
         _ => return Err("not a passwords request".into()),
     };
     if device.passwords(&json!({ "do": "status" }))?["open"] != true {
@@ -992,12 +992,12 @@ mod tests {
                 s.done(1, 0, || true, Ok((Vec::new(), vec!["git".into()])));
             })
         };
-        let t = std::time::Instant::now();
         for _ in 0..100 {
             let (shown, fresh, begin) = s.look(1, 0);
             assert!(shown.is_none() && !fresh && !begin, "one read at a time");
         }
-        assert!(t.elapsed() < std::time::Duration::from_millis(100));
+        // the read ends only now: every look above answered while it hung
+        assert!(!reader.is_finished());
         tx.send(()).unwrap();
         reader.join().unwrap();
         let (shown, fresh, begin) = s.look(1, 0);

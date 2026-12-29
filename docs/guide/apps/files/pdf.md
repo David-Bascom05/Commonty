@@ -9,13 +9,21 @@ You can mark a PDF in Files and change its pages. What you save is in the PDF it
 
 Choose **More**, then **Two pages side by side**. For a book, choose **First page by itself** there too: the cover then stands alone, and the pages that face each other in print do so here.
 
+**Small pages at the side**, also under **More**, shows every page small beside the one you read. Click one to go there.
+
 **Full screen**, also under **More** or with Ctrl+L, shows the PDF alone, a page at a time. Click or press an arrow key or the space bar to go on, and click on the left to go back. Esc ends it, at the page you were on.
+
+## Show or hide the layers of a PDF
+
+Some PDFs, such as plans and maps, have layers. When one has, choose **More** and **Layers**, and tick what you want to see. The pages, the search and what you print follow.
+
+This lasts until you close the PDF. To have it open like this every time, choose **Save**. To go back, choose **As in the file**.
 
 ## Open a PDF with a password
 
 Open it as any other file. Commonty asks for the password in its place: type it and choose **Open**. The one that opens the PDF works, and so does its owner's.
 
-Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
+Commonty does not keep the password. It asks again each time you open the PDF. You can change the PDF like any other. It keeps its password, and so does a copy.
 
 ## Make a PDF smaller
 
@@ -33,7 +41,7 @@ The copy is saved beside the original, and Commonty shows how large each is. Tex
 
 A copy is saved beside the original, and it opens only with that password, here and in other PDF programs. Commonty does not keep the password. If it is forgotten, no one can open the copy, and the original is still there.
 
-To take a password off, open the PDF with it, choose **More** and then **Save without the password**. You need this copy to change the PDF, too.
+To take a password off, open the PDF with it, choose **More** and then **Save without the password**.
 
 ## Mark a PDF
 
@@ -75,11 +83,12 @@ To send a filled-in form so that nobody changes the answers by accident, choose 
 
 1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **One of several**, **List** or **Total**.
 2. Drag where it is to be, and say what it asks. For a **Total**, tick what it adds up.
+   Under **Letters**, **Size** and **Colour** you choose how the answer is written. The next field begins with the same.
    For **One of several**, add a button for each answer and give them all the same question. Only one of them can then be picked.
 3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
 4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.
 
-**Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
+**Delete** also takes off a field the PDF already had. To change how its answer is written, click the field and choose **Change**: its letters, size and colour change, and the answer stays. A field you saved cannot be moved: delete it and add it again.
 
 ## Compare two PDFs, or two versions of one
 
@@ -103,10 +112,20 @@ Words that are in only one of the two are listed first. Commonty then looks for 
 3. To move a line, put it under another or remove it, choose the three dots beside it. The lines under it go with it.
 4. Choose **Save**.
 
-## Number the pages, or put a watermark on them
+## Add or change links
 
-1. Open the PDF in Files, then choose **More** and **Page numbers** or **Watermark**.
+1. Open the PDF in Files, choose **More** and then **Add or change links**. The links it has are shown as boxes.
+2. Drag over what is to be a link. Under **Goes to**, choose **An address** and write a web or mail address, or choose **A page of this PDF** and write its number.
+3. To change a link, click it and choose **Change**. **Delete** takes it off. Drag it to move it, or drag its corner to change its size.
+4. Choose **Save**. Until then, **Undo** takes the last change back.
+
+The words under a link stay as they are. A signed PDF is left alone. A link that opens a program, a script or another file is not shown here, and Commonty never follows it.
+
+## Put page numbers, words or a watermark on the pages
+
+1. Open the PDF in Files, then choose **More** and **Page numbers**, **Words on every page** or **Watermark**.
 2. For numbers, choose what they say and where they stand. They can begin on a later page, and with another number than 1.
+   Words stand at the top or the bottom of each page, such as the name of a contract.
    A watermark is words or a picture, such as a logo: large and pale, so that the page can still be read.
 3. Choose **Save**.
 
@@ -169,6 +188,8 @@ A PDF can carry other files inside it. Open it, then choose **More** and **Attac
 3. Pick **Every page** to crop them all as far from their edges, or leave it at **This page**.
 4. Choose **Save**.
 
+To have the white around the text found for you, choose **White edges** instead of drawing a frame. With **Every page**, pages of one size stay of one size, and nothing that can be seen on any of them is cut off.
+
 What lies outside is hidden, not taken out: anyone can bring it back. To take something out for good, use Redact. To see all of the pages again, choose **Crop**, **Show whole pages** and **Save**.
 
 ## Put PDFs together
@@ -186,7 +207,7 @@ The PDF you added stays as it is. Its form fields, notes and contents come along
 2. Click the pages you want in a PDF of their own.
 3. Choose **Save as new PDF**. It is saved beside the original, such as “lease (pages 2 to 3).pdf”.
 
-To split it all at once, choose **More** and **Split into several PDFs**. Type how many pages each is to have, or split it by its contents list: each main line becomes a PDF with its name.
+To split it all at once, choose **More** and **Split into several PDFs**. Type how many pages each is to have, or how large each may be, such as for a mail. You can also split it by its contents list, if it has one: each main line becomes a PDF with its name.
 
 The original keeps all its pages. The new PDF has nothing of the others in it, but attached files and the title go along.
 
@@ -205,6 +226,17 @@ The original stays as it is. To put the redacted PDF in its place, choose **Repl
 
 Check the new PDF before you send it. A black box shows how wide the words under it were, and the text around it can give them away.
 
+## Mend a damaged PDF
+
+A PDF can be damaged when a download stops early or a disk fails. Commonty says so when you open one, and shows what can still be read.
+
+1. Open the PDF in Files.
+2. Choose **More**, then **Save a mended copy**.
+
+The copy is saved beside the original, which is not touched. A sentence says what could not be saved: pages that were not found, pages on which words, pictures or links may be missing, or a form, a contents list or attached files. The mended copy can be changed like any other PDF. If it had a password, the copy has the same one.
+
+If the sentence says that the place of some pages was not sure, check their order.
+
 ## Print or save a copy
 
 Open the PDF and choose **Print**, or **Save** at the top. In Mail it is **Save a copy**. In a narrow window they are under **More** (the three dots).
@@ -217,6 +249,7 @@ Both use the PDF as you last saved it. For more than 50 pages, Commonty asks whi
 - The words you changed with Edit text. They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - A note, a text or a stamp you deleted or changed. Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
 - A picture you deleted. The same holds for it.
+- The address of a link you deleted or changed. The same holds for it.
 - A highlight, an underline or a line you deleted. It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.
@@ -226,7 +259,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 - The PDF is signed. Deleting a page breaks the signature, and Commonty says so first. Marks, and pages moved or turned, leave the signed part as it is.
 - A letter cannot be written. Text on a page has the letters of Western Europe only, so far. A note takes any letter.
 - A page cannot be redacted. Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
-- The PDF cannot be changed. Damaged and encrypted PDFs can be read but not changed. Nor can a PDF you open from a mail or a page.
+- The PDF cannot be changed. A damaged PDF can be read, and changed once you have [a mended copy](#mend-a-damaged-pdf). A PDF you open from a mail or a page can only be read.
 - A mark from another program cannot be changed. Stamps, shapes and styled text only show, so far.
 
 ## Related

@@ -78,6 +78,7 @@ THREADS = {
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
+    "core/backup/src/running.rs": (1, "no: it reads which sectors of a disk were written, and ends with the backup"),
     "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
@@ -91,7 +92,7 @@ THREADS = {
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
     "core/git/keys/src/server.rs": (1, "yes, a moment: an answer to a key being made when the lock drops the server"),
-    "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
+    "app/shared/cast/src/lib.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/movies/convert/src/audio.rs": (1, "yes, a moment: the sound of a file being transcribed, until its ffmpeg is stopped"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
@@ -121,6 +122,8 @@ KEEPS = {
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["ALL", "W"], "no: the world map built into the app, and the towns it names"),
+    "app/passwords/src/folders.rs": (["GONE", "READING"], "no: a turn, and how often this device's copy was removed"),
+    "core/passwords/src/recent.rs": (["CHANGING"], "no: a turn, and nothing in it"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
@@ -130,6 +133,7 @@ KEEPS = {
     "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
     "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/projects/src/beside.rs": (["BESIDE"], "no: the app's own functions, which read the titles of pages, files and photos"),
     "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
                                "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
                                "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),

@@ -13,6 +13,7 @@ import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
 import * as device from "../../here.js";
 import { settleEdits } from "./passwords.js";
+import { notHere } from "./views.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -58,6 +59,40 @@ const trustWords = (t) => ({
 const STAY = [[60, "1 hour"], [15, "15 minutes"], [240, "4 hours"], [0, "Until Commonty locks"]];
 
 // a lock card's way out: its Cancel, and Esc
+// this device's keys for the Bitwarden apps were made anew at an unlock: every entry is there, and what
+// was kept under the old ones is said. It stays until it is read
+export function sayRenewed(s) {
+  if (!s?.renewed) return;
+  const { unfinished: n, made } = s.renewed;
+  const lost = sealedHere(s.renewed) ? ` ${upper(sealedHere(s.renewed))} on this device ${n === 1 && !made ? "is" : "are"} gone.` : "";
+  toast(`Your passwords were opened anew on this device. Sign in again in the Bitwarden apps here.${lost}`, { ms: 30000 });
+}
+const upper = (words) => words[0].toUpperCase() + words.slice(1);
+// what is on this device alone, in words: `unfinished` is null where they could not be counted
+const sealedHere = ({ unfinished: n, made }) => [n === 0 ? null : n === 1 ? "one unfinished entry" : n ? `${n} unfinished entries` : "your unfinished entries", made ? "the passwords you made lately" : null].filter(Boolean).join(" and ");
+
+// The PIN step in the card over the page. Where what is kept on this device opens only with the PIN
+// the person had before, or not at all, the card asks about it before any of it goes
+export async function openWith(veil, cancel, action, done) {
+  const s = await ask(action);
+  if (!s?.asks) { veil.remove(); return done(s); }
+  if (!veil.isConnected) return;
+  const { earlier } = s.asks, what = sealedHere(s.asks);
+  const without = () => openWith(veil, cancel, { ...action, earlier: undefined, without: true }, done);
+  const leave = el("c-button", { label: "Open without them", variant: "secondary", full: true, onclick: () => without().catch(fail) });
+  veil.replaceChildren(lockCard({
+    id: "passwords-earlier-pin",
+    icon: "padlock",
+    state: "Passwords",
+    label: earlier ? "The PIN before" : null,
+    about: earlier ? `Enter the PIN you had before to keep ${what} on this device.` : `${upper(what)} on this device cannot be opened any more. Every saved entry is still there.`,
+    action: earlier ? "Keep them" : "Open without them",
+    below: earlier ? [leave, cancel] : [cancel],
+    unlock: earlier ? (pin) => openWith(veil, cancel, { ...action, earlier: pin }, done) : without,
+  }));
+  // an Enter still held from the PIN lets nothing go
+  (earlier ? veil.querySelector("c-pin") : cancel)?.focus?.();
+}
 export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
 export function escCancels(veil, cancel) {
   const esc = (e) => {
@@ -82,11 +117,10 @@ function pinStep({ id, app }) {
     icon: "padlock",
     state: `Passwords · Bitwarden ${app}`,
     below: [cancel],
-    unlock: async (pin) => {
-      await ask({ do: "approve", id, pin });
-      veil.remove();
+    unlock: (pin) => openWith(veil, cancel, { do: "approve", id, pin }, (s) => {
+      sayRenewed(s);
       toast(`Bitwarden ${app} signed in`);
-    },
+    }),
   }));
   if (!isOpen()) return;
   escCancels(veil, cancel);
@@ -99,11 +133,14 @@ window.addEventListener("commonty-passwords-code", (e) => {
   popup({ title: "Bitwarden verification code", body: el("c-codebox", { value: e.detail.code }) });
 });
 
+const PAGES = { main: "Passwords settings", apps: "Bitwarden apps", import: "Import and export", emergency: "Emergency access" };
+
 export const passwordsSettings = {
   frame: "app",
   service: "Passwords",
+  sub: true,
   render(p = {}) {
-    const body = el("div", { className: "pw-set" });
+    const body = el("c-sections", { className: "pw-set" });
     let page = ["apps", "import", "emergency"].includes(p.page) ? p.page : "main";
     let last = null;
     let emergency = null;
@@ -111,14 +148,22 @@ export const passwordsSettings = {
       try { draw(await ask(action)); if (done) toast(done); }
       catch (e) { fail(e); }
     };
-    const head = (title, back, to) => el("div", { className: "pw-set-head" },
-      el("c-iconbutton", { icon: "back", label: back, onclick: to }), el("h1", { text: title }));
+    // a page opened from the first one goes back to it, the first one to Passwords
+    const root = el("c-settings", { dataset: { app: "passwords" }, body, onback: () => {
+      if (page === "main") { go("passwords"); return; }
+      page = "main";
+      if (last) draw(last); else read();
+    } });
+    const head = () => {
+      const label = PAGES[page];
+      Object.assign(root, { label, back: page === "main" ? "Passwords" : PAGES.main, sections: [{ key: page, label }], active: page });
+    };
     const main = (s) => {
       // an old link, or a device where Passwords was never opened: nothing to set here yet
       if (!s.on) {
         const start = el("c-row", { icon: "padlock", title: "Not set up on this device", action: "Set up" });
         start.onaction = () => go("passwords");
-        return [head("Passwords settings", "Passwords", () => go("passwords")), sets("Passwords", rows(start))];
+        return [sets("Passwords", rows(start))];
       }
       const list = [];
       const stay = el("c-select", { label: "Stay open after unlock", bare: true, size: "small", options: STAY.map(([m, words]) => ({ value: String(m), label: words })), value: String(s.minutes) });
@@ -134,6 +179,13 @@ export const passwordsSettings = {
         catch (err) { icons.checked = !on; fail(err); }
       });
       list.push(el("c-row", { icon: "globe", title: "Website icons", end: icons }));
+      const leaks = el("c-toggle", { label: "Look for leaked passwords", checked: Boolean(s.leaks) });
+      leaks.addEventListener("change", async (e) => {
+        const on = e.detail;
+        try { await invoke("set_setting", { name: "passwordsLeaks", value: on }); toast("Saved"); }
+        catch (err) { leaks.checked = !on; fail(err); }
+      });
+      list.push(el("c-row", { icon: "warn", title: "Look for leaked passwords", meta: "Asks haveibeenpwned.com with 5 characters of each password's hash, never the password", end: leaks }));
       if (s.fingerprintAvailable || s.fingerprint) {
         const fp = el("c-toggle", { label: "Fingerprint, then PIN", checked: s.fingerprint });
         fp.addEventListener("change", async (e) => {
@@ -160,7 +212,7 @@ export const passwordsSettings = {
       const em = el("c-row", { icon: "person", title: "Emergency access", action: "Open" });
       em.onaction = async () => { try { emergency = await ask({ do: "emergency" }); page = "emergency"; draw(last); } catch (e) { fail(e); } };
       list.push(em);
-      const parts = [head("Passwords settings", "Passwords", () => go("passwords")), sets("General", rows(...list))];
+      const parts = [sets("General", rows(...list))];
       // the entries and the files attached to them, opened here or not
       const here = [el("c-row", { icon: "laptop", title: "All entries and their files", end: device.button([{ app: "passwords", id: "all", title: "Passwords" }]) })];
       if (s.open) {
@@ -188,8 +240,7 @@ export const passwordsSettings = {
     };
     // Bitwarden apps: the address, sign-ins waiting, the apps signed in, the stores that trust this device
     const apps = (s) => {
-      const back = head("Bitwarden apps", "Passwords settings", () => { page = "main"; draw(last); });
-      const parts = [back, section("Server address for this device", el("c-codebox", { value: s.address }),
+      const parts = [section("Server address for this device", el("c-codebox", { value: s.address }),
         el("p", { className: "meta", text: "In the Bitwarden app: Self-hosted → paste → Log in with SSO." }))];
       if (s.waiting.length) {
         parts.push(section("Asking to sign in", rows(...s.waiting.map(([id, app]) => {
@@ -227,11 +278,10 @@ export const passwordsSettings = {
       return btoa(out);
     };
     const importPage = (s) => {
-      const back = head("Import and export", "Passwords settings", () => { page = "main"; draw(last); });
       if (!s.open) {
         const unlock = el("c-row", { icon: "padlock", title: "Passwords is closed", action: "Unlock" });
         unlock.onaction = () => go("passwords");
-        return [back, section("Import and export", rows(unlock))];
+        return [section("Import and export", rows(unlock))];
       }
       const file = el("input", { type: "file", id: "import-file", accept: ".csv,.json,.zip,.1pux,.kdbx,.txt", hidden: true, onchange: () => { chosen.textContent = file.files?.[0]?.name ?? ""; } });
       const chosen = el("span", { className: "pw-chosen" });
@@ -268,22 +318,33 @@ export const passwordsSettings = {
             run(mapping);
           } }));
       };
+      const some = (n, one, many) => n ? `${n} ${n === 1 ? one : many}` : null;
       const show = (p) => {
+        const wrong = el("div");
         columns.hidden = true;
-        const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, p.logins ? `${p.logins} logins` : null, p.notes ? `${p.notes} notes` : null, p.cards ? `${p.cards} cards` : null, p.identities ? `${p.identities} identities` : null, p.passkeys ? `${p.passkeys} passkeys` : null, p.files ? `${p.files} attachments` : null].filter(Boolean);
+        const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, some(p.logins, "login", "logins"), some(p.notes, "note", "notes"), some(p.cards, "card", "cards"), some(p.identities, "identity", "identities"), some(p.passkeys, "passkey", "passkeys"), some(p.files, "attachment", "attachments")].filter(Boolean);
         const parts = [el("c-row", { icon: "check", title: p.format, meta: bits.join(" · ") })];
         if (p.names.length) parts.push(el("p", { className: "meta", text: p.names.join(", ") + (p.count > p.names.length ? ", …" : "") }));
         if (p.folders.length) parts.push(el("p", { className: "meta", text: `Folders: ${p.folders.join(", ")}` }));
-        if (p.skippedCount) parts.push(el("details", {}, el("summary", { text: `${p.skippedCount} could not be read` }), el("ul", {}, ...p.skipped.map((t) => el("li", { text: t })))));
-        parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async () => {
+        parts.push(left(p.skippedCount, "could not be read", p.skipped));
+        parts.push(el("c-button", { label: p.count ? `Add ${some(p.count, "item", "items")}` : "Nothing to add", disabled: !p.count, onclick: async (e) => {
+          const button = e.currentTarget;
+          wrong.replaceChildren();
+          button.disabled = true;
           try {
             const r = await ask({ do: "importRun", token: p.token, into: into.value || null });
-            result.replaceChildren(el("c-row", { icon: "check", title: `Added ${r.added} items`, meta: r.failedCount ? `${r.failedCount} could not be added` : r.files ? `${r.files} attachments` : "" }));
-            toast(`Added ${r.added} items`);
-          } catch (e) { fail(e); }
-        } }));
+            result.replaceChildren(el("c-row", { icon: "check", title: `Added ${some(r.added, "item", "items") ?? "nothing"}`, meta: some(r.files, "attachment", "attachments") ?? "" }), left(r.failedCount, "could not be added", r.failed));
+            toast(`Added ${some(r.added, "item", "items") ?? "nothing"}`);
+          } catch (e) {
+            // stays there until it is pressed again or the page is left: nothing was added, and it can be tried again
+            wrong.replaceChildren(el("c-notice", { failure: e }));
+            button.disabled = false;
+          }
+        } }), wrong);
         result.replaceChildren(...parts);
       };
+      // what does not come in, each with why
+      const left = (n, what, list) => n ? el("details", {}, el("summary", { text: `${n} ${what}` }), el("ul", {}, ...(list ?? []).map((t) => el("li", { text: t })))) : "";
       const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });
       // asked where it goes in the system's dialog, and written there by the app
       const saved = async (action) => {
@@ -291,12 +352,13 @@ export const passwordsSettings = {
           const r = await ask(action);
           if (!r.saved) return;
           exportPass.value = "";
-          toast(`Saved ${r.name}`);
+          const away = notHere((await ask({ do: "items" }).catch(() => null /* it is saved: only this word about it is missing */))?.away, (at) => new Date(at).toLocaleDateString());
+          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? { ms: 30000 } : {});
         } catch (e) { fail(e); }
       };
       const save = () => saved({ do: "export", password: exportPass.value || null });
       const saveZip = () => saved({ do: "exportZip" });
-      return [back,
+      return [
         section("Import", el("div", { className: "rows-form" }, choose, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
           el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
         section("Export", el("div", { className: "rows-form" }, exportPass, el("div", { className: "pw-buttons" }, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip }))),
@@ -304,10 +366,9 @@ export const passwordsSettings = {
     };
     // Emergency access: who may get in and after how long, the requests to refuse
     const emergencyPage = () => {
-      const back = head("Emergency access", "Passwords settings", () => { page = "main"; draw(last); });
-      if (!emergency.available) return [back, section("Emergency access", el("c-empty", { quiet: true, title: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
+      if (!emergency.available) return [section("Emergency access", el("c-empty", { quiet: true, title: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
       const again = async (done) => { try { emergency = await ask({ do: "emergency" }); draw(last); if (done) toast(done); } catch (e) { fail(e); } };
-      const parts = [back];
+      const parts = [];
       if (emergency.requests.length) {
         parts.push(section("Asking to get in", rows(...emergency.requests.map((q) => {
           const r = el("c-row", { icon: "warn", title: `${q.grantee} asked for access`, meta: new Date(q.at).toLocaleString(), action: "Refuse", danger: true });
@@ -334,15 +395,18 @@ export const passwordsSettings = {
       last = s;
       if (page === "apps" && !s.setUp && s.supported) page = "main";
       if (page === "emergency" && !emergency) page = "main";
+      head();
       body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : page === "emergency" ? emergencyPage() : main(s)));
     };
     // its name and the way back are there from the start, whatever comes of it
-    const start = (...more) => body.replaceChildren(head("Passwords settings", "Passwords", () => go("passwords")), ...more);
+    const start = (...more) => { head(); body.replaceChildren(...more); };
     const read = () => {
       start();
       ask({ do: "status" }).then(async (s) => { if (page === "emergency" && s.on) emergency = await ask({ do: "emergency" }); draw(s); }).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
     };
     read();
-    return body;
+    return root;
   },
+  // a phone's arrow is the header's
+  back() { document.querySelector("c-settings[data-app=passwords]")?.leave(); return true; },
 };

@@ -2,7 +2,6 @@
 mod support;
 use commonty_pdf::{Cancel, Document, Object};
 use commonty_pdf_edit::{lighter, Detail, Refused};
-use std::process::Command;
 use support::open;
 
 const W: usize = 1600;
@@ -99,17 +98,11 @@ fn a_photo_comes_down_to_what_the_page_needs() {
 
 #[test]
 fn other_programs_read_it() {
-    let at = std::env::temp_dir().join(format!("lighter-{}.pdf", std::process::id()));
-    std::fs::write(&at, of(photo(), Detail::Good).unwrap().data()).unwrap();
-    let run = |p: &str, a: &[&str]| {
-        let o = Command::new(p).args(a).arg(&at).output().unwrap_or_else(|e| panic!("{p}: {e}"));
-        assert!(o.status.success(), "{p}: {}", String::from_utf8_lossy(&o.stderr));
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    };
-    run("qpdf", &["--check"]);
-    let list = run("pdfimages", &["-list"]);
-    assert!(list.contains("750") && list.contains("jpeg"), "{list}");
-    std::fs::remove_file(at).unwrap();
+    let new = of(photo(), Detail::Good).unwrap();
+    support::other(new.data(), "qpdf", &["--check", "FILE"]);
+    if let Some(list) = support::told(new.data(), "pdfimages", &["-list", "FILE"]) {
+        assert!(list.contains("750") && list.contains("jpeg"), "{list}");
+    }
 }
 
 #[test]

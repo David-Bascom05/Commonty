@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const ENTRIES: &str = "images/entries";
+pub(crate) const ENTRIES: &str = "images/entries";
 const DEFS: &str = "images/defs";
 // a definition and its files together
 const MOST_BUNDLE: usize = 16 << 20;
@@ -270,6 +270,12 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The key that says it signed this entry
+pub(crate) fn signer_named(bytes: &[u8]) -> Option<Key> {
+    let e: Envelope = serde_json::from_slice(bytes).ok()?;
+    unhex(&e.signer)?.try_into().ok()
+}
+
 /// An entry record, kept only when a device of the account signed it and it
 /// is well formed and of the account's own name
 pub fn decode(bytes: &[u8], owner: &str, signers: &Signers) -> Option<Entry> {
@@ -282,7 +288,7 @@ pub fn decode(bytes: &[u8], owner: &str, signers: &Signers) -> Option<Entry> {
     let sig: [u8; 64] = unhex(&env.sig)?.try_into().ok()?;
     let ok = e.owner == owner
         && e.shape_ok()
-        && signers.accepts(&signer)
+        && signers.counts(&signer, || id_of(bytes))
         && VerifyingKey::from_bytes(&signer)
             .and_then(|k| {
                 k.verify_strict(&message(env.body.as_bytes()), &Signature::from_bytes(&sig))
@@ -761,11 +767,13 @@ mod tests {
             owner: [1; 32],
             root: None,
             devices: vec![device.verifying_key().to_bytes()],
+            left: Default::default(),
         };
         let other = Signers {
             owner: [1; 32],
             root: None,
             devices: vec![[9; 32]],
+            left: Default::default(),
         };
         assert_eq!(decode(&b, "alice", &ok), Some(e.clone()));
         assert_eq!(decode(&b, "alice", &other), None);
@@ -796,6 +804,7 @@ mod tests {
                 owner: [1; 32],
                 root: None,
                 devices: vec![self.key.public()],
+                left: Default::default(),
             }
         }
         fn device_key(&self) -> Arc<dyn commonty_storage::keys::DeviceKey> {

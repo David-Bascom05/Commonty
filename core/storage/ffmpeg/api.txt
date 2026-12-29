@@ -41,6 +41,7 @@ crate::serve: #[derive(Clone)] pub enum Peer :: Process(Arc<OnceLock<u32>>)
 crate::serve: #[derive(Clone)] pub enum Peer :: Uid(u32)
 crate::serve: impl Drop for Session
 crate::serve: impl Session
+crate::serve: impl Session :: pub fn ended(&self) -> bool
 crate::serve: impl Session :: pub fn stop(&self)
 crate::serve: pub const AHEAD: usize
 crate::serve: pub const DEADLINE: Duration
@@ -50,13 +51,18 @@ crate::serve: pub const MAX_CONN: usize
 crate::serve: pub const MAX_HEADERS: usize
 crate::serve: pub const MAX_LINE: u64
 crate::serve: pub const PART: u64
+crate::serve: pub enum Body
+crate::serve: pub enum Body :: File { kind: &'static str, total: u64, read: Ranges }
+crate::serve: pub enum Body :: Whole { kind: &'static str, bytes: Arc<Vec<u8>> }
 crate::serve: pub fn line(r: &mut impl BufRead) -> std::io::Result<Option<String>>
 crate::serve: pub fn range(header: Option<&str>, total: u64) -> Option<(u64, u64)>
 crate::serve: pub fn request(r: &mut impl BufRead, deadline: Instant) -> std::io::Result<Option<Asked>>
 crate::serve: pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session>
+crate::serve: pub fn start_names(bind: IpAddr, first: &str, names: Names) -> std::io::Result<Session>
 crate::serve: pub struct Session
 crate::serve: pub struct Session :: pub url: String
 crate::serve: pub type Asked = (String, String, Option<String>, bool)
+crate::serve: pub type Names = Arc<dyn Fn(&str) -> Option<Body> + Send + Sync>
 crate::serve: pub type Ranges = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
 crate::still: impl Drop for Reaped
 crate::still: pub const STILL_MOST: usize

@@ -428,6 +428,10 @@ all of them.
   shortcut of one key alone, which GNOME answers only while Ctrl, Alt,
   Shift and Super are up. Not seen: one of them pressed later, while the
   text is written. With any other shortcut what is said is in the history.
+- A lock, or Dictation turned off, ends the typing at that key: it is
+  looked at before each one (on macOS before each event, which carries up
+  to 20 UTF-16 units). The whole text is in the history. What the system
+  has taken by then still arrives.
 - KDE Plasma 6.6 and later are apart from that: KWin sets the held keys
   aside for every character the portal types (`fakeinputbackend.cpp`,
   `keyboard_keysym`), so the text comes right with any shortcut held, and
@@ -442,12 +446,14 @@ all of them.
   the portal has answered; so Dictation asks it for the layout after each
   key and goes on when it answers. Then nothing is left to type when a lock
   comes, or when the person's layout is set again.
+- Two dictations one after the other: a space goes between them where the text typed last is known to stand right before the cursor still,
+  ends in no space or line break, and neither side is a script that writes none (Chinese, Japanese, Thai). Known on X11 only
+  (`core/voice/typex/src/since.rs`): from the end of a text to the first press, the X server says when any key, button or finger goes
+  down. If that was not the shortcut, or another window has the keyboard, there is no space. Which key it was is not kept. Elsewhere it is
+  typed as said: Wayland tells no app of a press or of the window in front, and on Windows a click could only be known by hearing every
+  move of the mouse.
 - A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
   a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
-- A lock, or Dictation turned off, ends the typing at that key: it is
-  looked at before each one (on macOS before each event, which carries up
-  to 20 UTF-16 units). The whole text is in the history. What the system
-  has taken by then still arrives.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a
@@ -1202,6 +1208,22 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
   it), so that this cannot come back unseen.
+- **Whisper after the key is let go** (2026-12-29, the processor alone, 4 virtual CPUs of a 2.3 GHz Xeon; the key is let go 0.3 s after the last
+  word, `COMMONTY_LET_GO=0.3`; `core/voice/run/tests/speed.rs`; median, and the longest; word errors before and after):
+
+  | speech | recordings | small, before | small, after | word errors | base, before | base, after | word errors |
+  |---|---|---|---|---|---|---|---|
+  | 5 s | 6 | 1.30 s (2.02) | 0.73 s (0.93) | 2, 2 of 75 | 0.18 s (0.51) | 0.16 s (0.30) | 7, 6 |
+  | 15 s | 4 | 1.55 s (2.08) | 0.83 s (1.18) | 7, 7 of 143 | 0.33 s (0.50) | 0.15 s (0.22) | 11, 11 |
+  | 60 s | 3 | 1.06 s (1.33) | 0.52 s (0.92) | 22, 22 of 440 | 0.25 s (0.26) | 0.13 s (0.20) | 38, 37 |
+
+  Most of what was heard is written by then, and the model is loaded: what is left is one pass over the end, and four fifths of that is the
+  encoder. Two things made it long. **The file has five bits a weight** (Q5_1), which keeps the download small and which the processor
+  must spread out each time: `native/shim_eight.cpp` makes eight of them (Q8_0) as the file is read: loading small takes 0.5 s for 0.15 s, and 75 MB more memory (0.39 GB for 0.32). Not with a graphics card. All 73 recordings
+  at once: small 113 s before, 67 s after, 74 and 75 word errors of 1,150; base 26 s and 17 s, 121 and 112. **A pass that was no longer wanted**
+  went on to the end of the encoder, up to a second, before the last one could begin: it is ended in the middle now
+  (`patches/whisper.cpp-stop-in-the-middle.patch`). Looked at and left: a window of 7 s or 5 s in place of 10 s at the least is a quarter to two fifths quicker again, but small then
+  has 68 or 69 word errors where it had 56 (of 904); the newer processors' instructions (AVX-512, VNNI) give a tenth to a fifth.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
   catches it and asks again with the full window (30 s). The language is looked for in the same window, and the words begin with what was encoded for it
   (`patches/whisper.cpp-language-in-the-window.patch`): in thirty seconds of its own it took longer than the words did.

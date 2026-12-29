@@ -383,8 +383,11 @@ test("a new login is saved, after a press", async () => {
   assert.deepEqual(kept(), [], "nothing is saved before the press");
   await shot(p, "save", 200);
   await m.locator("input").first().fill("Library, Dee");
+  assert.deepEqual(await m.locator("select option").allTextContents(), ["None", "Family", "House"]);
+  await m.locator("select").selectOption({ label: "House" });
   await m.locator(".go").click();
-  await until(() => kept().length);
+  await until(() => kept().length && seen.some((l) => l.startsWith("in folder")));
+  assert.ok(seen.includes('in folder "f2"'), "in the folder picked");
   assert.equal(kept()[0], 'keep https://library.test dee made-up-dee "Library, Dee" None');
   await until(() => !barOf(p), "the question gone");
   // known now: not asked about again
@@ -407,6 +410,7 @@ test("a changed password, in two steps, and Not now", async () => {
   await p.goto("https://library.test/script"); await wait(300);
   await type(p, "eve", "made-up-eve"); await p.click("#b");
   const n = await barUp(p);
+  assert.equal(await n.locator("select").inputValue(), "", "in none unless one is picked");
   await n.locator(".quiet", { hasText: "Not now" }).click();
   await until(() => !barOf(p));
   await p.reload(); await noBar(p);
@@ -1685,8 +1689,12 @@ test("no passkey is made unasked, for another site, or after a no", async () => 
   await makes(p, { rp: "www.library.test" }); const own = await askUp(p);
   assert.equal(await own.locator("h1").textContent(), "Save a passkey for www.library.test?");
   await own.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
-  // for the name it is under, and by itself without a press: not ours
-  await makes(p); await wait(1200); assert.ok(!askOf(p));
+  // for the name it is under: said so, with who asks; and by itself without a press: not ours
+  await makes(p); const above = await askUp(p);
+  assert.deepEqual([await above.locator("h1").textContent(), (await above.locator("p").allTextContents())[0]], ["Save a passkey for library.test?", "Asked by www.library.test"]);
+  await above.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
+  // for an ending others have names under
+  await makes(p, { rp: "test" }); await wait(1200); assert.ok(!askOf(p));
   const evil = await visit("/none", "evil.test"); await browsers(evil);
   await makes(evil, { rp: "library.test" }); await wait(1200); assert.ok(!askOf(evil));
   seen = [];
@@ -1981,7 +1989,7 @@ try {
   for (const [name, f] of mine) {
     const began = performance.now();
     try { const more = await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s${more ? ` (${more})` : ""}`); }
-    catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n     ")}`); }
+    catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 40).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
   console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}`);

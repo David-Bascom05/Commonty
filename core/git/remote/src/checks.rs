@@ -103,9 +103,13 @@ fn key_of(h: &str) -> Option<[u8; 32]> {
     bytes?.try_into().ok()
 }
 
-fn holds(c: &dyn Storage, check: &Check) -> bool {
-    let signers = c.signers();
-    check.signatures_hold() && key_of(&check.assignment.assigner).is_some_and(|k| signers.accepts(&k))
+/// The key that says it assigned this check's run
+pub(crate) fn signer_named(bytes: &[u8]) -> Option<[u8; 32]> {
+    key_of(&serde_json::from_slice::<Check>(bytes).ok()?.assignment.assigner)
+}
+
+fn holds(signers: &commonty_storage::keys::Signers, check: &Check, bytes: &[u8]) -> bool {
+    check.signatures_hold() && key_of(&check.assignment.assigner).is_some_and(|k| signers.counts(&k, || id_of(bytes)))
 }
 
 /// Keeps a runner's check for the repository: its signatures must hold and
@@ -119,10 +123,10 @@ pub fn store(c: &mut dyn Storage, repo: &str, check: &Check, fresh: &Fresh) -> R
     if check.assignment.repository.split_once('/').map(|(_, r)| r) != Some(repo) {
         return Err("the check names another repository".into());
     }
-    if !holds(c, check) {
+    let b = serde_json::to_vec(check).map_err(|e| e.to_string())?;
+    if !holds(&c.signers(), check, &b) {
         return Err("the check's signatures do not hold, or its run was not assigned by this account".into());
     }
-    let b = serde_json::to_vec(check).map_err(|e| e.to_string())?;
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("checks/{}", hex(&id_of(&b))), b)])?;
     a.done()
@@ -144,9 +148,10 @@ pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Check>, String> {
             })
             .collect()
     };
+    let signers = c.signers();
     for b in raw {
         if let Ok(check) = serde_json::from_slice::<Check>(&b) {
-            if holds(c, &check) {
+            if holds(&signers, &check, &b) {
                 out.push(check);
             }
         }
@@ -198,7 +203,7 @@ impl Held {
                 continue;
             }
             if let Ok(c) = serde_json::from_slice::<Check>(&b) {
-                if c.signatures_hold() && key_of(&c.assignment.assigner).is_some_and(|k| signers.accepts(&k)) {
+                if holds(signers, &c, &b) {
                     checks.push(c);
                 }
             }

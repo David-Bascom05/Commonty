@@ -12,6 +12,7 @@ use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing;
 use commonty_voice_typex::hotkey::{next_of, Edge as XEdge, Hotkey};
+use commonty_voice_typex::since::Since;
 use commonty_voice_typex::{Error as XError, Typer};
 use std::time::Duration;
 
@@ -31,6 +32,9 @@ pub fn start_hotkey(device: &Device) {
 struct X<'a> {
     sitting: &'a Sitting,
     typer: Option<Typer>,
+    id: String,
+    /// the text typed last, and what happened since
+    last: Option<(String, Since)>,
 }
 
 impl There for X<'_> {
@@ -61,7 +65,7 @@ pub(crate) fn there(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
     if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
         return None;
     }
-    Some(Box::new(X { sitting, typer: Some(Typer::open(None).ok()?) }))
+    Some(Box::new(X { sitting, typer: Some(Typer::open(None).ok()?), id: device_id(sitting.device()).ok()?, last: None }))
 }
 
 impl Platform for X<'_> {
@@ -72,6 +76,18 @@ impl Platform for X<'_> {
     fn keys_held(&mut self) -> bool {
         // no display: typing says why
         self.typer.as_ref().is_some_and(|t| t.keys_held())
+    }
+
+    fn typed(&mut self, text: &str) {
+        let own = Own::new(self.sitting.device());
+        // the shortcut is the one key that may be pressed meanwhile
+        let chord = || Api { files: &own, now: now(), sure: None, device: &self.id, mac: false }.current().ok().map(|c| c.1.hotkey);
+        self.last = (!text.is_empty()).then(chord).flatten().and_then(|c| Since::now(None, &c)).map(|s| (text.to_string(), s));
+    }
+
+    fn before(&mut self) -> Option<String> {
+        self.last.take_if(|l| !l.1.untouched());
+        self.last.as_ref().map(|l| l.0.clone())
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -95,8 +111,11 @@ fn run(sitting: &Sitting) {
     let mut held: Option<(String, Hotkey)> = None;
     // the second one, for commands on selected text
     let (mut second, mut commands): (Option<(String, Hotkey)>, _) = (None, Commands::default());
-    let mut platform = X { sitting, typer: None };
-    let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut X { sitting, typer: Typer::open(None).ok() }));
+    let mut platform = X { sitting, typer: None, id: id.clone(), last: None };
+    let typist = Typist::new(sitting, &id, {
+        let id = id.clone();
+        move |sitting, work| work.type_all(sitting, &mut X { sitting, typer: Typer::open(None).ok(), id, last: None })
+    });
     let mut dictator = Dictator::default();
     while working(sitting) {
         let chord = Own::new(device);

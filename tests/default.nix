@@ -399,17 +399,15 @@ in
   # over runs run again and a count still going (tests/ui/front.js), and a pull
   # request's files with comments on their lines (tests/ui/pull.js), and each tab
   # of a repository pressed for the first time (tests/ui/tabs.js)
+  # A part that is red lets the others run; every red one is named at the end
   ui-crawl = inBrowser "ui-crawl" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" crawl ${../app/site} > log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" settings ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" front ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" pull ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" tabs ${../app/site} >> log || { cat log; exit 1; }
+    red=""
+    for part in crawl settings front pull tabs; do
+      rm -rf served home
+      bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" $part ${../app/site} >> log || red="$red $part"
+    done
     cat log
+    [ -z "$red" ] || { echo "ui-crawl: red:$red"; exit 1; }
     mv log $out
   '';
 
@@ -472,6 +470,38 @@ in
       }
       ''
         bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
+  # a page's scroll bar in the app's own engine: moved, it is drawn once and the
+  # page is not styled again (tests/kit/bar-end.sh)
+  bar-end =
+    pkgs.runCommand "bar-end"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/bar-end.sh} ${./kit} ${../app/web} | tee $out
       '';
 
   # the scripts no build step already lints
@@ -774,7 +804,8 @@ in
     # both image builders built (and so shellchecked), with their word on
     # each build (os/services/images/say.nix)
     pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
-      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart
+      + "\n" + big.systemd.services.commonty-compute-images-pinned.serviceConfig.ExecStart);
 
   # what the builders write is what the control agent reads
   # (observe.rs, image_builds): each state, the reason cut to 200, an
@@ -803,6 +834,30 @@ in
       if MEMINFO=mem room 4; then exit 1; fi
       systemctl() { return 3; }
       MEMINFO=mem room 40
+      # an image of another revision, or of none noted, is taken away; the
+      # pinned one stays, whatever a release gone back to put there between
+      cat > pinned.sh <<'EOS'
+      ${import ../os/services/compute/pinned.nix}
+      EOS
+      . ./pinned.sh
+      dir=$TMPDIR/images; mkdir $dir; touch v1 v2
+      rev=aaaa
+      if unpinned games; then exit 1; fi
+      ln -s $PWD/v1 $dir/games.qcow2
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
+      [ -e v1 ]
+      ln -s $PWD/v1 $dir/games.qcow2
+      built games
+      if unpinned games; then exit 1; fi
+      [ -e $dir/games.qcow2 ]
+      ln -sfn $PWD/v2 $dir/games.qcow2
+      unpinned games
+      ln -s $PWD/v2 $dir/games.qcow2
+      built games
+      rev=bbbb
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
       touch $out
     '';
 
@@ -840,7 +895,10 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/outside.js} mail/outside.js
+        cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
         cp ${../core/mail/box/tests/limits.json} mail/limits.json
@@ -856,7 +914,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
@@ -938,6 +996,13 @@ in
   # checked against each filesystem's own tools, retention, checks, the erase
   # permit (docs/design/device-backups.md)
   backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
+
+  # a disk in use is never written over, and one that was put back starts by UEFI
+  backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+  # a filesystem stopped for a still point goes on whatever happens to who stopped it
+  backup-freeze = vm "backup" "freeze" { timeout = 900; };
+  # a disk in use saved as it was at one moment, with every filesystem in order
+  backup-running = vm "backup" "running" { timeout = 1200; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -1040,8 +1105,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -1058,6 +1128,10 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
   # friends: the list, and what travels between two people
   people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # and whole, over two made-up members, the real users Worker and a made-up clock
@@ -1066,6 +1140,13 @@ in
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
   monty-all = pkgs.callPackage ../core/monty/all/package.nix { runTests = true; };
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window = inBrowser "popups-window" [ ] ''
+    node ${./window}/popups.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner = inBrowser "monty-corner" [ ] ''
@@ -1114,6 +1195,22 @@ in
   # own, and in the way of no click (tests/window/tips.mjs)
   tips-window = inBrowser "tips-window" [ ] ''
     node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window = inBrowser "widths-window" [ ] ''
+    node ${./window}/widths.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
     cat log
     mv log $out
   '';

@@ -26,7 +26,7 @@ the rest is the design.
   than you can.
 - **In the app:** nothing new on Home. In Files, a folder's menu makes it a
   bucket; a bucket has a small mark and one panel: public or private,
-  address, keys, size. Settings has one list of programs and keys.
+  address, keys, size. Settings, API keys lists every key.
 
 **What you may want to change** (built as written unless you say):
 
@@ -196,7 +196,9 @@ Built:
   holds for that key, step and bucket for ten minutes, and a day's silence or
   a no refuses. Only on this computer's own address: questions do not travel
   to other devices yet, and a locked app forgets them.
-- Screens: Files, Buckets (make, remove, keys) and Settings, Programs. A
+- Screens: Files, Buckets (make, remove) and the account's API keys
+  (limited-keys.md): a bucket shows the ones that reach it. Removing it takes
+  it out of them, and says which stop and which only lose it. A
   bucket is not yet one of the folders Files lists, and no folder becomes one.
 - Public serving (`public.rs`): the signed list, the order, chunks checked
   against their hashes, ranges, conditions, caching, the page sandbox, listing,
