@@ -357,6 +357,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub users_forked: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub version: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub label: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub namespace: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub size: u64
@@ -624,9 +625,11 @@ crate::names: pub const KEEPS: &[(&str, &[&str])]
 crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
 crate::names: pub fn keeper(name: &str) -> Option<&'static str>
 crate::names: pub fn numbered(name: &str, n: usize) -> String
+crate::names: pub fn one_name(words: &str) -> Option<String>
 crate::names: pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)>>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T>
 crate::names: pub fn place(shown: &str) -> String
 crate::names: pub fn shown(stored: &str) -> String
+crate::names: pub fn told_apart(names: impl IntoIterator<Item = String>) -> Vec<String>
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Everything
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Service(String)

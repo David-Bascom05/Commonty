@@ -248,7 +248,7 @@ export const search = {
         const things = invoke("list_things", { space: space.id ?? "" });
         const rows = (some) => some.slice(0, 50).map((t) => {
           const cut = t.name.lastIndexOf("/");
-          const row = hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+          const row = hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
             await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
           });
           if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }

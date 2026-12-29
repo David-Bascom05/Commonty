@@ -47,7 +47,7 @@ const TABLE: &str = "Month,Food,House\nJanuary,412,1180\nFebruary,388,1180\nMarc
 
 type File = (String, u64, u64);
 /// The person's files, the folders with none in them, and Trash
-struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File> }
+struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File>, stars: Vec<String> }
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 fn first() -> Kept {
@@ -58,7 +58,7 @@ fn first() -> Kept {
         ("Budget 2027.csv", 64_000, 1), ("Lake house plan.md", 900, 0), ("Lease.pdf", 880_000, 22), ("backup.py", 700, 9), ("bread.jpg", 2_900_000, 4),
         ("dock at dawn.jpg", 4_600_000, 2), ("lake.jpg", 3_800_000, 2), ("lullaby.m4a", 5_100_000, 80), ("model.blend", 148_000_000, 120), ("swim race.mp4", 412_000_000, 5),
     ].iter().map(|(n, s, d)| (n.to_string(), *s, t - d * day - 600)).collect();
-    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)] }
+    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)], stars: vec!["Recipes/".into()] }
 }
 
 /// Those of the person's own files, as the search over every app lists them
@@ -80,10 +80,18 @@ pub fn files(action: &Value) -> Result<Value, String> {
         return match act.as_str() {
             "list" => Ok(json!({ "things": things, "folders": [] })),
             "uploads" => Ok(uploads(&act)),
+            "who" => Ok(json!({ "people": [{ "name": "david", "change": true }, { "name": "sam", "change": false }], "all": true, "others": 0,
+                "mine": [{ "thing": "d1".repeat(32), "name": "Design/overview.txt", "size": 24, "time": now() }] })),
             _ => Err("Only in your own files".into()),
         };
     }
-    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
+    if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"], "change": ["sam", "ann"] }] })); }
+    if act == "share" { return Ok(uploads("uploads")); }
+    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "seen" | "place") {
+        let mut u = uploads(&act);
+        u["waits"] = waits(action);
+        return Ok(u);
+    }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -92,10 +100,10 @@ pub fn files(action: &Value) -> Result<Value, String> {
     match act.as_str() {
         "list" => {
             let apps: Vec<Value> = if !crate::walk::files_apps() { Vec::new() } else {
-                [("photos/state", 900_000u64), ("movies/state", 84_000), ("git/tips", 12_000)].iter()
+                [("photos/state", 900_000u64), ("movies/state", 84_000), ("music/state", 9_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
-            Ok(json!({ "things": said(&k.files), "folders": k.folders, "token": "walk", "arranges": true, "apps": apps }))
+            Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "token": "walk", "arranges": true, "apps": apps }))
         }
         // as Files' own search answers (app/files/src/search.rs), read with the same reader
         "search" => {
@@ -135,6 +143,12 @@ pub fn files(action: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "names": [], "undo": { "do": "moveBack", "names": back } }))
         }
+        "star" => {
+            let names = texts("names");
+            k.stars.retain(|s| !names.contains(s));
+            if action["on"] == true { k.stars.extend(names); }
+            Ok(json!({ "names": [] }))
+        }
         // beside its own, as the device names it
         "copy" => {
             for from in texts("names") {
@@ -170,14 +184,32 @@ pub fn files(action: &Value) -> Result<Value, String> {
 
 /// Three on their way once something is dropped: one half in, one that waits
 /// and one whose name is taken; none once stopped
+// two saves of a shared space whose files somebody else deleted and renamed:
+// there once the walk's step asks (`retry`), until each is told where to go
+fn waits(action: &Value) -> Value {
+    static LEFT: Mutex<Vec<(&str, &str, Option<&str>)>> = Mutex::new(Vec::new());
+    let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+    match action["do"].as_str() {
+        Some("retry") => *left = vec![("s1", "Trip/plan.txt", None), ("s2", "Trip/list.txt", Some("Trip/packing.txt"))],
+        Some("place") => left.retain(|w| action["id"] != w.0),
+        _ => {}
+    }
+    left.iter().map(|(id, name, now)| json!({ "id": id, "space": "b2".repeat(32), "name": name, "now": now })).collect()
+}
+
 fn uploads(act: &str) -> Value {
     static ON: Mutex<(bool, bool)> = Mutex::new((false, false));
     static DOWN: Mutex<bool> = Mutex::new(false);
+    // what stayed out of a folder, once all that ask were answered
+    static OUT: Mutex<bool> = Mutex::new(false);
+    let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
     let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
     match act {
         "download" => *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = true,
         "downloadStop" => *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = false,
         "dropped" => *on = (true, false),
+        "answer" => (*on, *out) = ((false, false), true),
+        "seen" => *out = false,
         "stop" => *on = (false, false),
         "pause" => on.1 = !on.1,
         _ => {}
@@ -186,5 +218,6 @@ fn uploads(act: &str) -> Value {
     let items = if on.0 { vec![up(1, "birthday.mp4", 2_400_000_000, 1_200_000_000, "sending"), up(2, "bread.jpg", 2_900_000, 0, "exists"), up(3, "harbour.jpg", 4_900_000, 0, "waiting")] } else { vec![] };
     let down = *DOWN.lock().unwrap_or_else(|e| e.into_inner());
     let down = json!({ "active": down, "count": 2, "done": 1, "sent": 60, "total": 100, "missing": 0, "failed": [] });
-    json!({ "down": down, "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
+    let out = out.then(|| json!({ "count": 2, "names": [{ "name": "trip/latest", "what": "link" }, { "name": "trip/empty", "what": "empty" }] }));
+    json!({ "down": down, "out": out, "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
 }

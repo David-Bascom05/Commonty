@@ -23,6 +23,7 @@ pub mod feed;
 pub mod downloads;
 pub mod files;
 pub mod files_open;
+pub mod given;
 pub mod guest_words;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
@@ -39,6 +40,7 @@ pub mod privnet;
 pub mod reads;
 pub mod recovery_test;
 pub mod saves;
+pub(crate) mod second;
 pub mod send;
 pub mod shared;
 pub mod shelf;
@@ -46,6 +48,8 @@ pub mod signin;
 pub mod sitting;
 pub mod trust;
 pub mod uploads;
+mod uploads_folder;
+mod uploads_list;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]

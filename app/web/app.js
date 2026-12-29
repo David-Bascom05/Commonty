@@ -587,7 +587,8 @@ export function fail(e) { toast(e, "error"); }
 export function size(n) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
-  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  // as it is written: 999,960 bytes are 1.0 MB, not 1000.0 KB
+  while ((i ? Number(n.toFixed(1)) : n) >= 1000 && i < units.length - 1) { n /= 1000; i++; }
   return `${i ? n.toFixed(1) : n} ${units[i]}`;
 }
 

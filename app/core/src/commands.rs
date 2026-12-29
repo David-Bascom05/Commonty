@@ -417,6 +417,10 @@ pub struct Thing {
     pub size: u64,
     /// seconds since 1970
     pub time: u64,
+    /// what it is shown as, where that is not its name: a second version
+    /// that an earlier version of the app named by a number
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One thing, decrypted for the window to show and nothing else
