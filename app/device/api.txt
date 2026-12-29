@@ -132,6 +132,7 @@ crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
 crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn memory() -> Option<u64>
+crate::android: pub fn memory_short() -> bool
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
