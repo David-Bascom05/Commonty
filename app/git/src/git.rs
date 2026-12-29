@@ -341,7 +341,7 @@ fn stars_follow(d: &Device, me: &str) {
         Err(e) => return eprintln!("git: which stars do not say yet whether the list shows: {e}"),
     };
     if let Ok(users) = d.users() {
-        local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
+        local = local.with_names(NamesLog::of(users));
     }
     for (owner, repo) in left {
         match d.git_behind(|c| commonty_git::stars::go_on(c, &local, &owner, &repo)) {
@@ -400,7 +400,7 @@ impl GitExt for Device {
         let account = self.account_key().ok();
         let names_key = commonty_app_device::signin::Config::from_fleet().names_key;
         // whose another member's repository is, from the names log checked whole
-        let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
+        let names = users.clone().map(NamesLog::of);
         let run = |c: &mut dyn commonty_git::storage::Storage| {
             let local = match (&users, account) {
                 (Some(u), Some(a)) => {
@@ -600,12 +600,15 @@ impl commonty_git::talk::Counter for Counter {
 /// whole by the users client (a lying Worker cannot give a name to another
 /// key): members only, each name its own, as the box serves them
 /// (core/git/box/src/names.rs)
-struct NamesLog {
+pub(crate) struct NamesLog {
     users: std::sync::Arc<commonty_accounts::Users>,
     state: std::sync::OnceLock<Option<std::collections::BTreeMap<String, [u8; 32]>>>,
 }
 
 impl NamesLog {
+    pub(crate) fn of(users: std::sync::Arc<commonty_accounts::Users>) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() })
+    }
     fn roots(&self) -> Option<&std::collections::BTreeMap<String, [u8; 32]>> {
         self.state
             .get_or_init(|| {

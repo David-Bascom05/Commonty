@@ -618,6 +618,51 @@ fn a_job_with_another_private_repositorys_action_is_told_why() {
     assert_eq!(why("through", &|_| {}), None);
 }
 
+// the same of another member's, named only inside an action of the
+// repository; the job waits while the members cannot be told
+#[test]
+fn a_job_with_another_members_hidden_action_is_told_why() {
+    struct Members(&'static [&'static str]);
+    impl commonty_git::collabapp::Names for Members {
+        fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+            self.0.contains(&username).then_some([1; 32])
+        }
+        fn name_of(&self, _: &[u8; 32]) -> Option<String> {
+            None
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", "tools/setup/action.yml", "runs: {using: composite, steps: [{uses: Bob/Kit/sub@v1}]}\n").unwrap();
+    let text = "on: push\njobs:\n  through:\n    runs-on: nixos\n    steps: [{uses: ./tools/setup}]\n";
+    w.push_file("garden", "main", WORKFLOW, text).unwrap();
+    let tip = main_tip(&w);
+    let site = tmp.path().join("site");
+    let queued = {
+        let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+        local.names_key = Some(w.names_key());
+        commonty_git::queue::again(&mut Client::open(&w.storage()).unwrap(), &local, "garden", &tip, true).unwrap();
+        commonty_git::dispatch::Queue::at(&tmp.path().join("git")).list().into_iter().find(|s| s.commit == tip && s.job_name == "through").unwrap()
+    };
+    let told = |members: &'static [&'static str]| {
+        let local = commonty_git::app::Local::new(&tmp.path().join("git"), "david").with_site(&format!("file://{}", site.display())).with_names(std::sync::Arc::new(Members(members)));
+        let mut c = Client::open(&w.storage()).unwrap();
+        local.mirror(&mut c, "garden").unwrap();
+        crate::ci::out_of_reach(&mut c, &local, &local.bare("garden"), &queued)
+    };
+    assert!(told(&["david", "bob"]).unwrap().unwrap().contains("Bob/Kit: this repository is private or does not exist"));
+    assert_eq!(told(&["david"]).unwrap(), None);
+    assert!(told(&[]).unwrap_err().contains("cannot be told now"));
+    // public here
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args).status().unwrap().success());
+    let kit = site.join("Bob/Kit.git");
+    let at = kit.to_str().unwrap();
+    git(&["init", "-q", at]);
+    git(&["-C", at, "commit", "-q", "--allow-empty", "-m", "one"]);
+    assert_eq!(told(&["david", "bob"]).unwrap(), None);
+}
+
 // an action of the account's own repository is found however its name is
 // written; a tag it does not have is said to be missing from it
 #[test]

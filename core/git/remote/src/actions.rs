@@ -342,12 +342,31 @@ impl Device<'_> {
     }
 }
 
+/// Why owner/repo cannot be used, when it is a member's and not public at
+/// `local`'s site: nobody outside is asked about it then. An error while it
+/// cannot be told whether the owner is a member
+pub fn hidden(local: &Local, owner: &str, repo: &str) -> Result<Option<String>, String> {
+    let untold = || format!("whether {owner} is a member here cannot be told now, so {owner}/{repo} is not looked for");
+    let names = local.names.as_ref().ok_or_else(untold)?;
+    if names.key_of(&owner.to_ascii_lowercase()).is_none() {
+        // a log that was read has this member's own name
+        return names.key_of(&local.username).map(|_| None).ok_or_else(untold);
+    }
+    let site = local.site.as_deref().unwrap_or(rules::SERVER);
+    let shown = ls_remote(&format!("{site}/{owner}/{repo}.git"), &"0".repeat(40))?.is_some();
+    Ok((!shown).then(|| format!("{owner}/{repo}: this repository is private or does not exist (one on GitHub is written github.com/{owner}/{repo})")))
+}
+
 impl Resolver for Device<'_> {
     fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<String>, String> {
         if let Some(commit) = self.own(owner, repo, reference)? {
             return commit.map(Some).ok_or_else(|| format!("your repository {repo} has no tag or branch {reference}"));
         }
-        ls_remote(&format!("{}/{owner}/{repo}.git", self.site()), reference)
+        let found = ls_remote(&format!("{}/{owner}/{repo}.git", self.site()), reference)?;
+        match found {
+            None => hidden(self.local, owner, repo)?.map_or(Ok(None), Err),
+            found => Ok(found),
+        }
     }
 
     fn import(&mut self, owner: &str, repo: &str, reference: &str) -> Result<(String, String), String> {

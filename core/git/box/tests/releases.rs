@@ -320,8 +320,26 @@ fn actions_imported_and_pinned() {
     let api = github_api(&[("/repos/actions/setup-thing", 200, r#"{"private":false,"visibility":"public"}"#), ("/repos/actions/secret", 404, "{}")]);
     let local = commonty_git::app::Local::new(&w.p("laptop-git"), "ann").with_github(&format!("file://{}", w.p("gh").display()), &api)
         // no Commonty repository of anyone else's here
-        .with_site(&format!("file://{}", w.p("site").display()));
+        .with_site(&format!("file://{}", w.p("site").display()))
+        .with_names(std::sync::Arc::new(Members(&["ann", "bob"])));
     let mut c = Client::open(&w.p("laptop")).unwrap();
+    // a member's repository that is not public here is nowhere else, whatever
+    // the capitals; nor is any other's while the members cannot be told
+    for (names, uses, why) in [
+        (&["ann", "bob"][..], "bob/act@v1", "bob/act: this repository is private or does not exist"),
+        (&["ann", "bob"], "Bob/act/sub@v1", "Bob/act: this repository is private or does not exist"),
+        (&[], "actions/setup-thing@v1", "whether actions is a member here cannot be told now"),
+    ] {
+        let asked = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        asked.set_nonblocking(true).unwrap();
+        let local = commonty_git::app::Local::new(&w.p("laptop-git"), "ann")
+            .with_github(&format!("file://{}", w.p("gh").display()), &format!("http://{}", asked.local_addr().unwrap()))
+            .with_site(&format!("file://{}", w.p("site").display()))
+            .with_names(std::sync::Arc::new(Members(names)));
+        let e = actions::add(&mut c, &local, "tool", uses).unwrap_err();
+        assert!(e.contains(why), "{uses}: {e}");
+        assert_eq!(asked.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "{uses}");
+    }
     let flow = b"on: push\njobs:\n  a:\n    steps:\n      - uses: actions/setup-thing@v1\n      - uses: ann/act@main\n".to_vec();
     let broken = b"on: push\njobs:\n  b:\n    steps:\n      - uses: nobody/nothing@v1\n".to_vec();
     let (lock, failed) = actions::for_workflows(&mut c, &local, "tool", &[("ci.yml".into(), flow.clone()), ("bad.yml".into(), broken)]).unwrap();
@@ -403,6 +421,16 @@ fn actions_imported_and_pinned() {
 }
 
 // a stand-in for GitHub's API: (path, status, body) answers, 500 otherwise
+struct Members(&'static [&'static str]);
+impl commonty_git::collabapp::Names for Members {
+    fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+        self.0.contains(&username).then_some([1; 32])
+    }
+    fn name_of(&self, _: &[u8; 32]) -> Option<String> {
+        None
+    }
+}
+
 fn github_api(answers: &[(&'static str, u16, &'static str)]) -> String {
     use std::io::{BufRead, BufReader, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

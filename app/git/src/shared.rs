@@ -67,6 +67,7 @@ impl SharedGitExt for Device {
                 let sitting = self.this_sitting();
                 move || sitting.as_ref()?.stands()
             }).with_pieces(crate::local::pieces(self)).with_shapes(crate::local::shapes(self));
+            let local = crate::local::named(self, local);
             let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
             local.run(&mut storage, action)
         })
