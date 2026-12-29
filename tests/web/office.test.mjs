@@ -205,3 +205,33 @@ test("spoiled files are shown or refused, never worse", async () => {
   }
   assert.ok(shown > 200 && not > 200, `${shown} shown, ${not} refused`);
 });
+
+test("cells changed since a sheet was read stand among the others, and are copied whole", async () => {
+  const book = await xlsx(made.budget({ many: 8 }), DAY), { grid } = await book.sheet(0), was = grid.block(0, 64, 0, 32);
+  // one there is, a new one between two, new rows between and below, one emptied, one out of date
+  grid.put([[1, 2, 1300.5, 1, 0], [1, 8, "late", 0, 0], [40, 3, true, 0, 0], [20, 0, { error: "#N/A" }, 0, 0], [2, 0, null, 0, 0], [3, 2, 5, 1, 1], [40, 0, 0.1234567890123, 0, 0]]);
+  const now = grid.block(0, 64, 0, 32), at = (cells, r, c) => cells.find((x) => x.r === r && x.c === c)?.text;
+  assert.deepEqual([[1, 2], [1, 8], [40, 3], [20, 0], [3, 2], [40, 0]].map(([r, c]) => at(now, r, c)), ["$1,300.50", "late", "TRUE", "#N/A", "?", "0.123456789"]);
+  assert.ok(!at(now, 2, 0));
+  const changed = new Set(["1 2", "1 8", "40 3", "20 0", "2 0", "3 2", "40 0"]);
+  for (const c of was) if (!changed.has(`${c.r} ${c.c}`)) assert.equal(at(now, c.r, c.c), c.text, `${c.r} ${c.c}`);
+  assert.deepEqual([...now].sort((a, b) => a.r - b.r || a.c - b.c), now, "in order");
+  assert.equal(grid.words(1, 0, 1, 2), "Rent\t1-Jan-26\t$1,300.50");
+  // a number without a format goes over with all its digits; lines and quotes in quotes
+  grid.put([[41, 0, 'say "hi"\nnow', 0, 0]]);
+  assert.equal(grid.words(40, 0, 41, 1), '0.1234567890123\t\n"say ""hi""\nnow"\t');
+  // what was last saved, though it is out of date: its value, and that it is
+  grid.put([[3, 2, 7, 1, 2]]);
+  const kept = grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2);
+  assert.deepEqual([kept.text, kept.kept, kept.stale], ["$7.00", true, undefined]);
+  grid.put([[3, 2, 8, 1, 0]]);
+  assert.equal(grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2).kept, undefined);
+  // a style made since
+  book.style(99, 0, 9);
+  // and one with a format of the file's own: money
+  book.style(98, 0, [...book.looks.codes].find(([, c]) => c.includes("$"))[0]);
+  grid.put([[43, 0, 2.5, 98, 0]]);
+  assert.equal(at(grid.block(0, 64, 0, 32), 43, 0), "$2.50");
+  grid.put([[42, 0, 0.5, 99, 0]]);
+  assert.equal(at(grid.block(0, 64, 0, 32), 42, 0), "50%");
+});

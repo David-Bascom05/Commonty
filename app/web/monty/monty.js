@@ -8,6 +8,7 @@
 import { el, icon } from "../kit/dom.js";
 import { empty, member, words, guided, applyAll, asked, chip, failed } from "./model.js";
 import { out, watch, wears } from "./corner.js";
+import { barEnds } from "./bar.js";
 import { helps } from "./help.js";
 import { guides } from "../screens/docs/stub.js";
 import { unpack } from "../screens/docs/guide.js";
@@ -41,7 +42,8 @@ const counts = {
 const part = (className, ...children) => el("span", { className, ariaHidden: "true" }, ...children);
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false })) {
+// `speak` makes the button that speaks into a field (screens/dictation/talk.js)
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false }), speak = () => null) {
   if (document.getElementById("monty")) return null;
   asks(invoke);
   let st = empty();
@@ -67,7 +69,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const button = () => { sendBtn.textContent = st.working && !input.value.trim() ? "Stop" : "Send"; };
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
     el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, withEl, log,
-    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, sendBtn));
+    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, speak(input), sendBtn));
   const root = el("div", { id: "monty" }, panel, arrow, btn);
   // the listeners on the window go with him at a lock
   const gone = new AbortController();
@@ -287,6 +289,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   // way back. Neither it nor a press on him as he peeks opens the panel
   function pressed() { if (tucked) tuck(false); else toggle(); }
   let fresh = 0;
+  // the bar of the page he stands on ends above him
+  const bar = barEnds(root, on, () => tucked);
   function put(t, ms = 6000) {
     tucked = t;
     still();
@@ -302,6 +306,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     if (t) fresh = setTimeout(() => root.classList.remove("m-fresh"), ms);
     came = performance.now();
     out(!t);
+    bar.look();
   }
   const told = (t) => invoke("monty", { action: { do: t ? "tuck" : "untuck" } }).catch(() => { /* he still moves */ });
   function tuck(t, keys = false) {
@@ -416,7 +421,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   put(kept.get(), 2000);
   document.body.append(root);
   watch(on, pushes);
+  bar.look();
   const timer = setInterval(tickFace, 5000);
   tickFace(true);
-  return { unmount() { clearInterval(timer); for (const t of [fresh, looking]) clearTimeout(t); out(false); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
+  return { unmount() { clearInterval(timer); for (const t of [fresh, looking]) clearTimeout(t); out(false); bar.stop(); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
 }

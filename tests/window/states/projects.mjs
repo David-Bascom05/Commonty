@@ -38,6 +38,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
+    here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "projects", id: "all", title: "Projects", files: 2, bytes: 1300, have: 1300 }]), busy: false }),
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
@@ -92,6 +93,7 @@ const views = [
   at("inbox", { kind: "inbox" }, ["commented"]),
   at("notify", { kind: "notify" }, ["Assigned to me"]),
   at("settings", { kind: "settings", team: "T" }, ["Statuses"]),
+  at("mine", { kind: "settings" }, ["All of Projects", "Assigned to me"]),
   at("board", { kind: "list", team: "T", scope: "" }, ["In progress"], "Board"),
   at("calendar", { kind: "list", team: "T", scope: "" }, ["Paint the door"], "Calendar"),
   at("gantt", { kind: "gantt", team: "T" }, ["Set a start"]),
@@ -121,13 +123,24 @@ async function board(p, mode) {
     const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
     if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
     return said; })()`);
+  // a card dropped in another column is there in the list too, at once: not
+  // only when the app has answered
+  const dropped = await p.run(`(() => { const go = (t) => [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click();
+    const d = new DataTransfer(), at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 }));
+    const card = document.querySelector('.pj-cell-col[data-key="s3"] .pj-card'), id = card.dataset.id;
+    at(card, "dragstart"); at(document.querySelector('.pj-cell-col[data-key="s2"]'), "drop");
+    go("List");
+    const names = [...document.querySelectorAll(".pj-list:not(.away) .pj-group")].map((g) => [g.dataset.g, g.querySelector(".name").textContent]);
+    const inList = [...document.querySelectorAll('.pj-list:not(.away) .pj-row[data-id="' + id + '"]')].map((r) => names.find((n) => n[0] === r.dataset.g)[1]).join();
+    go("Board");
+    return inList === "Todo" ? [] : ["a card dropped in Todo stands in the list under " + inList]; })()`);
   const whole = await p.run(`(async () => { const $ = (q) => document.querySelector(q), said = [];
     if ([...document.querySelectorAll(".pj-colhead .name")].some((n) => n.textContent === "Triage")) said.push("the board has an empty Triage");
     if (innerWidth > 1000 && $(".pj-cell-col").getBoundingClientRect().bottom < innerHeight - 60) said.push("the board's columns end before the window does");
     $(".pj-colhead .pj-add").click(); await new Promise((r) => setTimeout(r, 300));
     if (!$(".pj-create [data-prop=Status]")?.ariaLabel.includes("Backlog")) said.push("a column's + makes no issue in it");
     $(".c-popup-x").click(); await new Promise((r) => setTimeout(r, 200)); return said; })()`);
-  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...whole];
+  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...dropped, ...whole];
 }
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {
@@ -735,7 +748,7 @@ await look({
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it
-    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
+    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "mine", "board", "calendar", "import"].includes(v[0]))) {
       await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);
       const said = await read();
       if (!said.includes(why) || !said.includes("Try again")) found.push(`${name}, with the teams known, says ${JSON.stringify(said.slice(0, 80))}`);

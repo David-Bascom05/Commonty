@@ -42,9 +42,15 @@ fn held(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String> {
     Ok(serde_json::from_str(opened.trim()).unwrap_or_default())
 }
 
-/// Whether any are kept, readable or not
+// one change at a time: a list read before it was removed is never written back
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn changing() -> std::sync::MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether any are kept, readable or not. What cannot be looked at counts as there
 pub fn any(dir: &Path) -> bool {
-    file(dir).exists()
+    std::fs::symlink_metadata(file(dir)).map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |_| true)
 }
 
 /// Keeps a password that was made and used, on top; one that is there already moves up
@@ -52,6 +58,7 @@ pub fn keep(dir: &Path, user: &SymKey, password: &str) -> Result<(), String> {
     if password.is_empty() || password.len() > LONGEST {
         return Err("not a password that was made here".into());
     }
+    let _one = changing();
     let mut all = vec![json!({ "password": password, "at": now_ms() })];
     all.extend(held(dir, user)?.into_iter().filter(|m| m["password"] != password));
     all.truncate(MOST);
@@ -67,6 +74,7 @@ pub fn read(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String> {
 /// clock, which could take today's away: they begin when one is first seen by
 /// it (`seen`; one from later than `now` is none), and what is through them goes
 pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
+    let _one = changing();
     let all = held(dir, user)?;
     let mut left = all.clone();
     for m in &mut left {
@@ -77,7 +85,7 @@ pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
     }
     left.retain(|m| m["seen"].as_i64().is_some_and(|t| now.saturating_sub(t) < KEEP_MS));
     if left.is_empty() && !all.is_empty() {
-        drop_all(dir);
+        remove(dir);
     } else if left != all {
         write_sealed(&file(dir), &key(user), &Value::from(left).to_string())?;
     }
@@ -86,6 +94,11 @@ pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
 
 /// Gone, all of them
 pub fn drop_all(dir: &Path) {
+    let _one = changing();
+    remove(dir);
+}
+
+fn remove(dir: &Path) {
     let _ = std::fs::remove_file(file(dir));
     let _ = std::fs::remove_file(file(dir).with_extension("tmp"));
 }
@@ -96,6 +109,21 @@ mod tests {
 
     fn user(b: u8) -> SymKey {
         SymKey::from_bytes(&[b; 64]).unwrap()
+    }
+
+    // a look at their thirty days that is under way while they are removed
+    // writes none of them back
+    #[test]
+    fn removed_while_looked_through_they_stay_removed() {
+        let (tmp, u) = (tempfile::tempdir().unwrap(), user(1));
+        for n in 0..300 {
+            keep(tmp.path(), &u, "made-up").unwrap();
+            std::thread::scope(|s| {
+                s.spawn(|| age(tmp.path(), &u, now_ms() + n).unwrap());
+                s.spawn(|| drop_all(tmp.path()));
+            });
+            assert!(!any(tmp.path()), "round {n}");
+        }
     }
 
     fn words(all: &[Value]) -> Vec<&str> {

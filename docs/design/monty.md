@@ -951,7 +951,10 @@ with the app's own vector art; no animation library.
   page makes room (`app/web/monty/corner.css`). While he is out, pages and
   lists can be scrolled on until their end is clear of him, so
   nothing to read or press stays under him; tucked away, that room is given
-  back. Menus, dialogs and films open over him. What stands in his corner
+  back. The scroll bar of a page that
+  reaches his corner ends above him while he is out, and has its full
+  height with him tucked (`bar.js`; `kit.css`, `--c-bar-end`); a finger's
+  bars are left alone. Menus, dialogs and films open over him. What stands in his corner
   gives way by kind, and he always comes in from the side. A button on its
   own (Mail's New email) goes up and ends straight over him, and he never
   touches it: he peeks in beside it, raises a wand, a glow and a few

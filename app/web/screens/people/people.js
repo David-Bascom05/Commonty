@@ -9,7 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, status, go, here, when, toast, fail, friendsWait } from "../../app.js";
 import { avatar } from "../../shared/people/avatar.js";
-import { drawQr } from "../signin/signin.js";
+import { drawQr } from "../../kit/qr.js";
 
 const people = (action) => invoke("people", { action });
 const games = (action) => invoke("games", { action });
