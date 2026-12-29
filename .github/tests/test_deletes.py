@@ -86,6 +86,7 @@ MAY = {
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
     "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
     "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
     "app/device/src/shared/waiting.rs": {
@@ -93,9 +94,14 @@ MAY = {
         "the users service, asked now, says the account is in no such space": "space_read_behind",
         "the account removed this device: made again from the boxes": "space_lists_forget",
     },
+    "app/device/src/shared/opened.rs": {
+        "this device's sealed copy of an opened file its own list no longer has; the space's file stays on the boxes": "opened_change_held",
+        "the account removed this device: copies of files that are on the boxes": "opened_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/device/src/tvs.rs": {"the record of a TV that the users service has as removed, which it said just now": "forget_tv"},
     "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
+    "app/dictation/src/known.rs": {ASKED: "remove", OWN: "set_up"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},
@@ -123,6 +129,9 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "turns",
+        "only this device's own updates and older snapshots, in a shared content: the snapshot that has every change of theirs was written by an earlier turn and just read back from the boxes, whole": "write_turn"},
+    "app/pages/src/shared_files.rs": {"this device's copy of a large file: it stands in the shared content, written there just before or found there": "send_one"},
     # Passwords turned off, or this device removed: its copy of the shared folders
     "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
@@ -167,7 +176,8 @@ MAY = {
     "core/ai/box/src/main.rs": {OWN: "run"},
     "core/ai/runtime/src/store.rs": {ASKED: "remove", OWN: "receive verify"},
     "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
-    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
+    "core/backup/src/running.rs": {OWN: "begin drop"},
+    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
@@ -265,7 +275,7 @@ MAY = {
         "marked long enough by both clocks, no date ahead of now, storage read again first": "free_due",
     },
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
-    "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
+    "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema star"},
     "core/passwords/src/api.rs": {
         ASKED: "api screen shared_screen",
         OWN: "upload",

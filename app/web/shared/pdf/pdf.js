@@ -39,6 +39,7 @@ import { pdfFull } from "./full.js";
 import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
+import { pdfLayers } from "./layers.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
@@ -81,7 +82,10 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
   // with the marks, which are drawn over the pages here and nowhere else
-  const marked = (of, page, scale) => `${tileUrl(of, page, scale)}/whole`;
+  const marked = (of, page, scale) => `${tileUrl(of, page, scale)}/whole${looked()}`;
+  // a picture of the same page with other layers has another address
+  let look = 0, layered = false;
+  const looked = () => look ? `?${look}` : "";
   const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide", two } });
   const name = el("b", { className: "pdfv-name", text: title, title });
   const find = el("c-field", { label: "Search this PDF", placeholder: "Search", bare: true });
@@ -146,6 +150,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ...(sizes.length > 1 ? [{ label: "Two pages side by side", icon: "spread", checked: Boolean(two), many: true, onpick: () => beside(two ? "" : "pair") }] : []),
     ...(sizes.length > 1 && two ? [{ label: "First page by itself", icon: "file", checked: two === "cover", many: true, onpick: () => beside(two === "cover" ? "pair" : "cover") }] : []),
     ...(sizes.length > 1 ? [{ label: "Small pages at the side", icon: "all", checked: listed === "small", many: true, disabled: Boolean(mode), onpick: () => listTo(listed === "small" ? null : "small") }] : []),
+    ...(layered ? [{ label: "Layers", icon: "copy", disabled: Boolean(mode), onpick: () => openLayers() }] : []),
     ...(document.fullscreenEnabled ? [{ label: "Full screen", icon: "full", hint: "Ctrl+L", disabled: !sizes.length || Boolean(mode), onpick: fullOn }] : [])];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
@@ -543,7 +548,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   // what lies over the pages waits for it, but not for one that takes long
   const seen = early ? Promise.race([early.there, new Promise((done) => setTimeout(done, 1000))]) : Promise.resolve();
-  const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc));
+  const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc) + looked());
   function draw() {
     if (closed || flying || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
@@ -938,6 +943,20 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       if (!closed) pdfDetails({ ask, had, onSaved: resaved, onCopy: (got) => { if (!closed) saved(got); } });
     } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
+  async function openLayers() {
+    why.replaceChildren();
+    try {
+      const had = await ask({ do: "layers" });
+      if (closed) return;
+      pdfLayers({ ask, had, saves: arrange, onSaved: resaved, onLook: () => {
+        if (closed) return;
+        look++;
+        state.forEach((st) => { st.texted = false; });
+        again();
+        if (find.value.trim()) search(find.value);
+      } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: e })); }
+  }
   async function openAttached() {
     why.replaceChildren();
     try {
@@ -1095,6 +1114,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     fills.none = !info.form;
     secret = Boolean(info.password);
     lists.none = !info.contents;
+    layered = Boolean(info.layers);
     fit();
     lay(early ? FEW : undefined);
     if (early) Promise.race([early.there, new Promise((done) => setTimeout(done, 150))]).then(() => setTimeout(() => whole(), 30)); // a frame, and its painting

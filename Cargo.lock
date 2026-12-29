@@ -1557,6 +1557,7 @@ dependencies = [
  "commonty-ai",
  "commonty-app-ai",
  "commonty-app-authn",
+ "commonty-app-backup",
  "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
@@ -1693,6 +1694,7 @@ dependencies = [
  "commonty-backup",
  "commonty-storage",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
@@ -2034,17 +2036,31 @@ name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-pages-core",
  "commonty-pages-engine",
  "commonty-storage",
+ "commonty-storage-net",
+ "commonty-web",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
+ "hex",
+ "image",
+ "png",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2063,10 +2079,10 @@ dependencies = [
  "commonty-loopback",
  "commonty-passwords",
  "commonty-storage",
+ "commonty-web",
  "ed25519-dalek 2.2.0",
  "serde_json",
  "tempfile",
- "ureq",
  "zeroize",
 ]
 
@@ -2202,6 +2218,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zstd",
+]
+
+[[package]]
+name = "commonty-backup-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
 ]
 
 [[package]]
@@ -2994,6 +3017,7 @@ dependencies = [
  "cbc",
  "chacha20 0.10.2",
  "commonty-loopback",
+ "commonty-web",
  "flate2",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
@@ -3490,6 +3514,13 @@ version = "0.1.0"
 dependencies = [
  "commonty-voice",
  "libloading 0.8.9",
+]
+
+[[package]]
+name = "commonty-web"
+version = "0.1.0"
+dependencies = [
+ "ureq",
 ]
 
 [[package]]

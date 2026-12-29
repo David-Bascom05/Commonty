@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-backup-testing" = rec {
+      packageId = "commonty-backup-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-backup-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-buckets" = rec {
       packageId = "commonty-buckets";
       build = internal.buildRustCrateWithFeatures {
@@ -1407,6 +1417,16 @@ rec {
       packageId = "commonty-voice-typex";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-voice-typex";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-web" = rec {
+      packageId = "commonty-web";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-web";
       };
 
       # Debug support which might change between releases.
@@ -6380,6 +6400,10 @@ rec {
             packageId = "commonty-app-authn";
           }
           {
+            name = "commonty-app-backup";
+            packageId = "commonty-app-backup";
+          }
+          {
             name = "commonty-app-computers";
             packageId = "commonty-app-computers";
           }
@@ -6728,7 +6752,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_DataExchange" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" ];
+            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_DataExchange" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" "Win32_System_Power" "Networking_Connectivity" ];
           }
           {
             name = "zbus";
@@ -7009,6 +7033,11 @@ rec {
             name = "libc";
             packageId = "libc";
             target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
           }
           {
             name = "serde_json";
@@ -8395,12 +8424,36 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
           }
           {
             name = "commonty-pages-core";
@@ -8415,8 +8468,27 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-web";
+            packageId = "commonty-web";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
+            name = "png";
+            packageId = "png";
+            usesDefaultFeatures = false;
           }
           {
             name = "serde";
@@ -8431,6 +8503,11 @@ rec {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
         ];
         devDependencies = [
           {
@@ -8439,12 +8516,25 @@ rec {
             features = [ "testing" ];
           }
           {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
           }
         ];
 
@@ -8501,14 +8591,12 @@ rec {
             packageId = "commonty-storage";
           }
           {
-            name = "serde_json";
-            packageId = "serde_json";
+            name = "commonty-web";
+            packageId = "commonty-web";
           }
           {
-            name = "ureq";
-            packageId = "ureq";
-            usesDefaultFeatures = false;
-            features = [ "rustls" ];
+            name = "serde_json";
+            packageId = "serde_json";
           }
           {
             name = "zeroize";
@@ -9063,6 +9151,27 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-backup-testing" = rec {
+        crateName = "commonty-backup-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-backup-disk";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/backup/testing; };
+        dependencies = [
+          {
+            name = "commonty-backup";
+            packageId = "commonty-backup";
+            target = { target, features }: ("linux" == target."os" or null);
           }
         ];
 
@@ -11810,6 +11919,10 @@ rec {
             packageId = "commonty-loopback";
           }
           {
+            name = "commonty-web";
+            packageId = "commonty-web";
+          }
+          {
             name = "flate2";
             packageId = "flate2";
           }
@@ -13519,6 +13632,22 @@ rec {
           {
             name = "libloading";
             packageId = "libloading 0.8.9";
+          }
+        ];
+
+      };
+      "commonty-web" = rec {
+        crateName = "commonty-web";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/web; };
+        libName = "commonty_web";
+        dependencies = [
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
 
@@ -50111,7 +50240,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Networking" "Networking_Connectivity" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";

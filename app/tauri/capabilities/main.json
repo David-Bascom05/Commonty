@@ -47,6 +47,7 @@
     "allow-computers",
     "allow-ai",
     "allow-crash",
+    "allow-backups",
     "allow-buckets",
     "allow-git-keys",
     "allow-git-save",

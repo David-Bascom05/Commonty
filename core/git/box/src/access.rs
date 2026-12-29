@@ -157,7 +157,7 @@ pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, rung: Rung
         }
     }
     // The space identifier grants no override of the access record.
-    Signers { owner: *owner, root: None, devices }
+    Signers { owner: *owner, root: None, devices, left: Default::default() }
 }
 
 // a repository's thing id in its owner's access record: of its key, so

@@ -53,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "computers",
     "ai",
     "crash",
+    "backups",
     "buckets",
     "git_keys",
     "git_save",
@@ -1194,6 +1195,7 @@ mod tests {
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"passwords"));
+        assert!(COMMANDS.contains(&"backups"));
         assert!(COMMANDS.contains(&"projects"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
