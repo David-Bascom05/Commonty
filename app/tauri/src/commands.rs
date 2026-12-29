@@ -706,6 +706,11 @@ pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::
             }
             return Ok(serde_json::json!({ "ok": true }));
         }
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "openSource") {
+            use tauri_plugin_opener::OpenerExt;
+            app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+            return Ok(serde_json::json!({ "ok": true }));
+        }
         Ok(out)
     })
 }

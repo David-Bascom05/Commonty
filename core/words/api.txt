@@ -12,6 +12,7 @@ crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Text :: pub wh
 crate: impl Out<'_>
 crate: pub fn kind(name: &str) -> Option<Kind>
 crate: pub fn read(kind: Kind, bytes: &[u8], most: usize, on: &dyn Fn() -> bool) -> Text
+crate: pub fn written(text: &str) -> String
 crate: pub use find::
 crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found
 crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found :: pub line: String

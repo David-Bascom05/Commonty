@@ -21,6 +21,8 @@ crate: pub mod boxes
 crate: pub mod by
 crate: pub mod chatgpt
 crate: pub mod endpoint
+crate: pub mod files
+crate: pub mod things
 crate: pub struct AppRunner<'a>
 crate: pub struct AppRunner<'a> :: pub device: &'a Device
 crate: pub struct AppRunner<'a> :: pub http: &'a dyn Http
@@ -78,6 +80,11 @@ crate::endpoint: pub fn go_on(device: &Device)
 crate::endpoint: pub fn set(device: &Device, on: bool) -> Result<Value, String>
 crate::endpoint: pub struct Running
 crate::endpoint: pub struct Running :: pub port: u16
+crate::files: impl Words
+crate::files: pub const MOST_FILE: usize
+crate::files: pub const MOST_WORDS: usize
+crate::files: pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String>
+crate::files: pub fn words(bytes: &[u8]) -> Result<(String, bool), String>
 crate::keys: pub const SALTS: &str
 crate::keys: pub fn clear(d: &Device) -> Result<(), String>
 crate::keys: pub fn open(d: &Device, k: &Key) -> Option<Key>
@@ -110,3 +117,5 @@ crate::local::nowhere: pub fn run(_: &Device, _: &str, _: &Job, _: bool, _: &mut
 crate::local::nowhere: pub fn state(_: &Device) -> Value
 crate::local::nowhere: pub fn stop_reading()
 crate::local::nowhere: pub fn warm(_: &Device) -> Result<Value, String>
+crate::things: pub const APPS: &[&str]
+crate::things: pub fn choose(s: &mut Settings, chosen: &Value) -> Result<(), String>
