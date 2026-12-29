@@ -60,6 +60,7 @@ mod words;
 mod labelled;
 mod starred;
 // the signature
+mod grouped;
 mod signed;
 // mail put off until a time
 mod snoozed;

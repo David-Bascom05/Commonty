@@ -234,6 +234,7 @@ WRITES = {
     "app/mail/src/drafts.rs": (3, 1, "yes: that Send was pressed on a draft, on this device alone, as another could send what was taken back here: on its disk as it is pressed, and with no answer from the mail service told if it cannot be; the text is in core's saves; the rest: no, which draft is open, which was being sent, and a mail or file put straight into storage when much waits already, which is told if it fails"),
     "app/mail/src/send.rs": (0, 1, "no: a copy in Sent let go, once storage has the one that names more people"),
     "app/mail/src/old.rs": (0, 1, "no: old mail is still in the person's file or the other mailbox until storage has it"),
+    "app/mail/src/old_files.rs": (1, 0, "no: how far a picked file was read, on this device alone; without it the file is read from its beginning"),
     "app/mail/src/opened.rs": (3, 0, "no: sealed copies of opened mail the boxes have; two are a test's"),
     "app/git/src/ci.rs": (4, 1, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
     "app/git/src/keys.rs": (0, 2, "no: what a program asks with a key, which it holds until it is answered"),

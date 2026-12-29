@@ -20,6 +20,7 @@ use tauri::Manager;
 static SNOOZED: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
 static STARRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static SIGNED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static GROUPED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
 static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
 static LOADED: AtomicBool = AtomicBool::new(false);
@@ -1022,6 +1023,15 @@ fn mail(action: Value) -> Result<Value, String> {
         "signature" => Ok(json!({ "text": SIGNED.lock().unwrap().clone(), "copies": [] })),
         "signatureSave" => {
             *SIGNED.lock().unwrap() = action["text"].as_str().unwrap_or_default().into();
+            Ok(json!({ "ok": true }))
+        }
+        "groups" => Ok(json!(*GROUPED.lock().unwrap())),
+        "groupSave" => {
+            *GROUPED.lock().unwrap() = vec![json!({ "id": "g1", "name": action["name"], "people": action["people"] })];
+            Ok(json!({ "ok": true }))
+        }
+        "groupDelete" => {
+            GROUPED.lock().unwrap().clear();
             Ok(json!({ "ok": true }))
         }
         "labelColour" => {
@@ -2250,9 +2260,14 @@ fn desktop() -> Vec<Step> {
         s("MailOld", "__w.click('c-settings c-row button', 'Choose files')", "=[...document.querySelectorAll('c-settings c-row .meta')].some((m) => m.textContent === 'Done: 1,200 added')"),
         s("MailOldMailbox", "__w.click('c-settings c-row button', 'Connect'); setTimeout(() => { const f = document.querySelectorAll('.mailbox-form input'); f[0].value = 'ann@old.example'; f[1].value = 'abcd efgh'; __w.click('.c-popup-foot button', 'Bring in'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('c-settings c-row .meta')].some((m) => m.textContent === 'ann@old.example: Done: 1,200 added')"),
         s("MailSettingsClear", "__w.click('c-settings c-row button', 'Clear')", "=[...document.querySelectorAll('c-settings c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('c-settings c-row button')].at(-1).disabled"),
+        // a group of people, and its name in To
+        s("MailGroup", "__w.click('c-settings c-row button', 'New group'); setTimeout(() => { document.querySelector('.group-form input').value = 'Book club'; document.querySelector('.group-form textarea').value = 'bob, carol'; __w.click('.c-popup-foot button', 'Save'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('c-settings c-row .meta')].some((m) => m.textContent === 'bob, carol')"),
         // a signature, written here and under the next new email
         s("MailSignature", "__w.click('c-settings c-row button', 'Write'); setTimeout(() => { document.querySelector('.c-popup textarea').value = 'David\\nHouse 4'; __w.click('.c-popup-foot button', 'Save'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('c-settings c-row .meta')].some((m) => m.textContent === 'David, House 4')"),
         s("MailSigned", "__w.click('c-settings .to button'); setTimeout(() => __w.click('.cmdbar .new button'), 800)", "=document.querySelector('.compose textarea')?.value === '\\n\\nDavid\\nHouse 4'"),
+        s("MailToGroup", "(async () => { const t = document.querySelector('#compose-to'); t.focus(); t.value = 'club'; t.dispatchEvent(new Event('input', { bubbles: true })); for (let i = 0; i < 40 && !document.querySelector('.mail-names .name'); i++) await new Promise((r) => setTimeout(r, 50)); __w.click('.mail-names .name', 'Book club'); })()", "=document.querySelector('#compose-to')?.value === 'bob, carol' && !document.querySelector('.mail-names')"),
+        // (left open, it would be what Mail opens on after a lock)
+        s("MailToGroupGone", "__w.click('.compose-bar button, .cmdbar button', 'Discard')", "=!document.querySelector('.compose') && document.querySelector('.mail .msg')"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),
