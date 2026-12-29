@@ -1,8 +1,9 @@
 """What the makers of the one-click apps have published since
 (docs/design/compute-apps.md): asks Docker Hub for the hash of each image's
 tag, writes the newer ones into app/computers/src/apps.json, and says what
-changed as the text of a pull request. An image that began another series is
-named and left alone: its data does not carry over by itself.
+changed. An image that began another series is named and left alone: its data
+does not carry over by itself. Ends with 1 when something is behind or could
+not be asked for.
 
     apps_newer.py          writes and says
     apps_newer.py --check  says"""
@@ -42,7 +43,8 @@ class Hub:
 
 
 def version(config):
-    said = (config.get("Labels") or {}).get("org.opencontainers.image.version", "")
+    labels = config.get("Labels") or {}
+    said = labels.get("org.opencontainers.image.version") or labels.get("org.label-schema.version") or ""
     found = re.search(r"\d+(\.\d+)+", said)
     return found[0] if found else ""
 
@@ -99,13 +101,13 @@ def main():
     with open(RECIPES) as f:
         was = f.read()
     text, said, failed = newer(was, ask)
-    print("\n".join(said) or "Nothing newer.")
+    print("\n".join(said) or ("Nothing newer in the others." if failed else "Nothing newer."))
     for f in failed:
-        print(f"could not ask for {f}", file=sys.stderr)
+        print(f"- could not ask for {f}")
     if "--check" not in sys.argv and text != was:
         with open(RECIPES, "w") as f:
             f.write(text)
-    return 1 if failed else 0
+    return 1 if said or failed else 0
 
 
 if __name__ == "__main__":

@@ -1,10 +1,13 @@
 """The weekly job for the one-click apps (.github/apps_newer.py): takes what is
 newer within a series, and nothing else"""
 
+import contextlib
+import io
 import json
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".github"))
@@ -46,6 +49,22 @@ class Newer(unittest.TestCase):
             return self.ask(freshrss=(NEW, "1.30.0"))(repo, tag)
         text, said, failed = apps_newer.newer(TEXT, ask)
         self.assertEqual((len(said), len(failed), text.count(NEW)), (1, 1, 1))
+
+    def test_it_is_red_when_something_is_behind_or_was_not_answered(self):
+        def none(repo, tag):
+            raise ValueError("no answer")
+        for ask, red, words in ((self.ask(), 0, "Nothing newer"), (self.ask(freshrss=(NEW, "1.30.0")), 1, "FreshRSS"), (none, 1, "could not ask for")):
+            out = io.StringIO()
+            hub = lambda repo: mock.Mock(newest=lambda tag: ask(repo, tag))
+            with mock.patch.object(apps_newer, "Hub", hub), mock.patch.object(sys, "argv", ["apps_newer.py", "--check"]), contextlib.redirect_stdout(out):
+                self.assertEqual(apps_newer.main(), red)
+            self.assertIn(words, out.getvalue())
+
+    def test_the_job_can_change_nothing(self):
+        job = (ROOT / ".github/workflows/apps-newer.yml").read_text()
+        self.assertIn("permissions:\n  contents: read\n\n", job)
+        for word in ("write\n", "GH_TOKEN", "git push", "gh pr"):
+            self.assertNotIn(word, job)
 
 
 if __name__ == "__main__":
