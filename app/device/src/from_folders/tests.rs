@@ -141,6 +141,38 @@ fn another_document_under_an_old_name_is_a_file_of_its_own() {
     }
 }
 
+// the bytes it would be compared with are on a box that is away, or damaged for
+// good: the next scan is saved over it on the disk, so it comes in at once
+#[test]
+fn one_whose_old_bytes_cannot_be_read_comes_in_as_a_file_of_its_own() {
+    use crate::testing::{let_go, until_whole, with_slow_box};
+    for damaged in [false, true] {
+        let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let f = src.path().join("Scans/scan.txt");
+        // large enough not to be kept in the list itself
+        let scan = |what: &str| format!("{what}\n").repeat(20_000);
+        write(&f, &scan("the lease"));
+        let (d, slow) = with_slow_box(tmp.path());
+        watch(&d, &src.path().join("Scans"));
+        look(&d);
+        until_whole(&d);
+        assert!(let_go(tmp.path()) > 0);
+        if damaged { slow.names("").iter().for_each(|n| slow.take(n)) } else { slow.off(true) }
+        for (n, what) in ["a bill", "the minutes"].into_iter().enumerate() {
+            write(&f, &scan(what));
+            look(&d);
+            let had = all(&d);
+            assert!(had.len() == n + 2 && had.iter().any(|h| h.1 == scan(what)), "damaged {damaged}: {what}: {:?}, {}", names(&d), d.folders().unwrap()["failed"]);
+        }
+        slow.off(false);
+        if !damaged {
+            // asked as after a restart: one that failed is else left alone for 30 seconds
+            d.with_client_mut(|c| { c.attach(crate::testing::PLACE, "r", "h", "box", slow.clone()); Ok(()) }).unwrap();
+            assert!(all(&d).contains(&("Scans/scan.txt".into(), scan("the lease"))), "the lease is gone");
+        }
+    }
+}
+
 #[test]
 fn nothing_in_files_is_written_over_and_nothing_comes_twice() {
     let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

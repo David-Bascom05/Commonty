@@ -552,6 +552,8 @@ crate::from_folders: impl OfSitting for Pass
 crate::from_folders: impl Read for Whole<'_>
 crate::from_folders: impl Take for Taking<'_>
 crate::from_folders: impl Taking<'_>
+crate::from_folders: impl<R: Read> Read for Soon<R>
+crate::from_folders: impl<R: Seek> Seek for Soon<R>
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>
