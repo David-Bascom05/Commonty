@@ -640,9 +640,9 @@ await look({
         await mail();
         await see(`document.querySelectorAll(".folder-line").length < 10`, "the forty folders stay");
       }
+      const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);
       if (width > 720) {
         // dragged by the mouse: onto a folder, and let go beside one it stays
-        const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);
         await drags("1", '.folder[data-to="Trips"]');
         await see(`window.__drag.join() === "About the boiler,Trips" && !${there("1")} && !document.querySelector(".mail-drag")`, "a message is not dragged into a folder");
         await undoes();
@@ -928,6 +928,18 @@ await look({
       if (width >= 720) await press("Trash");
       else { await opens(".phone-tabs"); await choose("Trash"); }
       await see(`${there("1")} && ${there("2")} && !${there("30")} && document.querySelector(".list-head h1").textContent === "Trash"`, "the Trash does not hold what was deleted");
+      if (width >= 720) {
+        // dragged out of it into a folder, and back in it by Undo; dropped on the Trash it stays
+        await drags("1", '.folder[data-to=" trash"]');
+        await pause();
+        if (!await p.run(there("1"))) found.push("a message in the Trash dropped on the Trash is put back");
+        await p.run(`window.__mail = []`);
+        await drags("1", '.folder[data-to="Trips"]');
+        await see(`!${there("1")} && ${toast("to Trips")}`, "a message is not dragged out of the Trash");
+        if (!await p.run(`(() => { const did = window.__mail.filter((a) => a.do === "move" || (a.do === "markAll" && a.trashed !== undefined)); return did.length === 2 && did[0].trashed === false && did[1].moves[0].to === "Trips"; })()`)) found.push("a message dragged out of the Trash is not in its folder");
+        await undoes();
+        await see(there("1"), "Undo does not bring a message back into the Trash");
+      }
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       await row("2");
       await see(shows("A subject that", "2"), "a message in the Trash does not open");
