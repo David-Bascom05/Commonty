@@ -2512,7 +2512,13 @@ fn desktop() -> Vec<Step> {
         s("MoviesFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__movies.first)} ms`) && window.__movies.first < 100"),
         s("MoviesRibbon", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t').textContent === 'Severance').click()", "=document.querySelectorAll('.mv-title .mv-ep').length === 6 && document.querySelector('.mv-ep[aria-current=true] .n')?.textContent === '4'"),
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
-        s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
+        // what a jump costs the app: made five times, judged by the quickest. What else the machine does
+        // meanwhile only adds to one (beside a full machine the same jump took 20 to 105 ms), and a jump
+        // that got dearer is dearer each time. All five are said
+        s("MoviesSeek", r#"(async () => { const v = document.querySelector('.mv-player video'), wait = (ms) => new Promise((r) => setTimeout(r, ms)); window.__seeks = [];
+            const jump = async (to) => { window.__movies.seek = -1; v.currentTime = to; for (let i = 0; i < 500 && window.__movies.seek < 0; i++) await wait(10); await wait(200); return window.__movies.seek; };
+            const took = []; for (let i = 0; i < 5; i++) { if (i) await jump(0.5); took.push(await jump(2)); } window.__seeks = took; })()"#,
+            "=window.__seeks?.length === 5 && (window.__note = `seek ${Math.round(Math.min(...window.__seeks))} ms (${window.__seeks.map(Math.round).join(' ')})`) && window.__seeks.every((ms) => ms >= 0) && Math.min(...window.__seeks) < 100"),
         // a video without subtitles says so in the Subtitles menu
         s("MoviesNoCaptions", "document.querySelector('.mv-player [aria-label=Subtitles]').click()", "=(window.__note = document.querySelector('.mv-player .mv-menu')?.textContent) === 'No captions in this episode'"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-title')"),
