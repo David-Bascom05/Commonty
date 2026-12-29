@@ -14,6 +14,8 @@ pub(super) fn moment(col: &str) -> String { format!("{col}\u{1}") }
 pub(super) fn is_moment(key: &str) -> bool { key.ends_with('\u{1}') }
 
 pub(super) type Rows = BTreeMap<String, (Stamp, Stamp)>;
+/// What was read of a table's history: at which version, without which columns
+pub(super) struct Read { version: Vec<u8>, given: Vec<String>, rows: Rows }
 
 const DAY: i64 = 86_400;
 
@@ -24,9 +26,9 @@ impl Pages {
         let now = d.version();
         // (a number the app gives a row is nobody's change)
         let given: Vec<String> = d.schema().into_iter().filter(|(_, c)| c["type"] == "number" && c["as"] == kinds::ID).map(|(k, _)| k).collect();
-        if let Some((v, all)) = self.stamped.get(&id) { if v.0 == now && v.1 == given { return Ok(all.clone()); } }
+        if let Some(r) = self.stamped.get(&id).filter(|r| r.version == now && r.given == given) { return Ok(r.rows.clone()); }
         let all = self.page_doc(page)?.stamps(&given).map_err(err)?;
-        self.stamped.insert(id, ((now, given), all.clone()));
+        self.stamped.insert(id, Read { version: now, given, rows: all.clone() });
         Ok(all)
     }
 

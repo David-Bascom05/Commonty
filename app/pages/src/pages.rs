@@ -47,7 +47,7 @@ pub struct Pages {
     // each page's dates that remind, as of that version of it
     reminds: HashMap<DocId, (Vec<u8>, Vec<dates::Reminds>)>,
     // when each table's rows were made and changed, as of that version of it
-    stamped: HashMap<DocId, ((Vec<u8>, Vec<String>), stamps::Rows)>,
+    stamped: HashMap<DocId, stamps::Read>,
     last: Option<String>,
     // the lines copied last in the window, for one paste after another
     kept: Option<moving::Kept>,
