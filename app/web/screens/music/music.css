@@ -61,6 +61,9 @@
 .mu-ask { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .mu-ask b { display: block; font-size: var(--t-sm); font-weight: 600; }
 .mu-ask small { color: var(--mu-muted); font-size: 13px; }
+.mu-ask.line { flex-wrap: wrap; gap: 8px 12px; margin: 16px 28px 0; }
+.mu-ask.line p { flex: 1 1 280px; margin: 0; }
+.mu-ask.line b { display: inline; }
 .mu-start p { margin: 0; color: var(--mu-muted); max-width: 52ch; }
 .mu-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 20px; }
 .mu-qt { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0; border: 0; border-radius: 6px; background: var(--mu-lift); color: var(--mu-ink); overflow: hidden; cursor: pointer; font: 700 var(--t-sm) var(--sans); text-align: left; }
@@ -254,6 +257,8 @@ button.mu-hubcover { cursor: pointer; }
   /* a phone's bar opens the player wherever it is pressed: its names are links in the player */
   .mu-bar:not(.open) .mu-lead { z-index: 0; }
   .mu-bar:not(.open) .mu-from-line { display: none; }
+  /* the title first: what is for later is in the open player */
+  .mu-bar:not(.open) .mu-keep, .mu-bar:not(.open) c-iconbutton:has([aria-label="Previous"]) { display: none; }
   /* the bar in two rows: what plays and its controls, then the position */
   .mu-bar { height: auto; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; }
   .mu-now { flex: 1 1 0; }
@@ -290,6 +295,20 @@ button.mu-hubcover { cursor: pointer; }
 .mu-form > :empty { display: none; }
 .mu-foot { display: contents; }
 .mu-podcast > .mu-find { display: block; margin: 12px 28px 0; max-width: 420px; }
+.mu-table .mu-about, .mu-said.short { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 2; }
+.mu-table .mu-about { margin-top: 4px; font-size: var(--t-sm); line-height: 1.4; color: var(--mu-muted); }
+.mu-said { max-width: 72ch; margin: 16px 28px; line-height: 1.5; color: var(--mu-soft); white-space: pre-line; overflow-wrap: anywhere; }
+.mu-saying .mu-said { margin-bottom: 0; }
+.mu-saying { padding-bottom: 12px; }
+.mu-saying .mu-said.short { -webkit-line-clamp: 3; }
+.mu-saying .mu-link { margin: 4px 28px 0; padding: 0; }
+.mu-chapters .mu-q { width: 100%; align-items: baseline; padding: 12px 8px; line-height: 20px; }
+.mu-chapters .mu-chaptime { flex: 0 0 64px; font-family: var(--mono); font-size: var(--t-xs); color: var(--mu-muted); text-align: right; }
+.mu-chapters .mu-q.now b, .mu-chapters .mu-q.now .mu-chaptime { color: var(--mu-amber); }
+section.mu-chapters:not(.mu-hubpart) { max-width: 72ch; margin: 8px 12px 24px; }
+section.mu-chapters:not(.mu-hubpart) h2 { margin: 0 16px 8px; font-size: var(--t-lg); }
+.mu-speed { min-width: 36px; height: 36px; padding: 0 4px; border: 0; border-radius: 18px; background: none; color: var(--mu-soft); font: 700 var(--t-xs) var(--sans); cursor: pointer; }
+.mu-speed:hover { color: var(--mu-ink); background: var(--mu-lift); }
 .mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; padding: 8px 16px 4px; }
 
 /* left of every song its number and a play button, a pause button on the song that sounds */
@@ -341,12 +360,6 @@ button.mu-hubcover { cursor: pointer; }
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
 
-/* the watched folders on Music's settings page (shared/take/watched.js) */
-.mu-watched { display: grid; gap: var(--s3); padding: 6px 16px 16px; }
-.mu-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
-.mu-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.mu-watched-status { margin: 0; color: var(--ink-4); }
-.mu-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }
 .mu-fade { padding: 12px 16px; }
 .mu-fade small { color: var(--ink-3); }
 .mu-bands { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 32px; padding: 16px; }

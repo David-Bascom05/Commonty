@@ -215,6 +215,7 @@ crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deseriali
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub cache_cap: Option<u64>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub changed: i64
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub covers: Option<bool>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub download_cap: Option<u64>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub history_from: i64
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub history_paused: bool
@@ -315,6 +316,8 @@ crate::mine: impl Servers :: pub fn active(&self) -> impl Iterator<Item = (&Stri
 crate::mine: impl Servers :: pub fn merge(&self, other: &Servers) -> Servers
 crate::mine: impl Servers :: pub fn valid(&self) -> bool
 crate::mine: impl Settings
+crate::mine: impl Settings :: pub fn covers_chosen(&self) -> Option<bool>
+crate::mine: impl Settings :: pub fn look_for_lyrics(&mut self, on: bool)
 crate::mine: impl Settings :: pub fn looks_up(&self) -> bool
 crate::mine: impl Settings :: pub fn merge(&self, other: &Settings) -> Settings
 crate::mine: impl Subscriptions

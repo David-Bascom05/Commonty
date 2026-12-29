@@ -44,7 +44,15 @@ fn told(command: Command, text: &str) -> Option<String> {
 }
 
 /// The commands as the recogniser is told to expect them.
-pub const EXPECTED: [&str; 4] = ["Make it shorter", "Fix the grammar", "As a list", "As an email"];
+pub const EXPECTED: [&str; 5] = ["Make it shorter", "Fix the grammar", "As a list", "As an email", "Learn this"];
+
+/// What a person may say of words they put right, for the next dictations to have them so (learn.rs): no model is asked, and no text changed.
+const LEARN: &[&str] = &["learn this", "learn that", "learn it", "learn this word", "learn that word", "learn these words", "learn this name", "learn the word", "learn the spelling", "learn this spelling", "remember this", "remember this word", "remember this name", "remember this spelling"];
+
+/// Whether that was said.
+pub fn learns(said: &str) -> bool {
+    LEARN.contains(&plain(said).as_str())
+}
 
 /// The command a person said, or its name as the page gives it. Politeness around it is none of it.
 pub fn command(said: &str) -> Option<Command> {
@@ -55,12 +63,17 @@ pub fn command(said: &str) -> Option<Command> {
         "grammar" => Some(Command::Grammar),
         _ => None,
     };
+    let words = plain(said);
+    named.or_else(|| commands::whole(said)).or_else(|| commands::whole(&words)).or_else(|| SAID.iter().find(|(p, _)| *p == words).map(|(_, c)| *c))
+}
+
+// the words without the politeness around them
+fn plain(said: &str) -> String {
     let mut words = tokens(said).join(" ");
     for before in ["please ", "can you ", "could you ", "please "] {
         words = words.strip_prefix(before).unwrap_or(&words).to_string();
     }
-    let words = words.strip_suffix(" please").unwrap_or(&words);
-    named.or_else(|| commands::whole(said)).or_else(|| commands::whole(words)).or_else(|| SAID.iter().find(|(p, _)| *p == words).map(|(_, c)| *c))
+    words.strip_suffix(" please").unwrap_or(&words).to_string()
 }
 
 /// What the model is told, and the text it is given. None: no model is asked for this.
@@ -138,7 +151,17 @@ mod tests {
     #[test]
     fn what_the_recogniser_is_told_to_expect_is_a_command() {
         for said in EXPECTED {
-            assert!(command(said).is_some(), "{said}");
+            assert!(command(said).is_some() != learns(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn to_learn_a_word_is_no_command_for_a_model() {
+        for said in ["Learn this.", "Please learn this word.", "Remember this, please"] {
+            assert!(learns(said) && command(said).is_none(), "{said}");
+        }
+        for said in ["Make it shorter", "Learn", "I learn this at school", ""] {
+            assert!(!learns(said), "{said}");
         }
     }
 

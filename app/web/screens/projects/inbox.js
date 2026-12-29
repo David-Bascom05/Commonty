@@ -273,7 +273,8 @@ export function drawSettings() {
 export function settingsBody() {
   const s = settingsAns;
   if (!s) return el("div", { className: "pj-loading", ariaBusy: "true" });
-  const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
+  const part = (name, title, ...rows) => el("section", { className: `sect ${name}` }, el("h2", { text: title }), el("div", { className: "card rows" }, ...rows.filter(Boolean)));
+  const kinds = part("pj-notify-kinds", "What reaches you",
     // the pop-ups on this device alone; each kind's choice is the person's on all
     noteSwitches({ app: "projects", kinds: [["shared", "Shared with me"]], settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { ctx.fail(e); throw e; }) }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
@@ -283,13 +284,12 @@ export function settingsBody() {
     ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, gone: () => { s.muted = s.muted.filter((x) => x !== m); }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
     ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, gone: () => { s.off = s.off.filter((x) => x !== o); }, word: "Turn on" })),
   ];
-  const quiet = el("section", { className: "pj-box pj-notify-off" }, el("h3", { text: "Turned off" }),
+  const quiet = part("pj-notify-off", "Turned off",
     ...off.map((o) => el("div", { className: "pj-notify-row", title: o.text }, el("span", { className: "name", text: o.text }),
       el("c-button", { label: o.word, variant: "secondary", size: "small", onclick: () => settingsDo(o.on, o.gone) }))),
     off.length ? null : el("p", { className: "pj-quiet", text: "Nothing turned off" }),
-    addLine("Turn off a team or project", () => muteSomething()),
-    el("h3", { text: "Project updates you follow" }),
-    ...s.teams.flatMap((t) => t.projects.map((p) => el("div", { className: "pj-notify-row", title: `${t.name} · ${p.name}` }, el("span", { className: "name", text: `${t.name} · ${p.name}` }),
-      el("c-toggle", { label: `Follow ${p.name}`, checked: p.subscribed, onchange: (e) => { p.subscribed = e.detail; ctx.ask({ do: "subscribeProject", project: p.id, on: e.detail }).catch(ctx.fail); } })))));
-  return el("div", { className: "pj-notify-cols" }, kinds, quiet);
+    addLine("Turn off a team or project", () => muteSomething()));
+  const updates = s.teams.some((t) => t.projects.length) ? part("pj-notify-updates", "Project updates you follow", ...s.teams.flatMap((t) => t.projects.map((p) => el("div", { className: "pj-notify-row", title: `${t.name} · ${p.name}` }, el("span", { className: "name", text: `${t.name} · ${p.name}` }),
+      el("c-toggle", { label: `Follow ${p.name}`, checked: p.subscribed, onchange: (e) => { p.subscribed = e.detail; ctx.ask({ do: "subscribeProject", project: p.id, on: e.detail }).catch(ctx.fail); } }))))) : null;
+  return el("div", { className: "pj-notify-cols" }, kinds, el("div", { className: "pj-set-part" }, quiet, updates));
 }

@@ -678,6 +678,23 @@ fn program() -> String {
     commonty_agent::peer::program(std::process::id()).unwrap().label()
 }
 
+// nobody there to ask is a no to that step alone: the push's other refs go on
+#[test]
+fn a_delete_nobody_answered_about_stays_and_the_rest_is_pushed() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "main.txt", b"one\n");
+    w.git("laptop", "a", &["remote", "add", "origin", "commonty://ann/away"]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main", "main:gone"]);
+    w.agents.borrow()["laptop"].away(true);
+    let kept = w.fails("laptop", &w.p("a"), "git", &["push", "origin", ":gone", "main:beside"]);
+    assert!(kept.contains("a delete that was not allowed"), "{kept}");
+    let there = w.git("laptop", "a", &["ls-remote", "origin"]);
+    assert!(there.contains("refs/heads/gone") && there.contains("refs/heads/beside"), "{there}");
+}
+
 #[test]
 fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
     use commonty_agent::proto::{Request, Update};

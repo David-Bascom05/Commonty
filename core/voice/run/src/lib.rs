@@ -417,6 +417,17 @@ impl Recorder {
         self.kept.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k.1 == id)
     }
 
+    /// That one is not kept any longer.
+    pub fn forget_kept(&self, id: &str) {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).retain_mut(|k| {
+            let other = k.1 != id;
+            if !other {
+                k.2.iter_mut().for_each(|s| *s = 0.0);
+            }
+            other
+        });
+    }
+
     /// The first of those kept, for one more `work_out`, and the id it was to be saved as.
     pub fn end_kept(&self) -> Option<(Ended, String)> {
         let (kind, id, mut pcm) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).pop_front()?;

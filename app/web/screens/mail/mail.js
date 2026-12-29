@@ -68,7 +68,7 @@ function filter(text) {
     snoozed: view.folder === "snoozed",
     to: view.to,
     label: view.folder === "starred" ? star.STARRED : view.label,
-    text: text ? dated(text) : null,
+    text: text ? dated(text) + (view.show === "files" ? " has:attachment" : "") : null,
   };
 }
 
@@ -76,6 +76,8 @@ function filter(text) {
 const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
 const SHOWS = [["all", "All"], ["unread", "Unread"], ["members", "From members"]];
+// of what a search found too
+const shows = () => (screen?.query ? [...SHOWS, ["files", "With files"]] : SHOWS);
 
 const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? (view.filed ? ownName(view.filed) : null) ?? { inbox: "Inbox", starred: "Starred", drafts: "Drafts", sent: "Sent", archive: "Archive", spam: "Spam", trash: "Trash", snoozed: "Snoozed" }[view.folder];
 // the folder's tab on a phone: an address, a label, the Archive, the Trash, what is snoozed and what is starred have none,
@@ -141,6 +143,7 @@ export const mail = {
     // a place can open a folder (`folder`); anything else keeps the person's own
     if (["inbox", "sent", "spam"].includes(p.folder)) Object.assign(view, { folder: p.folder, to: null, label: null });
     if (p.act) Object.assign(view, { folder: "inbox", to: null, label: null, filed: null, show: "all" });
+    if (view.show === "files") view.show = "all";
     // looked for from another screen: in all mail
     if (p.query) Object.assign(view, ALL);
     screen = { open: null, message: null, picked: new Set(), entries: [], ahead: [], drafts: [], query: p.query ?? "" };
@@ -255,7 +258,7 @@ function picks() {
   const plain = tab() !== null;
   return [
     ...(view.folder === "drafts" ? [] : [{ heading: "Show" },
-      ...SHOWS.map(([value, label]) => ({ label, checked: view.show === value, onpick: () => { view.show = value; screen.show.value = value; load(); } }))]),
+      ...shows().map(([value, label]) => ({ label, checked: view.show === value, onpick: () => { view.show = value; screen.show.value = value; load(); } }))]),
     { heading: "Mail" }, { label: "Starred", icon: "star", onpick: () => pick({ folder: "starred" }) }, { label: "Archive", icon: "box", onpick: () => pick({ folder: "archive" }) },
     { label: "Snoozed", icon: "clock", onpick: () => pick({ folder: "snoozed" }) },
     { label: "Trash", icon: "trash", onpick: () => pick({ folder: "trash" }) },
@@ -327,6 +330,7 @@ function find(text, typing = false) {
   screen.picked.clear();
   drawPicked();
   // ended: back where it began
+  if (!text && view.show === "files") view.show = "all";
   if (!text && screen.scope) { Object.assign(view, screen.scope); screen.scope = null; }
   if (!typing) $("header").update({ query: text });
   screen.tabs.active = screen.query && !onlyHere() ? null : tab();
@@ -447,6 +451,8 @@ async function read() {
   screen.title.textContent = !screen.query ? folderName() : phone.matches ? said + where : "Results";
   screen.root.classList.toggle("found", Boolean(screen.query));
   screen.unfind.hidden = !screen.query;
+  if (screen.show.options.length !== shows().length) screen.show.options = shows().map(([value, label]) => ({ value, label }));
+  screen.show.value = view.show;
   drawScope();
   screen.title.title = screen.query ? said + where : folderName();
   // (a phone names the list only where no tab does)
@@ -1828,7 +1834,8 @@ function writer(p, over, under = null) {
     const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", autocomplete: "off", spellcheck: false, value: p.cc ?? "" }); // lines of the mail's head, as To is
     const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", autocomplete: "off", spellcheck: false, value: p.bcc ?? "" }); // and this one
     const asked = () => mailDo({ do: "people" });
-    for (const f of [to, cc, bcc]) suggest(f, asked);
+    const groups = () => mailDo({ do: "groups" });
+    for (const f of [to, cc, bcc]) suggest(f, asked, groups);
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });

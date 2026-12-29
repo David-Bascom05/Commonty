@@ -12,7 +12,7 @@ import { browser, page, serve } from "./corner.mjs";
 const APP = `(() => {
   const now = Math.floor(Date.now() / 1000);
   const box = (k, more) => ({ key: k.repeat(16), lifecycle: "active", owner: "ann", seen: now - 60, ...more });
-  const team = { id: "t", name: "Eng", prefix: "ENG", rung: "owner", estimates: "points", cycleWeeks: 2, cycleStart: "2026-01-05", guestIssues: true, private: false, workload: true,
+  const team = { id: "t", name: "Eng", prefix: "ENG", rung: "owner", estimates: "points", cycleWeeks: 2, cycleStart: "2026-01-05", archiveMonths: 6, guestIssues: true, private: false, workload: true,
     statuses: ["Triage", "Backlog", "To do", "In progress", "In review", "Done", "Cancelled"].map((name, i) => ({ id: "s" + i, name, kind: "backlog", wip: null })),
     labels: ["Bug", "Feature", "Docs"].map((name) => ({ id: name, name, color: "" })), issueTemplates: [{ id: "i", name: "Fault", title: "Broken: " }], templates: [], fields: [{ id: "f", name: "Area", kind: "text", options: [] }],
     roles: [{ name: "Member", rung: "write", limits: ["triage"] }, { name: "Guest", rung: "guest", limits: [] }], people: [], members: [], projects: [], cycles: [], calendar: { week: 31, holidays: ["2026-12-25"] } };
@@ -38,20 +38,23 @@ const APP = `(() => {
     mail: (a) => ({ aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [],
       signature: { text: "Ann", copies: [] }, oldState: { running: false, new: 0 }, openedSize: { size: 48.3e6 } })[a.do] ?? null,
     movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : a.do === "trashed" ? { titles: [] } : { downloads: { videos: {} }, subtitles: {} }),
-    music: (a) => ({ prefs: { songs: 1204, trash: 0, folders: true }, foldersView: { folders: [{ name: "Music", at: "1" }], running: false, last: 0, failed: [] },
-      sound: { on: false, fade: 0, fadeMost: 12, most: 120, hz: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], bands: Array(10).fill(0) } }[a.do] ?? { supported: true, on: false }),
+    music: (a) => ({ prefs: { songs: 1204, trash: 0, folders: true }, sound: { fade: 0, fadeMost: 12, on: false, bands: Array(10).fill(0), hz: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], most: 120 },
+      foldersView: { folders: [{ name: "Bandcamp", at: 0 }], running: false, last: now, lastSent: 12, failed: [], done: 0, total: 0 } })[a.do] ?? { supported: true, on: false },
     pages: () => ({}), apps: () => ({ apps: {}, running: {} }),
     dictation: (a) => ({ state: { account: { clean_up: true, clean_up_chinese: false, history: "month", modes: [{ app: "Terminal", mode: "code" }, { app: "KeePassXC", never: true }] }, device: { hotkey: "Ctrl+Alt+Space", languages: [] },
       vocabulary: { words: [{ text: "Commonty" }], corrections: [{ heard: "come on tea", written: "Commonty" }] }, apps: [{ app: "Firefox", key: "firefox", lines: true }] }, status: { hotkey: "on" }, models: { models: [] } })[a.do] ?? null,
+    ai: (a) => (a.do === "models" ? { models: ["Model one"], named: {} } : a.do === "chats" ? { chats: [], projects: [] } : { settings: { on: true, things: {} }, monty: {}, boxes: [], chatgpt: {}, endpoint: { offered: true, port: 41733 },
+      keys: [{ id: "1", name: "Anthropic", providerName: "Anthropic", last4: "a1b2" }], apps: [{ id: "1", name: "Editor", lastUsed: now }],
+      local: { offered: true, suits: "s", getting: null, models: [{ id: "s", name: "Small model", size: 5e9, got: 5e9, ready: true, licence: "Apache 2.0" }, { id: "l", name: "Large model", size: 2e10, got: 0, licence: "Apache 2.0" }] } }),
     translate: () => ({ models: { here: 3.5e6 }, choices: { faster: false }, voice: { can: true } }),
     org: (a) => (a.do === "read" ? org : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
     projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
       notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
-    passwords: () => ({ on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
+    passwords: () => ({ available: true, defaultWait: 7, requests: [{ grant: "1", grantee: "bo", at: now * 1000 }], grants: [{ id: "1", grantee: "bo", waitDays: 7 }], on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
     git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" }, rulesets: { sets: [{ name: "Main", tags: false, include: ["main"], enforcement: "active" }] } })[a.do] ?? {},
     api_keys: () => ({ buckets: ["my-backups", "website"], repos: ["blog"], made: null, keys: [{ id: "K", name: "Backups", made: now, ends: 1.9e9, lastUsed: null, repos: null, buckets: { names: ["my-backups"], reach: 1, under: ["*"], asks: true, actions: ["bucket.read", "bucket.add", "bucket.overwrite", "bucket.delete"] } },
       { id: "L", name: "Build server", made: now, ends: 1.9e9, lastUsed: now, buckets: { names: ["website"], reach: 1, under: ["*"], asks: false, actions: ["bucket.read", "bucket.add"] }, repos: { names: ["blog"], reach: 1, under: ["*"], asks: false, actions: ["repo.fetch", "repo.push"] } }] }),
-    photos: (a) => ({ session: { token: "t" }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
+    photos: (a) => ({ session: { token: "t" }, trashKept: { days: 30 }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
     computers: (a) => ({ list: { computers: [{ id: "c1", name: "dev", cores: 4, memory: 8, disk: 64, image: "nixos", box: "home2", ours: false, stage: "ready", state: "running", net: "x" }, { id: "c2", name: "build", cores: 2, memory: 4, disk: 32, image: "nixos", box: "home", ours: true, stage: "ready", state: "stopped", net: "x" }], images: [], nows: {}, room: null },
       access: { key: "SHA256:abc", opened: {} }, allowance: { takes: [{ kind: "computer", id: "c1", name: "dev", cores: 4, memory: 8 }], free: { cores: 2, memory: 4 } } })[a.do] ?? null,
     games: (a) => ({ servers: { mine: [], invited: [] }, server: { id: "g", name: "midgard", game: "valheim", address: "midgard.ann.internal", port: 2456, state: { state: "stopped", label: "stopped", tone: "grey" }, can: { settings: true, startStop: true, delete: true }, settings: {}, autoStopMins: 30, backupMins: 60, needs: { memory_mib: 4096 }, chips: {} } })[a.do] ?? {},
@@ -67,20 +70,22 @@ const PAGES = [
   { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-tab > section" },
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
   { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
-  { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set .pw-sec" },
+  { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set section" },
+  ...["apps", "import", "emergency"].map((of) => ({ name: `Passwords, ${of}`, screen: "passwordsSettings", params: { page: of }, room: ".pw-set", ready: ".pw-set section" })),
   ...["files", "mail", "movies", "music", "pages", "dictation", "translate"].map((app) => ({ name: `${app}' own settings`, screen: `${app}Settings`, params: {}, room: "c-settings > .page", ready: `c-settings[data-app=${app}] c-row` })),
-  { name: "Photos", screen: "photoSettings", params: {}, room: ".ph-main", ready: ".ph-cards" },
+  { name: "AI", screen: "aiSettings", params: {}, room: ".ai-set c-sections", ready: ".ai-set section" },
+  { name: "Photos", screen: "photoSettings", params: {}, room: ".ph-main", ready: ".ph-set c-row c-button" },
   ...["new", "access", "allowance"].map((tab) => ({ name: `Computers, ${tab}`, screen: "computersSettings", params: { tab }, room: ".cp-set > .page", ready: ".cp-sects .card" })),
   ...["general", "access"].map((tab) => ({ name: `A computer, ${tab}`, screen: "computerSettings", params: { id: "c1", tab }, room: ".cp-set > .page", ready: ".cp-sects .card" })),
-  ...["general", "access", "rules", "actions", "keys", "danger"].map((s) => ({ name: `Git, a repository, ${s}`, screen: "git", params: { to: `/ann/blog/settings${s === "general" ? "" : `/${s}`}` }, room: ".settings-page", ready: ".settings-page > :nth-child(2)" })),
-  { name: "Git, a new issue", screen: "git", params: { to: "/ann/blog/issues/new" }, room: ".repo-main", ready: ".talk-form" },
-  { name: "Games, a server", screen: "gameServer", params: { id: "g", tab: "settings" }, room: ".games-page", ready: ".gsection .c-fields" },
+  ...["general", "access", "rules", "actions", "keys", "notifications", "danger"].map((s) => ({ name: `Git, a repository, ${s}`, screen: "git", params: { to: `/ann/blog/settings${s === "general" ? "" : `/${s}`}` }, room: ".settings-page", ready: ".settings-page h1" })),
+  { name: "Git, a new issue", other: true, screen: "git", params: { to: "/ann/blog/issues/new" }, room: ".repo-main", ready: ".talk-form" },
+  { name: "Games, a server", other: true, screen: "gameServer", params: { id: "g", tab: "settings" }, room: ".games-page", ready: ".gsection .c-fields" },
 ];
 const SIZES = [[1180, 900], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]];
 
 // what is wrong with the page as it stands, in words. The room is what the
 // page has inside its padding, a menu beside it left out
-const WRONG = (room, wide) => `(() => {
+const WRONG = (room, wide, same) => `(() => {
   const found = [], root = document.querySelector(${JSON.stringify(room)}), css = getComputedStyle(root), at = root.getBoundingClientRect();
   const left = at.left + parseFloat(css.paddingLeft), right = at.left + root.clientLeft + root.clientWidth - parseFloat(css.paddingRight), room = right - left;
   if (document.documentElement.scrollWidth > innerWidth) found.push("wider than the window");
@@ -104,10 +109,25 @@ const WRONG = (room, wide) => `(() => {
     if (columns === 1 && all.some((r, i) => i && r.top < all[i - 1].bottom - 1)) found.push("its sections are out of order");
   }
   // what changes a row stands at its end: nothing is left empty after it
-  for (const a of root.querySelectorAll("c-settings c-row > .acts")) {
+  for (const a of root.querySelectorAll("c-row > .acts")) {
     if (!a.offsetHeight) continue;
     const row = a.parentElement, end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight), last = a.lastElementChild.getBoundingClientRect().right;
     if (!a.querySelector(".ask") && end - last > 2) found.push(Math.round(end - last) + " px left empty beside " + JSON.stringify(row.querySelector(".title")?.textContent ?? row.textContent.slice(0, 30)));
+  }
+  // every app's settings look the same: a title stands over its card, a row
+  // reaches from one side of the card to the other, is as high and as far
+  // in as the next app's, and what changes it stands at its end
+  if (${same}) {
+    for (const h of root.querySelectorAll(".card h2, .card h1")) if (h.offsetHeight) found.push("a title inside its card: " + h.textContent);
+    for (const row of root.querySelectorAll("c-row, .setting, .pj-set-row, .pj-notify-row")) {
+      if (!row.offsetHeight) continue;
+      const r = row.getBoundingClientRect(), look = getComputedStyle(row), card = row.closest(".card"), c = card?.getBoundingClientRect(), what = JSON.stringify(row.textContent.trim().slice(0, 30));
+      if (!card) { found.push("a row in no card: " + what); continue; }
+      if (r.left - c.left > 2 || c.right - r.right > 2) found.push("a row set in by " + Math.round(r.left - c.left) + " px: " + what);
+      if (r.height < 67 || ![16, 20].includes(parseFloat(look.paddingLeft))) found.push("a row " + Math.round(r.height) + " px high, its words " + look.paddingLeft + " in: " + what);
+      const last = [...row.querySelectorAll(":scope > :not(.said, .saved, .ask, p)")].filter((e) => e.offsetWidth).at(-1), end = r.right - parseFloat(look.paddingRight);
+      if (last && !last.matches(".name") && row.localName !== "c-row" && end - last.getBoundingClientRect().right > 2) found.push(Math.round(end - last.getBoundingClientRect().right) + " px left empty beside " + what);
+    }
   }
   // a fault the app tells is one here too: the answers above are whole
   for (const t of document.querySelectorAll(".c-toast")) { found.push("it says: " + t.innerText.split("\\n")[0]); t.remove(); }
@@ -180,7 +200,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
     const what = `${at.name}, ${width}x${height}`;
     try {
       await open(p, at, what);
-      for (const w of await p.run(WRONG(at.room, width >= 1280))) failed.push(`${what}: ${w}`);
+      for (const w of await p.run(WRONG(at.room, width >= 1280, !at.other))) failed.push(`${what}: ${w}`);
     } catch (e) { failed.push(`${what}: ${e.message}`); }
     looked++;
     if (pictures) await writeFile(join(pictures, `${at.name.replace(/[^a-z]+/gi, "-")}-${width}.png`), await p.shot());
@@ -203,7 +223,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
     // the page is placed in the frame after the one that tells its new size
     await p.run("new Promise((r) => { let n = 3; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); })");
     await p.rest();
-    for (const w of await p.run(WRONG(PAGES[0].room, false))) failed.push(`Settings made narrow: ${w}`);
+    for (const w of await p.run(WRONG(PAGES[0].room, false, true))) failed.push(`Settings made narrow: ${w}`);
   } catch (e) { failed.push(`a section that grows: ${e.message}`); }
   await p.close();
 }));

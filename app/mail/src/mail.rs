@@ -31,6 +31,7 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
+use crate::groups::{self, Groups, GROUPS};
 use crate::labels::{self, Labels, LABELS};
 use crate::later::{self, Later, LATER};
 use crate::signature::{self, Signature, SIGNATURE};
@@ -682,7 +683,7 @@ impl MailExt for Device {
                     judged.push(id.clone());
                 }
                 keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account, marks)?;
-                said.insert(id.clone(), message::text_of(&opened.raw));
+                said.insert(id.clone(), message::searched(&opened.raw));
                 listed.insert(id);
                 new += 1;
                 taken.push((store, name));
@@ -882,7 +883,7 @@ impl MailExt for Device {
                     false
                 });
                 let looks = records::settled::<Labels>(self, LABELS);
-                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Later>(self, LATER);
+                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Groups>(self, GROUPS) | records::settled::<Later>(self, LATER);
                 let changed = filed || looks || signed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
@@ -893,7 +894,7 @@ impl MailExt for Device {
                 let all = index.all();
                 let mut e = entry_in(self, &all, id)?;
                 let raw = raw_of(self, &e)?;
-                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::text_of(&raw))]);
+                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::searched(&raw))]);
                 if !quietly && !e.read && !behind {
                     arrived::settled(self, std::slice::from_ref(id));
                     let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
@@ -912,7 +913,7 @@ impl MailExt for Device {
                     entry: view(m),
                     // (one not readable here says who and when)
                     start: raw_of(self, m).map(|raw| {
-                        said.insert(m.id.clone(), message::text_of(&raw));
+                        said.insert(m.id.clone(), message::searched(&raw));
                         start_of(&raw)
                     }).unwrap_or_default(),
                 }).collect();
@@ -988,6 +989,15 @@ impl MailExt for Device {
             }
             Mail::SignatureDrop { text } => {
                 signature::drop_copy(self, text)?;
+                json!({ "ok": true })
+            }
+            Mail::Groups => json!(groups::all(self)),
+            Mail::GroupSave { id, name, people } => {
+                groups::save(self, id.as_deref(), name, people)?;
+                json!({ "ok": true })
+            }
+            Mail::GroupDelete { id } => {
+                groups::let_go(self, id)?;
                 json!({ "ok": true })
             }
             Mail::LabelColour { label, colour } => {

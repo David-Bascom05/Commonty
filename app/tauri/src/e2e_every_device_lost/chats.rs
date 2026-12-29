@@ -1,7 +1,7 @@
 //! A chat of ann's shared with a space that ben is in too (docs/design/ai.md,
 //! Sharing a chat): who can read it is said first, ben reads what was shown
 //! and no more, and neither writes over the other
-use super::shared::{org, spaces};
+use super::shared::{agrees, org, spaces};
 use super::*;
 
 fn ai(d: &Device, a: Value) -> Result<Value, String> { commonty_app_ai::handle(d, &a) }
@@ -51,6 +51,15 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     // while the copy is on its way it can't be read, and is not taken for unchanged
     let see = || ai(&ann, json!({ "do": "shareSee", "chat": c, "space": space })).inspect_err(|e| assert!(e.ends_with("Look at it again"), "{e}"));
     let share = |seen: &Value| ai(&ann, json!({ "do": "share", "chat": c, "space": space, "seen": seen }));
+    // somebody asked who has not said yes can't read it, and is not named; once in, they are, and a look from before counts no more
+    let alone = see().unwrap();
+    assert_eq!(alone["readers"], json!(["ann"]), "{alone}");
+    agrees(&ben);
+    until("ben said yes and is not in", || {
+        let _ = ann.shared_maintenance();
+        org(&ann, json!({ "do": "read", "id": space }))["people"].as_array().unwrap().len() == 2
+    });
+    assert!(share(&alone["seen"]).unwrap_err().contains("Look at it again"));
     let first = see().unwrap();
     assert_eq!((&first["readers"], &first["name"], &first["state"]), (&json!(["ann", "ben"]), &json!("Trip to Lisbon 2.md"), &json!("new")), "{first}");
     assert_eq!(first["holds"], json!({ "messages": 2, "files": [], "pictures": 0, "from": ["mail"], "projects": [] }));

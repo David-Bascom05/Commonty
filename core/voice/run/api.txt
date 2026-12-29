@@ -21,6 +21,7 @@ crate: impl Recorder :: pub fn cancel_run(&self, run: u64)
 crate: impl Recorder :: pub fn end(&self) -> Result<Ended, String>
 crate: impl Recorder :: pub fn end_kept(&self) -> Option<(Ended, String)>
 crate: impl Recorder :: pub fn end_run(&self, run: u64) -> Result<Ended, String>
+crate: impl Recorder :: pub fn forget_kept(&self, id: &str)
 crate: impl Recorder :: pub fn goes_on(&self, run: u64) -> bool
 crate: impl Recorder :: pub fn has_kept(&self) -> bool
 crate: impl Recorder :: pub fn heard(&self) -> String
