@@ -182,6 +182,49 @@ fn no_small_copy_for_small_lossy_originals() {
     assert!(encode_small(&t, Arc::new(bytes), &mut Vec::new()).is_ok());
 }
 
+/// A file read over a network: each part of 64 KB is asked for once and counted
+struct Away(Vec<u8>, std::sync::Mutex<std::collections::BTreeSet<u64>>);
+impl commonty_music_play::RangeSource for Away {
+    fn size(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn far(&self) -> bool {
+        true
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read_at(at, buf)?;
+        self.1.lock().unwrap().extend((n > 0).then_some(at >> 16));
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_jump_in_a_far_flac_lands_exactly_and_asks_for_little() {
+    // two minutes, louder and quieter, so that the file is not written evenly
+    let s: Vec<i16> = (0..120).flat_map(|k| tone(R, 2, R as usize, 300.0 + f64::from(k), 0.5)).collect();
+    let (t, mut bytes) = flac_entry("f", &s, 2);
+    let far = |b: &[u8]| std::sync::Arc::new(Away(b.to_vec(), Default::default()));
+    let check = |file: &std::sync::Arc<Away>, most: usize| {
+        let mut d = Decoder::open(file.clone(), t.delay, t.padding, None).unwrap();
+        for at in [100 * 44_100u64, 1_234_567, 5_290_000, 100, 60 * 44_100 + 1, 0] {
+            file.1.lock().unwrap().clear();
+            d.seek(at).unwrap();
+            let mut got = Vec::new();
+            while got.len() < 2000 && d.read(&mut got).unwrap() {}
+            let from = at as usize * 2;
+            let n = got.len().min(2000).min(s.len() - from);
+            assert!(n > 0 && got[..n] == to_f32(&s[from..from + n])[..], "exactly at {at}");
+            let asked = file.1.lock().unwrap().len();
+            assert!(asked <= most, "{asked} parts for the jump to {at}");
+        }
+    };
+    check(&far(&bytes), 4);
+    // a file that does not say how long it is: the library's own search, as exact
+    bytes[21] &= 0xF0;
+    bytes[22..26].fill(0);
+    check(&far(&bytes), 64);
+}
+
 fn small_copy(seconds: usize) -> Vec<u8> {
     let s = tone(R, 2, seconds * 44_100, 600.0, 0.5);
     let (t, bytes) = flac_entry("s", &s, 2);

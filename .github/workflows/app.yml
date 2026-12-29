@@ -2,8 +2,10 @@
 # (docs/design/ci.md). Its packages are package.yml's
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
-# without one is a complete run, which a release needs
-run-name: ${{ inputs.macs && 'app by hand the Macs caches' || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+# without one is a complete run, which a release needs. One system's jobs (only)
+# are neither, and pass nothing, whatever they say. The Mac's on main's newest
+# tip pass that one job, for the complete run too
+run-name: ${{ inputs.macs && 'app the Mac on main' || inputs.only && format('app by hand only {0}', inputs.only) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   push:
@@ -14,10 +16,15 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         default: ""
       macs:
-        description: "on main: build the Macs' caches now, as the daily run does, and test nothing"
+        description: "on main: test its newest tip on the Mac and keep the build, as after every merge"
         type: boolean
         default: false
-  # the Macs' caches, which no merge builds: the Macs are the scarce machines
+      only:
+        description: "one system's jobs alone, all of them or with a base what it reaches; proves nothing for landing or a release"
+        type: choice
+        options: ["", windows, linux, android]
+        default: ""
+  # the Intel Mac's cache, which no merge builds: only a complete run reads it
   schedule:
     - cron: "30 1 * * *"
 
@@ -25,10 +32,11 @@ permissions:
   contents: read
 
 # a push: the running run ends and only the newest waiting one stays; a queue
-# branch built again replaces its older run; a run started by hand is its own
+# branch built again replaces its older run; a run started by hand is its own.
+# Main's Mac: never two at a time, and of those that wait only the newest
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: ${{ github.workflow }}-${{ inputs.macs && 'mac' || github.event_name == 'push' && github.ref || !inputs.only && startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'push' && !inputs.macs }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -70,14 +78,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
           MACS: ${{ inputs.macs }}
+          ONLY: ${{ inputs.only }}
         run: |
           if [ "$MACS" = true ]; then
+            [ -z "$ONLY" ] || { echo "::error::macs or only, not both"; exit 1; }
             [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::only main's runs save a cache"; exit 1; }
-            export GITHUB_EVENT_NAME=schedule
+            export ONLY=mac
           fi
           python3 -B .github/changes.py app
-          # the daily run's Linux and Android are after every merge's own
-          [ "$MACS" != true ] || printf 'linux=\nandroid=false\n' >> "$GITHUB_OUTPUT"
+
+  # after a merge: its Mac, in a run of its own that holds up neither the next
+  # merge's caches nor a landing. A run under way ends first, and the one that
+  # waits is replaced by a newer
+  mac:
+    if: needs.changes.outputs.mode == 'cache' && github.event_name != 'schedule'
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run app.yml -R "$GITHUB_REPOSITORY" --ref main -f macs=true
 
   # only when something is wrong: where all passed it is skipped, and waits for
   # no machine to say so (docs/design/ci.md)
@@ -96,7 +119,7 @@ jobs:
 
   # main's caches after a build of them: the newest of each kept (GitHub keeps 10 GB)
   caches:
-    if: ${{ !cancelled() && needs.changes.outputs.mode == 'cache' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.mode == 'cache' || inputs.macs && github.ref == 'refs/heads/main') }}
     needs: [changes, linux, platforms, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -132,10 +155,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
@@ -147,7 +167,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb x11-utils x11-apps xterm libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin fdisk
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -233,9 +253,9 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
-          # the tests' own code is not optimised, what they test is
-          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER=$("$GITHUB_WORKSPACE/.github/test-rustc.sh"); export RUSTC_WRAPPER
           p=(); keystore=
           for u in $UNITS; do
             case $u in
@@ -277,6 +297,8 @@ jobs:
           COMMONTY_CLI_TEST: "1"
           # a redacted PDF read by qpdf and poppler, not by our own reader alone: required here
           COMMONTY_PDF_TOOLS: "1"
+          # each filesystem a backup reads, made and read by its own tools: required here
+          COMMONTY_BACKUP_TOOLS: require
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
@@ -316,9 +338,7 @@ jobs:
       - name: No live service
         shell: bash
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -371,10 +391,8 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         if: needs.walk-build.result == 'skipped'
-        with:
-          toolchain: stable
       - uses: ./.github/actions/cargo-unify
         if: needs.walk-build.result == 'skipped'
       - uses: ./.github/actions/cargo-cache
@@ -422,7 +440,7 @@ jobs:
         timeout-minutes: 30
         env:
           WALK_SECTIONS: ${{ matrix.sections }}
-          UI_AGENT: ${{ matrix.agent && '1' || '0' }}
+          UI_BESIDE: ${{ matrix.beside }}
         run: ./check-native-ui.sh
       - name: Native window test logs
         if: always()
@@ -457,10 +475,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
@@ -498,9 +513,8 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
-          # the tests' own code is not optimised, what they test is (a script
-          # cargo cannot start on Windows)
-          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER=$("$GITHUB_WORKSPACE/.github/test-rustc.sh"); export RUSTC_WRAPPER
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on
@@ -512,7 +526,7 @@ jobs:
         with:
           job: platforms
           save: true
-          keep: ${{ needs.changes.outputs.mode == 'cache' }}
+          keep: ${{ needs.changes.outputs.mode == 'cache' || inputs.macs == true }}
       # Developer settings on each system: the socket (Mac) or the pipe and
       # its ACL (Windows), the caller's identity from the kernel, another user
       # refused (sudo -u nobody, Mac), choosing the program
@@ -522,9 +536,29 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ matrix.units }}
+          # the longest takes half of the time by itself: two at a time end
+          # with it, and a Mac has three processors
+          TEST_RUN_JOBS: "2"
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo test --no-fail-fast "${p[@]}"
+          python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
+      # the browser extension with the app's own command, which Windows' browsers
+      # find by the registry; Chromium starts it through a shell there
+      # (docs/design/extension.md). One browser of each kind, no live site
+      - name: The browser extension on Windows
+        if: env.MODE == 'test' && matrix.os == 'windows-latest' && contains(matrix.units, 'commonty-app-passwords')
+        timeout-minutes: 10
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          # in the profile of the two builds above, which have made both already
+          cargo build --profile test -p commonty-agent --bin commonty-cli -p commonty-app-passwords --example passwords_stand_in
+          FIREFOX="$PROGRAMFILES/Mozilla Firefox/firefox.exe" node tests/extension/firefox.mjs
+          npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts playwright@1.63.0
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install chromium
+          for one in "chosen, pressed, filled" "a new login is saved" "other_site_gets_nothing"; do
+            PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright" node tests/extension/fill.mjs --only "$one"
+          done
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -560,10 +594,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -602,11 +633,9 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
-          components: clippy
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -630,7 +659,8 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-translate \
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

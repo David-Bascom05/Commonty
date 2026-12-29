@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 
 const TONES = ["--navy-2", "--green", "--amber", "--ink-4", "--danger", "--link"];
 
@@ -100,7 +101,7 @@ export function reportView(report, { onCsv, table: withTable = true } = {}) {
     withTable ? table(report.table, onCsv) : null);
   const paint = () => { if (canvas.isConnected) draw(canvas, report.chart); };
   requestAnimationFrame(paint);
-  new ResizeObserver(paint).observe(canvas);
+  watchSizes(paint).observe(canvas);
   return box;
 }
 

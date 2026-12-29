@@ -6,6 +6,7 @@
 //! Every file is untrusted (T11): channels, rates and block sizes are
 //! capped, a broken stream is an error that ends its track, and the player
 //! runs this on its own thread under `catch_unwind`.
+use crate::flac::Flac;
 use crate::ogg;
 use crate::source::{Cursor, RangeSource};
 use crate::Error;
@@ -170,6 +171,8 @@ struct SymRaw {
     /// an MP3 read from elsewhere: its table of where each hundredth of the
     /// time is in the file, or an even one when it has none
     far: Option<[u8; 100]>,
+    /// a FLAC read from elsewhere: the file, and what its places are worked out from
+    flac: Option<(Arc<dyn RangeSource>, Flac)>,
 }
 
 /// The table in an MP3's first frame ("Xing", or "Info" when every frame is
@@ -202,24 +205,30 @@ fn sym(e: SymError) -> Error {
     }
 }
 
+fn reader(src: Arc<dyn RangeSource>) -> Result<Box<dyn FormatReader>, Error> {
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(src)), Default::default());
+    // gapless is ours: the entry's delay and padding are cut above
+    let fmt = FormatOptions { enable_gapless: false, ..Default::default() };
+    let meta = MetadataOptions { limit_metadata_bytes: Limit::Maximum(1 << 20), limit_visual_bytes: Limit::Maximum(0) };
+    Ok(symphonia::default::get_probe().format(&Hint::new(), mss, &fmt, &meta).map_err(sym)?.format)
+}
+
 impl SymRaw {
     fn open(src: Arc<dyn RangeSource>) -> Result<SymRaw, Error> {
         let from = src.clone();
-        let mss = MediaSourceStream::new(Box::new(Cursor::new(src)), Default::default());
-        // gapless is ours: the entry's delay and padding are cut above
-        let fmt = FormatOptions { enable_gapless: false, ..Default::default() };
-        let meta = MetadataOptions { limit_metadata_bytes: Limit::Maximum(1 << 20), limit_visual_bytes: Limit::Maximum(0) };
-        let probed = symphonia::default::get_probe().format(&Hint::new(), mss, &fmt, &meta).map_err(sym)?;
-        let reader = probed.format;
+        let reader = reader(src)?;
         let t = reader.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or(Error::Unsupported("no audio track".into()))?;
         let params = t.codec_params.clone();
         let track = t.id;
         let decoder = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(sym)?;
         let rate = params.sample_rate.unwrap_or(0);
         let tb = params.time_base.map(|t| (u64::from(t.numer), u64::from(t.denom))).unwrap_or((1, u64::from(rate.max(1))));
-        let mut s = SymRaw { reader, decoder, track, rate, channels: 0, tb, frames: params.n_frames, buf: None, first: None, far: None };
+        let mut s = SymRaw { reader, decoder, track, rate, channels: 0, tb, frames: params.n_frames, buf: None, first: None, far: None, flac: None };
         if from.far() && params.codec == symphonia::core::codecs::CODEC_TYPE_MP3 {
             s.far = Some(table(&*from)?);
+        }
+        if from.far() && params.codec == symphonia::core::codecs::CODEC_TYPE_FLAC {
+            s.flac = Flac::of(&*from)?.map(|f| (from, f));
         }
         let mut first = Vec::new();
         if !s.decode(&mut first)? {
@@ -308,6 +317,15 @@ impl Raw for SymRaw {
             if self.reader.seek(SeekMode::Coarse, SeekTo::TimeStamp { ts: near, track_id: self.track }).is_ok() {
                 self.decoder.reset();
                 return Ok(frame);
+            }
+        }
+        // the place worked out, and the file read on from there; the library's own search has the whole of it
+        if let Some((src, flac)) = &self.flac {
+            let found = flac.find(&**src, ts)?;
+            self.reader = reader(match found { Some((at, _)) => flac.from(src.clone(), at), None => src.clone() })?;
+            if let Some((_, first)) = found {
+                self.decoder.reset();
+                return Ok(first.saturating_mul(num).saturating_mul(rate) / den.max(1));
             }
         }
         let got = self.reader.seek(SeekMode::Accurate, SeekTo::TimeStamp { ts, track_id: self.track }).map_err(sym)?;

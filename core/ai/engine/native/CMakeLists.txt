@@ -16,11 +16,16 @@ if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
   set(GGML_FMA ON CACHE BOOL "" FORCE)
   set(GGML_F16C ON CACHE BOOL "" FORCE)
 endif()
+# A Mac computes on its processor, with Apple's own Accelerate
+set(GGML_METAL OFF CACHE BOOL "" FORCE)
+set(GGML_BLAS OFF CACHE BOOL "" FORCE)
+if (MSVC)
+  # the sources are UTF-8, and M_PI is asked for by name
+  add_compile_options(/utf-8 /bigobj)
+  add_compile_definitions(_USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+endif()
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -32,14 +37,37 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 option(COMMONTY_VULKAN "the GPU through Vulkan" OFF)
 set(GGML_VULKAN ${COMMONTY_VULKAN} CACHE BOOL "" FORCE)
 set(V ${CMAKE_CURRENT_SOURCE_DIR}/../vendor)
-# one ggml for both: whisper.cpp and llama.cpp skip their own when the target exists
-# (the ggml is llama.cpp's own, which is the newer; llama goes first so the target exists)
+# one ggml for both: llama.cpp's own, which is the newer
 add_subdirectory(${V}/llama.cpp llama EXCLUDE_FROM_ALL)
-add_subdirectory(${V}/whisper.cpp whisper EXCLUDE_FROM_ALL)
-add_library(commonty_engine STATIC shim.cpp shim_llama.cpp)
-target_include_directories(commonty_engine PRIVATE ${V}/whisper.cpp/include ${V}/llama.cpp/include ${V}/llama.cpp/ggml/include)
-target_link_libraries(commonty_engine PUBLIC whisper llama)
+find_package(Threads REQUIRED)
+# whisper.cpp: its one source and what it always includes. Its own CMake file also builds the parakeet model, unused here.
+add_library(whisper STATIC ${V}/whisper.cpp/src/whisper.cpp ${V}/whisper.cpp/src/aneforge/whisper-aneforge.cpp)
+target_include_directories(whisper PUBLIC ${V}/whisper.cpp/src ${V}/whisper.cpp/include)
+target_compile_features(whisper PUBLIC cxx_std_11)
+target_compile_definitions(whisper PRIVATE WHISPER_VERSION="1.9.6")
+target_link_libraries(whisper PUBLIC ggml Threads::Threads)
+# mtmd: llama.cpp's way of giving a model sound (the audio encoder and its glue): what Qwen3-ASR is run through. Its own
+# CMake file is for the whole of llama.cpp's tools; this is the same list of sources, without the command line and the tests.
+file(GLOB MTMD_MODELS ${V}/llama.cpp/tools/mtmd/models/*.cpp)
+add_library(mtmd STATIC
+    ${V}/llama.cpp/tools/mtmd/mtmd.cpp
+    ${V}/llama.cpp/tools/mtmd/mtmd-audio.cpp
+    ${V}/llama.cpp/tools/mtmd/mtmd-image.cpp
+    ${V}/llama.cpp/tools/mtmd/clip.cpp
+    ${MTMD_MODELS})
+target_link_libraries(mtmd PUBLIC ggml llama)
+target_include_directories(mtmd PUBLIC ${V}/llama.cpp/tools/mtmd)
+target_include_directories(mtmd PRIVATE ${V}/llama.cpp ${V}/llama.cpp/ggml/include)
+target_compile_features(mtmd PRIVATE cxx_std_17)
+target_link_libraries(mtmd PRIVATE Threads::Threads)
+add_library(commonty_engine STATIC shim.cpp shim_eight.cpp shim_log.cpp shim_dev.cpp shim_llama.cpp shim_asr.cpp)
+target_include_directories(commonty_engine PRIVATE ${V}/whisper.cpp/include ${V}/llama.cpp/include ${V}/llama.cpp/ggml/include ${V}/llama.cpp/tools/mtmd)
+target_link_libraries(commonty_engine PUBLIC mtmd whisper llama)
+# asked for by name: Microsoft's compiler takes an older C++ unless told, gcc and clang do not; and nothing of gcc's own C++
+target_compile_features(commonty_engine PRIVATE cxx_std_17)
+set_target_properties(commonty_engine PROPERTIES CXX_EXTENSIONS OFF)
 if (COMMONTY_VULKAN)
   add_library(commonty_vkloader STATIC vk_loader.cpp)
+  target_compile_features(commonty_vkloader PRIVATE cxx_std_17)
   add_dependencies(commonty_engine commonty_vkloader)
 endif()

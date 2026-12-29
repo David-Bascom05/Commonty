@@ -325,7 +325,7 @@ impl SharedGate {
 // The bundle a personal space's piece or stripe record belongs to, for the
 // names a reference may read: "pieces/<xx>/<bundle>.<k>-<m>.<i>" or
 // "stripes/<bundle>.<k>-<m>", nothing else.
-fn referenced_bundle(name: &str) -> Option<[u8; 32]> {
+pub(crate) fn referenced_bundle(name: &str) -> Option<[u8; 32]> {
     if let Some((bundle, k, m)) = commonty_storage::stripe::parse_stripe_name(name) {
         return (commonty_storage::stripe::stripe_name(&bundle, k, m) == name).then_some(bundle);
     }

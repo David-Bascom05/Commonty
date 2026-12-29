@@ -13,6 +13,10 @@ A **Private** repository is only yours and opens in the Commonty app. A **Public
 
 Change **Name** or **Description** and save.
 
+## Let a program use it
+
+**API keys** lists the keys that reach this repository, and **New key** makes one for it: see [Give a program an API key](../../developers/api-keys.md).
+
 ## Delete it
 
 1. Click **Delete this repository**.

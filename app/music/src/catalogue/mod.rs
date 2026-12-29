@@ -380,6 +380,21 @@ pub(crate) mod tests {
         (Page { found, songs: songs.iter().map(|s| s.0.clone()).collect(), near: None }, songs)
     }
 
+    // a song whose start is here: a jump in it goes over the connection the start came by, and does not
+    // wait for a new one (a second and a half here)
+    #[test]
+    fn a_jump_goes_over_the_connection_the_start_came_by() {
+        use commonty_music_core::source::RangeSource as _;
+        let file = vec![7u8; 2_000_000];
+        let (url, asked, _) = far_away(vec![file.clone()], 1_500, 10, 10_000);
+        let r = crate::music_remote::Remote::listed_here(&format!("{url}/0"), file.len() as u64, &crate::music_remote::new_agent(false));
+        r.warm().unwrap();
+        let began = std::time::Instant::now();
+        assert_eq!(r.read_at(1_500_000, &mut [0u8; 100]).unwrap(), 100);
+        assert!(began.elapsed() < std::time::Duration::from_millis(1_400), "{:?}", began.elapsed());
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
     // what the first sound waits for, counted: one short request for a press, one for a jump anywhere, and
     // none for a song asked for ahead, though a picture stands before its sound
     #[test]
@@ -473,6 +488,14 @@ pub(crate) mod tests {
         let h = Heard::new();
         let (page, songs) = record_at(&url, &sizes, &h);
         tell(&h, &page, &songs);
+        for speed in [1000, 250, 100] {
+            let file = four_minutes(300_000);
+            let size = file.len();
+            let (url, _, _) = far_away(vec![file], 450, 250, speed);
+            let h = Heard::new();
+            let (page, songs) = record_at(&url, &[size], &h);
+            eprintln!("  {speed} KB/s, behind a picture, nothing asked ahead: {} ms", h.press(&page, &songs, None));
+        }
     }
 
     // the same from the Internet Archive, each number as it comes:
