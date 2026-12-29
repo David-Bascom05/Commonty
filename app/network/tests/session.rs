@@ -135,10 +135,11 @@ mod there {
         let net = router.networks().into_iter().find(|n| n.kind == NetKind::Member && n.label == "alice").unwrap().id;
         let _db = Stack::computer(router.clone(), router.attach(&net, "db.alice").unwrap(), 5432, by).unwrap();
         write(&dir.join("ready"), &[]);
-        let (offered, remove) = (dir.join("offered/record"), dir.join("remove"));
+        let (offered, remove) = (dir.join("offered"), dir.join("remove"));
         loop {
-            if offered.exists() {
-                keeper.take(&lines(&offered), now());
+            // one from each person who signs in there
+            for f in std::fs::read_dir(&offered).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_none()) {
+                keeper.take(&lines(&f), now());
             }
             if remove.exists() {
                 keeper.take(&lines(&removed), now());
@@ -201,7 +202,7 @@ mod there {
                     o.router.set_hints([(at.key, at.clone())].into_iter().collect());
                     let offer = || {
                         if let Some(r) = drive.record(&keeper, &mine) {
-                            write(&dir.join("offered/record"), &[r]);
+                            write(&dir.join("offered").join(own.parent().unwrap().file_name().unwrap()), &[r]);
                         }
                     };
                     let by = |m: &[u8]| ed25519_dalek::Signer::sign(&key(TABLET), m).to_bytes();

@@ -418,6 +418,23 @@ pub fn keystore_test() {
             eprintln!("fcm test: {:?}", call("pushTestWake", preview.trim()));
         }
     }
+    // the private network's service (Vpn.kt), with a key sealed here and nothing
+    // else given: in its process it opens the key and says what is missing
+    let network = dir.join("network-test");
+    if network.exists() {
+        let _ = std::fs::remove_file(&network);
+        if debuggable() {
+            let started = (|| {
+                use commonty_app_network::{door, given, own::Own};
+                let app = dir.join("network-tried");
+                std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
+                let own = Own::make(&app).map_err(|e| e.to_string())?;
+                commonty_app_keystore::alone(own.path()).ok_or("no keystore")?.put(given::KEY, &[7; 32]).map_err(|e| e.to_string())?;
+                (phone_for_networks().serve)(own.path(), &door::address(&app), "test")
+            })();
+            eprintln!("network test: {started:?}");
+        }
+    }
     // the person checked by the phone, as before revoking: confirmed or not
     let presence = dir.join("presence-test");
     if presence.exists() {

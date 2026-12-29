@@ -323,6 +323,22 @@ most=60 until_ok "the keystore test" seen "keystore test:"
 log | grep -F "keystore"
 seen "keystore test: Ok(Some(true))"
 
+# The private network's service (Vpn.kt, NetworkVpn): a process of its own that
+# opens the key the app sealed for it, says what else it was not given, and is
+# gone by itself
+$adb shell am force-stop $pkg
+$adb shell run-as $pkg touch files/network-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+network_says() { $adb logcat -d -v raw -s Commonty:W 2>/dev/null | grep -F "network: what the app gave"; }
+network_gone() { ! $adb shell dumpsys activity services $pkg | grep -q NetworkVpn; }
+most=60 until_ok "the private network's service" network_says || {
+  log | grep -F "network" >&2
+  $adb logcat -d -v brief | grep -E "NetworkVpn|AndroidRuntime|network-service" | tail -40 >&2
+  exit 1
+}
+most=20 until_ok "the private network's service ended" network_gone
+
 # Before what asks again (revoking, a new way in), the phone checks the
 # person: the PIN typed into the phone's own prompt passes; backing out does not
 presence() {
