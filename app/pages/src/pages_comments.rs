@@ -49,7 +49,7 @@ fn people_in(given: &Value, text: &str) -> Option<Value> {
 
 /// Somebody named a person in a comment
 #[derive(Clone, Debug, PartialEq)]
-pub struct Named {
+pub(crate) struct Named {
     /// for good, whatever becomes of its words
     pub id: String,
     pub page: String,
