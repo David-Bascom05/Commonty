@@ -40,8 +40,19 @@ A video plays when you open it.
 
 With your edits it is saved as a new JPEG. A phone saves files of up to 100 MB: save a longer video on a computer.
 
+## Keep photos on this device
+
+What you keep opens without a connection, as it was added.
+
+1. Open the photo.
+2. Click **Keep on this device** at the top. The button turns green once all of it is here.
+3. To undo it, click the button again. The photo stays on your boxes.
+
+To keep all your photos or your favourites, open **Backup and Trash** and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
+
 ## If something goes wrong
 
+- A photo does not open without a connection: it was not kept on this device. It opens once you are online.
 - A video says it cannot play here yet: click **Download** to save the original, and play it with another program.
 
 ## Related

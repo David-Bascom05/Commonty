@@ -185,6 +185,13 @@ pub fn phone_locked() -> bool {
     commonty_app_core::lock::phone_locked(answer.as_ref().map_err(String::as_str))
 }
 
+/// The network now is one that counts what is used (mobile data, or a
+/// hotspot set so); yes, when the phone cannot say
+pub fn on_mobile_data() -> bool {
+    let answer = call("metered", "");
+    answer.ok().and_then(|a| a["metered"].as_bool()).unwrap_or(true)
+}
+
 /// Whether the app is unlocked, told to the phone when it changes: while it
 /// is, a foreground service ("Commonty is unlocked") keeps the app running
 /// off the screen, so syncs and new mail go on until the idle lock
@@ -248,6 +255,25 @@ pub fn notify_keep(json: &str) -> Result<(), String> {
 /// An FCM wake came while unlocked, not yet taken (taken by asking)
 pub fn push_woken() -> bool {
     call("pushWoken", "").ok().and_then(|v| v["woken"].as_bool()).unwrap_or(false)
+}
+
+/// One of the shared notifications (notes.rs), its words behind the phone's lock
+pub fn note(note: &Value) {
+    if let Err(e) = call("note", &note.to_string()) {
+        eprintln!("notifications: not shown: {e}");
+    }
+}
+
+/// Those named by the keys in the list, taken away
+pub fn notes_taken(keys: &Value) {
+    if let Err(e) = call("notesTaken", &keys.to_string()) {
+        eprintln!("notifications: not taken away: {e}");
+    }
+}
+
+/// The key of the one pressed last (taken by asking)
+pub fn note_pressed() -> Option<String> {
+    call("notePressed", "").ok()?["key"].as_str().map(str::to_string)
 }
 
 /// "N new messages", nothing more: the lock screen may show it

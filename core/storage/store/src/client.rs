@@ -22,6 +22,9 @@ pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "here.rs"]
+mod here;
+pub use here::{forget_here, HereFile, Piece};
 #[path = "arrival.rs"]
 mod arrival;
 pub use arrival::Read as FileRead;
@@ -677,6 +680,11 @@ pub struct Client {
     // read (`keep/`, docs/design/storage.md, Reading on the device): none
     // unless the app names them
     pub keep_prefixes: Vec<String>,
+    // what is here of the boxes' files, kept or opened lately (here.rs)
+    pub(crate) here: Arc<here::Here>,
+    /// Folders whose files an app keeps in a cache of its own once opened:
+    /// what was opened lately has no second copy of them
+    pub cached_apart: Vec<String>,
     // a read copy's sitting: set when the device locks, after which the copy
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
@@ -713,6 +721,16 @@ impl DeviceKey for RevokedKey {
     fn unseal(&self, _: &[u8]) -> Result<Vec<u8>, Error> {
         Err(Error::Refused("locked".into()))
     }
+}
+
+// what a read leaves on the device of a chunk that a box sent
+#[derive(Clone, Copy, PartialEq)]
+enum Stay {
+    No,
+    // a small state file's, in `keep/`
+    Small,
+    // a file a person opened, in `here/`
+    Lately,
 }
 
 /// The largest file whose chunks are kept on the device (`keep_prefixes`)
@@ -1192,6 +1210,8 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: false,
             keep_prefixes: Vec::new(),
+            here: Default::default(),
+            cached_apart: Vec::new(),
             revoked: None,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
@@ -2862,6 +2882,8 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: true,
             keep_prefixes: self.keep_prefixes.clone(),
+            here: self.here.clone(),
+            cached_apart: self.cached_apart.clone(),
             revoked: self.revoked.clone(),
         }
     }
@@ -4705,8 +4727,19 @@ impl Client {
     }
 
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
+        self.read_version_as(v, false)
+    }
+
+    // `opened`: by a person, so its chunks stay for the next time
+    fn read_version_as(&self, v: &Version, opened: bool) -> Result<Vec<u8>, Error> {
         self.still_open()?;
-        let keep = self.kept_kind(&v.path, v.size);
+        let keep = if self.kept_kind(&v.path, v.size) {
+            Stay::Small
+        } else if opened {
+            Stay::Lately
+        } else {
+            Stay::No
+        };
         let refs = self
             .cat
             .manifests
@@ -4803,6 +4836,9 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
+        if self.here.has(&self.dir, &r.id, loc.sealed as u64) {
+            return true;
+        }
         self.cached_file(&loc.bundle).and_then(|f| f.metadata()).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
@@ -4834,13 +4870,13 @@ impl Client {
     // a chunk into `out` (its exact length): from the device's cache, else
     // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
-        self.read_chunk_as(r, out, false)
+        self.read_chunk_as(r, out, Stay::No)
     }
 
-    // the same, the sealed chunk kept on the device after a box sent it when
-    // `keep`; a kept chunk is opened with its key and id like any other, so
+    // the same, the sealed chunk left on the device after a box sent it as
+    // `keep` says; a kept chunk is opened with its key and id like any other, so
     // a changed or another chunk's bytes are refused, and then read again
-    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool) -> Result<(), Error> {
+    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: Stay) -> Result<(), Error> {
         self.still_open()?;
         let loc = self
             .cat
@@ -4891,11 +4927,21 @@ impl Client {
             }
             let _ = fs::remove_file(&kept);
         }
+        if let Some(mut sealed) = self.here.get(&self.dir, &r.id, loc.sealed as u64) {
+            if crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out).is_ok() {
+                return Ok(());
+            }
+            // spoiled on the disk: asked for again below
+            self.here.forget(&self.dir, &r.id);
+        }
         let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
         self.still_open()?;
         let mut opened = sealed.clone();
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
-        if keep
+        if keep == Stay::Lately {
+            self.here.lately(&self.dir, &r.id, &sealed);
+        }
+        if keep == Stay::Small
             && !self.dir.join("cache").join(hex(&loc.bundle)).exists()
             && atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok()
         {

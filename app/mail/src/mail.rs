@@ -161,7 +161,7 @@ fn aliases_file(d: &Device, account: &Key) -> std::path::PathBuf {
 }
 
 // this device's own copy of the account's list (lists.rs)
-fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
+pub(crate) fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
     d.dir.join(format!("mail-list-{}.sealed", hex::encode(account)))
 }
 

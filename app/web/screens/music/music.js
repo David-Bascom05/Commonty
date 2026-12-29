@@ -15,6 +15,7 @@ import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
 import { hub } from "./hub.js";
 import { confirmPopup } from "../../kit/popup.js";
+import * as device from "../../here.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -951,7 +952,7 @@ function listing(of, gone) {
   body.__again = (l) => { const x = of(l); fill(body, x ? listed(x) : [{ name: "gone", draw: () => el("p", { className: "mu-empty", text: gone }) }]); };
   return body;
 }
-function listed({ kind, title, by, facts, art_, ids, list }) {
+function listed({ kind, title, by, facts, art_, ids, list, keep: kept }) {
   const to = view, here_ = () => ({ name: title, to }); // this page
   const all = songs();
   // each with its place in a playlist, where a song may stand twice or be gone
@@ -965,13 +966,15 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
       head.style.setProperty("--h", hue(title));
       return head;
     }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
-    { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
+    { name: "actions", of: [title, kind, rows.length > 0, kept && rows.some((r) => !r.record)], draw: () => {
       const n = el("div", { className: "mu-actions" },
         el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0, here_()) }, icon("play")),
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
         !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
-        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null);
+        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null,
+        // a catalogue's songs are not in storage: only the person's own are kept
+        kept && rows.some((r) => !r.record) ? device.button([{ app: "music", id: kept, title }]) : null);
       return n;
     }, again: press },
     tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i, here_()), soon: s.record ? () => warmRecord(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
@@ -1187,12 +1190,12 @@ function podcastFollow() {
 function albumView() {
   const { id } = view;
   return listing((l) => { const a = l.albums.find((x) => x.id === id);
-    return a && { kind: "Album", title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
+    return a && { kind: "Album", keep: `a/${a.id}`, title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
 }
 function playlistView() {
   const { id } = view;
   return listing((l) => { const p = l.playlists.find((x) => x.id === id);
-    return p && { kind: "Playlist", title: p.name, art_: artOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
+    return p && { kind: "Playlist", keep: `p/${p.id}`, title: p.name, art_: artOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
 }
 function artistView() {
   const { id } = view;
@@ -1202,7 +1205,7 @@ function artistView() {
 // the sidebar's library as a page (a phone)
 const libraryView = () => libraryPanel();
 function songsView() {
-  return listing((l) => ({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
+  return listing((l) => ({ kind: "Library", keep: "all", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
 }
 // What the words typed find: the person's own at once, then the catalogues'
 // records under them, as they answer. What stands stays until the new is here.

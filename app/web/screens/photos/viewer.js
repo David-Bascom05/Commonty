@@ -6,6 +6,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
+import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
@@ -115,6 +116,19 @@ export const photo = {
       if (!editOf(id)) { get("edited"); return; }
       import("../../kit/menu.js").then(({ menu }) => button.isConnected && menu(button, [{ label: "With your edits", onpick: () => get("edited") }, { label: "Original, without them", onpick: () => get("original") }], { label: "Download" }), fail);
     };
+    const phone = /Android/.test(navigator.userAgent);
+    // kept on this device, by its own id: what it is said to be there has
+    // nothing of the photo but its day
+    const keeps = () => [{ app: "photos", id: `p/${list[at].id}`, title: `${list[at].media === 1 ? "Video" : "Photo"}, ${when(list[at].taken, false)}` }];
+    const keeper = act("Keep on this device", phone ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
+    const drawKept = () => {
+      if (!list[at]?.taken) return;
+      const { state, pct } = here.stateOf(keeps());
+      keeper.classList.toggle("here", state === "kept");
+      keeper.ariaLabel = keeper.title = { "": "Keep on this device", kept: "On this device. Stop keeping it" }[state] ?? `Coming to this device, ${Math.floor(pct)}%. Stop keeping it`;
+    };
+    const unkept = here.watch(drawKept);
+    here.read().catch(() => {}); // the button alone waits for it, and says what is wrong when pressed
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const eye = viewer({
       close,
@@ -125,6 +139,7 @@ export const photo = {
         "details",
         act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
+        ...(hiddenView(view) || view === "trash" ? [] : [keeper]),
         act("Download", "download", (e) => save(e.currentTarget)),
         act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
         view === "trash" || view === "hiddenTrash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
@@ -141,7 +156,7 @@ export const photo = {
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { looked?.disconnect(); stopVideo?.(); eye.leave(); leftHidden(); };
+    photo.leave = () => { looked?.disconnect(); stopVideo?.(); unkept(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -156,6 +171,7 @@ export const photo = {
       eye.ends(list[at - 1], list[at + 1]);
       const e = list[i];
       if (!e) return;
+      drawKept();
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
       const had = views.has(viewUrl(e.id));

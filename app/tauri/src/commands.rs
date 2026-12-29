@@ -79,7 +79,7 @@ pub fn file_token(device: State<'_, Device>) -> Result<String, String> { device.
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
     if commonty_app_pages::attach::is_page_file(&name) { return Ok(commonty_app_core::commands::view(&name, &device.page_file(&name)?)); }
-    if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
+    if device.settings().space.is_some() { return device.space_view(&name, namespace.as_deref()); }
     if namespace.is_some() { return Err("choose the shared space before opening its file".into()); }
     device.view(&name)
 })}
@@ -175,6 +175,13 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
+}
+
+/// Notifications (docs/design/notifications.md): the app the window shows,
+/// which says nothing while it is looked at, and what a press of one opens
+#[tauri::command(async)]
+pub fn notices(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.in_one_sitting(|| device.notices(&action))
 }
 
 /// Signing in or up; what is typed (PINs, a password, the recovery key)
@@ -1386,17 +1393,21 @@ mod registered {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             // a name put together at run time is one this scan cannot hold to
-            // the list: app.js alone passes a name on
+            // the list: app.js alone passes a name on, and Monty's own, whose
+            // names are read where they are given
             let passes_on = ["invoke(name, args) {", "invoke(name, args).catch("];
+            let monty = f.ends_with("web/monty/does.js");
             for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
                 assert!(
-                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
+                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)) || monty && part.starts_with("command, { action })"),
                     "{} invokes a command it does not name: invoke({}",
                     f.display(),
                     part.lines().next().unwrap_or_default()
                 );
             }
-            for part in text.split("invoke(\"").skip(1) {
+            let his: Vec<&str> = if monty { text.split(" ask(").skip(1).collect() } else { vec![] };
+            assert!(!monty || his.len() > 5 && his.iter().all(|p| p.starts_with('"')), "{} asks for what it does not name", f.display());
+            for part in text.split("invoke(\"").skip(1).chain(his.iter().map(|p| &p[1..])) {
                 let name = part.split('"').next().unwrap();
                 seen += 1;
                 assert!(commands.contains(&name), "{} invokes {name:?}, which is not a command", f.display());
@@ -1510,6 +1521,14 @@ mod phone_limits {
         assert_eq!(super::PHONE_MOST, 500 * 1024 * 1024);
     }
 }
+
+/// "Keep on this device", for every app (docs/design/storage.md, Kept on this
+/// device): what is kept, one thing more, and one let go of
+#[tauri::command(async)]
+pub fn here(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action["do"] != "list" { device.activity(); }
+    device.here(&action)
+}) }
 
 /// Files' screen (docs/design/files.md): its lists, and a change to the
 /// person's own files. A change that waited for a sync past a lock is refused

@@ -13,6 +13,8 @@ mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
 #[cfg(all(test, unix))]
+mod e2e_here;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -29,6 +31,7 @@ pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
+pub mod photos_here;
 pub mod photos_import;
 pub mod photos_mend;
 pub mod photos_named;
@@ -87,6 +90,9 @@ impl Service for Photos {
         if photos::used_here(device) {
             photos::read_again(device);
         }
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        photos_here::kept_files(device, id)
     }
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("photos") {
