@@ -16,7 +16,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["computers"], settings: {}, account: { username: "ann" }, uploads: { waiting: 0 }, notOnBoxes: [], homesShort: 0 }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
-    network: (a) => { if (a.do === "wayOuts") return { offered: false, up: false, now: null, boxes: [], asking: false };
+    network: (a) => { if (a.do === "wayOuts") return { offered: true, up: true, now: null, boxes: full() ? [{ key: "a1", name: "attic", on: true, devices: 1, today: 1.2e9 }, { key: "a2", name: "a-box-with-a-long-name-in-the-summer-house", on: false }] : [], asking: false };
       if (a.do !== "status") window.__asked.push(a); if (a.do === "system") window.__system = a.on;
       return a.do === "forward" ? { local: 41004 } : { networks: full() ? networks : [], forwards: full() ? forwards : [], system: window.__system, systemOffered: true }; },
   };
@@ -34,7 +34,7 @@ const shut = "document.querySelectorAll('.c-popup-x').forEach((x) => x.click());
 await look({
   app: APP,
   views: [
-    ["list", "settings", at, shut, { full: [["Forwarded ports", true], ["Your network", true], ["Game server", true], ["Organisation", true], ["Used by every program", true], ["commonty0", false], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
+    ["list", "settings", at, shut, { full: [["Forwarded ports", true], ["Your network", true], ["Game server", true], ["Organisation", true], ["Used by every program", true], ["commonty0", false], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false], ["This device's internet through attic", true], ["whoever has the internet contract there", true]],
       empty: [["No networks yet", true], ["Make a computer", true], ["Forwarded ports", false], ["Use your networks in every program", true]], refused: [["the disk does not answer", true], ["Try again", true], ["No networks yet", false]], waiting: [["No networks yet", false]] }],
     ["addresses", "settings", at, `${shut} document.querySelectorAll('.network-tab .act').forEach((b) => b.textContent === 'Addresses' && b.click())`, { full: [["100.64.0.2", true], ["commonty0", true], ["fd7a:115c:a1e0:ab12:4843:cd96:6258:3", true]] }],
     ["add", "settings", at, `${shut} [...document.querySelectorAll('.network-tab c-button button')].find((b) => b.textContent === 'Forward a port')?.click()`, { full: [["Forward a port", true], ["Port", true]] }],
