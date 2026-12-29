@@ -11,7 +11,7 @@ use crate::vocab::{Vocabulary, norm};
 pub struct Pair {
     pub heard: String,
     pub written: String,
-    /// `heard` is a word that is said every day, so that many a later sentence would change
+    /// `heard` is all words that are said every day, so that many a later sentence would change
     pub everyday: bool,
 }
 
@@ -21,6 +21,8 @@ const PLACES: usize = 3;
 const SPAN: usize = 80;
 /// Words on either side of a pair
 const WORDS: usize = 4;
+/// A text of so many words is looked for in a dictation; a longer one is compared as a whole
+const FEW: usize = 12;
 /// As the settings page takes them
 pub const LONGEST: usize = 80;
 
@@ -46,9 +48,12 @@ top toward town tree tried true try turn twelve twenty two under until up upon u
 went were west what when where whether which while white who whole whose why wife will wind window wish with within without woman women won wonder wood word words wore \
 work works world worn would write written wrong wrote year years yes yesterday yet you young your yours yourself \
 i'm i've i'll i'd you're you've you'll he's she's it's we're we've we'll they're they've that's there's what's who's let's don't doesn't didn't isn't aren't wasn't weren't can't couldn't \
-won't wouldn't shouldn't haven't hasn't";
+won't wouldn't shouldn't haven't hasn't \
+bill bus cat clean cook dance dark dinner doctor dog dream drink dry fill fit fun garden glass green grey hang hat health heavy hill hit hurt ice kitchen lady laugh \
+lie lift lunch lucky mark market mix moon mouth music park pass pick pull push rest rich ride rise river rock shop shut sign simple sing sister brother skin sky sleep slow smile \
+snow soft song speed spend spring star store strange summer teach team test tiny touch train travel trip truth twice view visit wall wash winter wise worry worse worst worth";
 
-fn everyday(word: &str) -> bool {
+pub(crate) fn everyday(word: &str) -> bool {
     let w = word.to_lowercase().replace('’', "'");
     EVERYDAY.split_whitespace().any(|e| e == w)
 }
@@ -151,21 +156,57 @@ fn pair(heard: &[Token], written: &[Token]) -> Option<Pair> {
     if nh == nw {
         // only the capitals, the marks or the spaces. A capital alone is the word's own where no sentence begins with it
         let inside = w.split(' ').any(|x| x.chars().skip(1).any(char::is_uppercase)) && w.chars().any(char::is_lowercase);
-        let named = !heard[0].first && !written[0].first && !all_everyday(heard) && w.chars().next().is_some_and(char::is_uppercase) && h.chars().next().is_some_and(char::is_lowercase);
+        let named = !heard[0].first && !written[0].first && !(all_everyday(heard) && (heard.len() == written.len() || all_everyday(written))) && w.chars().next().is_some_and(char::is_uppercase) && h.chars().next().is_some_and(char::is_lowercase);
         if !(inside || named) {
             return None;
         }
     } else if all_everyday(heard) && all_everyday(written) || heard.len() == written.len() && bent(&nh, &nw) || !alike(&nh, &nw) {
         return None;
     }
-    Some(Pair { everyday: heard.len() == 1 && everyday(&h), heard: h, written: w })
+    Some(Pair { everyday: all_everyday(heard), heard: h, written: w })
 }
 
 impl Vocabulary {
     /// What to ask when `before` was made into `after`. Not what the person has said already, in either way
     pub fn to_ask(&self, before: &str, after: &str) -> Vec<Pair> {
-        let (a, b) = (tokens(before), tokens(after));
-        let Some(places) = places(&a, &b).filter(|p| p.len() <= PLACES) else { return vec![] };
+        self.asks(&tokens(before), &tokens(after))
+    }
+
+    /// The same where only `part` of what was made of it is known: the words selected in another app. Of a few words it is looked up
+    /// which ones of `said` they were
+    pub fn to_ask_of(&self, said: &str, part: &str) -> Vec<Pair> {
+        let (a, mut b) = (tokens(said), tokens(part));
+        if b.is_empty() || b.len() > FEW {
+            return self.asks(&a, &b);
+        }
+        let of = |t: &[Token]| norm(&t.iter().map(|t| t.word).collect::<Vec<_>>().join(" "));
+        let put = of(&b);
+        // as they were said: nothing in them was put right. (One name may stand there rightly once and wrongly another time)
+        if b.len() > WORDS && a.windows(b.len()).any(|w| w.iter().zip(&b).all(|(x, y)| x.word == y.word)) {
+            return vec![];
+        }
+        let long = put.chars().count();
+        let mut like: Vec<(usize, &[Token])> = (b.len().saturating_sub(WORDS - 1).max(1)..b.len() + WORDS)
+            .flat_map(|n| a.windows(n))
+            .filter_map(|w| {
+                let was = of(w);
+                let n = was.chars().count();
+                // (too much longer or shorter to sound alike: not compared)
+                (n.min(long) * 5 >= n.max(long) * 2 && alike(&was, &put)).then(|| (levenshtein(&was, &put) * 1000 / n.max(long), w))
+            })
+            .collect();
+        like.sort_by_key(|(far, _)| *far);
+        like.into_iter()
+            .map(|(_, w)| {
+                b[0].first = w[0].first;
+                self.asks(w, &b)
+            })
+            .find(|asks| !asks.is_empty())
+            .unwrap_or_default()
+    }
+
+    fn asks(&self, a: &[Token], b: &[Token]) -> Vec<Pair> {
+        let Some(places) = places(a, b).filter(|p| p.len() <= PLACES) else { return vec![] };
         let mut out: Vec<Pair> = vec![];
         for p in places.into_iter().filter_map(|(h, w)| pair(h, w)) {
             if !self.said(&p) && !out.iter().any(|o| norm(&o.heard) == norm(&p.heard)) {
@@ -243,10 +284,42 @@ mod tests {
     }
 
     #[test]
-    fn an_everyday_word_says_so() {
+    fn everyday_words_say_so() {
         let ask = |a: &str, b: &str| Vocabulary::default().to_ask(a, b).pop().map(|p| p.everyday);
         assert_eq!(ask("I met will there.", "I met Wil there."), Some(true));
+        assert_eq!(ask("Tell will be there.", "Tell Wilby there."), Some(true));
+        assert_eq!(ask("I met for rest there.", "I met Forrest there."), Some(true));
+        assert_eq!(ask("I met will there.", "I met Will there."), None, "the sentence decides");
+        assert_eq!(ask("He may be there.", "He Maybe there."), None);
         assert_eq!(ask("Send it to Jon.", "Send it to John."), Some(false));
+        assert_eq!(ask("I use common tea.", "I use Commonty."), Some(false), "one of them is not");
+    }
+
+    #[test]
+    fn a_part_of_what_was_said_is_found_in_it() {
+        let asked = |said: &str, part: &str| Vocabulary::default().to_ask_of(said, part).into_iter().map(|p| (p.heard, p.written)).collect::<Vec<_>>();
+        let said = "Tell Catherine that I use common tea every day. The cooper netties cluster is up, says joanna.";
+        for (part, heard, written) in [
+            ("Commonty", "common tea", "Commonty"),
+            ("Commonty.", "common tea", "Commonty"),
+            ("use Commonty every", "common tea", "Commonty"),
+            ("Kubernetes", "cooper netties", "Kubernetes"),
+            ("Kathryn", "Catherine", "Kathryn"),
+            ("Joanna", "joanna", "Joanna"),
+            ("I use Commonty every day. The cooper netties cluster is up, says joanna.", "common tea", "Commonty"),
+        ] {
+            assert_eq!(asked(said, part), [(heard.to_string(), written.to_string())], "{part}");
+        }
+        // as it was said, nothing like it, or only everyday words
+        for part in ["", "common tea", "every day", "The cooper netties cluster is up", "Copenhagen", "I use common tea every", "Tell her"] {
+            assert_eq!(asked(said, part), [], "{part}");
+        }
+        assert_eq!(asked("Commonty is not common tea.", "Commonty"), [("common tea".to_string(), "Commonty".to_string())], "right in one place");
+        // ten minutes of speech, and quickly so
+        let long = format!("{} common tea", "some words that say nothing ".repeat(400));
+        let began = std::time::Instant::now();
+        assert_eq!(asked(&long, "Commonty").len(), 1);
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
     }
 
     #[test]

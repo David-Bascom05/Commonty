@@ -166,7 +166,7 @@ impl Rush {
     pub fn may_ask(&mut self, now: Instant, host: &str) -> Result<(), String> {
         self.refused.retain(|(t, _)| now.duration_since(*t) < MINUTE);
         match self.refused.iter().any(|(_, h)| h == host) {
-            true => Err("you said no to this site just now: wait a minute".into()),
+            true => Err("this site was not allowed just now: wait a minute".into()),
             false => Ok(()),
         }
     }

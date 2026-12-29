@@ -12,9 +12,7 @@
 @media (max-width: 720px) { .invite-form > c-button { margin-left: auto; } }
 .open-invites > c-row { border-top: 1px solid var(--line-soft); }
 .card c-notice.problem { margin: 0 20px 16px; width: auto; }
-.storage { padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
-.storage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.storage-head h2 { font-size: 17px; font-weight: 700; }
+.storage { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .storage .used { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .storage .used span { color: var(--ink-2); font-weight: 500; }
 .storage .meter { height: 10px; border-radius: 5px; background: var(--line-soft); overflow: hidden; }

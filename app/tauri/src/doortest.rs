@@ -377,6 +377,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "signature" }),
         json!({ "do": "signatureSave", "text": "x" }),
         json!({ "do": "signatureDrop", "text": "x" }),
+        json!({ "do": "groups" }),
+        json!({ "do": "groupSave", "id": null, "name": "x", "people": ["bob"] }),
+        json!({ "do": "groupDelete", "id": id }),
         json!({ "do": "snooze", "emails": [{ "ids": [id], "until": 1 }] }),
         json!({ "do": "sendLater", "id": id, "when": 1 }),
         json!({ "do": "sendSoon", "id": id, "confirm": {} }),
@@ -449,7 +452,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
-            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
+            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop", "voices", "say", "hush",
             "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile", "dropped", "keep", "shareSee", "share",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
             "memoryAdd", "memoryEdit", "memoryDelete", "memoryClear", "memoryTo",
@@ -487,9 +490,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("dictation", &[
             "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "taken", "leaveTaken", "armTaken", "writeTaken", "writeBack", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
-            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
+            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learnFrom", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write", "tell"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {
@@ -611,7 +614,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("ungrant", &grant),
         org("remove", &person),
         org("leave", ""),
-        org("answer", r#","yes":true"#),
+        org("answer", r#","shown":"y","yes":true"#),
         org("withdraw", &person),
         org("addTeam", r#","name":"t""#),
         org("dropTeam", r#","team":1"#),
