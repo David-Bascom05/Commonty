@@ -106,7 +106,7 @@ export const passwordsSettings = {
   sub: true,
   render(p = {}) {
     const body = el("c-sections", { className: "pw-set" });
-    let page = ["apps", "import"].includes(p.page) ? p.page : "main";
+    let page = ["apps", "import", "emergency"].includes(p.page) ? p.page : "main";
     let last = null;
     let emergency = null;
     const act = async (action, done) => {
@@ -347,7 +347,7 @@ export const passwordsSettings = {
     const start = (...more) => { head(); body.replaceChildren(...more); };
     const read = () => {
       start();
-      ask({ do: "status" }).then(draw).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
+      ask({ do: "status" }).then(async (s) => { if (page === "emergency" && s.on) emergency = await ask({ do: "emergency" }); draw(s); }).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
     };
     read();
     return root;
