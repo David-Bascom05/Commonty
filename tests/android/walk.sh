@@ -2,7 +2,7 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local> <emulator.sh>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local> <emulator.sh> <phone.sh>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
@@ -11,53 +11,12 @@ distributor=$3 workers=$4 pushmjs=$5 notemjs=$6
 mailworker=$workers/mail
 # shellcheck disable=SC1090
 . "${10}"
-
-# An Android 13 phone (the test phone's system) at a phone's size, with a
-# phone's memory and cores: at 2 GB and 2 cores the Google image swapped
-# from boot and its system threads starved (a 20 s ANR in System UI's start)
-emulator android-33/google_apis/x86_64 1080 2340 440
-# the system's own start is over once the home screen has the focus
-home() { $adb shell dumpsys window | grep mCurrentFocus | grep -q Launcher; }
-most=120 until_ok "the home screen" home
-say "booted on $(nproc) host cores, $(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)"
-
-$adb install -r "$apk" >&2
-$adb shell pm path $pkg | grep -q base.apk
-say "installed"
-# a test run, for every start below: the app is given no pinned address
-$adb shell run-as $pkg mkdir -p files
-$adb shell run-as $pkg touch files/test-run
-
-# What the app's Rust prints (stdout and stderr go to the log under this tag)
-$adb logcat -c
-log() { $adb logcat -d -v raw -s RustStdoutStderr:I 2>/dev/null; }
-seen() { log | grep -qF -- "$1"; }
-
-# A PIN as the screen lock, and the phone unlocked with it: what the device
-# key needs. Each key once the screen it is for is up: a key sent while the
-# phone is still waking is lost, and the PIN then goes nowhere
-awake_power() { $adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
-awake() { awake_power && $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
-set_pin() {
-  $adb shell locksettings set-pin 1111 >&2
-  $adb shell input keyevent KEYCODE_SLEEP
-  asleep() { ! awake_power; }
-  most=30 until_ok "the emulator asleep" asleep
-  $adb shell input keyevent KEYCODE_WAKEUP
-  lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
-  most=30 until_ok "the lock screen" lock_screen
-  $adb shell input keyevent KEYCODE_MENU
-  most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
-  $adb shell input text 1111
-  $adb shell input keyevent KEYCODE_ENTER
-  most=30 until_ok "the emulator unlocked" awake
-}
+# shellcheck disable=SC1090
+. "${11}" # phone.sh: the emulator started, the app installed
 
 # Started as a person starts it: the app shows its sign-in screen, from the
 # real device's status. The screen's text, through the accessibility tree
 $adb shell am start -W -n $pkg/.MainActivity >&2
-# read whole first: under pipefail a `grep -q` that stops early fails the pipe
-screen_says() { local d; d=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null); grep -qF -- "$1" <<<"$d"; }
 # with no screen lock yet, the device can make no key, and says so
 most=120 until_ok "the sign-in screen" screen_says "Set a screen lock on this phone first" || {
   log >&2

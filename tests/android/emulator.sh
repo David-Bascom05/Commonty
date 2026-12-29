@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # An Android emulator without a window, and what the tests on one share.
-# Sourced by walk.sh (a phone) and tv.sh (a TV), with `sdk` set
+# Sourced by walk.sh and lost.sh (a phone) and tv.sh (a TV), with `sdk` set
 export HOME=$TMPDIR/home ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
 export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
 adb=$sdk/platform-tools/adb
@@ -30,11 +30,12 @@ mem() {
   say "memory $1: $m app $($adb shell dumpsys meminfo -s $pkg 2>/dev/null | awk '/TOTAL PSS/ { print int($3 / 1024) " MB" }')"
 }
 
-# Wait until `$@` succeeds, at most $most seconds; never a fixed sleep
+# Wait until `$@` succeeds, at most $most seconds; never a fixed sleep. Without
+# KVM (ACCEL=off) an emulator is some ten times slower: SLOW=10
 most=60
 until_ok() {
   local what=$1; shift
-  local end=$(( $(date +%s) + most ))
+  local end=$(( $(date +%s) + most * ${SLOW:-1} ))
   until "$@" > /dev/null 2>&1; do
     if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; why; return 1; fi
     sleep 0.5
@@ -71,7 +72,7 @@ hw.camera.back=none
 hw.camera.front=none
 EOF
   "$sdk/emulator/emulator" -avd walk -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-    -gpu swiftshader_indirect -no-metrics -port 5554 -memory 4096 -accel on > emulator.log 2>&1 &
+    -gpu swiftshader_indirect -no-metrics -port 5554 -memory 4096 -accel "${ACCEL:-on}" > emulator.log 2>&1 &
   emu=$!
   trap 'kill $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
   export ANDROID_SERIAL=emulator-5554
