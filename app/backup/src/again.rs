@@ -43,6 +43,8 @@ pub fn goes_along(s: &mut Shared, ids: &[String], me: &str) -> bool {
         }
         mine.was.push(id.clone());
         mine.was.extend(old.was.clone());
+        // never itself, or every other device would hide it
+        mine.was.retain(|w| w != me);
         mine.was.sort();
         mine.was.dedup();
         s.devices.insert(me.into(), mine);
@@ -153,6 +155,16 @@ mod tests {
         named(&mut s, "a4", "Desk PC");
         s.devices.get_mut("a2").unwrap().schedule.on = false;
         assert!(!off(&s, "a4"));
+    }
+
+    #[test]
+    fn a_computer_is_never_among_its_own_earlier_ids() {
+        let mut s = desk();
+        named(&mut s, "a2", "Desk PC");
+        s.devices.get_mut("a1").unwrap().was = list(&["a0", "a2"]);
+        assert!(goes_along(&mut s, &list(&["a1", "a2"]), "a2"));
+        assert_eq!(s.devices["a2"].was, ["a0", "a1"]);
+        assert!(!goes_along(&mut s, &list(&["a1", "a2"]), "a2"));
     }
 
     #[test]
