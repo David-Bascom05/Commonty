@@ -52,6 +52,7 @@ import { shapeOf, showing, showsHere } from "./live.js";
 import { liveFrame } from "../../shared/live.js";
 import { picker } from "./move.js";
 import { writers } from "./writers.js";
+import { sideEdge } from "./edge.js";
 import { clock, dayName } from "./history.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
@@ -2504,6 +2505,7 @@ export const pages = {
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
+    wrap.firstChild.after(sideEdge(wrap));
     view = beside = redrawTable = null; parts = [];
     composing = late = false;
     // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since

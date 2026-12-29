@@ -4,10 +4,14 @@
 /* (as high as what is in it, so that the bars beside a long page stay in sight as it scrolls) */
 .pages-screen { flex: none; display: flex; min-height: calc(100vh - var(--header)); }
 .pages-screen > .side, .pages-screen > .cpanel { position: sticky; top: 0; align-self: flex-start; box-sizing: border-box; height: calc(100vh - var(--header)); }
-.pages-screen > .side { width: 272px; flex-shrink: 0; padding: 20px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
+.pages-screen > .side { width: var(--side, 272px); flex-shrink: 0; padding: 20px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
 .pages-screen .pgroup + .pgroup { margin-top: 18px; }
 .pages-screen .pside-open { display: none; position: absolute; z-index: 2; margin: 14px; }
-@media (min-width: 721px) { .pages-screen.wide > .side { display: none; } .pages-screen.wide .pside-open { display: block; } }
+/* (over the line, a little wider than it, so that it can be taken hold of) */
+.pages-screen > .pside-edge { position: sticky; top: 0; z-index: 3; flex: none; align-self: flex-start; width: 8px; height: calc(100vh - var(--header)); margin: 0 -4px; cursor: col-resize; touch-action: none; }
+.pages-screen > .pside-edge:hover, .pages-screen > .pside-edge:active { background: linear-gradient(90deg, transparent 3px, var(--navy) 3px 5px, transparent 5px); }
+@media (max-width: 720px) { .pages-screen > .pside-edge { display: none; } }
+@media (min-width: 721px) { .pages-screen.wide > .side, .pages-screen.wide > .pside-edge { display: none; } .pages-screen.wide .pside-open { display: block; } }
 .pages-find { width: min(560px, calc(100vw - 32px)) !important; }
 .pages-find .pick-hint { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-screen .pghead { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
