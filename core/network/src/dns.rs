@@ -185,8 +185,8 @@ fn past(a: &[u8], mut i: usize) -> Option<usize> {
 /// RFC 9460); None where it cannot be read to its end
 fn addresses(a: &[u8]) -> Option<Vec<IpAddr>> {
     let two = |i: usize| Some(u16::from_be_bytes([*a.get(i)?, *a.get(i + 1)?]) as usize);
-    let four = |d: &[u8]| d.chunks_exact(4).map(|d| IpAddr::from(<[u8; 4]>::try_from(d).expect("four"))).collect::<Vec<_>>();
-    let six = |d: &[u8]| d.chunks_exact(16).map(|d| IpAddr::from(<[u8; 16]>::try_from(d).expect("sixteen")).to_canonical()).collect::<Vec<_>>();
+    let four = |d: &[u8]| d.as_chunks::<4>().0.iter().map(|d| IpAddr::from(*d)).collect::<Vec<_>>();
+    let six = |d: &[u8]| d.as_chunks::<16>().0.iter().map(|d| IpAddr::from(*d).to_canonical()).collect::<Vec<_>>();
     let mut i = 12;
     for _ in 0..two(4)? {
         i = past(a, i)? + 4;
