@@ -81,6 +81,7 @@ crate::together: pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, St
 crate::together: pub fn team_of(ns: &Namespace) -> Option<String>
 crate::together: pub fn told(device: &Device, all: &[&Untold]) -> Result<(), String>
 crate::together: pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String>
+crate::together: pub mod aside
 crate::together: pub mod given
 crate::together: pub mod pictures
 crate::together: pub struct Seats(Mutex<Shared>)
@@ -89,6 +90,12 @@ crate::together: pub struct Untold :: pub by: Option<String>
 crate::together: pub struct Untold :: pub me: String
 crate::together: pub struct Untold :: pub project: Option<String>
 crate::together: pub struct Untold :: pub team: String
+crate::together::aside: pub fn all(device: &Device) -> Result<Vec<Aside>, String>
+crate::together::aside: pub fn put_back(device: &Device, who: &str, team: &str) -> Result<(), String>
+crate::together::aside: pub struct Aside
+crate::together::aside: pub struct Aside :: pub name: String
+crate::together::aside: pub struct Aside :: pub space: String
+crate::together::aside: pub struct Aside :: pub team: String
 crate::together::given: impl Given
 crate::together::given: impl Seat
 crate::together::given: impl Shared

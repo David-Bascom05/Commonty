@@ -19,6 +19,7 @@ import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
+import { asideRows, forgetAside, lookAside } from "./aside.js";
 import { forgetGuests, guestsButton } from "./guests.js";
 import { draft, draftOf, forgetDrafts, sendDraft, takeDrafts } from "./drafts.js";
 import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
@@ -59,7 +60,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; resumed = null; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); unfolded.clear(); news = null; gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); forgetGuests(); forgetAside(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); unfolded.clear(); news = null; gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -126,6 +127,7 @@ async function loadHome() {
   const h = await ask({ do: "home" }), first = !home;
   home = h;
   if (first) takeShape(place);
+  lookAside(ask, () => draw());
   // an answer begun is shown where it was: under what it answers
   takeDrafts(h.drafts, (of) => { if (of.startsWith("say ")) answering.add(of.split(" ").at(-1)); });
   await Promise.all(h.teams.filter((t) => meta(t.id)?.version !== t.version).map(async (t) => metas.set(t.id, await ask({ do: "team", team: t.id }))));
@@ -644,6 +646,7 @@ function drawNav() {
       ...ex.navItems(t, navItem),
       ...t.views.map((v) => navItem(v.name, { kind: "list", team: t.id, scope: "", view: v.id }, { ic: "filter", sub: true })));
   }
+  nav.append(...asideRows({ ask, refresh, fail }));
   nav.append(el("div", { className: "pj-team-you", text: "You" }), navItem("Notifications", { kind: "notify" }, { ic: "bell", sub: true }));
   nav.append(el("button", { type: "button", className: "pj-nav-item quiet", onclick: () => newTeam() }, icon("plus", 16), el("span", { className: "label", text: "New team" })),
     el("button", { type: "button", className: `pj-nav-item quiet${place.kind === "settings" ? " on" : ""}`, ariaCurrent: place.kind === "settings" ? "page" : undefined, onclick: () => openSettings() }, icon("gear", 16), el("span", { className: "label", text: "Settings" })));
