@@ -1508,7 +1508,8 @@ impl Folder {
     // Whether there may be more to give
     fn given(&self, round: Given, carried: &mut Vec<(String, VersionId)>) -> bool {
         let any = !round.0.is_empty();
-        for (busy, name, mut k) in round.0 {
+        let mut left = round.0.into_iter();
+        while let Some((busy, name, mut k)) = left.next() {
             let done = match k.kind {
                 Kind::Text => {
                     (k.kind, k.since) = (Kind::Sent, 0);
@@ -1518,7 +1519,9 @@ impl Folder {
             };
             if let Err(e) = done {
                 eprintln!("a save goes to storage again: {e}");
-                self.held(&mut guard(&self.state)).cut.insert(busy.1.clone());
+                // nor are those after it marked, and storage has them too:
+                // each is looked for there before it goes in again
+                self.held(&mut guard(&self.state)).cut.extend([&busy].into_iter().chain(left.as_slice().iter().map(|l| &l.0)).map(|b| b.1.clone()));
                 return false;
             }
         }
@@ -3062,6 +3065,49 @@ mod tests {
         let (_, told) = f.later("mail", N, b"one two three four".to_vec(), Some(on)).unwrap();
         assert_eq!(told.recv().unwrap(), Ok(()));
         assert_eq!(f.read(&a, "mail", N).unwrap().unwrap().bytes, b"one two three four");
+    }
+
+    // Storage took three in and the disk has no room as they are marked so, at
+    // each step of it: every one not marked may be in storage already, and goes
+    // in once, also typed on since
+    #[test]
+    fn a_full_disk_as_they_are_marked_makes_none_of_them_two() {
+        let names = ["mail/drafts/a", "mail/drafts/b", "mail/drafts/c"];
+        for typed in [false, true] {
+            let mut whole = false;
+            for steps in 0.. {
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut a, _b) = two_devices(tmp.path());
+                let f = at(&a);
+                for n in names {
+                    f.save("mail", n, b"one", None).unwrap();
+                }
+                let round = f.give_round(&mut a, |_| true);
+                assert_eq!(round.0.len(), 3);
+                let full = f.faults.get_or_init(Default::default);
+                full.full_after(steps);
+                whole = f.given(round, &mut vec![]);
+                full.disarm();
+                for n in names {
+                    assert!(f.read(&a, "mail", n).unwrap().unwrap().others.is_empty(), "{n} shows twice, full after {steps} steps");
+                }
+                let text: &[u8] = if typed { b"one two" } else { b"one" };
+                for n in names.iter().filter(|_| typed) {
+                    let on = f.stamp(&a, "mail", n).unwrap();
+                    f.save("mail", n, text, on).unwrap();
+                }
+                f.give(&mut a, true);
+                for n in names {
+                    let stand: Vec<_> = a.heads_of(n).iter().map(|v| a.read_version(v).unwrap()).collect();
+                    assert_eq!(stand, [text], "{n}, full after {steps} steps, typed on: {typed}");
+                }
+                if whole {
+                    assert!(steps > 6, "each mark was cut");
+                    break;
+                }
+            }
+            assert!(whole);
+        }
     }
 
     #[test]
