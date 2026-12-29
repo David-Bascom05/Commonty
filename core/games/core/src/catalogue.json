@@ -7350,6 +7350,17 @@
    "id": "minecraft-bedrock",
    "join": "In Minecraft, choose Play, then Servers, then Add Server: the address, then the port.",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "mcaddon",
+     "mcpack",
+     "zip"
+    ],
+    "folder": "behavior_packs",
+    "kind": "packs",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Minecraft Bedrock",
    "ports": {
     "SERVER_PORT": 19132

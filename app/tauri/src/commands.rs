@@ -555,7 +555,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let d = app.dialog().file();
         let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
         let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
-        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
+        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths, false);
     }
     // a world from another host, the zip the person picks
     #[cfg(not(target_os = "android"))]

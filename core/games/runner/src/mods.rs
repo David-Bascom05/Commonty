@@ -6,17 +6,19 @@
 //! it are left out, its size is capped, and it is unpacked beside the mods and
 //! moved in whole.
 use crate::confined::Folder;
-use crate::ids;
+use crate::{ids, packs};
 use commonty_games_core::catalogue::{is_inside, Lies, ListForm, ModSource, Mods};
 use std::io::{Read, Seek};
 
 const OFF: &str = ".commonty/mods-off";
-const NEW: &str = ".commonty/mods-new";
-const OLD: &str = ".commonty/mods-old";
+pub(crate) const NEW: &str = ".commonty/mods-new";
+pub(crate) const OLD: &str = ".commonty/mods-old";
 // what was put in as files, in the order it loads
 const RECORD: &str = ".commonty/mods.json";
 const MAX_ENTRIES: usize = 10_000;
-const MAX_UNPACKED: u64 = 1 << 30;
+pub(crate) const MAX_UNPACKED: u64 = 1 << 30;
+// what a mod says of itself, read whole
+const MAX_SAYS: u64 = 1 << 20;
 /// a mod file at most, as the app fetches them
 pub const MAX_FILE: u64 = 256 << 20;
 // Satisfactory's mods that say GameFeature go one folder deeper
@@ -47,7 +49,7 @@ pub struct Part {
 }
 
 impl Installed {
-    fn file(name: String, on: bool, version: Option<String>) -> Installed {
+    pub(crate) fn file(name: String, on: bool, version: Option<String>) -> Installed {
         Installed { name, on, version, title: None, parts: vec![] }
     }
 }
@@ -63,7 +65,7 @@ fn off_dir(m: &Mods) -> String {
     format!("{OFF}/{}", m.folder.replace('/', "_"))
 }
 
-fn err(why: &str) -> std::io::Error {
+pub(crate) fn err(why: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string())
 }
 
@@ -90,11 +92,19 @@ struct Staged {
 /// The same from a file. With `replace` it takes the place of one of its name,
 /// on or off as that was, once all of it is there.
 pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put> {
+    install_over(server, m, name, file, replace, false)
+}
+
+/// And with `over` that of one a person laid in the server's folder themselves
+pub fn install_over<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put> {
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
     }
     if m.ids.is_some() {
         return Err(err("this game fetches its mods itself: add one by its id"));
+    }
+    if m.kind == Lies::Packs {
+        return packs::install(server, m, name, file, replace, over);
     }
     // a mod of one build can stop a server of another from starting: with the
     // build not known, nothing here is touched
@@ -145,7 +155,7 @@ fn stage<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R) -> 
         if !is_zip {
             return Err(err("not a mod of this game"));
         }
-        unpack_from(server, &at, file)?;
+        unpack_from(server, &at, file, &mut { MAX_UNPACKED })?;
         let own = plugin_of(server, &at)?;
         let built = build(server, m).and_then(|b| b.parse::<u64>().ok()).unwrap_or(0);
         if let Some(asks) = own.asks.as_ref().filter(|a| !suits(built, a)) {
@@ -165,7 +175,7 @@ fn stage<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R) -> 
         out.sync_all()?;
         return Ok(one(name));
     }
-    unpack_from(server, &at, file)?;
+    unpack_from(server, &at, file, &mut { MAX_UNPACKED })?;
     let stem = &name[..name.len() - 4];
     if !by_file(m) {
         return Ok(one(stem));
@@ -240,7 +250,7 @@ fn put(server: &Folder, m: &Mods, s: Staged) -> std::io::Result<Installed> {
     Ok(Installed::file(s.name, on, version))
 }
 
-fn ends(name: &str, ext: &str) -> bool {
+pub(crate) fn ends(name: &str, ext: &str) -> bool {
     name.to_ascii_lowercase().ends_with(&format!(".{ext}"))
 }
 
@@ -320,6 +330,9 @@ fn files_at(server: &Folder, at: &str) -> std::io::Result<Vec<String>> {
 /// The files of a server's mods, on or off, and what is kept about them: what
 /// a backup takes of them
 pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
+    if m.kind == Lies::Packs {
+        return packs::files(server, m);
+    }
     let mut all: Vec<String> = [RECORD, ids::RECORD].into_iter().filter(|p| server.exists(p)).map(str::to_string).collect();
     for (_, at) in lying(server, m)?.into_iter().flat_map(|x| x.1) {
         all.extend(files_at(server, &at)?);
@@ -336,6 +349,9 @@ pub fn heavy(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
 /// The mods of a backup that are not here any more, put in again as they were
 /// then. One that is here stays as it is now, on or off, whatever its version
 pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()> {
+    if m.kind == Lies::Packs {
+        return packs::put_back(server, m, saved);
+    }
     for (name, its) in lying(saved, m)? {
         if place(server, m, &name).is_some() {
             continue;
@@ -415,7 +431,7 @@ fn plugin_of(server: &Folder, dir: &str) -> std::io::Result<Plugin> {
 }
 
 fn said(server: &Folder, path: &str) -> Option<serde_json::Value> {
-    let bytes = server.read(path).ok()?;
+    let bytes = server.read_small(path, MAX_SAYS).ok()?;
     serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()
 }
 
@@ -428,8 +444,9 @@ fn version_of(server: &Folder, m: &Mods, at: &str, name: &str) -> Option<String>
 }
 
 /// An archive's files into a new folder, each entry's name checked, links left
-/// out, the whole capped; a bad archive leaves nothing behind.
-fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R) -> std::io::Result<()> {
+/// out, the whole capped at `room`, which shrinks by it; a bad archive leaves
+/// nothing behind.
+pub(crate) fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R, room: &mut u64) -> std::io::Result<()> {
     let mut z = zip::ZipArchive::new(archive).map_err(|e| err(&e.to_string()))?;
     if z.len() > MAX_ENTRIES {
         return Err(err("an archive with too many files"));
@@ -447,11 +464,12 @@ fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R) -> std::
                 return Err(err("an archive entry outside its folder"));
             }
             let mut out = server.create(&format!("{into}/{name}"))?;
-            total += std::io::copy(&mut (&mut e).take(MAX_UNPACKED - total + 1), &mut out)?;
-            if total > MAX_UNPACKED {
+            total += std::io::copy(&mut (&mut e).take(*room - total + 1), &mut out)?;
+            if total > *room {
                 return Err(err("an archive that unpacks too large"));
             }
         }
+        *room -= total;
         if total == 0 { Err(err("an archive with nothing in it")) } else { Ok(()) }
     })();
     if written.is_err() {
@@ -463,6 +481,9 @@ fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R) -> std::
 pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>> {
     if let Some(i) = &m.ids {
         return ids::list(server, i);
+    }
+    if m.kind == Lies::Packs {
+        return packs::list(server);
     }
     if by_file(m) {
         // those that go with another are not listed beside it
@@ -499,6 +520,9 @@ pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Resul
     if let Some(i) = &m.ids {
         return ids::switch(server, i, name, on);
     }
+    if m.kind == Lies::Packs {
+        return packs::switch(server, name, on);
+    }
     for part in parts(server, m, name)? {
         let (at, is) = place(server, m, &part).ok_or_else(|| err("no mod by that name"))?;
         if is != on {
@@ -512,6 +536,9 @@ pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Resul
 pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()> {
     if m.ids.is_some() {
         return ids::remove(server, name);
+    }
+    if m.kind == Lies::Packs {
+        return packs::remove(server, m, name);
     }
     // one already gone is no error; one of the game's own is
     let all = parts(server, m, name)?;

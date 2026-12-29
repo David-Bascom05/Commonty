@@ -209,6 +209,12 @@ impl Server {
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
         }
+        // after the settings, which name the world
+        if self.spec.game.mods.as_ref().is_some_and(|m| m.kind == commonty_games_core::catalogue::Lies::Packs) {
+            for p in crate::packs::tell(&self.folder) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
         if let Some(enable) = self.spec.game.rcon.as_ref().and_then(|r| r.enable.as_ref()) {
             for p in files::rewrite_all(&self.folder, enable, &env) {
                 self.console.push(&format!("== config {p}"));

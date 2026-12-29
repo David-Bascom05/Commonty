@@ -201,7 +201,17 @@
   "players": "none",
   "say": "Data packs go in here. For mods or plugins, make a Minecraft server with Fabric, Forge, NeoForge or Paper."
  },
- "minecraft-bedrock": {},
+ "minecraft-bedrock": {
+  "ext": [
+   "mcaddon",
+   "mcpack",
+   "zip"
+  ],
+  "folder": "behavior_packs",
+  "kind": "packs",
+  "players": "sent",
+  "say": "Add-ons bought in the game's Marketplace, and ones that need experiments, do not work here."
+ },
  "minecraft-fabric": {
   "ext": [
    "jar"

@@ -81,6 +81,8 @@ crate::games: pub struct Live
 crate::games: pub trait Source: Send + Sync
 crate::games: pub trait Source: Send + Sync :: fn agree(&self, _thing: &str) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>
+crate::games: pub trait Source: Send + Sync :: fn ask_first(&self, _id: &str, _paths: Vec<std::path::PathBuf>)
+crate::games: pub trait Source: Send + Sync :: fn asked(&self, _id: &str) -> Vec<std::path::PathBuf>
 crate::games: pub trait Source: Send + Sync :: fn blocked(&self) -> Vec<[u8; 32]>
 crate::games: pub trait Source: Send + Sync :: fn change_invites(&self, name: &str, who: [u8; 32], stand: Stand) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
@@ -118,10 +120,10 @@ crate::games_covers: pub fn cover(device: &Device, path: &str) -> Result<(Vec<u8
 crate::games_covers: pub fn held(device: &Device) -> u64
 crate::games_covers: pub fn recap(device: &Device)
 crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
-crate::games_mods: #[derive(Default)] pub struct Dropped(Option<(Vec<PathBuf>, Instant)>)
+crate::games_mods: #[derive(Default)] pub struct Dropped
 crate::games_mods: impl Games
 crate::games_mods: impl Games :: pub fn mod_code(&self, src: &dyn Source, id: &str) -> Result<Value, String>
-crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf]) -> Result<Value, String>
+crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf], over: bool) -> Result<Value, String>
 crate::games_mods: impl OfSitting for Dropped
 crate::games_mods: pub fn dropped(device: &Device, paths: Vec<PathBuf>)
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads

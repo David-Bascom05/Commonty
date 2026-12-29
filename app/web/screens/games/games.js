@@ -781,7 +781,9 @@ function modDrop(s, g, kept, changed) {
     try {
       const r = await ask({ id: s.id, ...action });
       if (r?.leftOut) toast(`${r.leftOut} file${r.leftOut === 1 ? "" : "s"} in it ${r.leftOut === 1 ? "is" : "are"} no mod of this game and stayed out`);
+      kept.asked = r?.ask ?? "";
       if (r?.restart) kept.added?.();
+      showAsked();
     } catch (err) { fail(err); } finally { kept.adding = false; if (modZone?.isConnected) modZone.busy(); }
   };
   const zone = el("div", { className: "mod-drop" }, said,
@@ -790,10 +792,20 @@ function modDrop(s, g, kept, changed) {
   const words = said.textContent;
   zone.busy = () => { said.textContent = kept.adding ? "Adding…" : words; for (const b of zone.querySelectorAll("c-button")) b.disabled = kept.adding; };
   zone.took = (what) => { zone.classList.toggle("over", what === true); if (what === "dropped") add({ do: "modDropped" }); };
+  // one of its id is there that was put in the folder by hand: theirs to say
+  const asked = el("div", { className: "row mod-asked", role: "alert" });
+  const showAsked = () => {
+    asked.hidden = !kept.asked;
+    asked.replaceChildren(...(kept.asked ? [
+      el("span", { text: `${kept.asked} is on this server already and was not added here. Replace it?` }),
+      main("Replace", () => { kept.asked = ""; showAsked(); add({ do: "modDropped", over: true }); }),
+      btn("Keep it", () => { kept.asked = ""; showAsked(); })] : []));
+  };
+  showAsked();
   kept.added = changed;
   modZone = zone;
   if (kept.adding) zone.busy();
-  return zone;
+  return el("div", {}, zone, asked);
 }
 
 // a mod its game's server fetches itself, by its id or its page's address
