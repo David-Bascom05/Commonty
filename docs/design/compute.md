@@ -1269,8 +1269,8 @@ switches on a printer, a NAS or a camera there, and reaches it from anywhere as
   again.
 - **The program** `commonty-storage-box home` runs as a user of its own
   (`commonty-home.service`). It may send to private addresses only, holds no
-  key and no list, sees none of the box's files, and answers the storage
-  service alone. Hosted computers, sites, games and CI keep their own rules
+  key and no list, sees none of the box's files, cannot reach the storage
+  authority, and answers the storage service alone. Hosted computers, sites, games and CI keep their own rules
   (`egress.rs`): nothing of theirs changes.
 
 What a hostile box could do. It stands in that house and can already do all of

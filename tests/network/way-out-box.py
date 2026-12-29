@@ -83,8 +83,13 @@ failed = []
 def check(what, ok):
     print(("ok   " if ok else "FAIL ") + what, flush=True)
     if not ok: failed.append(what)
-# each target's answer against the one it should give, the wrong ones shown
-def same(what, to, got, should):
+# what each target should answer, the wrong ones shown: asked again for a
+# while, as a network just changed takes a moment on a slow machine
+def same(what, to, ask, should):
+    for _ in range(10):
+        got = ask()
+        if got == should: break
+        time.sleep(1)
     wrong = [f"{a}: {g}, not {s}" for a, g, s in zip(to, got, should) if g != s]
     if wrong: print("     " + "; ".join(wrong))
     check(what, got == should)
@@ -145,11 +150,11 @@ try:
     else: home()
 
     who = ["site", "router", "printer", "box", "box", "office"] + ["site", "printer", "office", "box", "box"] * SIX
-    same("everybody else on the box reaches all of it", refused, tries(0, "tcp", *refused), who)
+    same("everybody else on the box reaches all of it", refused, lambda: tries(0, "tcp", *refused), who)
     check("the firewall alone refuses the program the home, the box and port 25", tries(uid, "tcp", *refused) == ["no"] * len(refused))
     check("by UDP too", tries(uid, "udp", *refused) == ["no"] * len(refused))
     names = ["192.168.7.1:53", f"{SITE}:80", f"{SITE}:53"] + ([f"{SITE6}:80"] if SIX else [])
-    same("and lets it reach the internet and the name server", names, tries(uid, "tcp", *names), ["router", "site", "site"] + ["site"] * SIX)
+    same("and lets it reach the internet and the name server", names, lambda: tries(uid, "tcp", *names), ["router", "site", "site"] + ["site"] * SIX)
     check("by UDP too, for names", tries(uid, "udp", *names[:1]) == ["router"])
     if failed and SIX:
         for n in ("", "router", "site"): print(run(IP, *(["-n", n] if n else []), "-6", "addr"), run(IP, *(["-n", n] if n else []), "-6", "route"))

@@ -110,7 +110,8 @@ the internet:
   relay for more than ten seconds is ended. It counts bytes a day in memory and
   writes nothing down.
 - `commonty-storage-box way-out` opens the connections, as a user of its own
-  that can read none of the box's files. It refuses private addresses, port 25
+  that can read none of the box's files, and in a group of its own, so it
+  cannot reach the storage authority's socket. It refuses private addresses, port 25
   and the home's address as seen from outside, where many routers show their
   settings page. A firewall for that user, which must be loaded first, refuses
   the same and the home's networks as they are now, also on public addresses.
@@ -209,6 +210,7 @@ Those of the device's side have none yet.
 | the Wi-Fi hands out routes or a name server of its own | the same, with a hostile DHCP server |
 | somebody else's device, a removed one, a network key that asks to switch it on | `only_the_owners_own_devices_use_it_and_a_locked_one_changes_nothing` (`core/storage/net/tests/way_out.rs`) |
 | the way out reaches the home, the router, the box or the fleet's addresses | `tests/network/way-out-box.py`: program and firewall together, and the firewall alone |
+| data from outside takes over the program, which then asks the storage authority to read, write or delete | `tests/network/way-out.py`: from inside this unit and the one that looks at the home, the authority's socket refuses, also after the authority restarts |
 | a name that resolves to an address at home | the same: every address is judged when it is connected to |
 | the box keeps a history | after a day of use no file and no log line on it names a site |
 | the box's own work starves | a repair and an open film keep their speed beside a full download |

@@ -542,6 +542,8 @@ in
       group = "commonty-way-out";
     };
     users.groups.commonty-way-out = lib.mkIf cfg.wayOut { };
+    # not its unit's name, which systemd gives the user it makes for it
+    users.groups.commonty-home-devices = lib.mkIf cfg.homeDevices { };
     users.users.commonty-retention = {
       isSystemUser = true;
       group = "commonty-retention";
@@ -740,8 +742,10 @@ in
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/commonty-storage-box home ${homeSocket}";
         DynamicUser = true;
-        # the storage service's, to which alone the socket answers
-        Group = "commonty-storage";
+        # its own, never the storage service's: that group reaches the
+        # storage authority, which asks nobody who they are. The storage
+        # service is in it, and nobody else
+        Group = "commonty-home-devices";
         RuntimeDirectory = "commonty-home";
         RuntimeDirectoryMode = "0750";
         StateDirectory = "commonty-home";
@@ -756,7 +760,7 @@ in
           "172.16.0.0/12"
           "192.168.0.0/16"
         ];
-        # what the group could read
+        # should a file's own rights ever be wrong
         InaccessiblePaths = [
           "-${cfg.dataDir}"
           "-${cfg.stateDir}"
@@ -847,8 +851,8 @@ in
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/commonty-storage-box way-out ${wayOutSocket}";
         User = "commonty-way-out";
-        # the storage service's, to which alone the socket answers
-        Group = "commonty-storage";
+        # its own, never the storage service's, as commonty-home's
+        Group = "commonty-way-out";
         RuntimeDirectory = "commonty-way-out";
         RuntimeDirectoryMode = "0750";
         Restart = "always";
@@ -859,7 +863,7 @@ in
         LimitNOFILE = 8192;
         # after the box's own work
         CPUWeight = 20;
-        # what the group could read
+        # should a file's own rights ever be wrong
         InaccessiblePaths = [
           "-${cfg.dataDir}"
           "-${cfg.stateDir}"
@@ -930,7 +934,11 @@ in
         Group = "commonty-storage";
         # the attach socket is handed to the compute service's group, which
         # only a member may give a file to
-        SupplementaryGroups = lib.optional (cfg.networkAttachGroup != null) cfg.networkAttachGroup;
+        SupplementaryGroups =
+          lib.optional (cfg.networkAttachGroup != null) cfg.networkAttachGroup
+          # the sockets of the two programs that take data from outside
+          ++ lib.optional cfg.homeDevices "commonty-home-devices"
+          ++ lib.optional cfg.wayOut "commonty-way-out";
         # the live change feed's local socket: the box's other programs (mail,
         # git, CI), all of this group, tell it what they stored
         RuntimeDirectory = [
