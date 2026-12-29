@@ -4,8 +4,8 @@ errors of the job `platforms-lint` (app.yml), such as a test helper "never
 used" there because only Unix' tests use it.
   python3 .github/windows-lint.py [crate]...
 Without a crate: those with a file changed since origin/main, committed or not,
-one of core's that a desktop's crate is built on too, as it is built there: its
-tests are Linux' alone.
+one of core's that a desktop's crate is built on too, its library alone: its
+programs and tests are Linux'.
 Nothing is linked and no C is looked at, so windows-cc.sh stands in for the C
 compiler and writes empty files. Tests: .github/tests/test_windows_lint.py"""
 import os
@@ -62,7 +62,7 @@ def main(names):
                                                       "--", "-D", "warnings"], cwd=units.ROOT, env=env).returncode
     own = [n for n in names if n in changes.DESKTOP]
     # both, that all is said at once
-    return max([lint(["--all-targets"], own) or 0, lint([], [n for n in names if n not in own]) or 0])
+    return max([lint(["--all-targets"], own) or 0, lint(["--lib"], [n for n in names if n not in own]) or 0])
 
 
 if __name__ == "__main__":
