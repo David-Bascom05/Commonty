@@ -7345,6 +7345,7 @@ rec {
           {
             name = "commonty-shared-take";
             packageId = "commonty-shared-take";
+            target = { target, features }: ("android" == target."os" or null);
           }
           {
             name = "commonty-storage";

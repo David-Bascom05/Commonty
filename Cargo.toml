@@ -404,4 +404,5 @@ debug = 0
 opt-level = "s"
 lto = true
 codegen-units = 1
-
+[profile.test.package.commonty-shared-take]
+opt-level = 0
