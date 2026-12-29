@@ -1215,6 +1215,23 @@ For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_sr
   by the app, not by storage. The words of a deleted comment leave the document,
   but the updates that wrote them stay in storage, sealed, until pages can be
   deleted for good.
+- An emoji under an answer is an entry of its own in the comments' document, under
+  `reactions`: `<thread>/<answer>/<device>/<emoji>`, with `at`, or only `gone` once
+  it is taken away. So two people who react at once lose nothing. A person's devices
+  count once, and take each other's away. At most 20 different ones stand under an
+  answer. One's own emoji cannot be used there yet: they are files of the page, and
+  its comments are not looked through when unused files go. An older app keeps the
+  entries and shows none. As with a comment, the device is what the entry itself says.
+- "@" in a comment offers the people who can open the page: those it is shared with,
+  or the members of its space; for a page nobody else has, no one. An answer has
+  `people` beside its words, each name with that person's account, and only names
+  that stand in the words count. An older app shows "@name" as words and keeps
+  `people`. A device that takes such an answer in tells its person once, through the
+  shared notifications (`app/pages/src/tell.rs`), under a switch in Pages'
+  settings; a press opens the thread. What was written before the device first took
+  a shared page in is not told, nor what one wrote on another device of one's own.
+  What it has told of is kept on that device alone. A device with Commonty shut is
+  not woken by it yet: that is the inbox below.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -1548,7 +1565,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 193 are the same, 49 differ, 55 are missing. A pull request that closes
+297 lines: 193 are the same, 52 differ, 52 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1804,8 +1821,8 @@ then the rest from the top.
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | same |  |
 | Filter: open, resolved, a person | same |  |
-| Reactions | missing |  |
-| Mention in a comment | missing |  |
+| Reactions | differs | without one's own emoji |
+| Mention in a comment | differs | people, not yet pages or dates |
 | Name and picture of who wrote it | differs | the name and its first letter, no picture |
 | On a property of a row | missing |  |
 
@@ -1833,7 +1850,7 @@ then the rest from the top.
 | Publish as a site | missing |  |
 | Who is on the page, and where | missing |  |
 | Letters of others as they type | differs | between a person's own devices, some seconds later |
-| Told of a mention, an answer, an assignment, an invitation | missing |  |
+| Told of a mention, an answer, an assignment, an invitation | differs | of a mention in a comment, while Commonty runs |
 
 ### Databases
 

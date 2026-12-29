@@ -235,7 +235,7 @@ impl Pages {
             Some("import_page") => self.import_page(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
-            Some("comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete") => self.comment(action),
+            Some("comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete" | "comment_react") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("open_row") => self.open_row(action),
             Some("form_add") => self.form_add(action),
@@ -1286,6 +1286,7 @@ mod synced;
 mod views;
 #[path = "pages_comments.rs"]
 mod comments;
+pub(crate) use comments::Named;
 #[path = "pages_lines.rs"]
 mod lines;
 use lines::LINE;

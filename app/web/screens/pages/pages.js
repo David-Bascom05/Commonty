@@ -1551,7 +1551,12 @@ async function pastTable(b) {
 // the page's comments (comments.js), in a panel beside it: `block`, for one line; `at`, for
 // words of it
 let talk = null;
-const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush, who })));
+const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush, who, able, used: () => recent })));
+// the people who can open a page: only they can be named in its comments
+const able = async (page) => {
+  const r = await ask({ do: "people", page });
+  return r.space ? (await invoke("org", { action: { do: "read", id: r.space } })).people.map((p) => ({ key: p.key, name: p.username, me: p.me })) : r.people;
+};
 async function commentsPanel(block = null, at = null) {
   past?.shut();
   shutBeside(false);
@@ -2606,6 +2611,8 @@ export const pages = {
         main.replaceChildren(...[menuOf(page, spaces), pathOf(page), tops.get(page).cover, body].filter(Boolean));
         if (p.line) showLine(body, p.line, fixed ? null : view.mirror);
         if (fixed) return;
+        // from a notification: the thread it is about
+        if (p.comment) { const v = view; talks().then((c) => c.panel(v, null, p.comment)).catch(fail); }
         if (data.more) takeLater();
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();
