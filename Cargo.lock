@@ -1574,6 +1574,7 @@ dependencies = [
  "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
+ "commonty-app-translate",
  "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
@@ -1602,6 +1603,7 @@ dependencies = [
  "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
+ "commonty-translate",
  "commonty-transport",
  "commonty-words",
  "crypto_box",
@@ -2122,6 +2124,22 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-translate"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "commonty-translate",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "ureq",
  "zeroize",
 ]
@@ -3283,6 +3301,17 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+]
+
+[[package]]
+name = "commonty-translate"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]

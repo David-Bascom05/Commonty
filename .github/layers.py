@@ -97,6 +97,7 @@ LAYERS = {
     "core/backup": "backup",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/translate": "translate",
 }
 
 
