@@ -30,6 +30,7 @@ const MOST_KNOWN: usize = 200;
 #[derive(Clone)]
 pub enum From {
     Picked(Picked),
+    #[cfg(any(test, target_os = "android"))]
     Bytes(String, Arc<Vec<u8>>),
 }
 
@@ -37,12 +38,14 @@ impl From {
     fn name(&self) -> &str {
         match self {
             From::Picked(p) => &p.name,
+            #[cfg(any(test, target_os = "android"))]
             From::Bytes(name, _) => name,
         }
     }
     fn size(&self) -> Option<u64> {
         match self {
             From::Picked(p) => p.size,
+            #[cfg(any(test, target_os = "android"))]
             From::Bytes(_, b) => Some(b.len() as u64),
         }
     }
@@ -51,6 +54,7 @@ impl From {
     }
     fn read(&self) -> Result<Arc<Vec<u8>>, String> {
         match self {
+            #[cfg(any(test, target_os = "android"))]
             From::Bytes(_, b) => Ok(b.clone()),
             From::Picked(p) => {
                 let mut bytes = Vec::new();
