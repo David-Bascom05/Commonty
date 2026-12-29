@@ -801,9 +801,9 @@ struct Going {
     /// the kept files the space refused: not tried until the person says so
     refused: std::collections::BTreeSet<String>,
 }
-// the users service's own word that the space is not this person's: a clock
-// that is wrong or an account that is held is no such word
-pub(crate) fn not_theirs(e: &str) -> bool {
+/// The users service's own word that the space is not this person's: a clock
+/// that is wrong or an account that is held is no such word
+pub fn not_theirs(e: &str) -> bool {
     e.contains("refused: NotHolder")
 }
 const TWO_PLACES: &str = "this folder name conflicts; choose its shared namespace";

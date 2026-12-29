@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const KEEPS: &[(&str, &[&str])] = &[
     // (before the line that has all of the folder: a picture in a text is Projects')
     ("projects", &[".commonty/projects/{hex32}/f/{hex32}", ".commonty/projects/{hex32}/s/{hex16}/{n}", ".commonty/projects/{hex32}/g/{hex32}/{hex16}/{n}"]),
+    // what a person changed in a shared library, until it is there
+    ("movies", &[".commonty/movies/waits/{hex64}/{hex32}"]),
     ("commonty", &[".commonty/**"]),
     ("mail", &["mail/**"]),
     ("git", &["git/**"]),

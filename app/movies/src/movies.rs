@@ -21,6 +21,7 @@ use commonty_movies_core::meta::{self, Details};
 use commonty_movies_core::progress::Place;
 use commonty_accounts_keys::content::{Content, SharedFile};
 use commonty_accounts_worker::content::Namespace;
+use commonty_movies_store::waits::Change;
 use commonty_movies_store::{Adding, Blobs, Mine, Movies};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -49,7 +50,7 @@ pub(crate) struct Mem {
     // name: opening the namespace for every read would stall
     files: HashMap<(String, String), Arc<SharedFile>>,
     // what the person may do in each shared library, as last read
-    rights: HashMap<String, Value>,
+    pub(crate) rights: HashMap<String, Value>,
     // files dropped on the window (a phone's has none), and when
     #[cfg(not(target_os = "android"))]
     dropped: Option<(Vec<PathBuf>, std::time::Instant)>,
@@ -57,6 +58,7 @@ pub(crate) struct Mem {
     // videos downloading now, and the parts each has
     downloading: HashMap<String, u64>,
     keys: Option<(Secret, Secret)>,
+    pub(crate) waits: crate::movies_waits::Going,
 }
 type Secret = zeroize::Zeroizing<[u8; 32]>;
 impl OfSitting for Mem {
@@ -137,6 +139,9 @@ pub struct Job {
     #[serde(default)]
     begun: u64,
 }
+impl Job {
+    pub(crate) fn space(&self) -> &str { &self.space }
+}
 const MOST_STARTS: u32 = 5;
 // this start of the app: a lock and an unlock are within one
 fn this_start() -> u64 {
@@ -146,7 +151,9 @@ fn this_start() -> u64 {
     START.compare_exchange(0, now, SeqCst, SeqCst).map_or_else(|was| was, |_| now)
 }
 const PENDING: &str = "import-pending";
-fn pending(o: &Opened) -> Result<Vec<Job>, String> {
+// what the person may do in a shared library, as last read (movies_rights)
+const RIGHTS: &str = "rights";
+pub(crate) fn pending(o: &Opened) -> Result<Vec<Job>, String> {
     let kept = o.lib.read().unwrap_or_else(|e| e.into_inner()).local(PENDING)?;
     kept.map_or(Ok(Vec::new()), |b| serde_json::from_slice(&b).map_err(|e| format!("the list of films still to add does not read: {e}")))
 }
@@ -422,12 +429,18 @@ impl MoviesExt for Device {
         let v = json!({ "shared": true, "ready": ready, "read": allows(a, &account, &at, Rung::Read), "write": ready && write,
             "canSetUp": !ready && allows(a, &account, &Where::Service(Service::Movies), Rung::Write) });
         s.memory(|m: &mut Mem| m.rights.insert(space.to_string(), v.clone()));
+        // for the next start of the app, also with no connection
+        if let Err(e) = opened(self, space).and_then(|o| o.lib.read().unwrap_or_else(|e| e.into_inner()).put_local(RIGHTS, v.to_string().as_bytes())) { eprintln!("movies: what one may do there was not kept: {e}"); }
         Ok(v)
     }
 
     fn movies_rights_held(&self, space: &str) -> Value {
         if space == ME { return json!({ "shared": false, "ready": true, "read": true, "write": true }); }
         mem(self, |m| m.rights.get(space).cloned()).flatten()
+            .or_else(|| match opened(self, space).and_then(|o| o.lib.read().unwrap_or_else(|e| e.into_inner()).local(RIGHTS)) {
+                Ok(b) => b.and_then(|b| serde_json::from_slice(&b).ok()),
+                Err(e) => { eprintln!("movies: what one may do there does not read: {e}"); None }
+            })
             .unwrap_or_else(|| json!({ "shared": true, "ready": true, "read": true, "write": false }))
     }
 
@@ -459,7 +472,14 @@ impl MoviesExt for Device {
         let now = commonty_app_device::device::now() as i64;
         let what = action["do"].as_str().ok_or("say what to do")?;
         let held = || self.movies_rights_held(&space);
-        let home_now = |converts: bool, rights: Value| home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now, converts, rights);
+        let home_now = |converts: bool, rights: Value| {
+            let mut h = home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now, converts, rights);
+            // changes to a shared library that were not made: said once
+            h["refused"] = json!(crate::movies_waits::refused(self));
+            h
+        };
+        // a change to a shared library: here at once, there as soon as can be
+        let shared = |c: Change| crate::movies_waits::change(self, &space, &o, c);
         match what {
             "open" => {
                 let home = home_now(self.movies_converts(false), held());
@@ -589,7 +609,7 @@ impl MoviesExt for Device {
             }
             "trash" => {
                 let id = id_of(action, "id")?;
-                self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).trash(b, id, now))?;
+                if space == ME { o.lib.write().unwrap_or_else(|e| e.into_inner()).trash(&own, id, now)?; } else { shared(Change::Trash { id: id.into(), at: now })?; }
                 Ok(json!({ "ok": true }))
             }
             // what was removed from this library, by name and when
@@ -603,7 +623,10 @@ impl MoviesExt for Device {
             }
             "restore" => {
                 let id = id_of(action, "id")?;
-                self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).restore(b, id))?;
+                if space == ME { o.lib.write().unwrap_or_else(|e| e.into_inner()).restore(&own, id)?; } else {
+                    let when = o.lib.read().unwrap_or_else(|e| e.into_inner()).library().titles.get(id).and_then(|t| t.trashed);
+                    shared(Change::Restore { id: id.into(), when })?;
+                }
                 Ok(json!({ "ok": true }))
             }
             "rename" => {
@@ -611,19 +634,23 @@ impl MoviesExt for Device {
                 let year = action["year"].as_u64().and_then(|y| u32::try_from(y).ok());
                 let unmatched = action["unmatched"].as_bool().unwrap_or(false);
                 let id = id_of(action, "id")?.to_string();
-                self.with_movies(&space, true, |b, _| {
+                if space == ME {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_title(b, &id, |t| { t.name.clone_from(&name); t.year = year; t.unmatched = unmatched; t.tmdb = None; })?;
+                    m.change_title(&own, &id, |t| { t.name.clone_from(&name); t.year = year; t.unmatched = unmatched; t.tmdb = None; })?;
                     // asked again with the new name
-                    m.set_details(b, &id, Details { looked: 0, found: None })
-                })?;
+                    m.set_details(&own, &id, Details { looked: 0, found: None })?;
+                } else { shared(Change::Rename { id, name, year, unmatched })?; }
                 Ok(json!({ "ok": true }))
             }
             // episodes that came in as a show each, put under the one name
             "together" => {
                 let name = action["name"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.len() < 200).ok_or("say the name")?.to_string();
                 let videos: Vec<String> = action["videos"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-                let show = self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).together(b, &videos, &name))?;
+                let show = if space == ME { o.lib.write().unwrap_or_else(|e| e.into_inner()).together(&own, &videos, &name)? } else {
+                    let (show, named) = o.lib.read().unwrap_or_else(|e| e.into_inner()).joins(&videos, &name)?;
+                    shared(Change::Together { show: show.clone(), named, name, videos })?;
+                    show
+                };
                 Ok(json!({ "id": show }))
             }
             "still" => {
@@ -631,14 +658,19 @@ impl MoviesExt for Device {
                 let id = id_of(action, "id")?.to_string();
                 let jpeg = action["jpeg"].as_array().ok_or("no picture")?.iter().filter_map(|x| x.as_u64().and_then(|x| u8::try_from(x).ok())).collect::<Vec<u8>>();
                 if jpeg.len() < 4 || jpeg[..3] != [0xFF, 0xD8, 0xFF] || jpeg.len() > 2 << 20 { return Err("not a picture".into()); }
-                self.with_movies(&space, true, |b, _| {
+                let what = format!("still {id}");
+                if space == ME {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    let name = m.put_art(b, &format!("still {id}"), &jpeg)?;
-                    m.set_still(b, &id, &name)
-                })?;
+                    let name = m.put_art(&own, &what, &jpeg)?;
+                    m.set_still(&own, &id, &name)?;
+                } else {
+                    let art = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_here(&what, &jpeg)?;
+                    shared(Change::Still { id, art })?;
+                }
                 Ok(json!({ "ok": true }))
             }
             "goneSaid" => { o.lib.write().unwrap_or_else(|e| e.into_inner()).gone_said()?; Ok(json!({ "ok": true })) }
+            "refusedSaid" => { crate::movies_waits::said(self, action["n"].as_u64().map_or(0, |n| n as usize))?; Ok(json!({ "ok": true })) }
             "importState" => Ok(self.movies_import_state()),
             // a page said how the import ended
             "importSaid" => { mem(self, |m| m.importing.unsaid = false); Ok(json!({})) }
@@ -762,6 +794,15 @@ impl MoviesExt for Device {
         // files an import a lock stopped still has to add
         let waits = st["running"] == json!(false) && self.dir.join("movies").exists() && opened(self, ME).and_then(|o| pending(&o)).is_ok_and(|l| !l.is_empty());
         st["waiting"] = json!(waits);
+        // those of a shared library that is not reached are on their covers too
+        if waits {
+            let mut covers: Vec<(String, u64)> = Vec::new();
+            for j in opened(self, ME).and_then(|o| pending(&o)).unwrap_or_default().into_iter().filter(|j| j.space != ME) {
+                let len = std::fs::metadata(&j.path).map_or(0, |m| m.len());
+                match covers.iter_mut().find(|c| c.0 == j.name) { Some(c) => c.1 += len, None => covers.push((j.name, len)) }
+            }
+            st["adding"] = covers.into_iter().map(|(name, of)| json!({ "name": name, "of": of, "done": 0 })).collect();
+        }
         st
     }
 
@@ -896,7 +937,13 @@ impl MoviesExt for Device {
                 Ok::<_, String>(false)
             }));
             if res.is_err() && (!s.now() || self.movies_unlocked().is_err()) { return Ok(()); }
-            if res.is_err() && by_itself && !reached.get() {
+            // a shared library that nobody answers for is not the film's fault,
+            // and one that is no longer theirs is said in plain words
+            let theirs = if res.is_err() && space != ME && starts <= MOST_STARTS { Some(crate::movies_waits::may(self, &space)) } else { None };
+            let passes = res.as_ref().is_err_and(|e| commonty_app_device::away::for_now(e));
+            let waits = match &theirs { Some(Ok(true)) => passes || !reached.get(), Some(Err(_)) => true, _ => false };
+            let res = if matches!(theirs, Some(Ok(false))) { Err("you can no longer add films to this library".into()) } else { res };
+            if waits || res.is_err() && by_itself && space == ME && !reached.get() {
                 later.push(left.remove(0));
                 note(&|st| { st.total -= 1; st.adding.retain(|a| a.0 != name); });
                 continue;
@@ -918,6 +965,8 @@ impl MoviesExt for Device {
             });
         }
         note(&|st| { st.running = false; st.current.clear(); st.unsaid = by_itself && st.done > 0; });
+        if by_itself { self.tell_page("movies"); }
+        if later.iter().any(|j| j.space != ME) { crate::movies_waits::soon(self); }
         for space in spaces { self.movies_lookup(&json!({ "space": space })); }
         Ok(())
     }
@@ -1165,7 +1214,10 @@ pub(crate) fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     };
     // the person's own library where it always was; each organisation's beside it
     let cache = if space == ME { dir.join("cache") } else { dir.join("s").join(space) };
-    let lib = Arc::new(RwLock::new(Movies::open_with(&cache, *key, *fp_key, space, recent_cap(device))?));
+    let mut lib = Movies::open_with(&cache, *key, *fp_key, space, recent_cap(device))?;
+    // what was changed here and is not there yet is shown as it was changed
+    if space != ME { if let Err(e) = crate::movies_waits::of(device, space).and_then(|w| lib.set_waiting(w)) { eprintln!("movies: what waits for a shared library does not read: {e}"); } }
+    let lib = Arc::new(RwLock::new(lib));
     // a picture here goes only once its other copy is Stored on the boxes
     lib.read().unwrap_or_else(|e| e.into_inner()).set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
