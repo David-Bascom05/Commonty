@@ -19,7 +19,10 @@ let
   start = "/run/site/start.json";
 in
 {
-  imports = [ (modulesPath + "/profiles/minimal.nix") ];
+  imports = [
+    (modulesPath + "/profiles/minimal.nix")
+    (modulesPath + "/profiles/perlless.nix")
+  ];
   system.stateVersion = "26.05";
   networking = {
     hostName = "site";
@@ -29,12 +32,28 @@ in
     firewall.enable = false;
   };
   boot.initrd.systemd.enable = true;
+  boot.initrd.includeDefaultModules = false;
   boot.initrd.availableKernelModules = [
     "virtio_pci"
     "virtio_blk"
   ];
   boot.kernelModules = [ "vmw_vsock_virtio_transport" ];
   nix.enable = false;
+  # nobody works in it, and it is never changed: no shell's tools, no way to
+  # another user, no other system to switch to
+  system.switch.enable = false;
+  environment.corePackages = lib.mkForce [ ];
+  security.sudo.enable = false;
+  security.enableWrappers = false;
+  programs.fuse.enable = false;
+  programs.nano.enable = false;
+  programs.ssh.package = lib.mkForce pkgs.emptyDirectory;
+  boot.bcache.enable = false;
+  boot.kexec.enable = false;
+  boot.swraid.enable = false;
+  services.lvm.enable = false;
+  powerManagement.enable = false;
+  hardware.enableRedistributableFirmware = false;
   services.openssh.enable = false;
   services.getty.autologinUser = null;
   systemd.services."autovt@".enable = false;

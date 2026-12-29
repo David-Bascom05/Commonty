@@ -158,6 +158,9 @@ say so. The others need nothing.
   What the server writes is in the VM's memory and gone with it. The VM takes no
   connection before the server listens, which is how the box knows that it is
   up, and ends when the server does. What the server prints is kept nowhere yet.
+- **How large**: 380 MB, compressed, of which Node and its libraries are about
+  95 MB. Left out is what a server has no use for: tools for a person, ways to
+  become another user, and the kernel's modules for what such a VM has not.
 
 Tried on small apps of all five kinds: the workflow's own steps, the archive
 unpacked elsewhere, the server started from it alone. First answers came within

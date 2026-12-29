@@ -14,6 +14,7 @@ setTimeout(() => http.createServer((q, r) => {
     port: process.env.PORT, node: process.version.split('.')[0], nets: Object.keys(os.networkInterfaces()),
     disk: tries(() => fs.readdirSync('/dev/disk')), raw: tries(() => fs.openSync('/dev/vda')),
     system: tries(() => fs.writeFileSync('/etc/passwd', '')), own: tries(() => fs.writeFileSync('kept', 'x')),
+    tool: tries(() => require('child_process').execFileSync('./tool')),
   }));
 }).listen(process.env.PORT, 'localhost'), 5000);
 """
@@ -39,6 +40,7 @@ def disk(start, files):
             i.size = len(text)
             # an archive names whoever built it: here they are nobody
             i.uid = i.gid = 0
+            i.mode = 0o755
             t.addfile(i, io.BytesIO(text.encode()))
     archive = packed.getvalue()
     head = json.dumps({"deployment": "ab" * 32, "start": start, "size": len(archive)}).encode()
@@ -50,7 +52,15 @@ def disk(start, files):
     os.environ["COMMONTY_SITE_DISK"] = path
 
 
-disk({"folder": "web app", "command": "WORD='two words' node server.js"}, {"web app/server.js": SERVER})
+# started as most are, by npm, with a program of a package's beside it
+disk(
+    {"folder": "web app", "command": "npm start"},
+    {
+        "web app/server.js": SERVER,
+        "web app/package.json": json.dumps({"scripts": {"start": "WORD='two words' node server.js"}}),
+        "web app/tool": "#!/usr/bin/env node\nprocess.stdout.write('a tool')",
+    },
+)
 site.start()
 
 with subtest("nothing is taken before the server listens"):
@@ -64,6 +74,7 @@ with subtest("the server answers over the VM's own way in"):
     site.wait_for_unit("site-channel.socket")
     said = json.loads(site.succeed("python3 /tmp/ask.py '/a?b=c'"))
     t.assertEqual(said["url"], "/a?b=c")
+    t.assertEqual(said["tool"], "a tool")
     t.assertEqual((said["folder"], said["word"], said["port"], said["node"]), ("/srv/site/web app", "two words", "3000", "v24"))
 
 with subtest("it is an ordinary user's and reaches what is its own"):
