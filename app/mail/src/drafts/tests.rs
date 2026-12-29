@@ -214,3 +214,14 @@ fn a_second_window_is_told_and_overwrites_nothing() {
     assert_eq!(saved(&at, "other", None), Err(NotSaved::Changed));
     assert_eq!(texts(&a), ["one two"]);
 }
+
+// a forward locked before its files were in: the draft names the message they
+// are of, until it is saved with them; one of an older version names none
+#[test]
+fn a_draft_whose_files_are_missing_says_so_until_they_are_in() {
+    let whole = |files_of: Option<&str>| serde_json::to_value(DraftText { subject: "Fwd: x".into(), files_of: files_of.map(Into::into), ..Default::default() }).unwrap();
+    assert_eq!(whole(Some("2"))["filesOf"], "2");
+    assert!(whole(None).get("filesOf").is_none(), "saved as before");
+    let old: DraftText = serde_json::from_str(r#"{"to":"bob","subject":"s","body":"b","files":[]}"#).unwrap();
+    assert_eq!(old.files_of, None);
+}

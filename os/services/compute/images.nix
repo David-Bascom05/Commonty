@@ -7,12 +7,16 @@
 # Ready images are <os>.qcow2 in `dir`; the compute service copies one into
 # its own state the first time a computer is made from it, so the one
 # before can go once the next is in.
+# A new game server only ever gets the pinned revision's image: one of before
+# may not start with the runner this release expects, so at boot it is taken
+# away (pinned.nix) and the box has no games image until the new one is built.
 { config, lib, pkgs, ... }:
 let
   cfg = config.commonty.compute;
   b = cfg.imageBuild;
   system = pkgs.stdenv.hostPlatform.system;
   say = import ../images/say.nix;
+  pinned = import ./pinned.nix;
   # os: the flake check that builds it, and the disk it may take (GiB)
   known = {
     nixos = { attribute = "compute-image-nixos"; disk = 8; };
@@ -23,6 +27,7 @@ let
   script = pkgs.writeShellApplication {
     name = "commonty-compute-images";
     runtimeInputs = with pkgs; [ nix coreutils findutils jq ];
+    excludeShellChecks = [ "SC2317" "SC2329" ];
     text = ''
       # never fails the unit: no image yet only means no computers placed here
       rev=${toString b.revision}
@@ -30,6 +35,7 @@ let
       roots=$dir/roots
       mkdir -p "$roots"
       ${say "computers"}
+      ${pinned}
       for entry in ${wanted}; do
         IFS=: read -r os attribute disk <<< "$entry"
         read -r size avail < <(df --output=size,avail -B1G /nix | tail -1)
@@ -55,6 +61,7 @@ let
           continue
         fi
         if [ "$new" = "$old" ] && [ -e "$dir/$os.qcow2" ]; then
+          built "$os"
           say "$os" ready
           unlink "$roots/$os.next"
           continue
@@ -69,6 +76,7 @@ let
         unlink "$roots/$os.next"
         ln -sfn "$(readlink -f "$new/$os.qcow2")" "$dir/$os.qcow2.new"
         mv -T "$dir/$os.qcow2.new" "$dir/$os.qcow2"
+        built "$os"
         echo "$os: ready, $new"
         say "$os" ready
         # the one before: the computers made from it have their own copy
@@ -76,6 +84,23 @@ let
           NIX_REMOTE=local nix-store --delete "$old" || true
         fi
       done
+    '';
+  };
+  check = pkgs.writeShellApplication {
+    name = "commonty-compute-images-pinned";
+    runtimeInputs = with pkgs; [ coreutils jq ];
+    # the shared functions are not all called here
+    excludeShellChecks = [ "SC2317" "SC2329" ];
+    text = ''
+      rev=${toString b.revision}
+      dir=${b.dir}
+      ${say "computers"}
+      ${pinned}
+      if unpinned games; then
+        # it has none ready any more (kept)
+        if [ -e "$builds/computers-games.ready" ]; then unlink "$builds/computers-games.ready"; fi
+        say games waiting "this release's image is not built yet"
+      fi
     '';
   };
 in
@@ -123,6 +148,18 @@ in
         CPUQuota = "${toString (100 * b.cpus)}%";
         MemoryHigh = "${toString b.memoryGiB}G";
         MemoryMax = "${toString (b.memoryGiB + 1)}G";
+      };
+    };
+    systemd.services.commonty-compute-images-pinned = lib.mkIf (lib.elem "games" b.images) {
+      description = "Offer new game servers only the pinned revision's image";
+      wantedBy = [ "multi-user.target" ];
+      # both read which images there are
+      before = [ "commonty-control.service" "commonty-compute.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        # "-": as the builder's
+        ExecStart = "-${lib.getExe check}";
       };
     };
     systemd.timers.commonty-compute-images = {

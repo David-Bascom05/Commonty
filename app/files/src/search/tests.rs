@@ -109,8 +109,9 @@ fn texts_damaged_on_the_disk_are_read_again_from_their_files() {
     let last = raw.len() - 1;
     raw[last] ^= 1;
     std::fs::write(file(&d), &raw).unwrap();
-    assert_eq!(names(&d, "garden"), [""; 0]);
+    // nothing, or the file already where it was read anew while this looked
     within("not read again", || names(&d, "garden") == ["notes.txt"]);
+    assert_ne!(std::fs::read(file(&d)).unwrap(), raw);
     // the file gone altogether, before the next unlock
     d.lock(Why::Asked);
     std::fs::remove_file(file(&d)).unwrap();

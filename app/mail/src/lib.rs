@@ -10,7 +10,18 @@ mod fetchers;
 mod lists;
 pub mod mail;
 mod mail_here;
+mod old;
+mod opened;
+mod outside;
+mod folders;
+mod labels;
+mod later;
+mod rules;
+mod said;
+mod server;
 mod records;
+mod send;
+mod signature;
 mod texts;
 mod words;
 
@@ -30,6 +41,14 @@ impl commonty_app_device::hooks::Service for Mail {
     // the list it last read is in core's saves, the sitting's; a message's
     // files being written are the device's, gone with its client
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
+    fn revoked(&self, device: &commonty_app_device::device::Device) {
+        texts::remove(device);
+        opened::remove(device);
+    }
+    // another device deleted some, or marked them as spam
+    fn after_sync(&self, device: &commonty_app_device::device::Device) {
+        opened::look(device);
+    }
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);
     }
@@ -37,6 +56,6 @@ impl commonty_app_device::hooks::Service for Mail {
         mail_here::kept_files(device, id)
     }
     fn texts(&self, device: &commonty_app_device::device::Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> {
-        asked::texts(device, wanted, take)
+        said::texts(device, wanted, take)
     }
 }
