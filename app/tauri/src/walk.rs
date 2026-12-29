@@ -5296,7 +5296,7 @@ fn desktop() -> Vec<Step> {
         s("TranslateHome", "__w.click('c-header .home')", ".home-page .app[data-key=translate]"),
         s("TranslateOpen", "__w.click('.apps .app[data-key=translate]')", "=/^Translation files: 3\\.5 MB to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
         // phrases, with nothing downloaded yet
-        s("TranslatePhrases", "__w.click('.tr-screen c-button button', 'Phrases')", "=document.querySelectorAll('.tr-row').length === 19 && document.querySelector('.tr-row').textContent === 'Hello.你好。'"),
+        s("TranslatePhrases", "__w.click('.tr-screen c-button button', 'Phrases')", "=document.querySelectorAll('.tr-row').length === 25 && document.querySelector('.tr-row').textContent === 'Hello.你好。'"),
         s("TranslatePhrase", "__w.click('.tr-row', 'Thank you.谢谢。')", "=document.querySelector('.tr-phrase:not([hidden]) .tr-means.turned')?.textContent === '谢谢。'"),
 // this phone has an English voice and no Mandarin one: said why, with the way to add it
         s("TranslatePhraseNoVoice", "__w.click('.tr-say button')", "=document.querySelector('.tr-phrase .tr-phrase:not([hidden]) c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-phrase .tr-phrase button')].some((b) => b.textContent === 'Voice settings')"),

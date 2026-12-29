@@ -1184,7 +1184,7 @@ fn every_language_of_typed_text_has_the_phrases_and_is_known_to_the_phones_voice
         assert!(known.contains(&format!("\"{}\"", t.code)), "{}", t.code);
         let line = phrases.lines().find_map(|l| l.trim().strip_prefix(&format!("{}: ", t.code))).expect(t.code);
         let all: Vec<String> = serde_json::from_str(line.trim_end_matches(',')).unwrap();
-        assert_eq!(all.len(), 19, "{}", t.code);
+        assert_eq!(all.len(), 25, "{}", t.code);
         assert!(all.iter().all(|p| !p.trim().is_empty() && p.chars().count() <= 60), "{}", t.code);
     }
 }
