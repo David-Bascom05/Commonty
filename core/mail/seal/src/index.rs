@@ -30,6 +30,9 @@ pub const ARCHIVED: &str = " archived";
 /// archive, its spam mark, its labels), so that taking this off puts it back
 /// where it was. A version that does not know it shows the message there still
 pub const TRASHED: &str = " trash";
+/// The same for one with a star, which stays where it is. A version that does
+/// not know it lists it as a label
+pub const STARRED: &str = " starred";
 
 /// What `checks.dmarc` holds of unverified mail that a device of `from` signed
 /// which has since been removed from their account: nobody else vouches for it.
@@ -174,6 +177,10 @@ impl Entry {
         self.labels.iter().any(|l| l == TRASHED)
     }
 
+    pub fn starred(&self) -> bool {
+        self.labels.iter().any(|l| l == STARRED)
+    }
+
     /// Which of the person's `folders` it is filed in: archived, under the
     /// folder's name as a label, which an older app shows it as. One at most:
     /// two devices filing it at once leave it in the first by name
@@ -208,7 +215,8 @@ impl Entry {
         }
         // what the member sent is no spam, whatever was marked of it
         (self.spam == Some(true) && !self.sent) == f.spam
-            && (f.everywhere || self.sent == f.sent)
+            // (what the member sent can have a star, and stands with the rest)
+            && (f.everywhere || self.sent == f.sent || f.label.as_deref() == Some(STARRED))
             // one label's or one address's mail is all of it
             && (f.everywhere || f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || (self.archived() == f.archived && !(f.archived && self.folder(&f.folders).is_some())))
     }

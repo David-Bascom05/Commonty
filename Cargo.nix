@@ -8022,6 +8022,10 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-web";
+            packageId = "commonty-web";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }

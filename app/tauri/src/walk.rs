@@ -18,6 +18,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 static SNOOZED: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+static STARRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static SIGNED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -26,6 +27,20 @@ static LOADED: AtomicBool = AtomicBool::new(false);
 pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
 }
+
+/// Where the walk's printer writes, as nobody answers a dialog there
+#[cfg(target_os = "linux")]
+pub fn prints_to() -> Option<std::path::PathBuf> {
+    (on() && !ASKS.load(Ordering::SeqCst)).then(|| std::env::temp_dir().join(format!("commonty-walk-{}.pdf", std::process::id())))
+}
+
+/// The page on its way to paper: the walk has no sitting to keep it in
+#[cfg(desktop)]
+pub static PRINTS: std::sync::Mutex<crate::print::Waits> = std::sync::Mutex::new(crate::print::Waits::none());
+
+/// The walk has the system's dialog open, to see it called off
+#[cfg(target_os = "linux")]
+static ASKS: AtomicBool = AtomicBool::new(false);
 
 pub fn start() {
     if !std::env::args().any(|a| a == "--walk") {
@@ -334,6 +349,7 @@ fn entries() -> Vec<Value> {
     .enumerate()
     .map(|(i, mut e)| {
         e["start"] = json!(words.get(i).unwrap_or(&""));
+        e["starred"] = json!(STARRED.lock().unwrap().iter().any(|id| e["id"] == id.as_str()));
         // the third is the answer in a conversation
         if i == 2 {
             e["conversation"] = json!(["t1", "m3"]);
@@ -353,6 +369,7 @@ fn entries() -> Vec<Value> {
 // the shop's mail as it arrives, shown the way the inbox shows any HTML mail
 fn shop_mail() -> String {
     "From: Hardware Store <orders@store.example>\r\nTo: shopping.k7d2@commonty.org\r\nSubject: Your order has shipped\r\n\
+     List-Unsubscribe: <https://store.example/unsubscribe/8812>\r\n\
      MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
      <div style=\"font-family:sans-serif\"><a href=\"https://store.example/track/8812\">Track your package</a>\
      <h2>STORE</h2><img src=\"https://track.store.example/open.gif\">\
@@ -372,6 +389,7 @@ fn sent_outside() -> Value {
 
 fn opened(id: &str) -> Result<Value, String> {
     let e = entries().into_iter().chain([sent_outside()]).find(|e| e["id"] == id).ok_or("no such message")?;
+    let (mut unsubscribe, mut pictures) = (None, 0);
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
             "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
@@ -386,6 +404,8 @@ fn opened(id: &str) -> Result<Value, String> {
         ),
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
+            unsubscribe = shown.unsubscribe;
+            pictures = shown.remote.len();
             (shown.text, shown.html, shown.links, shown.blocked, json!([]))
         }
         "m3" => {
@@ -409,7 +429,7 @@ fn opened(id: &str) -> Result<Value, String> {
     }
     let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "pictures": pictures, "conversation": earlier,
         "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
         "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
@@ -914,6 +934,15 @@ fn mail(action: Value) -> Result<Value, String> {
             *ruled() = vec![rule];
             Ok(json!({ "id": "r1" }))
         }
+        // (each is the sun)
+        "pictures" => {
+            use base64::Engine;
+            let raw = shop_mail();
+            let sun = message::picture(&base64::engine::general_purpose::STANDARD.decode(SUN).unwrap()).unwrap();
+            let came = message::show(raw.as_bytes()).remote.into_iter().map(|url| (url, sun.clone())).collect();
+            let shown = message::show_with(raw.as_bytes(), &came);
+            Ok(json!({ "html": shown.html, "blocked": shown.blocked, "came": came.len() }))
+        }
         "ruleRemove" => {
             ruled().clear();
             Ok(json!({ "ok": true }))
@@ -960,6 +989,7 @@ fn mail(action: Value) -> Result<Value, String> {
                     }
                     (until.is_some() == (f["snoozed"] == true)).then_some(e)
                 })
+                .filter(|e| f["label"] != " starred" || e["starred"] == true)
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
@@ -1020,9 +1050,45 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
+        // on paper through its own window and the web view's print call, into
+        // a file: over once that is written and the window gone
+        #[cfg(target_os = "linux")]
+        "print" => {
+            use commonty_app_core::message::{print_page, show};
+            let lines: String = (0..140).map(|n| format!("<p>Line {n} of a long letter that somebody prints, with <b>words</b> in it</p>")).collect();
+            // the whole of it in one row of a table, as shops write
+            let raw = format!("From: a@b.example\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<table width=\"100%\"><tr><td align=\"center\"><table width=\"600\"><tr><td><h2>Part one</h2>{lines}<img src=\"https://t.example/a.png\"></td></tr><tr><td><h2>Part two</h2>{lines}</td></tr></table></td></tr></table>");
+            let when = action["when"].as_str().unwrap_or_default().to_string();
+            let (app, file) = (APP.get().ok_or("no app")?, prints_to().ok_or("no walk")?);
+            let _ = std::fs::remove_file(&file);
+            let page = print_page("Your order", &[("From", "Store <orders@store.example>".into()), ("Date", when)], &show(raw.as_bytes()));
+            let until = |what: &str, holds: &dyn Fn() -> bool| {
+                let end = std::time::Instant::now() + Duration::from_secs(20);
+                while !holds() {
+                    if std::time::Instant::now() > end { return Err(format!("printing: {what}")); }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(())
+            };
+            let open = || { use tauri::Manager; app.webview_windows().keys().any(|l| crate::print::is_one(l)) };
+            crate::print::start(app, page.clone(), None)?;
+            until("the window stays", &|| !open())?;
+            if !std::fs::read(&file).map_err(|e| format!("printing: no file: {e}"))?.starts_with(b"%PDF") {
+                return Err("printing: no PDF".into());
+            }
+            // and as at a lock, with the system's dialog open: both are gone
+            ASKS.store(true, Ordering::SeqCst);
+            crate::print::start(app, page, None)?;
+            until("no dialog", &crate::print::asking)?;
+            crate::print::close(app);
+            until("the dialog stays", &|| !crate::print::asking() && !open())?;
+            ASKS.store(false, Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        }
         // m1's file with text
         "look" => Ok(json!({ "name": "backup.py", "size": 700, "text": crate::walk_files::text("backup.py") })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
+        "saveAll" => Ok(json!({ "files": 5 })),
         "attach" | "attachDropped" | "attachPasted" | "forward" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1, "sends": text["sends"] })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
@@ -1038,6 +1104,13 @@ fn mail(action: Value) -> Result<Value, String> {
             all.retain(|(i, _)| *i != id);
             all.push((id, action["text"].clone()));
             Ok(json!({ "stamp": "1" }))
+        }
+        "star" => {
+            STARRED.lock().unwrap().retain(|id| !action["ids"].as_array().into_iter().flatten().any(|i| i == id.as_str()));
+            if action["on"] == true {
+                STARRED.lock().unwrap().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
+            }
+            Ok(json!({ "ok": true }))
         }
         "label" => {
             labelled().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
@@ -1705,6 +1778,36 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
     }
 }
 
+/// `WALK_JUMPS=n`: n jumps of the film WALK_MOVIE names (walk_jumps.js), for
+/// tests/movies/jumps.py, which reads the screen meanwhile (WALK_JUMPS_HAND:
+/// and presses the keys and the mouse). Ends the walk: 0
+/// when they were made, 3 when the page stopped answering.
+fn jumps(win: &tauri::WebviewWindow, n: u32) {
+    let _ = win.eval(include_str!("walk_jumps.js").replace("HAND", if std::env::var_os("WALK_JUMPS_HAND").is_some() { "true" } else { "false" }).replace("EDGE", if std::env::var_os("WALK_JUMPS_EDGE").is_some() { "true" } else { "false" }).replace("JUMPS", &n.to_string()));
+    let start = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval("window.__TAURI__.core.invoke('set_setting', { name: 'walk-step', value: window.__jumps?.done ? 'jumps-done' : 'jumps-going' })");
+        let said = {
+            let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+            let t = std::time::Instant::now();
+            while seen.is_none() && t.elapsed() < Duration::from_secs(25) {
+                seen = STEP.1.wait_timeout(seen, Duration::from_secs(25)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+            seen.clone()
+        };
+        match said.as_deref() {
+            None => {
+                eprintln!("walk: jumps not reported after {} s: the page stopped answering", start.elapsed().as_secs());
+                crate::testexit::end(3);
+            }
+            Some("jumps-done") => crate::testexit::end(0),
+            _ => {}
+        }
+    }
+}
+
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
 struct Step {
@@ -1815,13 +1918,15 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
 // process's main-thread CPU time a frame (walkCpu) and the frames' gaps
 // What the steps of "a conversion asked for ahead" use (PlayerPrepared*): counting the conversions
 // the walk's device runs, resting the pointer on the bar, jumping, opening the film again
+// `away`: a place not loaded, nor one the film comes to by itself (it loads 30
+// seconds ahead: 0:20 was loaded a moment later, and nothing was made ready for it)
 const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTimeout(r, ms)),\
   async until(f, most) { const t0 = performance.now(); while (!await f() && performance.now() - t0 < most) await this.wait(30); },\
   resting(n) { return this.until(async () => (await this.counts()).running >= n, 1500); },\
   ask: (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }),\
   counts() { return this.ask({ do: 'convertCounts' }); },\
   bar: () => document.querySelector('.mv-player .mv-seek'),\
-  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10 && Math.abs(t - not) > 20) ?? 170; },\
+  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && (t < v.currentTime - 10 || t > v.currentTime + 40) && Math.abs(t - not) > 20) ?? 170; },\
   rest(to) { const bar = this.bar(), r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / __mv.v().duration) * r.width, clientY: r.top + 4 })); },\
   go(to) { const bar = this.bar(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); },\
   async landed(to, most = 8000) { const v = __mv.v(), t0 = performance.now(); while (performance.now() - t0 < most) { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - to) < 3) return performance.now() - t0; await this.wait(30); } return -1; },\
@@ -2044,12 +2149,19 @@ fn desktop() -> Vec<Step> {
         s("MailLetGo", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep')?.textContent.startsWith('Download') && !document.querySelector('.folders c-keep.kept')"),
         s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body .ownemoji')?.naturalWidth === 32 && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail in the viewer every app has; leaving Mail lets go of it
+        s("MailSaveAll", "__w.click('.files .save-all button', 'Save all')", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Saved 5 files'))"),
         s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.file-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.fv-bar .name')?.textContent === 'lease.pdf' && document.querySelector('.fv-bar .count').textContent === '2 of 5' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Print,More'"),
         // what is read in a mail can stand side by side too, and nothing under More changes it
         s("MailPdfTwo", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__two = null; const more = async () => { [...document.querySelectorAll('.pdfv-tools button')].find((x) => x.offsetWidth && x.ariaLabel === 'More').click(); await wait(200); return [...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join('|'); }, p = document.querySelector('.pdfv-pages'); const seen = [await more()]; __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two, p.children[0].offsetTop === p.children[1].offsetTop); await more(); __w.click('.c-menu button', 'Two pages side by side'); await wait(400); seen.push(p.dataset.two); window.__two = seen; window.__note = JSON.stringify(seen); })()", "=window.__two && window.__two[0].startsWith('Two pages side by side|Small pages at the side|Measure|Full screen') && window.__two[0].split('|').length === 4 && window.__two.slice(1).join() === 'pair,true,'"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
-        s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
+        s("MailLeave", "__w.click('.sender c-button button', 'Unsubscribe')", "=document.querySelector('.ask-open .host')?.textContent === 'store.example'"),
+        // on paper: the menu's Print, and it is said when the file is there
+        s("MailPrint", "(() => { window.__paper = null; const core = window.__TAURI__.core, was = core.invoke; core.invoke = (n, a) => { const r = was(n, a); if (a?.action?.do === 'print') { core.invoke = was; r.then(() => window.__paper = 'yes', (e) => window.__paper = String(e)); } return r; }; __w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Print'), 500); })()", "=(window.__note = window.__paper) === 'yes'"),
+        s("MailBlock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Block sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('orders@store.example is blocked'))"),
+        s("MailUnblock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Unblock sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('is no longer blocked'))"),
+        s("MailPictures", "__w.click('.mail-pictures button', 'Show pictures')", "=!document.querySelector('.mail-pictures') && document.querySelector('#mail-html').srcdoc.includes('data:image/png;base64,')"),
+        s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", "=document.querySelector('.ask-open .host')?.textContent === 'commonty.org'"),
         s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
         // a conversation: one row with its number, the earlier message above
         still("MailConversation", "__w.click('.mail .msg', 'Box is plugged in')", "=[...document.querySelectorAll('.mail .msg .many')].map((n) => n.textContent).join() === '2' && document.querySelector('.turn-head')?.textContent.includes('Did the box arrive?')", "MailLink opened it: a click on the open message keeps it"),
@@ -2075,6 +2187,9 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast:last-child button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        s("MailStarred", "__w.click('.mail .msg .star', ''); setTimeout(() => __w.click('.folder', 'Starred'), 500)", "=document.querySelector('.list-head h1').textContent === 'Starred' && document.querySelectorAll('.mail .msg').length === 1 && Boolean(document.querySelector('.mail .msg .star.lit'))"),
+        s("MailUnstarred", "__w.click('.mail .msg .star.lit', '')", "=document.querySelector('.mail c-empty')?.textContent.includes('Nothing starred')"),
+        s("MailStarredBack", "__w.click('.folder', 'Inbox')", "=document.querySelectorAll('.mail .msg').length === window.__n && !document.querySelector('.mail .msg .star.lit')"),
         s("MailSnoozed", "window.__n = document.querySelectorAll('.mail .msg').length; document.querySelector('.mail .msg .pick').click(); setTimeout(() => { __w.click('.pick-bar button[aria-label=More]'); setTimeout(() => { __w.click('.c-menu button', 'Snooze'); setTimeout(() => __w.click('.c-menu button', 'Tomorrow'), 300); }, 300); }, 300); setTimeout(() => __w.click('.folder', 'Snoozed'), 1500)", "=document.querySelectorAll('.mail .msg').length === 1 && document.querySelector('.mail .msg .time').textContent.startsWith('Tomorrow') && document.querySelector('.mail h1').textContent === 'Snoozed'"),
         s("MailSnoozeUndo", "__w.click('.c-toast:last-child button', 'Undo'); setTimeout(() => __w.click('.folder', 'Inbox'), 500)", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         // two dragged into a folder, seen there, and moved back by its menu
@@ -2103,8 +2218,9 @@ fn desktop() -> Vec<Step> {
         // the person's own emoji: offered first, put at the cursor, drawn under the text
         // (in one step: the picker closes when the window loses the focus)
         s("MailEmoji", "(async () => { const p = document.createElement('canvas'); p.width = p.height = 64; const c = p.getContext('2d'); c.fillStyle = '#c33'; c.beginPath(); c.arc(32, 32, 26, 0, 7); c.fill(); await window.__TAURI__.core.invoke('emoji', { action: { do: 'add', name: 'mail_ball', base64: p.toDataURL('image/png').split(',')[1] } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); __w.click('.compose .foot button', 'Emoji'); const go = (n) => { const b = document.querySelector('.icopick section[aria-label=Yours] .ico[title=mail_ball]'); if (b?.querySelector('img')) b.click(); else if (n) setTimeout(() => go(n - 1), 60); }; go(60); })()", "=!document.querySelector('.icopick') && document.querySelector('.compose textarea').value === ':mail_ball:' && document.querySelector('.pictured .ownemoji')?.naturalWidth === 64"),
-        // typed, left for Home, and Mail brings it back where it was
-        s("MailDraftKept", "{ const t = document.querySelector('.compose textarea'); t.value = 'half a sentence'; t.dispatchEvent(new Event('input')); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600) }", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
+        // typed, left for Home, and Mail brings it back where it was (and the
+        // emoji of the step before is gone: other apps' steps count theirs)
+        s("MailDraftKept", "(async () => { const { invoke } = window.__TAURI__.core; for (const e of (await invoke('emoji', { action: { do: 'list' } })).emoji) if (e.name === 'mail_ball') await invoke('emoji', { action: { do: 'remove', id: e.id } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); })(); __w.type('.compose textarea', 'half a sentence'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
         // discarded, and taken back
         s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast:last-child button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
@@ -2564,12 +2680,12 @@ fn desktop() -> Vec<Step> {
         s("PlayerWake", r#"window.__slept = false; (async () => { while (!__mv.p().classList.contains('idle')) await new Promise((r) => setTimeout(r, 50)); window.__slept = true; __mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })); })()"#,
             r#"=window.__slept && !__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1'"#),
         s("PlayerClickPause", r#"(() => { window.__mvAt = performance.now(); __mv.v().click(); })()"#,
-            r#"=performance.now() - window.__mvAt > 3600 && __mv.v().paused && __mv.p().classList.contains('paused') && !__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-big')).display !== 'none' && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1' && __mv.b('Play').querySelector('.i-play')"#),
+            r#"=performance.now() - window.__mvAt > 3600 && __mv.v().paused && __mv.p().classList.contains('paused') && !__mv.p().classList.contains('idle') && document.querySelector('.mv-big').checkVisibility({ opacityProperty: true, visibilityProperty: true }) && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1' && __mv.b('Play').querySelector('.i-play')"#),
         // a play from elsewhere (a player readied ahead starting, a stream
         // begun again) does not undo the person's pause
         s("PlayerPauseHolds", r#"(() => { window.__mvT = __mv.v().currentTime; __mv.v().play().catch(() => {}); })()"#,
             r#"=__mv.v().paused && Math.abs(__mv.v().currentTime - window.__mvT) < 0.3 && __mv.p().classList.contains('paused')"#),
-        s("PlayerClickPlay", "document.querySelector('.mv-big').click()", r#"=!__mv.v().paused && !__mv.p().classList.contains('paused') && getComputedStyle(document.querySelector('.mv-big')).display === 'none'"#),
+        s("PlayerClickPlay", "document.querySelector('.mv-big').click()", r#"=!__mv.v().paused && !__mv.p().classList.contains('paused') && !document.querySelector('.mv-big').checkVisibility({ opacityProperty: true, visibilityProperty: true })"#),
         // Space pauses whatever control was last used, never presses it again
         s("PlayerSpaceOnButton", r#"(() => { const b = __mv.b('On 10 seconds'); b.focus(); window.__mvT = __mv.v().currentTime; b.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); })()"#,
             r#"=__mv.v().paused && Math.abs(__mv.v().currentTime - window.__mvT) < 3"#),
@@ -2639,11 +2755,58 @@ fn desktop() -> Vec<Step> {
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
             r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
+        // the same jumps, by the picture people see. The limits stand just above the slowest middle time in
+        // three runs, each row at least as fast as the player before it was, by the same clock
+        s("PlayerJumpSeen", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+            // the first moment the place asked for stands on top: the page's copy of it over the
+            // film, or the film itself where nothing lies over it; then the frame that has it is
+            // made and handed on (a message sent from a frame's callback comes after the frame)
+            const draw = CanvasRenderingContext2D.prototype.drawImage; let look = null;
+            CanvasRenderingContext2D.prototype.drawImage = function (...a) { const r = draw.apply(this, a); if (this.canvas.className === 'mv-before') look?.(true); return r; };
+            const jump = (act, target) => new Promise((done) => {
+              const t0 = performance.now(), near = (t) => Math.abs(t - target) < 2.5; let told = false;
+              const end = () => { if (!look) return; look = null; clearTimeout(late); const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); done(performance.now() - t0); }; requestAnimationFrame(() => port2.postMessage(0)); };
+              const late = setTimeout(() => { look = null; done(6000); }, 6000);
+              look = (copied) => { const over = document.querySelector('.mv-player .mv-before'), lies = over && !over.hidden; if (!v.seeking && near(v.currentTime) && (lies ? copied : told)) end(); else if (told && look) requestAnimationFrame(() => look?.(false)); };
+              const frame = (_, f) => { if (near(f.mediaTime)) { told = true; look?.(false); } else if (look) v.requestVideoFrameCallback(frame); };
+              act(); v.requestVideoFrameCallback(frame);
+              // (and the clock says the place at once)
+              const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (Math.abs(m * 60 + s - target) > 1.5) (window.__seenClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); });
+            const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+            const out = {};
+            const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
+            const log = (name, ms, to) => (window.__seenLog ??= []).push(`${name}: ${ms} (to ${to.toFixed(1)}, at ${v.currentTime.toFixed(1)})${name === 'far forward' ? (window.__seenFarStages = JSON.stringify(window.__movies.stages ?? {}), '') : ''}${ms > 1500 ? ' ' + (window.__movies.trace ?? []).slice(-16).join(' | ') : ''}`);
+            // three rounds, each from a place of its own that nothing has loaded: on to it
+            // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
+            // far on (past it), and the bar back to the place it was (what was played)
+            const times = { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            // (the film is three minutes: a third round has no place of its own left to go far to)
+            for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
+              await jump(bars(origin), origin); await pause(1800);
+              const o = v.currentTime;
+              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              if (away === null) continue;
+              // the pointer rests on the bar where it will click: the stream is begun ahead
+              const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
+              await pause(700); to = away; ms = Math.round(await jump(bars(to), to)); times['far forward'].push(ms); log('far forward', ms, to);
+              await pause(1200); const o2 = v.currentTime, w2 = Math.max(5, o2 - 40); rest(w2); await pause(1200); ms = Math.round(await jump(bars(w2), w2)); times['far after resting'].push(ms); log('far after resting', ms, w2);
+              await pause(1200); to = o; ms = Math.round(await jump(bars(o), o)); times['far back'].push(ms); log('far back', ms, to);
+            }
+            for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
+            window.__seens = out; CanvasRenderingContext2D.prototype.drawImage = draw; } catch (e) { window.__seenErr = String(e); } })()"#,
+            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 170, 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
         s("PlayerVolume", r#"(() => { const r = document.querySelector('.mv-volume'); r.value = '0.4'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); })()"#,
             r#"=!__mv.v().muted && Math.abs(__mv.v().volume - 0.4) < 0.01 && document.querySelector('.mv-sound .i-sound') && __mv.b('Mute')"#),
+        // nobody chose captions yet: the film's own stand on the picture by themselves
+        s("PlayerCaptionsShow", "(() => { const v = __mv.v(); v.currentTime = window.__capAt = Math.floor(v.currentTime / 2) * 2 + 4.5; })()",
+            // (a line stands from each even second for 1.8 s, numbered by it)
+            r#"=(() => { const at = __mv.v().currentTime, line = document.querySelector('.mv-subs')?.textContent; window.__note = `shows "${line}" at ${at.toFixed(2)}, sent to ${window.__capAt}`; return at >= window.__capAt && __mv.b('Subtitles').ariaPressed === 'true' && line === `eng line ${Math.floor(at / 2)}`; })()"#),
         // the film's own subtitles: a menu of its languages (no other
         // button), one chosen shows on the picture, and the sound goes on
         s("PlayerSubtitles", r#"(async () => { const v = __mv.v(); window.__mvSound = [v.muted, v.volume, v.webkitAudioDecodedByteCount ?? -1]; window.__mvCue = null; __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); const items = [...document.querySelectorAll('.mv-menu .item')]; window.__mvItems = items.map((i) => i.textContent).join(', '); items.find((i) => i.textContent === 'English').click(); const ask = (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }); const t = await ask({ do: 'title', id: '00000000000000000000000000000009' }); const n = t.videos[0].subs.indexOf('eng'); const r = await ask({ do: 'subtitle', video: t.videos[0].id, n }); const at = v.currentTime; const cue = r.vtt.split('\n\n').map((b) => b.split('\n')).filter((l) => l[0].includes('-->')).map((l) => ({ from: l[0].split(' --> ')[0].split(':').reduce((a, x) => a * 60 + Number(x), 0), text: l[1] })).find((c) => c.from > at + 4); __mv.b('Pause').click(); v.currentTime = cue.from + 0.3; window.__mvCue = cue.text; })().catch((e) => window.__errors.push('walk: ' + e))"#,
@@ -2717,8 +2880,12 @@ fn desktop() -> Vec<Step> {
             r#"=(() => { const r = window.__keys; if (!r) return false; window.__note = JSON.stringify(r); return !r.error && r.l > 8.5 && r.l < 12 && r.j < -7.5 && r.j > -11.5 && Math.abs(r.five - 0.5) < 0.04 && Math.abs(r.two - 0.2) < 0.04 && Math.abs(r.up - 0.05) < 0.011 && Math.abs(r.down) < 0.011 && r.fast === 1.25 && r.slow === 1 && r.was === 'true' && r.off === 'false' && r.on === 'true' && r.frame > 0.02 && r.frame < 0.15 && r.frameBack < -0.02 && r.frameBack > -0.15 && !__mv.v().paused; })()"#),
         // paused, the picture steps back behind the film's name, what is known of it and what it is
         // about; playing again with the pointer still, only the picture is left
-        s("PlayerTitlePaused", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), look = () => { const n = document.querySelector('.mv-player .mv-now'), h = n?.querySelector('h2'), a = n?.querySelector('.about'), b = h?.getBoundingClientRect(); return { shown: !!n && getComputedStyle(n).display !== 'none', name: h?.textContent, size: h ? parseFloat(getComputedStyle(h).fontSize) : 0, facts: [...(n?.querySelectorAll('.facts span') ?? [])].map((x) => x.textContent), about: !!a && getComputedStyle(a).display !== 'none' && a.textContent.length > 0, seen: getComputedStyle(document.querySelector('.mv-controls')).opacity === '1', low: !!b && b.top > innerHeight / 2 && b.left < innerWidth / 4 }; }; __mv.b('Pause').click(); await wait(600); const paused = look(); __mv.b('Play').click(); await wait(300); const playing = look(); for (let i = 0; i < 60 && !__mv.p().classList.contains('idle'); i++) await wait(100); await wait(500); window.__now = { paused, playing, still: getComputedStyle(document.querySelector('.mv-controls')).opacity + getComputedStyle(document.querySelector('.mv-p-top')).opacity }; __mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })); })()"#,
+        s("PlayerTitlePaused", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), look = () => { const n = document.querySelector('.mv-player .mv-now'), h = n?.querySelector('h2'), a = n?.querySelector('.about'), b = h?.getBoundingClientRect(); return { shown: !!n && getComputedStyle(n).display !== 'none', name: h?.textContent, size: h ? parseFloat(getComputedStyle(h).fontSize) : 0, facts: [...(n?.querySelectorAll('.facts span') ?? [])].map((x) => x.textContent), about: !!a && getComputedStyle(a).display !== 'none' && a.textContent.length > 0, seen: getComputedStyle(document.querySelector('.mv-controls')).opacity === '1', low: !!b && b.top > innerHeight / 2 && b.left < innerWidth / 4 }; }; __mv.b('Pause').click(); await wait(600); const paused = look(); __mv.b('Play').click(); await wait(300); const playing = look(); for (let i = 0; i < 60 && !__mv.p().classList.contains('idle'); i++) await wait(100); await wait(50); await Promise.all(['.mv-controls', '.mv-p-top'].flatMap((q) => document.querySelector(q).getAnimations()).map((a) => a.finished.catch(() => {}))); window.__now = { paused, playing, still: getComputedStyle(document.querySelector('.mv-controls')).opacity + getComputedStyle(document.querySelector('.mv-p-top')).opacity }; __mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })); })()"#,
             r#"=(() => { const n = window.__now; if (!n) return false; window.__note = JSON.stringify(n); return n.paused.name?.length > 2 && n.paused.size >= 26 && n.paused.facts.length >= 2 && /^\d{4}$/.test(n.paused.facts[0]) && n.paused.about && n.paused.seen && n.paused.low && !n.playing.shown && n.still === '00'; })()"#),
+        // what to do stands with them, nothing on the middle of the picture, and a caption clear of
+        // the words once it has slid up; Start over plays from the film's first picture
+        s("PlayerPausedActions", r##"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), q = (x) => document.querySelector(x); const slid = async () => { do { await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); await Promise.all(q('.mv-subs').getAnimations().map((a) => a.finished.catch(() => {}))); } while (q('.mv-subs').getAnimations().length); }; __mv.b('Pause').click(); await wait(100); await slid(); const r = { acts: [...document.querySelectorAll('.mv-now .acts button')].filter((b) => !b.hidden).map((b) => b.textContent.trim()) }; const mid = document.elementFromPoint(innerWidth / 2, innerHeight * 0.4); r.middle = mid === __mv.v() || mid === __mv.p(); const line = q('.mv-subs'), h = q('.mv-now h2').getBoundingClientRect(), had = [...line.childNodes]; const span = document.createElement('span'); span.textContent = 'A line'; line.append(span); const b = span.getBoundingClientRect(); r.clear = b.bottom <= h.top && b.top >= 0; span.remove(); r.kept = had.length === line.childNodes.length; const knob = q('.mv-seek').getBoundingClientRect(), rail = q('.mv-bar .rail').getBoundingClientRect(); r.knob = Math.round((rail.left - knob.left) * 10) / 10; [...document.querySelectorAll('.mv-now .acts button')].find((x) => x.textContent.trim() === 'Start over').click(); for (let i = 0; i < 60 && !(__mv.v().currentTime < 5 && !__mv.v().paused && !__mv.v().seeking); i++) await wait(50); r.at = __mv.v().currentTime; r.plays = !__mv.v().paused; window.__acts = r; })()"##,
+            r#"=(() => { const r = window.__acts; if (!r) return false; window.__note = JSON.stringify(r); return r.acts.join() === 'Play,Start over' && r.middle && r.clear && r.kept && r.knob === 7 && r.at < 5 && r.plays; })()"#),
         // a finger: a tap shows and hides the controls and never pauses; two on a side jump ten seconds
         s("PlayerTouch", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), v = __mv.v(), tap = (x) => { const at = { bubbles: true, clientX: innerWidth * x, clientY: innerHeight * 0.3 }; v.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'touch' })); v.dispatchEvent(new MouseEvent('click', at)); }; const r = {}; tap(0.5); await wait(400); r.hidden = p.classList.contains('idle'); tap(0.5); await wait(400); r.shown = !p.classList.contains('idle'); r.plays = !v.paused; let t = v.currentTime; tap(0.85); await wait(80); tap(0.85); await wait(1000); r.on = v.currentTime - t; t = v.currentTime; tap(0.15); await wait(80); tap(0.15); await wait(1000); r.back = v.currentTime - t; r.stillPlays = !v.paused; v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })); window.__touch = r; })()"#,
             r#"=(() => { const r = window.__touch; if (!r) return false; window.__note = JSON.stringify(r); return r.hidden && r.shown && r.plays && r.stillPlays && r.on > 8.5 && r.on < 12.5 && r.back < -7 && r.back > -11.5; })()"#),
@@ -2738,8 +2905,19 @@ fn desktop() -> Vec<Step> {
         s("PlayerSpinnerLate", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), spin = () => { const s = document.querySelector('.mv-player .mv-spin'); return !!s && getComputedStyle(s).opacity !== '0'; }; await __w.world({ convertHold: true }); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; const to = [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10) ?? 170; bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); await wait(150); const early = spin(); await wait(1100); const late = spin(); await __w.world({ convertHold: false }); for (let i = 0; i < 100 && (v.seeking || v.readyState < 3); i++) await wait(100); await wait(300); window.__spinner = { early, late, after: spin(), landed: !v.seeking }; })()"#,
             r#"=(() => { const s = window.__spinner; if (!s) return false; window.__note = JSON.stringify(s); return !s.early && s.late && !s.after && s.landed; })()"#),
         // the captions' look: the box behind the words, or an edge round them, or neither
-        s("PlayerCaptionStyle", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), pick = async (label) => { __mv.b('Subtitles').click(); await wait(250); [...document.querySelectorAll('.mv-menu .bg button')].find((b) => b.getAttribute('aria-label') === label)?.click(); await wait(100); document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await wait(150); }; const css = async () => { while (!document.querySelector('.mv-subs span')) await wait(50); const c = getComputedStyle(document.querySelector('.mv-subs span')); return { bg: c.backgroundColor, shadow: c.textShadow }; }; const r = {}; await pick('Edge'); r.edge = [p.dataset.subsbg, await css()]; await pick('None'); r.none = [p.dataset.subsbg, await css()]; await pick('Box'); r.box = [p.dataset.subsbg, await css()]; window.__style = r; })()"#,
-            r#"=(() => { const r = window.__style; if (!r) return false; window.__note = JSON.stringify(r); const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return r.edge?.[0] === 'edge' && clear(r.edge[1].bg) && r.edge[1].shadow !== 'none' && r.none?.[0] === 'none' && clear(r.none[1].bg) && r.none[1].shadow !== 'none' && r.box?.[0] === 'box' && !clear(r.box[1].bg); })()"#),
+        // (read while a caption stands: the film has none for a fifth of a second
+        // after each, and a look read then was read off nothing. The film waits
+        // meanwhile, and the caption on the page stays the same one throughout)
+        s("PlayerCaptionStyle", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), v = __mv.v(), span = () => document.querySelector('.mv-subs span'), r = {}; window.__style = null;
+            const t0 = performance.now();
+            for (;;) { if (span()) { v.pause(); await wait(200); if (span()) break; } if (performance.now() - t0 > 10000) { window.__style = { none_stood: `no caption stood in 10 s, at ${v.currentTime.toFixed(2)}` }; return; } if (v.paused) await v.play(); await wait(20); }
+            const stood = span(); r.words = stood.textContent; r.taken = 0;
+            const watch = new MutationObserver((m) => { r.taken += m.length; }); watch.observe(document.querySelector('.mv-subs'), { childList: true, characterData: true, subtree: true });
+            const pick = async (label) => { __mv.b('Subtitles').click(); await wait(250); [...document.querySelectorAll('.mv-menu .bg button')].find((b) => b.getAttribute('aria-label') === label)?.click(); await wait(100); document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await wait(150); };
+            const css = () => { const sp = span(), c = sp && getComputedStyle(sp); return { bg: c?.backgroundColor, shadow: c?.textShadow }; };
+            await pick('Edge'); r.edge = [p.dataset.subsbg, css()]; await pick('None'); r.none = [p.dataset.subsbg, css()]; await pick('Box'); r.box = [p.dataset.subsbg, css()];
+            r.same = span() === stood; watch.disconnect(); await v.play(); window.__style = r; })()"#,
+            r#"=(() => { const r = window.__style; if (!r) return false; window.__note = JSON.stringify(r); const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return r.same && r.taken === 0 && !__mv.v().paused && r.edge?.[0] === 'edge' && clear(r.edge[1].bg) && r.edge[1].shadow !== 'none' && r.none?.[0] === 'none' && clear(r.none[1].bg) && r.none[1].shadow !== 'none' && r.box?.[0] === 'box' && !clear(r.box[1].bg); })()"#),
         // paused with every control showing, the TV's too, and a long film's
         // time held in place: the row fits the window here, and the layout
         // check after the step finds it fits at each size down to a phone's
@@ -2753,6 +2931,9 @@ fn desktop() -> Vec<Step> {
             r#"=performance.now() - window.__mvAt > 1500 && __mv.v().currentTime > __mv.v().duration * 0.965"#),
         s("PlayerWatchedClose", r#"(() => { document.querySelector('.mv-player .mv-p-top button').click(); setTimeout(() => document.querySelector('.mv-t-close')?.click(), 1500); })()"#,
             r#"=!document.querySelector('.mv-player') && !document.querySelector('.mv-title') && !document.querySelector('.mv-shelf .mv-card[data-id="00000000000000000000000000000009"] .mv-progress')"#),
+        // an episode has the next one a click away, in the row and with the words while it is paused
+        s("PlayerNextEpisode", r##"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), name = () => __mv.p()?.getAttribute('aria-label'), r = {}; const until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await wait(50); return !!f(); }; [...document.querySelectorAll('.mv-shelf .mv-card')].find((c) => c.dataset.id === '00000000000000000000000000000032').click(); await until(() => document.querySelector('.mv-t-actions .white')); document.querySelector('.mv-t-actions .white').click(); await until(() => __mv.b('Next episode') && !__mv.b('Next episode').hidden); r.first = name(); __mv.b('Pause').click(); await wait(300); r.acts = [...document.querySelectorAll('.mv-now .acts button')].filter((b) => !b.hidden).map((b) => b.textContent.trim()); __mv.b('Next episode').click(); await until(() => name() !== r.first && !__mv.v().paused); r.then = name(); r.players = document.querySelectorAll('.mv-player').length; __mv.b('Close').click(); await wait(300); document.querySelector('.mv-t-close')?.click(); window.__next = r; })()"##,
+            r#"=(() => { const r = window.__next; if (!r) return false; window.__note = JSON.stringify(r); const at = (s) => (/S(\d+) E(\d+)$/.exec(s ?? '') ?? []).slice(1).map(Number); const [a, b] = [at(r.first), at(r.then)]; return a.length === 2 && b.length === 2 && (b[0] === a[0] ? b[1] > a[1] : b[0] > a[0]) && r.acts.includes('Next episode') && r.players === 1 && !document.querySelector('.mv-player'); })()"#),
         // a conversion that dies before its first picture: said, never a
         // black player waiting (its exit status in the note, its words in the log)
         s("PlayerConvertDies", r#"__w.world({ convertDies: true }).then(() => { __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(), 800); })"#,
@@ -2760,6 +2941,14 @@ fn desktop() -> Vec<Step> {
         // a conversion asked for ahead (the pointer resting on the bar) that fails after the click took it never fails the jump: asked again the ordinary way
         s("PlayerPreparedReopen", r#"(async () => { await __w.world({ convertDies: false, convertFails: 0, tv: true }); await __prep.reopen(); })()"#,
             r#"=!!document.querySelector('.mv-player') && !__mv.v().paused && !document.querySelector('.mv-player .mv-note')?.textContent"#),
+        // the film's other soundtrack: it plays on where it was, and the film opens with it from then on
+        s("PlayerSoundtrack", r#"(async () => { window.__track = null; const wait = (ms) => new Promise((r) => setTimeout(r, ms)), sound = async () => (await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'convertCounts' } })).sound, items = () => { __mv.b('Soundtrack').click(); return [...document.querySelectorAll('.mv-menu [role=menuitemradio]')]; }, names = (l) => l.map((i) => `${i.textContent}${i.ariaChecked === 'true' ? '*' : ''}`).join(','); const lands = async (was) => { for (let k = 0; k < 150; k++) { await wait(100); const n = __mv.v(); if (n && n !== was && !n.paused && !n.seeking && n.readyState > 2) return; } };
+            const r = {}, v = __mv.v(); v.currentTime = 40; for (let k = 0; k < 100 && v.seeking; k++) await wait(100); const l = items(); r.first = [names(l), await sound()]; const at = v.currentTime; l[1].click(); await lands(v); r.moved = __mv.v().currentTime - at; let m = items(); r.second = [names(m), await sound()]; __mv.b('Soundtrack').click();
+            await __prep.reopen(); await lands(null); m = items(); r.again = [names(m), await sound()]; const b = __mv.v(); m[0].click(); await lands(b); r.back = await sound(); window.__track = r; })().catch((e) => window.__errors.push('walk: ' + e))"#,
+            r#"=(() => { const r = window.__track; if (!r) return false; window.__note = JSON.stringify(r); return r.first[0] === 'English*,German' && r.first[1] === 0 && r.second[0] === 'English,German*' && r.second[1] === 1 && Math.abs(r.moved) < 6 && r.again[0] === 'English,German*' && r.again[1] === 1 && r.back === 0; })()"#),
+        // a film added before its subtitles could be read: the open menu says they are being read, then has them, and the person's language comes on by itself
+        s("PlayerCaptionsCome", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); const fresh = async (on) => { await __w.world({ wordless: on }); (await import('./screens/movies/movies.js')).forgetSession(); const a = await import('./app.js'); a.go('home'); await __prep.until(() => document.querySelector('.home-page') && !document.querySelector('.mv-player'), 5000); a.go('movies'); await __prep.until(() => __mv.card('.mv-shelf'), 5000); }; await fresh(true); const opened = __prep.reopen(), items = () => [...document.querySelectorAll('.mv-menu [role^=menuitem]')].map((i) => `${i.textContent}${i.ariaChecked === 'true' ? '*' : ''}`); await __prep.until(() => document.querySelector('.mv-player') && __mv.b('Subtitles'), 10000); __mv.b('Subtitles').click(); await wait(100); const first = items(); let then = [], line = ''; for (let k = 0; k < 80 && !(line && then.length > 1); k++) { await wait(100); then = items(); line ||= document.querySelector('.mv-subs')?.textContent ?? ''; } document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await opened; await fresh(false); await __prep.reopen(); window.__come = { first, then, line }; })()"#,
+            r#"=(() => { const c = window.__come; if (!c) return false; window.__note = JSON.stringify(c); return c.first.includes("Reading the film's subtitles…") && !c.first.some((x) => /cannot be read/.test(x)) && c.then.includes('English*') && !c.then.some((x) => /Reading|cannot/.test(x)) && /^eng line/.test(c.line); })()"#),
         s("PlayerPreparedFails", r#"(async () => { const p = __prep; await __w.world({ convertFails: 1, moviesRtt: 500 }); const to = p.away(); p.rest(to); await p.wait(650); p.go(to); const ms = await p.landed(to); await __w.world({ convertFails: 0, moviesRtt: 0 }); window.__pf = { ms: Math.round(ms), said: document.querySelector('.mv-player .mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error }; })()"#,
             r#"=(() => { const f = window.__pf; if (!f) return false; window.__note = JSON.stringify(f); return f.ms >= 0 && f.ms < 4000 && !f.said && f.playing; })()"#),
         // a box converts for others too: the pointer moving slowly along the bar starts no conversion after another
@@ -2778,6 +2967,13 @@ fn desktop() -> Vec<Step> {
         // closing the player, and next the lock (which ends the player), let it go at once
         s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.resting(2); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
+        // a jump the window's player never lands though its place is loaded, nor when it is made again: the player is begun again there, playing on
+        s("PlayerJumpStuck", r#"(async () => { window.__stuck = null; const p = __prep, wait = (ms) => new Promise((r) => setTimeout(r, ms)); await p.reopen(); const v = __mv.v(), key = (k) => __mv.p().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); key('ArrowRight'); await wait(300); for (let i = 0; i < 100 && v.seeking; i++) await wait(50); await wait(1500); const t0 = performance.now(); key('ArrowLeft'); for (let i = 0; i < 100 && !v.seeking; i++) await wait(5); const sent = v.currentTime; Object.defineProperty(v, 'seeking', { get: () => true }); let n = null; for (let i = 0; i < 300 && !(n && n !== v && !n.seeking && n.readyState >= 3 && n.currentTime > 0); i++) { await wait(50); n = __mv.v(); } window.__stuck = { sent, now: n?.currentTime, paused: n?.paused, other: n !== v, ms: Math.round(performance.now() - t0) }; })().catch((e) => { window.__stuck = { error: String(e) }; })"#,
+            r#"=(() => { const g = window.__stuck; if (!g) { window.__note = (window.__movies.trace ?? []).slice(-14).join(' | '); return false; } window.__note = JSON.stringify(g); return g.other && g.paused === false && Math.abs(g.now - g.sent) < 1.5 && g.ms < 9000; })()"#),
+        // the window's player fails long after the last jump, while the film is paused:
+        // it begins again where it stood (not where it was last sent) and stays paused
+        s("PlayerBeginsAgain", r#"(async () => { window.__again = null; const p = __prep, wait = (ms) => new Promise((r) => setTimeout(r, ms)); await p.reopen(); const v = __mv.v(), key = (k) => __mv.p().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); key('ArrowRight'); await wait(300); const sent = v.currentTime; for (let i = 0; i < 200 && (v.seeking || v.currentTime < sent + 3); i++) await wait(50); key('k'); await wait(500); const at = v.currentTime; v.dispatchEvent(new Event('error')); let n = null; for (let i = 0; i < 300 && !(n && n !== v && !n.seeking && n.readyState >= 2 && n.currentTime > 0); i++) { await wait(50); n = __mv.v(); } await wait(700); window.__again = { sent, at, now: n?.currentTime, paused: n?.paused, other: n !== v }; document.querySelector('.mv-player .mv-p-top button')?.click(); })().catch((e) => { window.__again = { error: String(e) }; })"#,
+            r#"=(() => { const g = window.__again; if (!g) { window.__note = (window.__movies.trace ?? []).slice(-14).join(' | ') + (window.__errors ?? []).slice(-2).join('; '); return false; } window.__note = JSON.stringify(g); return g.other && g.paused && g.at > g.sent + 2 && Math.abs(g.now - g.at) < 0.5; })()"#),
         s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.resting(2); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pl; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
         s("PlayerDone", "window.__left = false; document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => { a.go('home'); window.__left = !document.querySelector('.mv-card'); a.go('movies'); })", "=window.__left && document.querySelectorAll('.mv-card').length > 8 && !document.querySelector('.mv-player')"),
@@ -5339,21 +5535,39 @@ fn desktop() -> Vec<Step> {
         // people's words in each other's language, a lock that keeps nothing
         s("TranslateHome", "__w.click('c-header .home')", ".home-page .app[data-key=translate]"),
         s("TranslateOpen", "__w.click('.apps .app[data-key=translate]')", "=/^Translation files: 3\\.5 MB to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
-        // no network, then a connection lost half way: said, and gone on from
-        s("TranslateOffline", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'gone' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No connection.') && !!document.querySelector('.tr-screen .tr-said')"),
-        s("TranslateHalf", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'half' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=/ of 3\\.5 MB still to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Resume')"),
-        s("TranslateDownload", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'fine' } })).then(() => __w.click('.tr-screen c-button button', 'Resume'))", "=!!document.querySelector('.tr-langs') && [...document.querySelectorAll('.tr-who b')].map((b) => b.textContent).join() === 'English,中文'"),
-        s("TranslateTalk", "__w.click('.tr-screen c-button button', 'Start')", "=(() => { const y = document.querySelector('.tr-pane.yours')?.textContent ?? '', t = document.querySelector('.tr-pane.theirs')?.textContent ?? ''; return y.includes('Hello, is there a subway station nearby?') && y.includes('About how long is the walk?') && t.includes('有，直走，到银行左转。') && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none'); })()"),
+        // no network: said, and gone on by itself when it is back; cancelled half
+        // way, and gone on from there
+        s("TranslateOffline", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'gone' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No connection. It goes on by itself.') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Cancel')"),
+        s("TranslateHalf", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'half' } })).then(() => { const t = setInterval(() => { if (!/^Downloading: [1-9][\\d.]* [KM]B of 3\\.5 MB$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')) return; clearInterval(t); __w.click('.tr-screen c-button button', 'Cancel'); }, 20); })", "=/ of 3\\.5 MB still to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Resume')"),
+        s("TranslateDownload", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'fine' } })).then(() => __w.click('.tr-screen c-button button', 'Resume'))", "=!!document.querySelector('.tr-langs') && [...document.querySelectorAll('.tr-who')].map((w) => `${w.querySelector('b').textContent}: ${w.querySelector('span').textContent}: ${w.querySelector('select').selectedOptions[0].textContent}`).join() === 'Them: Top half, turned to them: 中文 (Mandarin),You: Bottom half: English'"),
+        // the languages picked by either one, and Swap
+        s("TranslatePick", "(() => { const i = document.querySelectorAll('.tr-who select')[1]; i.value = 'zh'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=[...document.querySelectorAll('.tr-who select')].map((i) => i.value).join() === 'en,zh'"),
+        s("TranslatePickTheirs", "(() => { const i = document.querySelectorAll('.tr-who select')[0]; i.value = 'zh'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=[...document.querySelectorAll('.tr-who select')].map((i) => i.value).join() === 'zh,en'"),
+        s("TranslateSwap", "__w.click('.tr-langs .tr-swap button')", "=[...document.querySelectorAll('.tr-who select')].map((i) => i.value).join() === 'en,zh'"),
+        s("TranslateSwapBack", "__w.click('.tr-langs .tr-swap button')", "=[...document.querySelectorAll('.tr-who select')].map((i) => i.value).join() === 'zh,en'"),
+        s("TranslateRefused", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', refused: true } })).then(() => __w.click('.tr-screen c-button button', 'Start'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('Commonty may not use the microphone.') && document.querySelector('.tr-allow button')?.textContent === 'Phone settings' && !document.querySelector('.tr-pane')"),
+        s("TranslateTalk", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', refused: false } })).then(() => __w.click('.tr-screen c-button button', 'Start'))", "=(() => { const y = document.querySelector('.tr-pane.yours')?.textContent ?? '', t = document.querySelector('.tr-pane.theirs')?.textContent ?? ''; return y.includes('Hello, is there a subway station nearby?') && y.includes('About how long is the walk?') && t.includes('有，直走，到银行左转。') && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none'); })()"),
         s("TranslateOriginal", "__w.click('.tr-pane.yours .tr-line')", "=document.querySelector('.tr-pane.yours .tr-original')?.textContent === '你好，请问附近有没有地铁站？'"),
+        // two who sit side by side: the top half faces them too, and back
+        s("TranslateBeside", "__w.click('.tr-bar .tr-turn button')", "=getComputedStyle(document.querySelector('.tr-pane.theirs')).transform === 'none' && !!document.querySelector('.tr-screen.running')"),
+        s("TranslateOpposite", "__w.click('.tr-bar .tr-turn button')", "=new DOMMatrix(getComputedStyle(document.querySelector('.tr-pane.theirs')).transform).a === -1"),
         s("TranslateBigger", "__w.click('.tr-size')", ".tr-screen.size-2 .tr-original"),
-        s("TranslateStop", "__w.click('.tr-bar c-button button', 'Stop')", "=[...document.querySelectorAll('.tr-bar button')].map((b) => b.textContent).join() === 'Start,Aa,Save,Speak,Close' && getComputedStyle(document.querySelector('#header')).display !== 'none'"),
+        s("TranslateCall", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', held: true } }))", "=[...document.querySelectorAll('.tr-screen c-notice')].some((n) => n.textContent.includes('A call or another app has the microphone.')) && !!document.querySelector('.tr-pane.yours .tr-line')"),
+        s("TranslateCallOver", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', held: false } }))", "=![...document.querySelectorAll('.tr-screen c-notice')].some((n) => n.textContent.includes('A call')) && !!document.querySelector('.tr-screen.running')"),
+        s("TranslateStop", "__w.click('.tr-bar c-button button', 'Stop')", "=[...document.querySelectorAll('.tr-bar button')].map((b) => b.textContent).join() === 'Start,Aa,Save,Turn,Speak,Close' && getComputedStyle(document.querySelector('#header')).display !== 'none'"),
         s("TranslateSave", "__w.click('.tr-bar c-button button', 'Save')", "=/^Saved to Files: Translations\\/\\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.txt/.test(document.querySelector('.c-toast:last-child')?.textContent)"),
-        s("TranslateClose", "__w.click('.tr-bar c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateClose", "__w.click('.tr-bar c-button button', 'Close')", "=!!document.querySelector('.tr-screen .tr-langs') && !document.querySelector('.tr-screen .tr-said')"),
         s("TranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '你好，请问附近有没有地铁站？\\n太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Hello, is there a subway station nearby?\\nGreat, thank you!' && document.querySelector('.tr-screen c-field textarea').value.startsWith('你好') && !document.querySelector('.tr-copy').disabled"),
         s("TranslateTypeKept", "__w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 400); __w.typedBox = document.querySelector('.tr-screen c-field')", "=document.querySelector('.tr-screen c-field') && document.querySelector('.tr-screen c-field') !== __w.typedBox && document.querySelector('.tr-screen c-field textarea').value.endsWith('谢谢你！') && document.querySelector('.tr-means .solid')?.textContent.endsWith('thank you!')"),
         s("TranslateTypeInto", "(() => { __w.type('.tr-screen c-field textarea', 'Where is the station?'); const i = document.querySelector('.tr-screen c-select select'); i.value = 'es'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.tr-means .solid')?.textContent === '¿Dónde está la estación?' && document.querySelector('.tr-screen c-select').value === 'es' && !document.querySelector('.tr-copy').disabled"),
         s("TranslateTypeFrom", "(() => { __w.type('.tr-screen c-field textarea', '¿Dónde está la estación?'); const i = document.querySelector('.tr-screen c-select select'); i.value = 'en'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.tr-means .solid')?.textContent === 'Where is the station?' && document.querySelector('.tr-screen c-select').value === 'en' && !document.querySelector('.tr-copy').disabled"),
+        // the other one answers, and what it means is turned to them
+        s("TranslateTypeSwap", "__w.click('.tr-into .tr-swap button')", "=document.querySelector('.tr-screen c-field textarea').value === 'Where is the station?' && document.querySelector('.tr-into select').value === 'es' && document.querySelector('.tr-means .solid')?.textContent === '¿Dónde está la estación?'"),
+        s("TranslateTypeTurn", "__w.click('.tr-turn button', 'Turn to them')", "=new DOMMatrix(getComputedStyle(document.querySelector('.tr-means')).transform).a === -1 && document.querySelector('.tr-turn button').textContent === 'Turn back'"),
         s("TranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
+        // one that nobody listens for opens typed text with it
+        s("TranslatePickTyped", "(() => { const i = document.querySelectorAll('.tr-who select')[0]; i.value = 'es'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.tr-screen.typing .tr-into select')?.selectedOptions[0].textContent === 'Español (Spanish)' && !document.querySelector('.tr-langs')"),
+        s("TranslatePickTypedClose", "__w.click('.tr-screen c-button button', 'Close')", "=[...document.querySelectorAll('.tr-who select')].map((i) => i.value).join() === 'zh,en'"),
         s("TranslateSpeak", "__w.click('.tr-switch c-toggle button[aria-label=\"Speak\"]')", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-switch span')].some((s) => s.textContent === 'Without earbuds, speak theirs on this phone')"),
         s("TranslateListenOnly", "__w.click('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400)", "=!document.querySelector('.tr-pane.theirs') && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?')"),
         s("TranslateFaster", "__w.click('.tr-faster button')", "=(() => { const b = document.querySelector('.tr-bar .tr-faster'); return b?.variant === 'primary' && b.getBoundingClientRect().right < innerWidth + 1; })()"),
@@ -5443,7 +5657,7 @@ fn phone() -> Vec<Step> {
         s("PhonePagesAgainOpen", "__w.click('.pages-side .leaf .name', 'Welcome')", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhonePagesAgainBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf')?.checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneTranslate", "__w.home('Translate')", "=!!document.querySelector('.tr-screen c-button button')"),
-        s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
+        s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Add from a folder')", ".tr-screen .tr-langs"),
         // a phone's screen may be 392.73 wide, of which innerWidth says 392
         s("PhoneTranslateTalk", "__w.world({}).then(() => { const t = document.querySelector('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); if (t.ariaChecked === 'true') t.click(); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400); })", "=(window.__note = `text to ${document.querySelector('.tr-pane.yours')?.getBoundingClientRect().right} of ${innerWidth}: ${document.querySelector('.tr-screen')?.textContent}`) && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?') && document.querySelector('.tr-pane.theirs')?.textContent.includes('有，直走，到银行左转。') && document.querySelector('.tr-pane.yours').getBoundingClientRect().right < innerWidth + 1 && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none')"),
         s("PhoneTranslateStop", "__w.click('.tr-bar c-button button', 'Stop'); setTimeout(() => __w.click('.tr-bar c-button button', 'Close'), 400)", ".tr-screen .tr-langs"),
@@ -6014,6 +6228,11 @@ pub fn run(app: tauri::AppHandle) {
                     }
                 }
                 // a shorter walk while working on one screen: no verdict
+                if st.name == "PlayerOpen" {
+                    if let Some(n) = std::env::var("WALK_JUMPS").ok().and_then(|v| v.parse().ok()) {
+                        jumps(&w, n);
+                    }
+                }
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
                     crate::testexit::end(2);
@@ -6458,6 +6677,17 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
+    }
+    // the walk's film, when it is an MP4 (jumps.py): read as from storage
+    if let Some(film) = crate::walk_movies::direct(path) {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(film).map_err(|e| e.to_string())?;
+        let total = f.metadata().map_err(|e| e.to_string())?.len();
+        if start >= total { return Err("past the video's end".into()); }
+        f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        f.take(len.min(commonty_photos_store::library::MOST_READ)).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        return Ok(commonty_app_photos::photos::Played { bytes, start, total });
     }
     // Files' sound (its name ends in ".m4a", in hex); an iPhone's HEVC video,
     // for ids ending "eeee"; a Pixel's H.264 for the rest
