@@ -14,10 +14,14 @@ mod opened;
 mod copying;
 mod page_export;
 mod doortest;
+// the test device and its boxes are Unix's alone
+#[cfg(all(test, unix))]
+mod e2e_every_device_lost;
 mod explain;
 mod frametest;
 mod headless;
 mod leaving;
+mod notes;
 mod livecheck;
 mod oslock;
 mod pdf;
@@ -34,6 +38,7 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_files;
+mod walk_here;
 mod walk_games;
 mod walk_people;
 mod walk_projects;
@@ -42,6 +47,7 @@ mod walk_computers;
 mod walk_ssh;
 mod walk_passwords;
 mod walk_emoji;
+mod walk_translate;
 mod walk_pages;
 mod walk_pdf;
 mod walk_save;
@@ -51,8 +57,12 @@ mod walk_crash;
 mod projects;
 mod walk_ai;
 mod save;
+mod tv;
+mod tvtest;
+mod walk_monty;
 mod walk_movies;
 mod walk_music;
+mod walk_dictation;
 #[cfg(all(test, target_os = "linux"))]
 mod nsstest;
 
@@ -104,6 +114,7 @@ fn handler() -> Handler {
         commands::lock,
         commands::leave,
         commands::activity,
+        commands::notices,
         commands::sign_in,
         commands::manage,
         commands::mail,
@@ -127,6 +138,7 @@ fn handler() -> Handler {
         commands::photos,
         commands::movies,
         commands::music,
+        commands::dictation,
         commands::pages,
         commands::pdf,
         commands::apps,
@@ -144,8 +156,14 @@ fn handler() -> Handler {
         commands::people,
         commands::explain,
         commands::files,
+        commands::tv,
+        commands::translate,
+        commands::here,
     ]);
     let real = gated(real);
+    let real: Handler = Box::new(move |invoke| {
+        if tv::on(invoke.message.webview_ref().app_handle()) { tv::handle(invoke) } else { real(invoke) }
+    });
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
@@ -298,7 +316,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 /// The app's runs that test it. (--live-check is not one: it is the live
 /// services' own check, with the test account)
-const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--smoke"];
+const TEST_MODES: [&str; 6] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--tv-test", "--smoke"];
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -332,7 +350,7 @@ pub fn run() {
     let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
-    let context = context();
+    let mut context = context();
     // WebKit's own caches kept small, before the window starts (webdata.rs);
     // never for the walk's or a test's isolated folders' sake alone
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -352,6 +370,7 @@ pub fn run() {
     smoke::start();
     agenttest::start();
     doortest::start();
+    tvtest::start();
     livecheck::start();
     frametest::start();
     walk::start();
@@ -379,13 +398,16 @@ pub fn run() {
             let origin = request.headers().get("origin").and_then(|v| v.to_str().ok()).filter(|o| photos::app_origin(o)).map(str::to_string);
             let preflight = request.method() == tauri::http::Method::OPTIONS;
             std::thread::spawn(move || {
+                if tv::on(&handle) {
+                    return responder.respond(tv::scheme(&handle, &request));
+                }
                 let device = handle.state::<Device>();
                 // a video: the part the player asked for, from its opening
                 // seconds on this device or a range of storage (photos.rs)
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "gv" | "gs") || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "rv" | "rs") || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -411,7 +433,7 @@ pub fn run() {
                     let (start, len) = photos::range(asked.as_deref());
                     let found = if walk::on() { walk::video(&path, start, len) }
                         else if kind == "mv" { device.movie_bytes(&path, start, len) }
-                        else if matches!(kind.as_str(), "fv" | "ev" | "gv" | "gs") { opened::part(&device, &path, start, len) }
+                        else if matches!(kind.as_str(), "fv" | "ev" | "rv" | "rs") { opened::part(&device, &path, start, len) }
                         else if kind == "fs" || kind == "es" { opened::shapes(&device, &path) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
@@ -423,7 +445,7 @@ pub fn run() {
                             .header("cache-control", "no-store")
                             .body(p.bytes),
                         // why a file is not shown, for the file viewer to say
-                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "gv" | "gs") { e.into_bytes() } else { Vec::new() }),
+                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "rv" | "rs") { e.into_bytes() } else { Vec::new() }),
                     };
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
@@ -491,6 +513,14 @@ pub fn run() {
             if android::test_run() {
                 commonty_app_device::signin::refuse_pinned();
             }
+            // a TV is not one of the person's devices: its own page, and
+            // nothing below, which is all for a device (tv.rs)
+            if tv::is_one() {
+                return tv::start(app, &dir);
+            }
+            if tv::may_be_one() {
+                tv::window(app, None)?;
+            }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
@@ -544,13 +574,20 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
+            let watched = handle.clone();
+            oslock::watch(
+                Arc::new(move || leaving::lock(&handle, Why::SystemLocked)),
+                Box::new(move || watched.state::<Device>().locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst)),
+            );
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
                 walk::start_android();
                 android::keystore_test();
                 android::background_test();
+                if let Ok(dir) = app.path().app_data_dir() {
+                    commonty_app_translate::phone_test(dir.join("translate"));
+                }
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
@@ -604,6 +641,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let page = handle.clone();
             let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
+            // no made-up account says anything on the computer it is walked on
+            if !walk::on() && !doortest::on() {
+                notes::begin(&handle);
+            }
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));
@@ -718,7 +759,12 @@ pub fn run() {
         })
         .on_window_event(window_event)
         .invoke_handler(handler())
-        .build(context)
+        .build({
+            if tv::may_be_one() {
+                context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
+            }
+            context
+        })
         .expect("the app could not start")
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {

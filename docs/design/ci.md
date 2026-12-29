@@ -1073,7 +1073,10 @@ Threats, and the test for each:
 
 - `uses: owner/repo@ref` looks for a Commonty repository first. Anyone
   publishes an action as a repository; a private one is used only by those
-  who can read it, and runs only where its repository's jobs may.
+  who can read it, and runs only where its repository's jobs may. Not built
+  yet: a job's machine cannot fetch another private repository, so a job that
+  uses one's action, itself or through an action of its own repository, is
+  not sent and fails saying so (`out_of_reach` in `app/git/src/ci.rs`).
 - Our own core actions (`commonty/checkout` and the rest) are on Commonty.
 - GitHub's actions are the fallback: on first use one is copied into
   Commonty and pinned to the exact commit, and later updates are shown,
@@ -1268,7 +1271,8 @@ proof for nobody: not the queue, the release gate, or a later run. What lands
 needs a green run titled `app queue/base <main>`.
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
-<name>`. It is no complete run, so the release gate does not take it for one;
+<name>`. The Android emulators' checks (`android-vm`, `android-tv-vm`) run only
+this way, until they have passed on a hosted runner. It is no complete run, so the release gate does not take it for one;
 its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
 50 minutes run only for a change to what the image is made from, never in a
 complete run, and a pass by hand on main at the images' pin is what lets a box
@@ -1277,9 +1281,12 @@ offer it (os.yml, `boxes`).
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
-- Windows and the Macs for a change with no code for one system: of a Rust file
-  the top-level items it alters count, and the app's configuration, its start
-  test and its locked test always do (`platform_change`);
+- Windows for a change with no code for one system: of a Rust file the
+  top-level items it alters count, and the app's configuration, its start test
+  and its locked test always do (`platform_change`);
+- the Mac for a change that alters no code for a Mac (`mac_change`): items and
+  a manifest's tables that name it, and a file named for it. Main's own run
+  finds the rest, next;
 - the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`). For a path not in it
@@ -1290,6 +1297,15 @@ What only a complete run tests, and the queue does not:
   the box's crates whose own packages changed (`shared`).
 
 A fault only they show is found before the release and not before the merge.
+
+The Mac tests main's newest tip in a run of its own, `app the Mac on main`,
+which every run for main after a merge starts (`mac` in `app.yml`). There is
+never more than one: one under way ends, and of those that wait only the newest
+stays. It holds up no landing. It tests what no green run of the Mac's has
+tested on the same files, and its pass counts for that one job in later runs,
+the complete run too, so a release still needs the Mac green on its very
+files. A red one is seen on main's commit and mended there. By hand:
+`gh workflow run app.yml --ref main -f macs=true`.
 
 Every gate job (`app-required`, `os-required`, `proofs-required`,
 `cargo-deny`, `storage-required`, `vm-required`) passes when the plan passed
@@ -1307,8 +1323,9 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 job                    tests
 app  linux             every crate's tests and clippy but storage's
      walk              the window driven, by section, on up to five machines
-     platforms         the app's crates on Windows and the Macs
-     platforms-lint    their clippy
+     platforms         the app's crates on Windows; on the Mac for its own code
+     platforms-lint    Windows' clippy
+     mac               starts the Mac's run of main's newest tip
      android           the app and its key store, built for Android
 os   checks            the flake's checks but the VM tests, the workflows' own
                        tests, every box's evaluation
@@ -1363,8 +1380,9 @@ index's.
   toolchain are the same, and from nothing when one of them changed. Where only
   a line about our own crates in `Cargo.lock` or `Cargo.toml` did, our own are
   built afresh and the outside ones kept.
-- After a merge Linux's, Android's and Windows' are built; the Macs', the
-  scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
+- After a merge Linux's, Android's and Windows' are built. The Mac's is kept by
+  its own run of main's tip; the Intel Mac's, which only a complete run reads,
+  is built once a day.
 - Cargo decides by file times and a checkout makes every file new, so the
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
@@ -1622,6 +1640,15 @@ delivery's output key (`result`, `log`, `artifacts`), in the owner's space on
 itself (`commonty-control-agent`'s private jobs; `private-run` does one
 without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
+
+Once the run is stored and the job is off the device's list, the app takes the
+delivery and the source off the owner's boxes, and the results off the box
+that gave them back: that box names its results itself, so no other box is
+touched for them. The same goes for a job that failed, was stopped or was
+given up, and for a public job on the box it was placed on. A box that does
+not answer then keeps its files. A job whose results do not come holds up no
+other; when every box of the account answers that it has none, a day after the
+box said it was done, the job has failed.
 
 Notices, through the control Worker (`POST /v2/client`, each a signed
 `ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):

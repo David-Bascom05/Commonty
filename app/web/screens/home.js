@@ -66,7 +66,7 @@ export const home = {
     // the apps turned on (Settings, Apps) that this space has: Files, Git and
     // Movies are a space's services, where the person has them; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "photos", "games", "computers", "music", "passwords"];
+    const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
@@ -121,6 +121,12 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
+    // an organisation somebody added this person to waits for their own yes
+    const added = !warn && !askNote ? spaceList().find((s) => s.asked) : null;
+    const addedNote = added
+      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. It waits for your answer.` }),
+        el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
+      : null;
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
@@ -133,7 +139,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check,
+      unstored, damaged, warn, askNote, check, addedNote,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
@@ -219,13 +225,20 @@ export const search = {
       list("People");
       const said = { friend: "Your friend", asked: "Asked to be your friend", wants: "Asks to be your friend", blocked: "Blocked" };
       const name = q.replace(/^@/u, "").toLowerCase();
+      // by the name they set and their username, as in Friends
+      const person = (f) => {
+        const is = said[f.state] ?? "Add as a friend";
+        const h = hit(null, "person", f.face?.name || f.name, f.face?.name ? `${f.name} · ${is}` : is, "", () => go("friends", { find: f.name }));
+        h.classList.add("person");
+        return h;
+      };
       jobs.push(Promise.all([invoke("people", { action: { do: "list" } }),
         invoke("people", { action: { do: "find", name, here: true } }).catch(() => null), // nobody has it: friends alone show
       ]).then(([l, one]) => {
         const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name)))
           .map((f) => ({ ...f, state: "friend" }));
         if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
-        show("People", found.length ? found.map((f) => hit(null, "person", f.name, said[f.state] ?? "Add as a friend", "", () => go("friends", { find: f.name })))
+        show("People", found.length ? found.map(person)
           : [hit(null, "person", "Add a friend", "By username or link", "", () => go("friends"))]);
       }));
     }
@@ -235,7 +248,7 @@ export const search = {
         const things = invoke("list_things", { space: space.id ?? "" });
         const rows = (some) => some.slice(0, 50).map((t) => {
           const cut = t.name.lastIndexOf("/");
-          const row = hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+          const row = hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
             await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
           });
           if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }

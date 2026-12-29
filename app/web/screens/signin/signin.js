@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { drawQr } from "../../kit/qr.js";
 import { invoke, $, take, status, go, refresh, toast } from "../../app.js";
 
 // the logo, a card, and what goes below it
@@ -72,6 +73,24 @@ function named(id, p) {
 }
 function againPin(p, id = "signin-pin") {
   return p?.again && needsPin() ? el("c-pin", { id, label: "New device PIN" }) : pinField(id);
+}
+// files saved here and not yet in the person's storage, and what the apps keep
+// there, open with the old key alone: said before they sign in another way, and
+// nothing when there are none
+function leftBehind() {
+  const { filesAlone: files, appsAlone: apps, keyGone } = status ?? {};
+  if (!files && !apps && files !== null) return null;
+  const n = (files ?? 0) + (apps ?? 0);
+  const some = [
+    files ? `${files.toLocaleString()} ${files === 1 ? "file" : "files"} on this device` : null,
+    apps ? `${apps.toLocaleString()} ${apps === 1 ? "change" : "changes"} in apps such as Passwords and Pages` : null,
+  ].filter(Boolean).join(" and ");
+  const what = files === null ? "Some files or changes in apps on this device may not be in your storage yet."
+    : `${some} ${n === 1 ? "is" : "are"} not in your storage yet.`;
+  const lost = n === 1 ? "it is lost" : "they are lost";
+  return el("c-notice", { id: "left-behind", tone: "warn",
+    text: keyGone ? `${what} Without this device's key ${lost}.`
+      : `${what} If you sign in another way ${lost}. Unlock with your PIN to keep ${n === 1 ? "it" : "them"}.` });
 }
 // where getting in starts: a phone with a camera starts at scanning
 const startScreen = () => (status?.canScan ? "welcome" : "login");
@@ -197,6 +216,7 @@ export const login = {
     },
     el("h1", { text: p.again ? "Sign in another way" : "Sign in" }),
     p.again && status?.keyGone ? el("c-notice", { tone: "warn", text: "This device's key is gone. Sign in to set it up again." }) : null,
+    p.again ? leftBehind() : null,
     name,
     el("c-field", { id: "password", label: "Password", type: "password", autocomplete: "current-password", autofocus: Boolean(p.again) }),
     againPin(p),
@@ -214,22 +234,6 @@ export const login = {
     return gate(card(f), [out]);
   },
 };
-
-export function drawQr(canvas, rows) {
-  const scale = window.devicePixelRatio || 1;
-  canvas.width = canvas.height = Math.round(220 * scale);
-  const n = rows.length + 2;
-  const cell = canvas.width / n;
-  const g = canvas.getContext("2d");
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = "#16304F";
-  rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === "1") g.fillRect(Math.floor((x + 1) * cell), Math.floor((y + 1) * cell), Math.ceil(cell), Math.ceil(cell));
-    }
-  });
-}
 
 // a new device waits for one already in to let it in
 let polling = 0;
@@ -487,19 +491,22 @@ export const recoveryCheck = {
 // Commonty's own lock screen and Passwords' unlock (over the page) are this
 // one card. `unlock(pin)` gets the PIN taken from the field (emptied before
 // it is awaited, so nothing in the page keeps it) and throws to show why
-// not; `below` are links under the button
-export function lockCard({ id, state, unlock, below = [], action = "Unlock", icon: mark = "lock" }) {
+// not; `below` are links under the button. `about` says what is asked where
+// that is not the PIN of now: `label` names it, null where none is
+export function lockCard({ id, state, unlock, below = [], action = "Unlock", icon: mark = "lock", about = null, label = "Device PIN" }) {
   const who = status?.username ?? "";
   const problem = el("c-notice", { tone: "warn", hidden: true });
+  const asks = needsPin() && label !== null;
   const f = el("form", { noValidate: true },
-    needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
-    el("c-button", { label: action, type: "submit", full: true, autofocus: !needsPin() }),
+    about ? el("p", { text: about }) : null,
+    asks ? el("c-pin", { id, label, autofocus: true }) : null,
+    el("c-button", { label: action, type: "submit", full: true, autofocus: !asks }),
     problem,
     ...below);
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     problem.hidden = true;
-    const call = unlock(status.needsPin ? take(id) : null);
+    const call = unlock(asks ? take(id) : null);
     try {
       await call;
     } catch (err) {

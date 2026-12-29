@@ -1,6 +1,8 @@
 #[path = "upload.rs"]
 mod upload;
 pub use upload::{Prepared, Upload};
+#[path = "memo.rs"]
+mod memo;
 #[path = "take.rs"]
 mod take;
 pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
@@ -16,6 +18,9 @@ pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "here.rs"]
+mod here;
+pub use here::{forget_here, HereFile, Piece};
 #[path = "arrival.rs"]
 mod arrival;
 pub use arrival::Read as FileRead;
@@ -33,7 +38,11 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
+pub use drive::Since;
 pub(crate) use drive::is_folder_entry;
+#[path = "seen.rs"]
+mod seen;
+pub use seen::FolderMove;
 #[path = "backup.rs"]
 mod backup;
 pub use backup::{
@@ -197,7 +206,7 @@ pub struct FlushReport {
 // flush, and how it went: "ok" (protected), "best-effort <time>" or
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
-const UNSENT: &str = "unsent";
+pub(crate) const UNSENT: &str = "unsent";
 // Where uploads on their way write (`Catalog::strays`), beside the catalog: an
 // upload begins with these few bytes on the disk, not the whole catalog. Sealed
 // as the catalog is, and of the catalog last written whole, which has the notes
@@ -332,6 +341,12 @@ pub const HAND_OVER_RETRY: u64 = 3;
 const MARKS: &str = "index/";
 // a place told of an unchanged catalog again after this long (seconds)
 const TELL_AGAIN: u64 = 3600;
+// how long a place is left to what others say there before it is told anyway
+const QUIET_MOST: u64 = 86_400;
+// the change key, the two devices and their marks, and since when
+type Quiet = (String, Vec<(u64, String)>, u64);
+// how old the time a place last answered grows before it is written again
+const SEEN_STEP: u64 = 60;
 // a device's catalog's name under index/: its device id, 16 hex digits
 fn device_name_ok(d: &str) -> bool {
     d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
@@ -374,7 +389,19 @@ fn put_setting<T>(settings: &mut Vec<Setting<T>>, folder: String, value: T, now:
     settings.push(Setting { folder, value, time, device });
 }
 
-fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
+/// A file's recorded hash: its chunks' names and lengths, each name a hash of
+/// the chunk's contents, both keyed to the owner
+pub(crate) fn manifest_id(naming: &Key, refs: &[ChunkRef]) -> Hash {
+    let mut w = Writer::default();
+    w.raw(b"manifest");
+    for r in refs {
+        w.raw(&r.id);
+        w.u64(r.len);
+    }
+    chunk_id(naming, &w.buf)
+}
+
+pub(crate) fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
 
 /// Whether a device holding `held` follows `offered`, as far as hand-overs a
 /// device signed go (a lost recovery key replaced): only at the root it stands
@@ -466,6 +493,8 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
+    // which files are on this device alone, said beside the catalog (unsent.rs)
+    pub(crate) alone: crate::unsent::Alone,
     // bundles looked for under another ratio in vain, not looked for again
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
@@ -520,10 +549,19 @@ pub struct Client {
     // marks): a sync with nothing new writes and reads no catalog
     told: HashMap<u64, (String, u64)>,
     taken: HashMap<u64, String>,
+    // what each of those catalogs said (`Catalog::said_digest`): one that
+    // says what this device would is not said again (`tell`)
+    said: HashMap<u64, [u8; 32]>,
+    // on a place, the two that said what this device would at a change key,
+    // each with the mark it said it under, and since when: nothing more is
+    // written there while both stay, for a day at most
+    quiet_for: HashMap<u64, Quiet>,
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
+    // results of walks over the whole catalog (memo.rs)
+    memo: Mutex<memo::Memo>,
     // the catalog as last on the disk, its times places answered aside
     // (`quiet_hash`): a sync that changed only those times does not save
     saved: Option<[u8; 32]>,
@@ -614,7 +652,7 @@ pub struct Client {
     // recovery key signed (a take-back): the next sync re-reads and rewrites
     resync: bool,
     // changes since the last save, waiting for the next log record
-    pending: Vec<Entry>,
+    pub(crate) pending: Vec<Entry>,
     // bytes in the log file
     log_len: u64,
     // the notes of uploads in the catalog on the disk
@@ -630,6 +668,14 @@ pub struct Client {
     // read (`keep/`, docs/design/storage.md, Reading on the device): none
     // unless the app names them
     pub keep_prefixes: Vec<String>,
+    // those of them that an app cannot open without: once read here, they
+    // stay for as long as they are current, and are not counted in the bound
+    pub keep_always: Vec<String>,
+    // what is here of the boxes' files, kept or opened lately (here.rs)
+    pub(crate) here: Arc<here::Here>,
+    /// Folders whose files an app keeps in a cache of its own once opened:
+    /// what was opened lately has no second copy of them
+    pub cached_apart: Vec<String>,
     // a read copy's sitting: set when the device locks, after which the copy
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
@@ -666,6 +712,18 @@ impl DeviceKey for RevokedKey {
     fn unseal(&self, _: &[u8]) -> Result<Vec<u8>, Error> {
         Err(Error::Refused("locked".into()))
     }
+}
+
+// what a read leaves on the device of a chunk that a box sent
+#[derive(Clone, Copy, PartialEq)]
+enum Stay {
+    No,
+    // a small state file's, in `keep/`
+    Small,
+    // the same of what an app cannot open without (`keep_always`)
+    Always,
+    // a file a person opened, in `here/`
+    Lately,
 }
 
 /// The largest file whose chunks are kept on the device (`keep_prefixes`)
@@ -1092,6 +1150,7 @@ impl Client {
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
             writes: Default::default(),
+            alone: Default::default(),
             in_vain: Default::default(),
             renamed: Default::default(),
             untold: Default::default(),
@@ -1121,8 +1180,11 @@ impl Client {
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
+            said: HashMap::new(),
+            quiet_for: HashMap::new(),
             left_seen: HashMap::new(),
             health_told: Mutex::new(None),
+            memo: Default::default(),
             saved: None,
             unsaved: false,
             reading_only: false,
@@ -1141,6 +1203,9 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: false,
             keep_prefixes: Vec::new(),
+            keep_always: Vec::new(),
+            here: Default::default(),
+            cached_apart: Vec::new(),
             revoked: None,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
@@ -1679,10 +1744,13 @@ impl Client {
         let mut reached = false;
         let mut all_answered = true;
         let mut gave_way = false;
-        for s in self.stores.values() {
+        // what each box holds, so it is not read again to push to it
+        let mut held: HashMap<u64, Vec<u8>> = HashMap::new();
+        for (place, s) in &self.stores {
             match s.get(ACCOUNT) {
                 Ok(b) => {
                     reached = true;
+                    held.insert(*place, b.clone());
                     // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
                         if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) && self.handed_over_ok(&a) {
@@ -1826,7 +1894,7 @@ impl Client {
         if !self.account.protected() && self.protection_state()? == Protection::Established {
             self.mark_account_protected()?;
         }
-        self.push_account();
+        self.push_account_why(&held);
         // the relay takes this device's requests once the Worker has an
         // account listing it: told now, not at the boxes' next round
         if self.account != before {
@@ -1871,11 +1939,12 @@ impl Client {
     // the account on every reachable box that holds an older one or none;
     // how many hold this one now
     fn push_account(&self) -> usize {
-        self.push_account_why().0
+        self.push_account_why(&HashMap::new()).0
     }
 
     // the same, with why each box that did not take it did not
-    fn push_account_why(&self) -> (usize, Vec<String>) {
+    // `held`: what boxes were just read to hold
+    fn push_account_why(&self, held: &HashMap<u64, Vec<u8>>) -> (usize, Vec<String>) {
         if self.account.links.is_empty() {
             return (0, vec!["this device has no account yet".into()]);
         }
@@ -1888,6 +1957,10 @@ impl Client {
         let mut places: Vec<_> = self.stores.iter().collect();
         places.sort_by_key(|(p, _)| **p);
         for (place, s) in places {
+            if held.get(place) == Some(&bytes) {
+                taken += 1;
+                continue;
+            }
             let refused = match s.get(ACCOUNT) {
                 Ok(b) if b == bytes => None,
                 Ok(b) if Account::decode(&b).is_ok_and(|a| !self.account.replaces(&a)) => {
@@ -2004,7 +2077,7 @@ impl Client {
             let devices = self.account.devices().to_vec();
             self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
         }
-        let (taken, why) = self.push_account_why();
+        let (taken, why) = self.push_account_why(&HashMap::new());
         if taken == 0 {
             self.account = before;
             return Err(self.untaken("it", &why));
@@ -2065,7 +2138,7 @@ impl Client {
             Some(&old),
             &[],
         )?;
-        let (taken, why) = self.push_account_why();
+        let (taken, why) = self.push_account_why(&HashMap::new());
         if taken == 0 {
             self.account = before;
             return Err(self.untaken("the revoke", &why));
@@ -2630,7 +2703,7 @@ impl Client {
                     None,
                     &[req.public],
                 )?;
-                let (taken, why) = self.push_account_why();
+                let (taken, why) = self.push_account_why(&HashMap::new());
                 if taken == 0 {
                     self.account = before;
                     return Err(self.untaken("the new device", &why));
@@ -2704,7 +2777,7 @@ impl Client {
             None,
             &[seal],
         )?;
-        let (taken, why) = self.push_account_why();
+        let (taken, why) = self.push_account_why(&HashMap::new());
         if taken == 0 {
             self.account = before;
             return Err(self.untaken("the new way in", &why));
@@ -2726,6 +2799,7 @@ impl Client {
     pub fn read_copy(&self) -> Client {
         Client {
             writes: self.writes.clone(),
+            alone: Default::default(),
             in_vain: self.in_vain.clone(),
             renamed: self.renamed.clone(),
             untold: Default::default(),
@@ -2748,8 +2822,11 @@ impl Client {
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
+            said: self.said.clone(),
+            quiet_for: self.quiet_for.clone(),
             left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
+            memo: Default::default(),
             saved: self.saved,
             unsaved: self.unsaved,
             reading_only: true,
@@ -2792,6 +2869,9 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: true,
             keep_prefixes: self.keep_prefixes.clone(),
+            keep_always: self.keep_always.clone(),
+            here: self.here.clone(),
+            cached_apart: self.cached_apart.clone(),
             revoked: self.revoked.clone(),
         }
     }
@@ -3003,8 +3083,10 @@ impl Client {
     // memory again, so no later save or sync brings back what was told as not
     // saved. Their numbers are not given again
     fn commit_new(&mut self, new: &[VersionId]) -> Result<(), Error> {
+        let as_before = self.note_alone(new);
         let done = self.commit_log();
         if done.is_err() {
+            as_before(self);
             self.drop_new(new);
         }
         done
@@ -3059,10 +3141,8 @@ impl Client {
         Ok(())
     }
 
-    fn note_write(&self) -> Result<(), Error> {
-        if !self.dir.join(UNSENT).exists() {
-            atomic_write(&self.dir, UNSENT, b"1", None)?;
-        }
+    fn note_write(&mut self) -> Result<(), Error> {
+        self.say_alone()?;
         self.writes.note();
         Ok(())
     }
@@ -3172,11 +3252,12 @@ impl Client {
             }
         }
         let key = self.change_key();
-        if self.tell(&key, &listed)? == 0 {
+        if self.tell(&key, &listed, false)? == 0 {
             return Ok(false);
         }
         let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
-        if all_up && self.writes.sent(count) {
+        // the note stays while a bundle still being filled waits (unsent.rs)
+        if all_up && self.writes.sent(count) && self.waiting_uploads() == 0 {
             match self.dir.remove(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -4227,13 +4308,7 @@ impl Client {
     }
 
     fn manifest_hash(&self, refs: &[ChunkRef]) -> Hash {
-        let mut w = Writer::default();
-        w.raw(b"manifest");
-        for r in refs.iter() {
-            w.raw(&r.id);
-            w.u64(r.len);
-        }
-        chunk_id(self.ring.naming(), &w.buf)
+        manifest_id(self.ring.naming(), refs)
     }
 
     // whether nothing at hand was saved over a version, nor let it go
@@ -4619,8 +4694,21 @@ impl Client {
     }
 
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
+        self.read_version_as(v, false)
+    }
+
+    // `opened`: by a person, so its chunks stay for the next time
+    fn read_version_as(&self, v: &Version, opened: bool) -> Result<Vec<u8>, Error> {
         self.still_open()?;
-        let keep = self.kept_kind(&v.path, v.size);
+        let keep = if self.always(&v.path) && v.size <= KEEP_FILE_MAX {
+            Stay::Always
+        } else if self.kept_kind(&v.path, v.size) {
+            Stay::Small
+        } else if opened {
+            Stay::Lately
+        } else {
+            Stay::No
+        };
         let refs = self
             .cat
             .manifests
@@ -4674,7 +4762,19 @@ impl Client {
     /// Whether a file's chunks stay on the device once read: small, and in
     /// a folder the app named (`keep_prefixes`)
     pub fn kept_kind(&self, path: &[u8], size: u64) -> bool {
-        size <= KEEP_FILE_MAX && self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes()))
+        size <= KEEP_FILE_MAX && (self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes())) || self.always(path))
+    }
+
+    fn always(&self, path: &[u8]) -> bool {
+        self.keep_always.iter().any(|p| path.starts_with(p.as_bytes()))
+    }
+
+    // the chunks of the current files that always stay
+    fn staying(&self) -> HashSet<Hash> {
+        let live = |v: &Version| !self.cat.index.versions.is_replaced(&v.id);
+        let all = self.keep_always.iter().flat_map(|p| self.cat.index.listing_under(p.as_bytes(), live));
+        let here = all.filter(|(v, _)| v.size <= KEEP_FILE_MAX);
+        here.filter_map(|(v, _)| self.cat.manifests.get(&v.content)).flat_map(|m| m.iter().map(|r| r.id)).collect()
     }
 
     /// The files of the kept kind whose current version is not wholly on
@@ -4717,10 +4817,14 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
+        if self.here.has(&self.dir, &r.id, loc.sealed as u64) {
+            return true;
+        }
         self.cached_file(&loc.bundle).and_then(|f| f.metadata()).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
-    // the kept chunks over their bound: the least recently read go
+    // the kept chunks over their bound: the least recently read go, never
+    // those that always stay
     fn trim_kept(&self) {
         let Ok(dir) = fs::read_dir(self.dir.join(KEEP)) else { return };
         let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
@@ -4733,6 +4837,14 @@ impl Client {
         let mut total: u64 = all.iter().map(|a| a.1).sum();
         if total <= KEEP_TOTAL_MAX {
             return;
+        }
+        if !self.keep_always.is_empty() {
+            let staying: HashSet<String> = self.staying().iter().map(|id| hex(id)).collect();
+            all.retain(|(_, len, path)| {
+                let stays = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| staying.contains(n));
+                total -= if stays { *len } else { 0 };
+                !stays
+            });
         }
         all.sort();
         for (_, len, path) in all {
@@ -4748,13 +4860,13 @@ impl Client {
     // a chunk into `out` (its exact length): from the device's cache, else
     // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
-        self.read_chunk_as(r, out, false)
+        self.read_chunk_as(r, out, Stay::No)
     }
 
-    // the same, the sealed chunk kept on the device after a box sent it when
-    // `keep`; a kept chunk is opened with its key and id like any other, so
+    // the same, the sealed chunk left on the device after a box sent it as
+    // `keep` says; a kept chunk is opened with its key and id like any other, so
     // a changed or another chunk's bytes are refused, and then read again
-    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool) -> Result<(), Error> {
+    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: Stay) -> Result<(), Error> {
         self.still_open()?;
         let loc = self
             .cat
@@ -4784,7 +4896,11 @@ impl Client {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
+                let whole = (keep == Stay::Always).then(|| sealed.clone());
                 let here = crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
+                if let (Ok(_), Some(whole)) = (&here, whole) {
+                    self.keep_chunk(r, &whole);
+                }
                 if here.is_ok() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
                     return here;
                 }
@@ -4805,17 +4921,37 @@ impl Client {
             }
             let _ = fs::remove_file(&kept);
         }
+        if let Some(mut sealed) = self.here.get(&self.dir, &r.id, loc.sealed as u64) {
+            let whole = (keep == Stay::Always).then(|| sealed.clone());
+            if crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out).is_ok() {
+                // what is here may be let go of, and this always stays
+                if let Some(whole) = whole {
+                    self.keep_chunk(r, &whole);
+                }
+                return Ok(());
+            }
+            // spoiled on the disk: asked for again below
+            self.here.forget(&self.dir, &r.id);
+        }
         let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
         self.still_open()?;
         let mut opened = sealed.clone();
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
-        if keep
-            && !self.dir.join("cache").join(hex(&loc.bundle)).exists()
-            && atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok()
-        {
-            self.trim_kept();
+        if keep == Stay::Lately {
+            self.here.lately(&self.dir, &r.id, &sealed);
+        }
+        if keep == Stay::Always || (keep == Stay::Small && !self.dir.join("cache").join(hex(&loc.bundle)).exists()) {
+            self.keep_chunk(r, &sealed);
         }
         Ok(())
+    }
+
+    // a chunk as the boxes hold it, kept beside the catalog
+    fn keep_chunk(&self, r: &ChunkRef, sealed: &[u8]) {
+        let name = format!("{KEEP}/{}", hex(&r.id));
+        if !self.dir.join(&name).exists() && atomic_write(&self.dir, &name, sealed, None).is_ok() {
+            self.trim_kept();
+        }
     }
 
     // A file's chunks as someone it is shared with reads them (an album
@@ -5402,6 +5538,7 @@ impl Client {
             return Err(Error::NotFound(name.to_string()));
         }
         self.change(|cat| cat.index.forget(&ids))?;
+        self.purged_alone();
         Ok(ids.len())
     }
 
@@ -5445,7 +5582,7 @@ impl Client {
     }
 
     // each bundle's ratio: the strongest any kept version using it asks for
-    pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)> {
+    fn walk_wanted_ratios(&self) -> HashMap<Hash, (u64, u64)> {
         let rules = self.cat.rules();
         let mut out: HashMap<Hash, (u64, u64)> = HashMap::new();
         let mut by_bundle_default = |b: Hash, r: (u64, u64)| {
@@ -5492,13 +5629,21 @@ impl Client {
     // when there is no going on (no box yet, or the budget is spent)
     fn flush_send(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         self.refresh_account()?;
+        self.send_bundles(report, began)
+    }
+
+    // `flush_send` with the account just refreshed (a sync's)
+    fn send_bundles(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         if self.account.member(&self.device.public()).is_none() {
             report
                 .warnings
                 .push("this device has not reached a box yet: nothing uploaded".into());
             return Ok(false);
         }
-        self.cat.close_open();
+        // looked for first: a catalog taken to be changed is another version
+        if self.cat.bundles.values().any(|b| b.state == BundleState::Open && b.len > 0) {
+            self.cat.close_open();
+        }
         let wanted = self.wanted_ratios();
         let default = ratio_for(&self.cat.rules(), b"");
         let places = self.without_drained(self.places());
@@ -5793,7 +5938,10 @@ impl Client {
     pub fn clean_strays(&mut self) -> usize {
         let mut left = Vec::new();
         let mut gone = 0;
-        for x in std::mem::take(&mut self.cat.strays) {
+        if self.cat.strays.is_empty() {
+            return 0;
+        }
+        for x in self.cat.strays.clone() {
             if upload::is_sending(&x.bundle) || self.cat.bundles.get(&x.bundle).is_some_and(|b| b.stripe.is_none()) {
                 left.push(x);
                 continue;
@@ -5847,7 +5995,11 @@ impl Client {
                 left.push(x);
             }
         }
-        self.cat.strays = left;
+        // written back only when one has gone: a catalog taken to be changed is
+        // another version, and every idle sync would work it all out again
+        if left.len() != self.cat.strays.len() {
+            self.cat.strays = left;
+        }
         gone
     }
 
@@ -5892,6 +6044,25 @@ impl Client {
         while due.step() {}
         due.save();
         due.signed()
+    }
+
+    // A sync's keep records: those due, and none worked out while the last
+    // look found none due and nothing it rests on has changed (memo.rs)
+    fn sign_due_keeps(&mut self) {
+        let now = self.now();
+        let places: Vec<String> = self.answered.iter().filter(|p| self.stores.contains_key(*p)).map(u64::to_string).collect();
+        let context = format!("{} @{}", places.join(" "), hex(&self.account.head()));
+        if self.keeps_current(&context, now) {
+            return;
+        }
+        // the boxes this sync has just heard from: not asked again
+        let there = self.stores.iter().filter(|(p, _)| self.answered.contains(*p)).map(|(p, s)| (*p, s.clone())).collect();
+        let due = self.keeps_among(there);
+        let until = due.none_until();
+        self.sign_all(due);
+        if let Some(until) = until {
+            self.keeps_none_due(context, now, until);
+        }
     }
 
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
@@ -6158,13 +6329,15 @@ impl Client {
             self.resync = false;
             self.told.clear();
             self.taken.clear();
+            self.said.clear();
+            self.quiet_for.clear();
             self.save()?;
             self.dir.remove(self.dir.join("resync"))?;
         }
         steps.done("signed again");
         let mut sent = FlushReport::default();
         let began = std::time::Instant::now();
-        let rest = match self.flush_send(&mut sent, began) {
+        let rest = match self.send_bundles(&mut sent, began) {
             Ok(go_on) => go_on,
             Err(e) => {
                 report.flush = Some(e.to_string());
@@ -6198,7 +6371,7 @@ impl Client {
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
-        if self.tell(&key, &listed)? == 0 && !self.reading_only {
+        if self.tell(&key, &listed, false)? == 0 && !self.reading_only {
             return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None, by: None });
         }
         steps.done("told");
@@ -6265,6 +6438,7 @@ impl Client {
                 // that is the one taken in, from this box or another
                 if let Some(m) = mark.filter(|m| *m == change_key_of(&c) && (newer || old.is_some_and(|old| *m == change_key_of(old)))) {
                     self.taken.insert(c.device, m.to_string());
+                    self.said.insert(c.device, c.said_digest());
                 }
                 if newer {
                     theirs.insert(c.device, c);
@@ -6320,7 +6494,6 @@ impl Client {
                 }
             }
         }
-        self.find_coming();
         // pins that have run out hold nothing, and every device hands them to
         // the others. Looked for first: a catalog taken to be changed is
         // another version
@@ -6328,6 +6501,7 @@ impl Client {
         if self.cat.pins.values().any(|until| *until <= now) {
             self.cat.pins.retain(|_, until| *until > now);
         }
+        self.refresh_views();
         self.attach_known_boxes();
         report.devices = theirs.len();
         // every box this device knows by now, those just learned included; one
@@ -6339,7 +6513,9 @@ impl Client {
         report.unread = missed.difference(&had).filter(|d| !self.cat.retired.contains(d) && self.account.devices().iter().any(|m| m.id == **d)).count();
         let me = self.cat.device;
         let name = self.cat.device_name.clone();
-        self.cat.devices.insert(me, name);
+        if self.cat.devices.get(&me) != Some(&name) {
+            self.cat.devices.insert(me, name);
+        }
         // a mark is acknowledged only for a bundle nothing this device knows
         // of still uses: its own backup uploads, which no other device sees
         // until their next checkpoint, keep their chunks this way
@@ -6361,17 +6537,25 @@ impl Client {
         }
         let now = self.now();
         steps.done("removed devices'");
-        let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
+        let answered: BTreeSet<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
         steps.done("boxes seen");
-        for &place in &answered {
-            self.cat.seen.insert(place, now);
+        for place in &answered {
+            match self.cat.seen.get(place) {
+                None => {
+                    self.cat.seen.insert(*place, now);
+                }
+                Some(at) if now.abs_diff(*at) >= SEEN_STEP => {
+                    self.cat.times_mut().insert(*place, now);
+                }
+                Some(_) => {}
+            }
         }
         self.answered = answered.into_iter().collect();
         if !self.keeps_elsewhere {
-            self.sign_all(self.keeps_due());
+            self.sign_due_keeps();
             steps.done("keeps signed");
         }
-        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(self.quiet_now())) {
             self.unsaved = true;
         }
         Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)), by: Some(self.writes.clone()) })
@@ -6400,7 +6584,7 @@ impl Client {
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        let took_in = self.unsaved || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
+        let took_in = self.unsaved || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(self.quiet_now()));
         if took_in {
             self.save()?;
         }
@@ -6416,7 +6600,7 @@ impl Client {
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
-        report.published = self.tell(&key, &listed)?;
+        report.published = self.tell(&key, &listed, true)?;
         steps.done("told");
         // on this device's disk and told by it: the removed device's own go
         if report.published > 0 {
@@ -6436,9 +6620,6 @@ impl Client {
 
     // What changed in the shared catalog, as a short hash of it without the
     // times places last answered (which move every sync)
-    fn change_key(&self) -> String {
-        change_key_of(&self.cat)
-    }
 
     // Before the catalog goes out: what a failed first try of a bundle left
     // goes while no other device can know the bundle. The next save writes the
@@ -6470,7 +6651,8 @@ impl Client {
     // not told of this one yet (or told more than TELL_AGAIN ago, so the
     // times places answered spread too); its older marks taken away. How
     // many places have it now
-    fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
+    // `taken_in`: what the others have said has just been read
+    fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>, taken_in: bool) -> Result<usize, Error> {
         self.first_tries_gone();
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
@@ -6478,12 +6660,50 @@ impl Client {
         let mut sealed = None;
         let mut have = 0;
         let mut told = Vec::new();
+        let mut said = None;
+        let mut quiet = Vec::new();
         for (place, s) in &self.stores {
             // a place that did not answer the list is not written to
-            if !listed.contains_key(place) {
+            let Some(names) = listed.get(place) else {
+                continue;
+            };
+            if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
+                have += 1;
                 continue;
             }
-            if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
+            // What two other devices' catalogs there say already is not said
+            // again: every device that took a change in would write its own,
+            // each a signal, and each would read all of them. Two, not one: a
+            // device whose folder is put back from an older copy writes its
+            // catalog over, and another's on the box still says what it said.
+            // A device not on the place yet tells it in any case: the others
+            // know it by that
+            let stays = |d: &u64| !self.cat.retired.contains(d) && !self.taken_off(*d) && names.contains(&format!("index/{d:016x}"));
+            // the very marks they said it under: a box set back to an older
+            // state lists their catalogs with older ones
+            let said_there = |(d, mark): &(u64, String)| stays(d) && names.contains(mark);
+            let before = self.quiet_for.get(place).filter(|(k, _, _)| k == key);
+            let aged = taken_in && before.is_some_and(|(_, _, since)| now.abs_diff(*since) >= QUIET_MOST);
+            // before the others are taken in they may well have moved on: then
+            // only that both are there still
+            let as_before = before.is_some_and(|(_, two, _)| two.iter().all(|one| if taken_in { said_there(one) } else { stays(&one.0) }));
+            let mut others_say_it = || {
+                let mine = *said.get_or_insert_with(|| self.cat.said_digest());
+                let saying = self.said.iter().filter(|(d, h)| **h == mine && stays(d)).filter_map(|(d, _)| {
+                    let mark = format!("{MARKS}{d:016x}.{}", self.taken.get(d)?);
+                    names.contains(&mark).then_some((*d, mark))
+                });
+                let two: Vec<(u64, String)> = saying.take(2).collect();
+                let enough = two.len() == 2;
+                if enough {
+                    quiet.push((*place, (key.to_string(), two, now)));
+                }
+                enough
+            };
+            // nor while pieces are being moved: the old ones go only once each
+            // device's own catalog names the new
+            let moving = || self.cat.bundles.values().any(|b| b.old.is_some());
+            if names.contains(&name) && !aged && !moving() && (as_before || others_say_it()) {
                 have += 1;
                 self.refused.remove(place);
                 continue;
@@ -6519,8 +6739,13 @@ impl Client {
             told.push(*place);
             have += 1;
         }
+        self.quiet_for.extend(quiet);
         for place in told {
+            self.quiet_for.remove(&place);
             self.told.insert(place, (key.to_string(), now));
+        }
+        if have > 0 {
+            self.told_alone();
         }
         Ok(have)
     }
@@ -6579,7 +6804,7 @@ impl Client {
     // the health record on every reachable box, when what it says changed
     // or an hour after it was last put; how many took it
     pub fn publish_health(&self) -> usize {
-        if self.copy {
+        if self.copy || self.health_stands() {
             return 0;
         }
         let h = self.health();
@@ -7879,7 +8104,7 @@ pub fn join_with_way_at(
         None,
         &[device.seal_public()],
     )?;
-    let (taken, why) = c.push_account_why();
+    let (taken, why) = c.push_account_why(&Default::default());
     if taken == 0 {
         return Err(c.untaken("this device", &why));
     }

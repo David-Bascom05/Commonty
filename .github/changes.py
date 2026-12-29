@@ -8,6 +8,8 @@
 #   tests nothing: mode=cache, it builds what later runs restore.
 # - One started by hand for ONLY one system plans its jobs, passed before or
 #   not, and its title keeps it from passing anything itself.
+# - The Mac's run of main's newest tip (ONLY=mac, started after every merge)
+#   tests the Mac: a queued change does only when it alters code for one.
 # Then one rule leaves out what already passed: a job does not run when it
 # passed, in a run of this repository, on a commit that differs from this one
 # in nothing the job reads. GitHub's own record of the runs says so, nothing is
@@ -68,6 +70,8 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 JOBS = {
     "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
     "os": {
+        # the translator's native libraries take long to build: only for its own files
+        "translate": ["core/translate", "app/android.nix", "flake.lock", ".github/workflows/os.yml"],
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
@@ -106,7 +110,7 @@ AREAS = {
     # no VM test has a machine with it (test_changes.py)
     "core/buckets": [],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
-    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/updates": ["updates"],
+    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/translate": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],
@@ -128,6 +132,10 @@ LONG = ["storage-mixed", "releases-restart", "releases-switch"]
 DESKTOP_CFG = re.compile(r"""\bcfg!?\s*\([^\n]*?(\bwindows\b|\bunix\b|target_os\s*=\s*"(linux|macos|windows)"
                          |\btarget_(family|vendor|env|arch|pointer_width|endian)\b)
                          |\bos::(unix|linux|windows|macos|fd)\b|\b(libc|windows_sys|windows|objc2)::""", re.VERBOSE)
+
+# code for a Mac: its items say so, or leave out both other systems
+MAC_CODE = re.compile(r"""["']macos["']|\btarget_vendor\s*=\s*"apple"|\bos::macos\b|\b(objc2|security_framework|core_foundation)\w*::
+                      |\bnot\(\s*any\((?=[^)]*\bwindows\b)(?=[^)]*"linux")[^)]*\)""", re.VERBOSE)
 
 
 def needs(files, prefixes):
@@ -190,8 +198,8 @@ class Run:
         by_hand = re.fullmatch(r"vm by hand ([a-z0-9-]+)", r["display_title"]) if workflow == "vm" else None
         self.only = by_hand and by_hand[1]
         # any other run that counts is named for its workflow alone, or with the
-        # commit it is measured against
-        self.counts = by_hand is not None or re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
+        # commit it is measured against; main's Mac passes the one job it runs
+        self.counts = by_hand is not None or (workflow, r["display_title"]) == ("app", MAC) or re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -333,7 +341,7 @@ def units_of(base, head):
 STARTED = ["app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/tauri.conf.json", "app/tauri/capabilities", "app/tauri/icons"]
 
 
-def for_one_system(f, base, head):
+def for_one_system(f, base, head, code=DESKTOP_CFG):
     """Whether what a change alters in a Rust file, by its top-level items, has code for one desktop system"""
     def of(commit):
         out = [""]
@@ -344,7 +352,7 @@ def for_one_system(f, base, head):
             out[-1] += "\n" + line
         return out
     was, now = of(base), of(head)
-    return any(DESKTOP_CFG.search(i) for i in [i for i in was if i not in now] + [i for i in now if i not in was])
+    return any(code.search(i) for i in [i for i in was if i not in now] + [i for i in now if i not in was])
 
 
 def platform_change(files, base, head):
@@ -363,6 +371,25 @@ def platform_change(files, base, head):
     return False
 
 
+def mac_change(files, base, head):
+    """Whether a change alters code only a Mac runs"""
+    crates = [d for n in DESKTOP for d in units.reads(DIRS[n], DEPS)]
+
+    def tables(commit, f):
+        """A manifest's tables for a Mac"""
+        text = git("show", f"{commit}:{f}") or ""
+        return [t for t in re.split(r"(?m)^(?=\[)", text) if MAC_CODE.search(t.partition("\n")[0])]
+    for f in files:
+        # the walk too: it runs on Linux, and the Mac's clippy reads it
+        if not needs([f], crates):
+            continue
+        if f.endswith("/Cargo.toml") and tables(base, f) != tables(head, f):
+            return True
+        if f.endswith(".rs") and (re.search(r"(^|[/_])mac(os)?[_.][^/]*$", f) or for_one_system(f, base, head, MAC_CODE)):
+            return True
+    return False
+
+
 def desktop_units(plan):
     """What Windows and the Macs test: the desktop units a change touches, or
     all of them; units started only for their audits never stand in for those"""
@@ -374,7 +401,16 @@ def desktop_units(plan):
 # the jobs a run by hand for one system plans (app.yml, `only`), and what the
 # others' say when they have nothing to do
 ONLY = {"windows": {"platforms", "lint"}, "linux": {"linux", "app_build", "walk"}, "android": {"android"}}
+# and main's own for its Mac, by its title
+MAC = "app the Mac on main"
 NOTHING = {"linux": "", "app_build": False, "walk": "[]", "platforms": "[]", "lint": "", "android": False}
+
+
+def vouches(run, what, name):
+    """Whether another run tested a unit: a complete run every one, a queue run its plan's"""
+    if run.base and (not COMMIT.fullmatch(run.base) or between(run.base, run.sha) is None):
+        return False
+    return name in units_of(run.base, run.sha)[what]
 
 
 def app(base, head, mode, event, only=""):
@@ -382,22 +418,20 @@ def app(base, head, mode, event, only=""):
     linux = sorted(set(NAMES.values()) - set(STORAGE))
     systems = ["windows-latest", "macos-latest", "macos-15-intel"]
     if mode == "cache":
-        # after a merge no Mac, the scarce machines: the daily run builds theirs
-        systems = systems[1:] if event == "schedule" else systems[:1]
+        # the Mac's own run of main's tip keeps its build; the Intel one, which
+        # only a complete run tests, has a daily one
+        systems = systems[2:] if event == "schedule" else systems[:1]
         return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True,
                 "platforms": json.dumps([{"os": s, "units": " ".join(DESKTOP)} for s in systems])}
     past = History("app", head)
+    if only == "mac":
+        some = [n for n in DESKTOP if not past.passed(f"platforms ({systems[1]})", units.reads(DIRS[n], DEPS) + APP, lambda run: vouches(run, "desktop", n))]
+        return NOTHING | {"platforms": json.dumps([{"os": systems[1], "units": " ".join(some)}] if some else [])}
     if only:
         past.runs = []  # asked for by name: it runs, whatever passed
     files, plan = asked(base, head), units_of(base, head)
-    # the units another run tested: a complete run every one, a queue run its plan's
-    def held(run, what, name):
-        if run.base and (not COMMIT.fullmatch(run.base) or between(run.base, run.sha) is None):
-            return False
-        return name in units_of(run.base, run.sha)[what]
-
     def left(job, names, what="desktop"):
-        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, what, n))]
+        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: vouches(run, what, n))]
 
     out["linux"] = left("linux", [n for n in plan["units"] if n in linux], "units")
     # the window and the commands, which the app's and Git's tests run
@@ -405,12 +439,15 @@ def app(base, head, mode, event, only=""):
     out["linux"] = " ".join(out["linux"])
     window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
-                if not past.passed("walk", window, lambda run: held(run, "sections", s))]
+                if not past.passed("walk", window, lambda run: vouches(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
     some = plan["desktop"]
     if files is not None:
-        # the two Macs share their code: the Intel one tests a complete run
-        systems = systems[:2] if only or plan["jobs"] & {"platforms", "platforms-lint"} or platform_change(plan["files"], base, head) else []
+        # a Mac only for a Mac's code: main's own run tests the rest. The two
+        # share their code, so the Intel one tests a complete run
+        mac = "platforms" in plan["jobs"] or APP_YML in plan["files"] or mac_change(plan["files"], base, head)
+        other = mac or only or "platforms-lint" in plan["jobs"] or platform_change(plan["files"], base, head)
+        systems = systems[:2] if mac else systems[:1] if other else []
     jobs = [{"os": s, "units": " ".join(left(f"platforms ({s})", some))} for s in systems]
     out["platforms"] = json.dumps([j for j in jobs if j["units"]])
     out["lint"] = " ".join(left("platforms-lint", some)) if systems else ""

@@ -48,6 +48,11 @@ Edit text read. The person is told so after the save, and that Redact takes thin
 down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
 its size), and a page seen whole again is seen so only after the save.
 
+White edges (`seen_part` in `blank.rs`) crops to what is seen, with 10 points of white left around it. The page is drawn and its
+dots looked at, and the fields of a form count, also empty ones. On a scan, grey paper and dust are edges and any text over it is
+not; a dark edge a scanner left is seen, so such a page keeps it. With Every page, pages of one size are cropped alike, by the
+least any of them can lose. It is a frame like a drawn one until the person saves.
+
 ## Numbers and a watermark (`running.rs`)
 
 `app/web/shared/pdf/running.js`, under More. A line at the top or the bottom of each page with its number (also of how many, with six
@@ -355,7 +360,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | PDFs joined | yes | yes | same |
 | Pages taken into a PDF of their own | yes | yes | same |
 | Split into many files, by pages, size or bookmarks | yes | yes | same |
-| Crop | yes | yes, white edges by itself | different: by hand |
+| Crop | yes | yes, white edges by itself | same |
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
 | Watermark | words or a picture | words or a picture | same: words across the page or a picture in its middle |
 | Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
@@ -405,10 +410,8 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Links put on a page, changed or taken off | ? | not built: links are followed | middle |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
-| White edges cropped by themselves | Stirling PDF | not built: cropped by hand | small |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
-| Layers turned on and off | Acrobat ? | not built: shown as the file says | small |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
 | Tags for screen readers made and checked | Acrobat | not built | large |

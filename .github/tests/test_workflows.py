@@ -73,7 +73,7 @@ class Workflows(unittest.TestCase):
             if name == "vm":
                 titles = "inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || " + titles
             if name == "app":
-                titles = "inputs.macs && 'app by hand the Macs caches' || inputs.only && format('app by hand only {0}', inputs.only) || " + titles
+                titles = "inputs.macs && 'app the Mac on main' || inputs.only && format('app by hand only {0}', inputs.only) || " + titles
             self.assertIn("run-name: ${{ " + titles, text, name)
             js = jobs(text)
             if name == "deps":
@@ -81,7 +81,7 @@ class Workflows(unittest.TestCase):
                 continue
             gate = js[f"{name}-required"]
             named = set(re.findall(r"[\w-]+", re.search(r"needs: \[(.*)\]", gate).group(1)))
-            self.assertEqual(named, set(js) - {f"{name}-required", "caches", "cache"}, name)
+            self.assertEqual(named, set(js) - {f"{name}-required", "caches", "cache", "mac"}, name)
             self.assertIn("grep -qE 'failure|cancelled'", gate, name)
             # runs after a red job, and waits for no machine once the run is cancelled
             self.assertRegex(gate, r"\n    if: \$\{\{ !cancelled\(\)", name)
@@ -121,8 +121,12 @@ class Workflows(unittest.TestCase):
         writers = {(p.name, name) for p in WORKFLOWS.glob("*.yml") if p.name != "release.yml"
                    for name, job in jobs(p.read_text()).items() if re.search(r": write\b", job)}
         # each on main alone, or checking nothing out
-        self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("queue-label.yml", "start"), ("queue.yml", "queue")})
+        self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("app.yml", "mac"), ("queue-label.yml", "start"), ("queue.yml", "queue"),
+                                   ("restore-test.yml", "alert"), ("android-lost.yml", "alert")})
         self.assertNotIn("checkout", (WORKFLOWS / "again.yml").read_text())
+        for name in ("restore-test.yml", "android-lost.yml"):
+            self.assertNotIn("checkout", jobs((WORKFLOWS / name).read_text())["alert"])
+        self.assertNotIn("checkout", jobs((WORKFLOWS / "app.yml").read_text())["mac"])
         self.assertNotIn("GH_TOKEN", (GITHUB / "actions/vm-test/action.yml").read_text())
 
     # nothing signs or stores what passed: no queue run reads anything a run
@@ -153,7 +157,9 @@ class Workflows(unittest.TestCase):
                 on_main = "github.ref == 'refs/heads/main'" if path.name in ("kept.yml", "passed.yml") else "needs.changes.outputs.mode == 'cache'"
                 self.assertIn(on_main, match.group(2) or "", path.name)
             for match in re.finditer(r"          save: true\n          keep: (.*)\n", text):
-                self.assertIn(match.group(1), ("false", "${{ needs.changes.outputs.mode == 'cache' }}"), path.name)
+                # inputs.macs is main's alone (test_main_s_mac_runs_by_itself_after_a_merge)
+                self.assertIn(match.group(1), ("false", "${{ needs.changes.outputs.mode == 'cache' }}",
+                                               "${{ needs.changes.outputs.mode == 'cache' || inputs.macs == true }}"), path.name)
             self.assertEqual(text.count("          save: true\n"), text.count("          keep: "), path.name)
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
 
@@ -233,31 +239,48 @@ class App(unittest.TestCase):
             self.assertNotIn("mode", re.search(r"if: (.*)", step).group(1), job)
             self.assertIn("env.CARGO_CACHE_FRESH != 'true'", step, job)
 
-    def test_the_macs_caches_by_hand_are_the_daily_run_s_and_pass_nothing(self):
+    def test_main_s_mac_runs_by_itself_after_a_merge(self):
         text = (WORKFLOWS / "app.yml").read_text()
-        name = re.search(r"run-name: \$\{\{ inputs\.macs && '([^']+)' \|\|", text).group(1)
-        self.assertIsNone(re.fullmatch(r"app( queue/base [0-9a-f]{40})?", name))
-        plan = re.search(r"run: \|\n((?: {10}.*\n)+)", self.jobs["changes"].split("id: plan")[1]).group(1)
-        script = plan.replace("python3 -B .github/changes.py app", 'echo "$GITHUB_EVENT_NAME"')
+        # one run at a time that ends, and of those that wait the newest
+        self.assertIn("  group: ${{ github.workflow }}-${{ inputs.macs && 'mac' || github.event_name == 'push' && github.ref ||", text)
+        self.assertIn("  cancel-in-progress: ${{ github.event_name != 'push' && !inputs.macs }}\n", text)
+        # started by the runs for main alone, never by itself: its mode is test
+        mac = self.jobs["mac"]
+        self.assertIn("if: needs.changes.outputs.mode == 'cache' && github.event_name != 'schedule'\n", mac)
+        self.assertIn('gh workflow run app.yml -R "$GITHUB_REPOSITORY" --ref main -f macs=true\n', mac)
+        # its build is kept for the next
+        self.assertIn("keep: ${{ needs.changes.outputs.mode == 'cache' || inputs.macs == true }}", self.jobs["platforms"])
+        self.assertIn("(needs.changes.outputs.mode == 'cache' || inputs.macs && github.ref == 'refs/heads/main')", self.jobs["caches"])
+        script = re.search(r"run: \|\n((?: {10}.*\n)+)", self.jobs["changes"].split("id: plan")[1]).group(1)
+        script = script.replace("python3 -B .github/changes.py app", 'echo "$ONLY"')
         self.assertIn("echo", script)
-        only = "linux=\nandroid=false\n"
-        for macs, one, ref, code, said, out in (("true", "", "main", 0, "schedule", only), ("false", "", "main", 0, "workflow_dispatch", ""),
-                                                ("", "", "main", 0, "workflow_dispatch", ""), ("true", "", "queue/1", 1, None, ""),
-                                                ("false", "", "queue/1", 0, "workflow_dispatch", ""), ("true", "windows", "main", 1, None, "")):
-            with tempfile.NamedTemporaryFile("r") as outputs:
-                got = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
-                                     env={**os.environ, "MACS": macs, "ONLY": one, "GITHUB_REF": f"refs/heads/{ref}",
-                                          "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_OUTPUT": outputs.name})
-                self.assertEqual((got.returncode, outputs.read()), (code, out), got)
-                if said:
-                    self.assertEqual(got.stdout.strip(), said)
+        for macs, one, ref, code, said in (("true", "", "main", 0, "mac"), ("false", "", "main", 0, ""), ("", "windows", "queue/1", 0, "windows"),
+                                           ("true", "", "queue/1", 1, None), ("true", "windows", "main", 1, None)):
+            got = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                 env={**os.environ, "MACS": macs, "ONLY": one, "GITHUB_REF": f"refs/heads/{ref}"})
+            self.assertEqual(got.returncode, code, got)
+            if said is not None:
+                self.assertEqual(got.stdout.strip(), said)
 
+    def test_main_s_mac_is_proof_for_its_own_job_alone(self):
+        title = re.search(r"run-name: \$\{\{ inputs\.macs && '([^']+)' \|\|", (WORKFLOWS / "app.yml").read_text()).group(1)
+        self.assertEqual(title, changes.MAC)
+        sha, base = "c" * 40, "b" * 40
+        run = {"id": 1, "run_number": 1, "path": ".github/workflows/app.yml", "head_sha": sha, "status": "completed", "conclusion": "success",
+               "event": "workflow_dispatch", "head_branch": "main", "display_title": title, "triggering_actor": {"login": "github-actions[bot]"},
+               "repository": {"id": 1}, "head_repository": {"id": 1, "full_name": gate.REPO}}
+        # no landing and no release goes by it
+        self.assertFalse(queue.Queue.genuine(None, run | {"head_branch": "queue/7"}, "app.yml", sha, 7, base))
+        self.assertFalse(gate.complete(run, "app", sha))
+        self.assertTrue(changes.Run(run, "app").counts)
+        self.assertFalse(changes.Run(run, "os").counts)
 
     def test_a_run_of_one_system_is_proof_for_nobody(self):
         """app.yml's `only`: every reader of an app run goes by its title"""
         text = (WORKFLOWS / "app.yml").read_text()
         names = re.search(r"\n      only:\n(?:        .*\n)*?        options: \[\"\", (.*)\]\n        default: \"\"\n", text).group(1).split(", ")
         self.assertEqual(set(names), set(changes.ONLY))
+        self.assertNotIn("mac", names)
         # and it never stops the queue's own run of that branch
         self.assertIn("|| !inputs.only && startsWith(github.ref, 'refs/heads/queue/') && github.ref ||", text)
         sha, base = "c" * 40, "b" * 40

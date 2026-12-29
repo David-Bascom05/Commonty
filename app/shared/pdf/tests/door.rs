@@ -3,9 +3,13 @@ use commonty_shared_pdf::{asked, placed, Failure, Sessions, Viewer, Which, MAX_O
 use serde_json::{json, Value};
 
 fn file() -> Vec<u8> {
+    file_with("")
+}
+// the same with more in its catalog
+fn file_with(more: &str) -> Vec<u8> {
     let content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
     let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Catalog /Pages 2 0 R {more}>>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Rotate 90 /Contents 4 0 R >>".to_string(),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
@@ -381,6 +385,21 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
 }
 
 #[test]
+fn the_white_edges_are_found_part_by_part_or_on_one_page() {
+    let s = Sessions::new();
+    // the same page with a box on it in place of its word, which lies off the page
+    let (word, drawn) = ("BT /F1 12 Tf 72 700 Td (Hello) Tj ET", format!("{:36}", "0 g 60 260 80 40 re f"));
+    let id = s.open(String::from_utf8(file()).unwrap().replace(word, &drawn).into_bytes(), &Cancel::new()).unwrap();
+    let ask = |id: u64, from: usize, one: bool| s.handle(&json!({ "do": "edges", "session": id, "from": from, "one": one })).unwrap();
+    // turned by a quarter: 10 points are left around it
+    let all = json!({ "pages": [[0, [250.0, 50.0, 310.0, 150.0]]], "next": null });
+    assert_eq!((ask(id, 0, false), ask(id, 0, true)), (all.clone(), all));
+    assert_eq!(ask(id, 99, false), json!({ "pages": [], "next": null }));
+    let bare = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(ask(bare, 0, false), json!({ "pages": [[0, null]], "next": null }));
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
@@ -540,4 +559,26 @@ fn every_place_of_a_name_is_found_however_it_is_set() {
     for none in ["", "  ", "Jones"] {
         assert_eq!(ask(none, true), json!({ "boxes": [], "next": null }));
     }
+}
+
+#[test]
+fn a_layer_is_switched_for_reading_and_saved_only_when_asked() {
+    let s = Sessions::new();
+    // its page as the layer: any object that has a dictionary will do
+    let id = s.open(file_with("/OCProperties << /OCGs [3 0 R] /D << /OFF [3 0 R] >> >> "), &Cancel::new()).unwrap();
+    let ask = |a: Value| { let mut a = a; a["session"] = json!(id); s.handle(&a) };
+    assert_eq!(ask(json!({ "do": "info" })).unwrap()["layers"], true);
+    let is = |on: bool| json!({ "layers": [{ "name": "", "depth": 0, "id": 3, "on": on, "locked": false }], "other": on });
+    assert_eq!(ask(json!({ "do": "layers" })).unwrap(), is(false));
+    let v = s.get(id).unwrap();
+    assert!(v.changed(&json!({ "layers": true }), &Default::default(), &Cancel::new()).is_err());
+    assert_eq!(ask(json!({ "do": "layer", "layer": 3, "on": true })).unwrap(), is(true));
+    let new = v.changed(&json!({ "layers": true }), &Default::default(), &Cancel::new()).unwrap();
+    assert_eq!(new.layers().unwrap()["other"], false);
+    assert_eq!(ask(json!({ "do": "layer", "layer": null })).unwrap(), is(false));
+    for bad in [json!(9), json!("4"), json!(-1), json!(1e20)] {
+        assert!(ask(json!({ "do": "layer", "layer": bad, "on": true })).is_err(), "{bad}");
+    }
+    let plain = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "info", "session": plain })).unwrap()["layers"], false);
 }

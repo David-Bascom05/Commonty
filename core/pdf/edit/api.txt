@@ -26,6 +26,7 @@ crate: pub use details::
 crate: pub use flat::flat
 crate: pub use forms::
 crate: pub use join::join
+crate: pub use layered::keep_layers
 crate: pub use lighter::
 crate: pub use lock::
 crate: pub use made::
@@ -105,6 +106,7 @@ crate::attached: pub fn detach(doc: &Document, n: usize, cancel: &Cancel) -> Res
 crate::blank: pub const MOST_BLANK: usize
 crate::blank: pub fn blanks(sizes: &[(f64, f64)], cancel: &Cancel) -> Result<Document, Refused>
 crate::blank: pub fn is_blank(doc: &Document, page: &Page, cancel: &Cancel) -> Result<bool, Refused>
+crate::blank: pub fn seen_part(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Option<Bounds>, Refused>
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: Page(usize, f64)
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: There(usize)
@@ -172,6 +174,7 @@ crate::forms: pub fn has_sums(doc: &Document) -> bool
 crate::forms: pub fn totals(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Vec<(u32, String)>, Refused>
 crate::join: impl<'a> Guest<'a>
 crate::join: pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel) -> Result<Document, Refused>
+crate::layered: pub fn keep_layers(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
 crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail
 crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail :: Good
 crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail :: Low

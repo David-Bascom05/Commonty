@@ -1,5 +1,6 @@
 # commonty-movies-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod keyframes
 crate: pub mod library
 crate: pub mod meta
 crate: pub mod name
@@ -21,6 +22,7 @@ crate::access: impl Members
 crate::access: pub fn can_delete(lib: &Library, who: &str, m: &Members) -> bool
 crate::access: pub fn can_see(lib: &Library, who: &str, m: &Members) -> bool
 crate::access: pub fn can_write(lib: &Library, who: &str, m: &Members) -> bool
+crate::keyframes: pub fn keyframes(container: &str, f: &dyn At) -> Option<Vec<u64>>
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Film
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Show

@@ -35,7 +35,7 @@ export const saidIn = (f) => { const line = f.line.toLowerCase(); return words(f
  *  found by their text, in that order: each with its line, where it has one */
 export function together(things, answer, query) {
   const q = query.toLowerCase(), hits = new Map((answer?.hits ?? []).map((h) => [h.name, { query, line: h.line, number: h.number, page: h.page, sheet: h.sheet, row: h.row }]));
-  const by = things.filter((t) => t.name.toLowerCase().includes(q)), named = new Set(by.map((t) => t.name));
+  const by = things.filter((t) => (t.label ?? t.name).toLowerCase().includes(q)), named = new Set(by.map((t) => t.name));
   const there = new Map(things.map((t) => [t.name, t]));
   return [...by, ...[...hits.keys()].filter((n) => !named.has(n) && there.has(n)).map((n) => there.get(n))]
     .map((t) => (hits.has(t.name) ? { ...t, found: hits.get(t.name) } : t));

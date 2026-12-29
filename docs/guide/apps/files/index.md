@@ -11,9 +11,9 @@ Files shows what you keep in Commonty: folders first, then files. You add, open,
 
 - **My files**: your folders and files.
 - **Recent**: the 200 files changed last, newest first.
-- Your organisations' shared spaces, under **Shared**, if you have any. You can look at their files here, not change them.
+- Your organisations' shared spaces, under **Shared**, if you have any. You can look at their files here, and add, rename, move and delete files where you may; right-click a file there for **Who has it**. One marked **Not sent yet** was saved on this device and goes out once you are online.
 - **Buckets**: storage for other programs.
-- **Trash**: what you deleted.
+- **Trash**: what you deleted. A shared space has its own, for everyone who may add files there.
 
 ## What to do
 

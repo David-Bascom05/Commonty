@@ -37,6 +37,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 // a send cut off at each step
+#[cfg(target_os = "linux")]
+mod kept_here;
 mod sending;
 // what is kept here and cannot be read, or does not open
 mod unread;
