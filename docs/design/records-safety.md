@@ -101,7 +101,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 106 and 109 (in the app's read copy). Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -222,7 +222,9 @@ for the condition (`may_forget_spec`, `forgetting_is_safe`). That a writer who a
 having seen the frontier is no longer assumed: it follows from what `saw_all` answers
 for each batch (`agreements_settle`). That the fold asks it of each batch is tested.
 Restored while a clean-up forgets the record, it comes back with the fields the
-restorer saw; a change made meanwhile by one who had not seen it restored is lost.
+restorer saw. **Known and open**: bringing it back writes all its fields anew, so a name
+another gave it meanwhile, which the restorer had not seen, loses to the old one
+everywhere, and one the clean-up forgets with the record is gone.
 **Was false**: 16, 23.
 
 **D4. A box is told to drop something only when what replaces it is whole on that
@@ -417,7 +419,9 @@ would.**
 Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
 made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
-Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43, 76, 90, 96. Where a page of the copy
+Today: tested (`view.rs` against the obvious way; `between.rs` compares every record of
+the copy with the store's cells after each step of its histories). **Was false**: 10, 43,
+76, 90, 96, 106, 109, 110. Where a page of the copy
 turns out bad, what is read comes from the store. **Was false**: 30.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
@@ -566,10 +570,11 @@ Each was red before its mend.
 | 103 | E1 | Notes sent under new keys were shut out by a checkpoint of those who could not read them. Their writer makes such notes again; put back from a copy, it took them for someone else's, and they were shown on no other device |
 | 104 | C1 | What a new device had written before it joined was written again on top of what came meanwhile, and replaced all of that though its writer had never seen it: of two passwords set apart one was gone, and a tag put back was taken out |
 | 105 | E1 | A note reached a box while its log was being set aside, and its folder was put back from a copy made before it had that log. The note was on the box and nobody made it again |
-| 106 | B1 | Of two batches under one number a device had read the one that does not count. Once it read the other its records were right, but the app's read copy went on showing what the first had written, such as a deleted note |
+| 106 | I1 | Of two batches under one number a device had read the one that does not count. Once it read the other its records were right, but the app's read copy went on showing what the first had written, such as a deleted note |
 | 107 | E1 | One taken off the list, whose folder was put back, was asked about a note of its own that counts: it had been sent in a batch with others |
 | 108 | C1 | A folder was put back from a copy and its next sync broke off. A password written then stood under the number of one its earlier self had sent, which another device had replaced: that hid the new one until the next whole sync |
-| 109 | B1 | A record was written on where it had been deleted, on a device that had not cleaned it up yet. Once it had, its records showed it, but the app's read copy went on hiding it there for good |
+| 109 | I1 | A record was written on where it had been deleted, on a device that had not cleaned it up yet. Once it had, its records showed it, but the app's read copy went on hiding it there for good |
+| 110 | I1 | A record was brought back while a clean-up forgot its fields: the records had lost its name, and the app's read copy went on showing it |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

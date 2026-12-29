@@ -114,8 +114,8 @@ pub struct Replica<D: Disk, S: Seal> {
     lacking: BTreeMap<LogId, u64>,
     /// see [`Replica::shut_out`]
     shut: BTreeMap<LogId, u64>,
-    /// records whose deletion a new base forgot, and that something written
-    /// since still holds: they show again, though no batch came
+    /// records that a new base changed, though no batch came: it forgot their
+    /// deletion, or fields under it, and something written since still holds them
     again: BTreeSet<(String, crate::RecordId)>,
 }
 
@@ -336,13 +336,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn adopt(&mut self, base: Base) {
-        let deleted = self.fold.cells.deleted_under(|_| true);
+        let marked = self.fold.cells.marked();
         self.base = base;
         self.candidate = None;
         self.ack = None;
         self.rewrite_journal();
         self.refold();
-        self.note_again(deleted);
+        self.note_again(marked);
     }
 
     /// Whether a box's settled checkpoint counted other batches of this
@@ -404,11 +404,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let mut theirs = |name: &Hash| own.page(name);
         let root = &own.base.checkpoint.root;
         if own.base.id.is_some() && self.ahead_of_base(&own.base.checkpoint.frontier) && (root.is_empty() || checkpoint::gather(root, &self.seal.list_keys(), &*self.pages, Some(&mut theirs))) {
-            let deleted = self.fold.cells.deleted_under(|_| true);
+            let marked = self.fold.cells.marked();
             self.base = own.base.clone();
             self.rewrite_journal();
             self.refold();
-            self.note_again(deleted);
+            self.note_again(marked);
         }
     }
 
@@ -1440,9 +1440,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.ack.is_some()
     }
 
-    fn note_again(&mut self, deleted: BTreeSet<(std::sync::Arc<str>, crate::RecordId)>) {
+    /// Notes which of these records, as they were before a new base, it changed:
+    /// it may have forgotten their deletion, or fields under that
+    fn note_again(&mut self, marked: crate::state::Marked) {
         let cells = &self.fold.cells;
-        self.again.extend(deleted.into_iter().filter(|(table, id)| !cells.is_deleted(table, id) && !cells.record(table, id).is_empty()).map(|(table, id)| (table.to_string(), id)));
+        let other = marked.into_iter().filter(|((table, id), was)| cells.record(table, id).into_iter().map(|(k, v)| (k, v.into_owned())).ne(was.iter().cloned()));
+        self.again.extend(other.map(|((table, id), _)| (table.to_string(), id)));
     }
 
     /// Once every open writer agreed to the candidate, it becomes the base and
@@ -1464,13 +1467,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return;
         }
         let Some((_, checkpoint)) = self.candidate.take() else { return };
-        let deleted = self.fold.cells.deleted_under(|_| true);
+        let marked = self.fold.cells.marked();
         self.base = Base { id: Some(id), checkpoint, acks };
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         self.rewrite_journal();
         self.refold();
-        self.note_again(deleted);
+        self.note_again(marked);
     }
 
     fn rewrite_journal(&mut self) {

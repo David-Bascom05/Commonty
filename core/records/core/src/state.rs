@@ -58,6 +58,9 @@ impl PartialEq for Cells {
 }
 impl Eq for Cells {}
 
+/// Records with all their cells
+pub type Marked = BTreeMap<(Arc<str>, RecordId), Vec<(Key, Vec<Value>)>>;
+
 impl std::fmt::Debug for Cells {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut map = f.debug_map();
@@ -205,6 +208,20 @@ impl Cells {
         for (k, v) in changed.filter(|(_, v)| !v.is_empty()) {
             f(k, v);
         }
+    }
+
+    /// Every record that was deleted once, brought back or not, as it is now
+    pub fn marked(&self) -> Marked {
+        let mut ids = BTreeSet::new();
+        self.each(|k, _| {
+            if &*k.field == DELETED && k.kind == Kind::Latest {
+                ids.insert((k.table.clone(), k.record));
+            }
+        });
+        ids.into_iter().map(|(table, id)| {
+            let cells = self.record(&table, &id).into_iter().map(|(k, v)| (k, v.into_owned())).collect();
+            ((table, id), cells)
+        }).collect()
     }
 
     /// The records deleted by a write that is `under`
