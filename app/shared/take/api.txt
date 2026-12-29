@@ -1,6 +1,10 @@
 # commonty-shared-take: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod picked
 crate: pub mod watched
+crate::picked: #[derive(Clone)] pub struct Picked
+crate::picked: #[derive(Clone)] pub struct Picked :: pub modified: i64
+crate::picked: #[derive(Clone)] pub struct Picked :: pub name: String
+crate::picked: #[derive(Clone)] pub struct Picked :: pub size: Option<u64>
 crate::picked: impl Picked
 crate::picked: impl Picked :: pub fn at(path: std::path::PathBuf) -> Picked
 crate::picked: impl Picked :: pub fn new(name: String, size: Option<u64>, modified: i64, open: impl Fn() -> io::Result<File> + Send + Sync + 'static) -> Picked
@@ -10,10 +14,6 @@ crate::picked: impl Read for Forward
 crate::picked: impl Seek for Forward
 crate::picked: impl<T: Read + Seek + Send> ReadSeek for T
 crate::picked: pub fn read_whole(files: &[Picked], most: u64, too_large: &str) -> Result<Vec<(String, Vec<u8>)>, String>
-crate::picked: pub struct Picked
-crate::picked: pub struct Picked :: pub modified: i64
-crate::picked: pub struct Picked :: pub name: String
-crate::picked: pub struct Picked :: pub size: Option<u64>
 crate::picked: pub trait ReadSeek: Read + Seek + Send
 crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress
 crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub done: usize

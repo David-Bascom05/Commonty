@@ -5,6 +5,8 @@
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_added_away;
+#[cfg(all(test, unix))]
 mod e2e_album;
 #[cfg(all(test, unix))]
 mod e2e_albums_saved;
