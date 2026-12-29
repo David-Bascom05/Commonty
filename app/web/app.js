@@ -684,11 +684,10 @@ export function size(n) {
 // a second later, for a device that is moved to another time zone
 let written = null;
 function write(kind, d) {
-  if (!written) {
+  if (!written || performance.now() - written.at >= 1000) {
     const as = (o) => new Intl.DateTimeFormat([], o);
     written = { time: as({ hour: "numeric", minute: "2-digit" }), weekday: as({ weekday: "short" }), day: as({ month: "short", day: "numeric" }),
-      date: as({ year: "numeric", month: "short", day: "numeric" }) };
-    setTimeout(() => { written = null; }, 1000);
+      date: as({ year: "numeric", month: "short", day: "numeric" }), at: performance.now() };
   }
   return written[kind].format(d);
 }

@@ -98,7 +98,7 @@ function row(k) {
   const ended = k.ends * 1000 <= Date.now();
   const reaches = [k.buckets && `${things(k.buckets, "bucket", "buckets")}: ${mayInBuckets(k.buckets)}`,
     k.repos && `${things(k.repos, "repository", "repositories")}: ${mayInRepos(k.repos)}`].filter(Boolean);
-  const r = el("c-row", { icon: "key", title: k.name, danger: true, action2: "Replace",
+  const r = el("c-row", { icon: "recovery", title: k.name, danger: true, action2: "Replace",
     // nothing works with an ended one any more: it is only taken off the list
     ...(ended ? { action: "Remove", confirm: `Remove ${k.name}?`, badge: "Ended", badgeTone: "grey" }
       : { action: "Stop", confirm: `Programs using ${k.name} will stop working.` }),
@@ -121,7 +121,7 @@ export function keyList(only = {}) {
   const draw = (view) => {
     const keys = view.keys.filter((k) => reachesIt(k, only));
     if (!keys.length && all) {
-      box.replaceChildren(el("c-empty", { icon: "key", title: "No keys", action: el("c-button", { label: "New key", onclick: () => newKey(only) }) }));
+      box.replaceChildren(el("c-empty", { icon: "recovery", title: "No keys", action: el("c-button", { label: "New key", onclick: () => newKey(only) }) }));
       return;
     }
     const card = keys.length ? el("div", { className: "card rows" }, ...keys.map(row)) : null;
@@ -142,7 +142,7 @@ export function keyList(only = {}) {
 // a switch on a row of its own
 function choice(label, line, on = false) {
   const toggle = el("c-toggle", { label, checked: on });
-  return { toggle, row: el("c-row", { icon: "key", title: label, meta: line ?? "", end: toggle }) };
+  return { toggle, row: el("c-row", { icon: "recovery", title: label, meta: line ?? "", end: toggle }) };
 }
 
 // what the key reaches of one service: a switch a thing, and what is asked of
@@ -219,7 +219,7 @@ export async function newKey({ bucket, repo } = {}) {
     } catch (err) { problem.failure = err; problem.hidden = false; problem.scrollIntoView({ block: "nearest" }); }
     finally { make.busy = false; }
   });
-  const p = popup({ title: "New key", foot: none ? undefined : make, body: none ? el("c-empty", { icon: "key", title: "Nothing to reach yet", line: "A key is for your buckets and repositories. Make one of them first." }) : form });
+  const p = popup({ title: "New key", foot: none ? undefined : make, body: none ? el("c-empty", { icon: "recovery", title: "Nothing to reach yet", line: "A key is for your buckets and repositories. Make one of them first." }) : form });
 }
 
 // the one time the secret is here, with what each program is told

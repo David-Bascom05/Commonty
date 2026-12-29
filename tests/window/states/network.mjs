@@ -33,9 +33,9 @@ const shut = "document.querySelectorAll('.c-popup-x').forEach((x) => x.click());
 await look({
   app: APP,
   views: [
-    ["list", "settings", at, shut, { full: [["Forwarded ports", true], ["Your network", true], ["Game server", true], ["Organisation", true], ["Used by every program, commonty0", true], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
+    ["list", "settings", at, shut, { full: [["Forwarded ports", true], ["Your network", true], ["Game server", true], ["Organisation", true], ["Used by every program", true], ["commonty0", false], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
       empty: [["No networks yet", true], ["Make a computer", true], ["Forwarded ports", false], ["Use your networks in every program", true]], refused: [["the disk does not answer", true], ["Try again", true], ["No networks yet", false]], waiting: [["No networks yet", false]] }],
-    ["addresses", "settings", at, `${shut} document.querySelectorAll('.network-tab .act').forEach((b) => b.textContent === 'Addresses' && b.click())`, { full: [["100.64.0.2", true], ["fd7a:115c:a1e0:ab12:4843:cd96:6258:3", true]] }],
+    ["addresses", "settings", at, `${shut} document.querySelectorAll('.network-tab .act').forEach((b) => b.textContent === 'Addresses' && b.click())`, { full: [["100.64.0.2", true], ["commonty0", true], ["fd7a:115c:a1e0:ab12:4843:cd96:6258:3", true]] }],
     ["add", "settings", at, `${shut} [...document.querySelectorAll('.network-tab c-button button')].find((b) => b.textContent === 'Forward a port')?.click()`, { full: [["Forward a port", true], ["Port", true]] }],
     ["system", "settings", at, `${shut} document.querySelector('.network-tab c-toggle button')?.click()`, { full: [["Use your networks in every program?", true], ["Allow", true]], empty: [["Allow", true]] }],
   ],
@@ -56,6 +56,7 @@ await look({
       type(port, "5432"); press(".c-popup button", "Add"); await wait(); same("Add", [{ do: "forward", name: "db.blog.internal", port: 5432 }]);
       if (document.querySelector(".forward-form")) found.push("the popup stays after Add");
       const a = () => document.querySelector(".network-tab .act"); a().click(); await wait(); if (!document.querySelector(".network-tab .at")) found.push("no addresses");
+      if (document.querySelector(".network-tab c-row").innerText.includes(document.querySelector(".network-tab .address code").textContent)) found.push("the name is said twice");
       const kept = []; navigator.clipboard.writeText = async (t) => { kept.push(t); }; for (const b of document.querySelectorAll(".network-tab .address c-iconbutton button")) b.click(); await wait();
       const shown = [...document.querySelectorAll(".network-tab .address code")].map((c) => c.textContent); if (shown.length !== 3 || kept.join() !== shown.join()) found.push("copied " + kept + " of " + shown); a().click(); await wait(); if (document.querySelector(".network-tab .at")) found.push("addresses do not close");
       return JSON.stringify(found); })()`));

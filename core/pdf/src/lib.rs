@@ -63,7 +63,7 @@ pub use links::{Goal, Heading, Link, Places};
 pub use object::{Dict, Name, ObjId, Object, PdfString, Span, Stream, StreamData};
 pub use xref::{Entry, Revision, RevisionKind};
 pub use lexer::{Lexer, Token, TokenKind};
-pub use page::{text_string, Page};
+pub use page::{text_string, Page, PageTree};
 pub use text::{Line, Mat, PageText, TextGlyph};
 pub use parse::{Indirect, Parser};
 pub use error::Result;

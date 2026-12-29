@@ -44,6 +44,21 @@ pub(crate) fn tidy(d: &Device, deleted: &BTreeSet<String>) {
     shelf::tidy::<Mail>(d, &|id| deleted.contains(id));
 }
 
+/// Each text of those `wanted`, the last read first, until `take` says no
+pub(crate) fn each(d: &Device, wanted: &dyn Fn(&str) -> bool, take: &mut dyn FnMut(&str, &str) -> bool) {
+    let Some(shelf) = shelf::of::<Mail>(d) else { return };
+    let mut on = true;
+    for part in (0..shelf.parts()).rev() {
+        if on && shelf.ids_in(part).any(|id| wanted(id)) {
+            shelf.each(part, &mut |id, text| {
+                if on && wanted(id) {
+                    on = take(id, text);
+                }
+            });
+        }
+    }
+}
+
 /// This device is no longer the account's: the texts go, and their key
 pub(crate) fn remove(d: &Device) {
     shelf::remove::<Mail>(d);

@@ -307,6 +307,7 @@ SHARDS = 5
 SECONDS = {"home": 52, "mail": 37, "photos": 230, "movies": 234, "files": 93, "git": 102, "settings": 81, "games": 115,
            "computers": 66, "org": 10, "passwords": 211, "pages": 140, "projects": 184, "music": 162,
            "ai": 38, "dictation": 50, "backups": 20, "translate": 30}
+# (Dictation's: from a walk on another machine, not measured there yet.)
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301
