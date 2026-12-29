@@ -182,12 +182,13 @@ fn what_is_no_picture_is_refused_and_nothing_panics() {
 }
 
 #[test]
-fn a_look_that_is_not_ours_stays_in_the_picture_of_the_page() {
+fn a_look_that_is_not_ours_is_kept_as_it_is() {
     let one = change(&turned(0), Change::On(at([30.0, 40.0, 110.0, 88.0], Some(read(&jpeg(1, true)))))).unwrap();
     for (from, to) in [("/Im Do Q\n", "/Im Do  \n"), ("/Subtype /Image", "/Subtype /Imago"), ("CommontyPicture", "CommontyPictura"), ("/BBox [0.0 ", "/BBox [9.0 ")] {
         let other = Document::open(swap(one.data(), from, to), Limits::default(), &Cancel::new()).unwrap();
-        assert!(marks(&other, &first(&other)).is_empty(), "{from}");
-        assert!(pictured(&other, &first(&other), 0, &Cancel::new()).is_err() || from.starts_with("Commonty"), "{from}");
+        assert!(marks(&other, &first(&other)).iter().all(|f| matches!(f.mark.shape, Shape::Kept(_))), "{from}");
+        // and the window has that look to drag
+        assert!(pictured(&other, &first(&other), 0, &Cancel::new()).unwrap().starts_with(b"\x89PNG"), "{from}");
     }
 }
 

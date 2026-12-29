@@ -693,6 +693,7 @@ crate::notify: impl Personal :: pub fn set_shape(&mut self, place: &str, mut sha
 crate::notify: impl Personal :: pub fn set_sub(&mut self, issue: &str, on: bool, at: i64)
 crate::notify: impl Personal :: pub fn shapes(&self) -> impl Iterator<Item = (&str, i64, &View)>
 crate::notify: impl Personal :: pub fn shown(&self, now: i64, archived: bool) -> Vec<(&Note, NoteState)>
+crate::notify: impl Personal :: pub fn snoozed(&self, now: i64) -> Vec<(&Note, NoteState)>
 crate::notify: impl Personal :: pub fn subscribed(&self, issue: &str) -> bool
 crate::notify: impl Personal :: pub fn take_preview(&self, me: &str, p: &Preview) -> Option<Reach>
 crate::notify: impl Personal :: pub fn to_bytes(&self) -> Vec<u8>

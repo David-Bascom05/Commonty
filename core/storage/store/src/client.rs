@@ -64,6 +64,7 @@ use crate::erasure;
 use crate::folder::{atomic_write, Dir, Folder, Turn};
 use crate::health::{Health, HEALTH};
 use crate::inbox;
+use crate::sent;
 use crate::kept;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
@@ -4404,7 +4405,7 @@ impl Client {
             parent,
             content,
             size,
-            time: self.time_for(path, base, &[]),
+            time: self.time_for(path, parent, base, &[]),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));

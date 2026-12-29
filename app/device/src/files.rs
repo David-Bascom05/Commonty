@@ -104,10 +104,48 @@ pub enum Sheet {
     Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
     /// the first row of an area into its others, or its first column
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    /// how cells look
+    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
+    /// rows, or columns, put in before `at` or taken out from it on
+    Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
+    /// the rows meant by the cells chosen, in the order of what a column holds; `down`: the last first
+    Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 },
+    /// what would be filtered from the cells chosen: its area, with its headings
+    Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 },
+    /// one column, or all; `keep`: what is wanted of it, or all; `hidden`: the rows then hidden, from and to
+    Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 },
+    /// columns, or rows, from and to, each with its px: none for a row as high as what is in it, or where only `hidden` is said
+    Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },
     Close { session: u64 },
+}
+
+/// The cells wanted of a column filtered: those that read so, those with
+/// nothing in them, and days: year, month, day
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keep {
+    pub texts: Vec<String>,
+    pub blank: bool,
+    pub days: Vec<(u32, u32, u32)>,
+}
+
+/// What of a look is changed: a colour is "#rrggbb", `across` "left", "center"
+/// or "right", and "" takes either off
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dress {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub under: Option<bool>,
+    pub colour: Option<String>,
+    pub ground: Option<String>,
+    pub across: Option<String>,
+    /// "general", "number", "percent", "dollars", "euros", "pounds", "date",
+    /// "time", "text", or a digit "more" or "fewer" after the point
+    pub numbers: Option<String>,
 }
 
 impl Action {

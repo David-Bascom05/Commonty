@@ -101,9 +101,17 @@ jobs:
         if: "!matrix.protection"
         timeout-minutes: 30
         run: cargo test --release --locked -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim
+      # the folder's changes and their simulator, whose fixed and fresh histories
+      # and speed mean something only optimised. A failing history is printed
+      # with its number, and is a real bug (docs/design/storage-sim.md)
+      - name: The Files folder and the storage simulator
+        if: "!matrix.protection"
+        run: |
+          cargo test --release --locked -p commonty-drive -p commonty-sim -p commonty-storage-sim
+          python3 .github/storage/speed.py
       - name: Clippy
         if: "!matrix.protection"
-        run: cargo clippy --locked --keep-going --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim -- -D warnings
+        run: cargo clippy --locked --keep-going --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim -p commonty-drive -p commonty-sim -p commonty-storage-sim -- -D warnings
       # Git's tests over this storage, stock git included; app.yml's linux job
       # runs them as released
       - name: Git over this storage, protected

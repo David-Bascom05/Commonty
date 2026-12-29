@@ -1,6 +1,6 @@
 //! Typing into a real X11 window: an Xvfb server of its own, a window of
-//! `xev` under the pointer, and what it reports read back. Needs Xvfb and
-//! xev on the path and libX11 and libXtst findable (the Nix check provides
+//! `xev` under the pointer, and what it reports read back. Needs Xvfb,
+//! xev and xterm on the path and libX11 and libXtst findable (the Nix check provides
 //! them; no real screen is ever used).
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{plan, Action};
@@ -27,7 +27,7 @@ fn display_number() -> u32 {
 /// A server and an xev window at 0,0; returns the display name and the xev's lines.
 fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
     let name = format!(":{}", display_number());
-    let mut server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let mut server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path (Ubuntu: xvfb)"));
     // `-noreset`: by default the server resets itself when its last client goes (the probe below is one),
     // and a client that comes in that moment is refused: a test that opened its display at once failed 1 in 60
     // a server takes seconds to start when other tests start theirs, and more on a busy builder:
@@ -43,7 +43,7 @@ fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
         assert!(std::time::Instant::now() < end, "Xvfb {name} did not open in two minutes");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut xev = Command::new("stdbuf").args(["-oL", "xev", "-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
+    let mut xev = Command::new("stdbuf").args(["-oL", "xev", "-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path (Ubuntu: x11-utils)");
     let out = xev.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -113,7 +113,7 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
 fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
     // xeyes sets a class (xev sets none): "XEyes", under a pointer that is not focused anywhere
     let name = format!(":{}", display_number());
-    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path (Ubuntu: xvfb)"));
     let mut t = None;
     for _ in 0..100 {
         if let Ok(x) = Typer::open(Some(&name)) {
@@ -124,7 +124,7 @@ fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
     }
     let mut t = t.expect("the display opens");
     assert_eq!(t.active_app(), None, "nothing under the pointer yet");
-    let _eyes = Kill(Command::new("xeyes").args(["-display", &name, "-geometry", "300x300+0+0", "-title", "My secret passwords"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xeyes on the path"));
+    let _eyes = Kill(Command::new("xeyes").args(["-display", &name, "-geometry", "300x300+0+0", "-title", "My secret passwords"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xeyes on the path (Ubuntu: x11-apps)"));
     let end = std::time::Instant::now() + Duration::from_secs(10);
     let mut got = None;
     while std::time::Instant::now() < end && got.is_none() {
@@ -236,7 +236,7 @@ fn no_display_is_told_so() {
 fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     use commonty_voice_typex::hotkey::{Edge, Error as HkError, Hotkey};
     let name = format!(":{}", display_number());
-    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path (Ubuntu: xvfb)"));
     let mut typer = None;
     for _ in 0..100 {
         if let Ok(t) = Typer::open(Some(&name)) {
@@ -260,6 +260,43 @@ fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     typer.chord(&[0xffe3, 0xffe9], 0x20, Duration::from_millis(50)).unwrap();
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
+}
+
+/// An xterm that has `text` selected, as a mouse would: it takes the selection when it is told so by what runs in it.
+fn selects(name: &str, at: &str, text: &str) -> Kill {
+    let say = "printf '\\033]52;p;%s\\007' \"$(printf %s \"$0\" | base64 -w0)\"; sleep 60";
+    Kill(Command::new("xterm").args(["-display", name, "-geometry", at, "-xrm", "XTerm*allowWindowOps: true", "-xrm", "XTerm*disallowedWindowOps:", "-e", "sh", "-c", say, text]).env("LC_ALL", "C.UTF-8").stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xterm on the path (Ubuntu: xterm)"))
+}
+
+#[test]
+fn the_selected_text_is_read_only_from_the_app_that_has_the_keyboard() {
+    use commonty_voice::select::{Unread, MOST};
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).expect("the display opens");
+    pointer_in(&mut t, &rx);
+    assert_eq!(t.selected(), Err(Unread::Nothing), "nothing is selected anywhere yet");
+    // reads until it is what is awaited, or ten seconds are over
+    let until = |t: &Typer, want: &dyn Fn(&Result<String, Unread>) -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let got = t.selected();
+            if want(&got) || std::time::Instant::now() > end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    {
+        let _term = selects(&name, "30x10+400+0", "it are late, wörld 会");
+        t.pointer_to(450, 50);
+        assert_eq!(until(&t, &|r| r.is_ok()).as_deref(), Ok("it are late, wörld 会"));
+        // the other window has the keyboard now, and the terminal's selection is still there
+        pointer_in(&mut t, &rx);
+        assert_eq!(t.selected(), Err(Unread::Nothing));
+    }
+    let _term = selects(&name, "30x10+400+0", &"0123456789".repeat(MOST / 10 + 1));
+    t.pointer_to(450, 50);
+    assert_eq!(until(&t, &|r| *r != Err(Unread::Nothing)), Err(Unread::TooLong));
 }
 
 #[test]

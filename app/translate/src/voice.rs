@@ -1,7 +1,7 @@
 //! Speaking the translations: the interface the phone's voice stands behind
 //! (our own can take its place), and the queue of what is to be said.
 //! Committed words only, in the pieces the engine gives, none twice
-use crate::unsaid;
+use crate::{code, unsaid};
 use commonty_translate::Lang;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -22,7 +22,8 @@ const OUTS: [Out; 2] = [Out::Earbuds, Out::Speaker];
 pub struct Utterance {
     pub id: u64,
     pub text: String,
-    pub lang: Lang,
+    /// a `Tongue`'s code
+    pub lang: &'static str,
     pub out: Out,
     /// in hundredths of the voice's own speed
     pub speed: u32,
@@ -30,6 +31,8 @@ pub struct Utterance {
     pub after_ms: u64,
     /// and how long they then waited for what was being said
     pub waited_ms: u64,
+    /// a line the person asked to hear again, also after the talk
+    pub again: bool,
 }
 
 /// The phone's side of speaking. `say` starts an utterance and returns at
@@ -39,8 +42,8 @@ pub struct Utterance {
 pub trait Voice: Send + Sync {
     /// Can this phone speak at all
     fn can(&self) -> bool;
-    /// No voice for `lang` that works without the network
-    fn missing(&self, lang: Lang) -> bool;
+    /// No voice for `lang`, a `Tongue`'s code, that works without the network
+    fn missing(&self, lang: &'static str) -> bool;
     fn earbuds(&self) -> bool;
     fn say(&self, utterance: &Utterance);
     /// Utterance `id`, being said now, goes on at `speed`
@@ -94,6 +97,8 @@ type Pieces = VecDeque<(String, Lang, Instant, u64)>;
 #[derive(Default)]
 struct Waiting {
     pieces: Pieces,
+    /// a line asked for again: the next thing said there
+    again: Option<(String, &'static str)>,
     /// the utterance being said there, how long it had waited and takes
     busy: Option<(u64, Duration, Duration)>,
 }
@@ -125,6 +130,14 @@ impl Queue {
         self.outs[out as usize].pieces.push_back((text, lang, now, after_ms));
     }
 
+    /// `text` again, as soon as what is being said there is over; the last one
+    /// asked for, and slowly: it was not understood the first time
+    pub fn again(&mut self, out: Out, text: String, lang: &'static str) {
+        if let Some((mut old, _)) = self.outs[out as usize].again.replace((text, lang)) {
+            old.zeroize();
+        }
+    }
+
     /// What to say now: for each output that is free, what waits in one
     /// language, together, and the faster the longer it waited or the more it
     /// is. Nothing that means something is left out
@@ -135,12 +148,18 @@ impl Queue {
             if w.busy.is_some() {
                 continue;
             }
+            if let Some((text, lang)) = w.again.take() {
+                self.next += 1;
+                w.busy = Some((self.next, Duration::ZERO, Duration::ZERO));
+                ready.push(Utterance { id: self.next, text, lang, out, speed: 100, after_ms: 0, waited_ms: 0, again: true });
+                continue;
+            }
             let Some((text, lang, since, after_ms)) = next(&mut w.pieces) else { continue };
             self.next += 1;
             let (waited, takes) = (now.saturating_duration_since(since), takes(&text, lang));
             w.busy = Some((self.next, waited, takes));
             let speed = speed(waited, takes, self.faster);
-            ready.push(Utterance { id: self.next, text, lang, out, speed, after_ms, waited_ms: waited.as_millis() as u64 });
+            ready.push(Utterance { id: self.next, text, lang: code(lang), out, speed, after_ms, waited_ms: waited.as_millis() as u64, again: false });
         }
         ready
     }
@@ -172,6 +191,9 @@ impl Queue {
     pub fn hush(&mut self, out: Out) {
         let w = &mut self.outs[out as usize];
         drop_all(&mut w.pieces);
+        if let Some((mut again, _)) = w.again.take() {
+            again.zeroize();
+        }
         w.busy = None;
     }
 
@@ -294,6 +316,29 @@ mod tests {
         // and what comes next
         q.add(Out::Earbuds, " past the bank and the old bridge".into(), Lang::En, now, 0);
         assert_eq!(q.ready(now).remove(0).speed, FASTEST);
+    }
+
+    #[test]
+    fn a_line_asked_for_again_is_next_whole_and_slowly_and_nothing_else_is_lost() {
+        let (mut q, now) = (Queue::default(), Instant::now());
+        q.add(Out::Earbuds, "now".into(), Lang::En, now, 0);
+        let first = q.ready(now).remove(0);
+        q.add(Out::Earbuds, " later".into(), Lang::En, now, 0);
+        q.again(Out::Earbuds, "the one before".into(), "en");
+        // tapped on another: only that one
+        q.again(Out::Earbuds, "take the second street on the left".into(), "en");
+        assert_eq!(q.ready(now), []);
+        q.done(first.id);
+        let again = q.ready(now + LATE).remove(0);
+        assert_eq!((again.text.as_str(), again.speed, again.again), ("take the second street on the left", 100, true));
+        assert_eq!(q.pace(true), [(again.id, 100)]);
+        q.done(again.id);
+        let rest = q.ready(now + LATE).remove(0);
+        assert_eq!((rest.text.as_str(), rest.again), (" later", false));
+        q.done(rest.id);
+        q.again(Out::Earbuds, "gone".into(), "en");
+        q.clear();
+        assert_eq!(q.ready(now), []);
     }
 
     #[test]

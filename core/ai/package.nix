@@ -80,6 +80,7 @@ pkgs.linkFarm "commonty-ai-tests" [
           pkgs.xvfb
           pkgs.xev
           pkgs.xeyes
+          pkgs.xterm
           # xev writes by lines when run under it (it writes in blocks to a pipe otherwise)
           pkgs.coreutils
         ];
