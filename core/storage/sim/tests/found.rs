@@ -215,3 +215,18 @@ fn judge_a_moved_file_that_shows_a_newer_save_is_still_the_moved_file() {
 fn judge_a_conflict_copy_may_have_another_copys_name() {
     run_passes(11000076504, false);
 }
+
+// another device had renamed the file saved here: the save became a file of its
+// own, and the one renamed was deleted under its new name while a third took the
+// save's place
+#[test]
+fn a_deletion_keeps_its_file_when_a_save_parts_from_it() {
+    run_passes(18000090571, true);
+}
+
+// a new file over a conflict copy that had taken the plain name was renamed
+// away, then the folder: the copy goes along
+#[test]
+fn a_file_under_one_renamed_away_goes_with_its_folder() {
+    run_passes(18000000327, false);
+}

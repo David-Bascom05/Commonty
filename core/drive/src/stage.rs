@@ -952,7 +952,13 @@ impl Stage {
                 _ => {}
             }
         }
+        // a deletion waiting elsewhere is of the file it saw there, which goes
+        // on: this device's save parted from it
+        let gone: Vec<(Spot, VersionId)> = self.overlay.iter().filter(|(_, e)| matches!(e.local, Local::Gone { file: Some(x), .. } if x == n)).filter_map(|(s, e)| Some((s.clone(), e.over?))).collect();
         self.overlay.unstored(n);
+        for (s, v) in gone {
+            self.now_here(&s, Some(v));
+        }
     }
 
     // whether the person still has file `n` somewhere in the folder. Then a
@@ -1096,9 +1102,9 @@ impl Stage {
 
     // A stored file that is not to be seen, as one put here since has its
     // name: neither that one's earlier version nor one the person took away.
-    // It shows again, beside the new one, once that is saved
+    // It shows again, beside the new one, once that is saved or gone
     fn covered(&self, tree: &Tree, s: &Spot) -> Option<VersionId> {
-        let e = self.overlay.get(s).filter(|e| matches!(e.local, Local::File { .. }))?;
+        let e = self.overlay.get(s).filter(|e| matches!(e.local, Local::File { .. } | Local::Gone { folder: false, .. }))?;
         let v = stored_as(tree, s, Kind::File)?.version?;
         let taken = self.overlay.versions.get(&key(v)).is_some_and(|n| self.kept_somewhere(*n));
         (e.over != Some(v) && !taken && !self.doomed.contains_key(&v)).then_some(v)
@@ -1417,7 +1423,8 @@ impl Stage {
                 let inside: Vec<(Spot, Local)> = all.into_iter().rev().filter_map(|c| Some((c.clone(), self.current(tree, &c)?))).collect();
                 let both: BTreeSet<Spot> = inside.iter().map(|x| &x.0).filter(|c| self.both(tree, c)).cloned().collect();
                 for (c, local) in inside {
-                    if matches!(local, Local::Gone { .. }) {
+                    let gone = matches!(local, Local::Gone { .. });
+                    if gone && self.covered(tree, &c).is_none() {
                         continue;
                     }
                     let folder = matches!(local, Local::Folder { .. });
@@ -1438,10 +1445,12 @@ impl Stage {
                         _ => None,
                     };
                     let covered = self.covered(tree, &c);
-                    self.put(tree, c.moved(&a, &b), moved(local), program, now);
-                    self.writing(&c.moved(&a, &b), before);
-                    if !copy_only {
-                        self.put(tree, c.clone(), Local::Gone { folder, file }, program, now);
+                    if !gone {
+                        self.put(tree, c.moved(&a, &b), moved(local), program, now);
+                        self.writing(&c.moved(&a, &b), before);
+                        if !copy_only {
+                            self.put(tree, c.clone(), Local::Gone { folder, file }, program, now);
+                        }
                     }
                     // what it covers is in the folder too, and goes along
                     if let Some(v) = covered {
