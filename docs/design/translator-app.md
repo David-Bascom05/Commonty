@@ -20,8 +20,9 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   solid, what is still being heard or drafted is grey, a tap shows the
   original. Listen only has one pane. Stop, text size, Speak; once stopped,
   Save and Close.
-- **Type text.** Text typed or pasted, up to 5,000 characters, in either of
-  the two languages; the app tells which. It is translated when nothing was
+- **Type text.** Text typed or pasted, up to 5,000 characters, in any
+  language, into the one picked from a list of 21 (Languages for typed text).
+  It is translated when nothing was
   typed for 0.4 s, whole sentences at a time and its lines kept, and a change
   translates again only the piece it is in. Copy takes the translation. The
   text is in memory until Close or a lock. The microphone is not used, and
@@ -63,11 +64,11 @@ so David first.
 
 | What | State | Size of what is left |
 | --- | --- | --- |
-| Typed or pasted text | Built, English and Chinese | none |
+| Typed or pasted text | Built | none |
 | Conversation: two people, one phone, each reads their own side | Built: it tells who speaks by the language, and translates while they speak | none |
 | Text while someone speaks (Transcribe) | Built: Listen only | none |
 | Offline | Built: all of it, always, and nothing is sent anywhere; one pair, 1.2 GB, where Google has dozens of smaller ones | none |
-| Languages, for text | Not built: 2, Google has over 200. The translator already on the phone lists 33 | medium: the request names the language; a list to choose from; each language measured before it is offered |
+| Languages, for text | Built: 21, by the translator already on the phone; Google has over 200 | none: the model's other 13 did not measure well enough, or are too slow |
 | Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
 | Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
 | Text in a picture one has | Not built | large: the same reader; the screen after it is small |
@@ -81,14 +82,69 @@ so David first.
 | Documents and websites | Not built | medium: text files and the app's own Pages first |
 | On a computer | Not built: the tile is on phones only | large: the engine for each system |
 
-**Most wanted that needs nothing new: more languages for typed text.** The
-translator's file stays the same. Tried on a computer with that very file, one
-sentence each into 14 languages and back to English (Spanish, French, German,
-Portuguese, Italian, Russian, Japanese, Korean, Arabic, Hindi, Vietnamese,
-Turkish, Polish, Ukrainian): the sense came through in all of them, but not
-every detail. Into Polish, Tuesday became Monday; back from Korean, Wednesday; back
-from Arabic, 2 p.m. became 2 a.m. So each language is measured on a public test set first,
-and one that gets such things wrong too often is not offered.
+## Languages for typed text
+
+21: English, Chinese and the 19 below. What is typed may be in any language;
+the one it goes into is picked from a list, and kept. Text that is in the
+picked language already, where that can be told (English and Chinese), goes into
+the person's own language, or the other one of the two.
+
+The model lists 33 beside English. Each was measured with the very file the phone downloads,
+on a computer, on short sentences of FLEURS (a public set of sentences
+translated by people), scored by COMET-22 against those translations. One is
+offered if both ways have a mean of at least 85, and a sentence into it takes
+at most three times as long as into Chinese, which was there before. The rule
+was set after a first round of 24 sentences; eight languages too close to it
+then got 40 more, and Chinese with them.
+
+| Language | From English | Into English | Time, Chinese = 1 | Sentences each way |
+| --- | --- | --- | --- | --- |
+| Chinese | 88.7 | 87.3 | 1.0 | 64 |
+| Indonesian | 91.0 | 88.8 | 1.8 | 24 |
+| Malay | 88.1 | 88.2 | 1.7 | 24 |
+| Japanese | 90.5 | 87.6 | 1.3 | 24 |
+| Turkish | 89.3 | 87.6 | 1.5 | 24 |
+| Korean | 89.4 | 87.1 | 1.7 | 24 |
+| Italian | 87.3 | 87.1 | 1.6 | 24 |
+| Portuguese | 86.7 | 88.0 | 1.6 | 24 |
+| German | 86.6 | 88.8 | 1.6 | 24 |
+| Czech | 88.0 | 86.3 | 1.9 | 24 |
+| Arabic | 86.5 | 86.3 | 1.8 | 24 |
+| French | 86.3 | 88.4 | 1.5 | 24 |
+| Thai | 86.3 | 86.3 | 2.0 | 24 |
+| Dutch | 87.0 | 86.2 | 1.6 | 64 |
+| Spanish | 86.0 | 86.5 | 1.7 | 24 |
+| Vietnamese | 89.0 | 86.0 | 1.7 | 64 |
+| Hebrew | 86.6 | 85.9 | 2.2 | 64 |
+| Ukrainian | 89.2 | 85.8 | 2.0 | 64 |
+| Russian | 88.8 | 85.6 | 1.7 | 64 |
+| Persian | 86.6 | 85.4 | 2.3 | 64 |
+
+Not offered:
+
+| Language | From English | Into English | Time, Chinese = 1 | Sentences each way |
+| --- | --- | --- | --- | --- |
+| Gujarati | 86.7 | 86.8 | 4.5 | 24 |
+| Burmese | 89.2 | 86.5 | 5.2 | 24 |
+| Tamil | 87.2 | 85.4 | 3.6 | 24 |
+| Bengali | 86.7 | 85.4 | 3.4 | 24 |
+| Telugu | 84.7 | 85.1 | 4.4 | 24 |
+| Polish | 87.9 | 83.9 | 1.8 | 64 |
+| Filipino | 83.5 | 83.7 | 2.0 | 64 |
+| Urdu | 82.3 | 83.4 | 2.6 | 24 |
+| Khmer | 82.1 | 84.4 | 7.0 | 24 |
+| Hindi | 78.6 | 88.5 | 2.8 | 24 |
+| Marathi | 73.0 | 85.4 | 2.9 | 24 |
+| Mongolian | 57.3 | 49.3 | 5.5 | 24 |
+| Kazakh | 47.1 | 63.3 | 3.8 | 24 |
+
+What the score cannot say: it is a program's, its numbers are not quite the
+same thing in each language, and no native speaker has read any of it. Some
+translations sound stiff, or miss a rare word.
+
+A model can put a broken character among good ones (once in 2,304
+translations, into Mongolian). It is left out, and the rest stands; before, that
+closed the translator.
 
 ## On the phone
 
