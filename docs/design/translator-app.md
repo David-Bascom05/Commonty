@@ -85,6 +85,17 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   thanks are a man's; Spanish as in Spain; no other line depends on who speaks.
   All were translated back into English by the app's own model (2026-12-29): no line
   meant something else, apart from slips of the model itself; four were reworded.
+- **Check this.** 15 words where a wrong one hurts somebody (seven allergens,
+  allergic, medicine, tablets, dose, blood, pregnant, left, right) are looked for in
+  what was said and in its translation, once that is whole: in a talk and in typed text, in
+  all 16 languages (`app/translate/src/careful.rs`). Where the translation has no
+  fixed word for one, or only one of the two says "not", the line says so in both
+  halves, each in its reader's language: "Check this: peanuts (cacahuetes)", and "yes
+  or no?" for a "not". For an allergen it offers the fixed phrase, which then stands
+  in the talk. Rules only, no model: where they cannot tell, they say so too.
+  They do not look at numbers, days, or words outside the list, a wrong
+  word beside the right one goes unseen, and no native speaker has read the
+  words. In a talk the voice may have said the line before the sign shows.
 - **Save** writes the text, never sound, to `Translations/<time> <name>.txt` in the
   person's own files, only when pressed. It asks once what the talk is called,
   which can be left empty; said more after it, the same file gets all of it, and
@@ -398,6 +409,22 @@ one who built it, not by native speakers. What was counted:
 peanuts" in two: the words of an allergy are safer in Phrases, which no model
 translates. "Translated back" shows most of these, and also doubts right ones: it
 read the Portuguese Thursday as Friday.
+
+### The sign on words that hurt
+
+Sentences from English into 15 languages by the real model, those with one of
+the 15 words or its "not" wrong counted by hand (2026-12-29, not by native speakers):
+
+| | Translations | Wrong there | Got the sign | Got it needlessly |
+| --- | --- | --- | --- | --- |
+| The thirty of a day out | 450 | 15 | 15 | 4, then 1 |
+| Thirty about food and medicine | 450 | 26 | 23, then 26 | 19, then 4 |
+| The 24 the languages were chosen by, not used for the rules | 360 | 6 | 4 | 3 |
+| FLEURS, translated by people, both ways | 9,710 | none | - | 90 (0.9 %), then 46 |
+
+"Then" is after rules were mended for what the row showed, so the first
+number is the one to expect of new sentences. The two missed: "never more than
+four" tablets became "never more than four times" in Russian and Ukrainian.
 
 ## On the phone
 
