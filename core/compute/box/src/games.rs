@@ -16,9 +16,19 @@ pub const ARRIVED: &str = "arrived.json";
 /// Whether the copy beside the disks is the world as the server's last stop
 /// left it: made with the game stopped, and nothing run since
 pub fn world_out(disks: &std::path::Path) -> Result<bool, String> {
+    copy_is(disks, |m| m["final"] == true)
+}
+
+/// Whether that copy is all a move takes along: a stop leaves the mods out of
+/// one too large with them, which a move does not do
+pub fn all_out(disks: &std::path::Path) -> Result<bool, String> {
+    copy_is(disks, |m| m["final"] == true && m["without_mods"] != true)
+}
+
+fn copy_is(disks: &std::path::Path, good: impl Fn(&serde_json::Value) -> bool) -> Result<bool, String> {
     let meta = commonty_storage::kept::read(&disks.join(ASLEEP_META)).map_err(|e| format!("{ASLEEP_META}: {e}"))?;
-    let last = meta.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|m| m["final"] == true);
-    Ok(last && disks.join(ASLEEP_COPY).is_file())
+    let is = meta.and_then(|b| serde_json::from_slice(&b).ok()).is_some_and(|m| good(&m));
+    Ok(is && disks.join(ASLEEP_COPY).is_file())
 }
 
 /// The copy gone, before the world may change
