@@ -12,7 +12,7 @@ use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing;
-use commonty_voice_typewin::{active_app, go_to, keys_held, select_back, selected, to_the_end, window, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
+use commonty_voice_typewin::{active_app, go_to, keys_held, select_back, selected, takes_text, to_the_end, window, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
 use std::time::{Duration, Instant};
 
 struct Win<'a>(&'a Sitting);
@@ -28,6 +28,17 @@ impl There for Win<'_> {
 
     fn go_to(&mut self, it: u64) -> bool {
         go_to(it, Duration::from_millis(1500))
+    }
+
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        if !takes_text() {
+            return Err("The text there can only be read, or its app does not say, so nothing was written".into());
+        }
+        match self.type_text(text, Mode::Raw) {
+            Ok(()) => Ok(()),
+            Err(TypeError::Refused(why)) => Err(why),
+            Err(TypeError::Unsuitable) => self.paste_text(text),
+        }
     }
 
     fn select_back(&mut self, n: usize) -> Result<(), TypeError> {

@@ -1,4 +1,5 @@
-"""A program with a text and a password in it, which writes its text to a file whenever it changes: x11_field.py NAME TEXT"""
+"""A program with a text and a password in it, which writes its text to a file whenever it changes: x11_field.py NAME TEXT. Named Mail its
+text can only be read, and a letter pressed there does something, as in many mail programs: /tmp/Mail.did says which."""
 import os
 import sys
 import gi
@@ -23,6 +24,13 @@ def save(*_):
 b.connect("changed", save)
 b.set_text(text)
 save()
+if name == "Mail":
+    t.set_editable(False)
+    def pressed(_, e):
+        if not e.state & Gdk.ModifierType.CONTROL_MASK and 0x20 < e.keyval < 0x7f:
+            with open("/tmp/Mail.did", "a") as f:
+                f.write(chr(e.keyval))
+    w.connect("key-press-event", pressed)
 w.connect("destroy", Gtk.main_quit)
 w.show_all()
 t.grab_focus()

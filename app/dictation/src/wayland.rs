@@ -238,6 +238,29 @@ impl There for Alone<'_> {
         true
     }
 
+    // GNOME does not say whether a place takes text: letters are never pressed there. Its X server hands the clipboard to every app
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        let said = |e: TypeError| match e {
+            TypeError::Refused(why) => why,
+            TypeError::Unsuitable => "Nothing was written".into(),
+        };
+        self.opened().map_err(said)?;
+        if !gnome::key(&Gsettings, self.of).is_some_and(|k| gnome::alone(&k)) {
+            return Err(HELD_KEY.into());
+        }
+        let v = gnome::keysyms("v", gnome::group(&Gsettings)?, layout).map_err(|_| "Your keyboard's layout has no V, which pasting needs, so nothing was written")?;
+        let Some((kb, _)) = &self.open else { return Err("Nothing was written".into()) };
+        let still = || working(self.sitting);
+        commonty_voice_typex::clipboard::paste(None, text, &mut || {
+            if !still() {
+                return Err("locked".into());
+            }
+            kb.hold(CONTROL_L, true).map_err(|e| e.to_string())?;
+            let done = v.iter().try_for_each(|k| kb.press(*k, None, &still));
+            kb.hold(CONTROL_L, false).and(done).map_err(|e| e.to_string())
+        })
+    }
+
     fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
         self.opened()?;
         let Some((kb, _)) = &self.open else { return Err(TypeError::Unsuitable) };
@@ -256,6 +279,7 @@ impl There for Alone<'_> {
 }
 
 const SHIFT_L: i32 = 0xffe1;
+const CONTROL_L: i32 = 0xffe3;
 const LEFT: i32 = 0xff51;
 const RIGHT: i32 = 0xff53;
 

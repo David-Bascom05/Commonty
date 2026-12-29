@@ -6,7 +6,7 @@ if [ -z "$IN_SESSION" ]; then
   exec env IN_SESSION=1 dbus-run-session -- bash "$0"
 fi
 unset WAYLAND_DISPLAY
-rm -rf "$HOME" "$XDG_RUNTIME_DIR" /tmp/out; mkdir -p "$HOME/.config/pipewire/pipewire.conf.d" "$XDG_RUNTIME_DIR" /tmp/out /tmp/.X11-unix; chmod 700 "$XDG_RUNTIME_DIR"
+rm -rf "$HOME" "$XDG_RUNTIME_DIR" /tmp/out /tmp/Mail.did; mkdir -p "$HOME/.config/pipewire/pipewire.conf.d" "$XDG_RUNTIME_DIR" /tmp/out /tmp/.X11-unix; chmod 700 "$XDG_RUNTIME_DIR"
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 cat > "$HOME/.config/pipewire/pipewire.conf.d/mic.conf" <<'C'
 context.objects = [ { factory = adapter args = { factory.name = support.null-audio-sink node.name = "speaker" media.class = "Audio/Sink" audio.position = [ MONO ] object.linger = true } } ]

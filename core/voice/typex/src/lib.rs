@@ -4,6 +4,7 @@
 //! Only what `commonty_voice::typing::plan` returns is typed, and only
 //! characters the keyboard has a key for: ASCII, the Return key. Anything
 //! else is the clipboard's job (`typing::strategy`), never a guessed key.
+pub mod clipboard;
 pub mod hotkey;
 mod front;
 mod selected;
@@ -55,6 +56,7 @@ pub(crate) fn libxi() -> Result<&'static Library, Error> {
 }
 
 const SHIFT_L: c_ulong = 0xffe1;
+const CONTROL_L: c_ulong = 0xffe3;
 /// Shift, Control, Alt, Super and the level keys, in the state the server gives; not Caps Lock (2) and Num Lock (16)
 const MODIFIERS: c_uint = 1 | 4 | 8 | 0x20 | 0x40 | 0x80;
 const RETURN: c_ulong = 0xff0d;
@@ -456,15 +458,37 @@ impl Typer {
     }
 }
 
-impl Drop for Typer {
-    fn drop(&mut self) {
+impl Typer {
+    /// Pastes the text where the keyboard is, in one go (`clipboard`). An error: nothing was written.
+    pub fn paste(&mut self, display: Option<&str>, text: &str) -> Result<(), String> {
+        clipboard::paste(display, text, &mut || {
+            if self.keys_held() {
+                return Err(Error::KeysHeld.to_string());
+            }
+            self.chord(&[CONTROL_L], b'v' as c_ulong, std::time::Duration::from_millis(20)).map_err(|_| "Your keyboard's layout has no V, which pasting needs, so nothing was written".into())
+        })
+    }
+}
+
+impl Typer {
+    fn close(&mut self) {
+        let dpy = std::mem::replace(&mut self.dpy, std::ptr::null_mut());
+        if dpy.is_null() {
+            return;
+        }
         let _x = xlock();
         // SAFETY: the display was opened by `open` and is closed once.
         unsafe {
             if let Ok(f) = self.x11.get::<unsafe extern "C" fn(Display) -> c_int>(b"XCloseDisplay\0") {
-                f(self.dpy);
+                f(dpy);
             }
         }
+    }
+}
+
+impl Drop for Typer {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

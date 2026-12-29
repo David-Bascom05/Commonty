@@ -13,15 +13,20 @@ crate: impl Typer :: pub fn chord(&mut self, mods: &[c_ulong], keysym: c_ulong, 
 crate: impl Typer :: pub fn hold(&mut self, keysym: c_ulong, down: bool) -> Result<(), Error>
 crate: impl Typer :: pub fn keys_held(&self) -> bool
 crate: impl Typer :: pub fn open(display: Option<&str>) -> Result<Typer, Error>
+crate: impl Typer :: pub fn paste(&mut self, display: Option<&str>, text: &str) -> Result<(), String>
 crate: impl Typer :: pub fn pointer_to(&mut self, x: i32, y: i32)
 crate: impl Typer :: pub fn symbol_of(&self, keycode: u32) -> u64
 crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
+crate: pub mod clipboard
 crate: pub mod hotkey
 crate: pub mod since
 crate: pub struct Typer
 crate: unsafe impl Send for Typer
+crate::clipboard: impl Clip
+crate::clipboard: impl Drop for Clip
+crate::clipboard: pub fn paste(display: Option<&str>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>
 crate::front: impl Typer
 crate::front: impl Typer :: pub fn go_to(&mut self, window: u64, wait: Duration) -> bool
 crate::front: impl Typer :: pub fn select_back(&mut self, n: usize, still: &dyn Fn() -> bool) -> Result<(), Error>

@@ -148,6 +148,16 @@ hold(COMMAND, None)
 taken = d.next_taken(taken["id"])
 step("a password is not read", taken["text"] == "" and taken["why"], taken)
 
+mail = field("Mail", "it are late")
+go(mail)
+keys("ctrl+a")
+hold(COMMAND, "command")
+taken = d.next_taken(taken["id"])
+go(other)
+said = d.ask(do="writeTaken", id=taken["id"], text="It is late")
+time.sleep(0.5)
+step("a mail that can only be read gets no letters, and that is said", taken["text"] == "it are late" and not os.path.exists("/tmp/Mail.did") and read("Mail") == "it are late" and ("error" in said or said["stays"]), (taken, said))
+
 subprocess.Popen(["xterm", "-e", "sleep", "100"])
 terminal = x("search", "--sync", "--onlyvisible", "--class", "^XTerm$").split()[-1]
 go(terminal)

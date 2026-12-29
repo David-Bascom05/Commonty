@@ -256,6 +256,25 @@ def main():
     check(read("/tmp/field") == whole, "with other words selected it is a new command, and nothing is written")
     me.tap(END)
 
+    # a mail that can only be read, where letters do something
+    mail = subprocess.Popen(["python3", "/root/field.py", "mail"])
+    time.sleep(3)
+    all_selected()
+    last = d.ask(do="taken")["id"]
+    me.tap(F8)
+    d.until("the recording", lambda s: not s["level"], 8)
+    speak("shorter")
+    me.tap(F8)
+    end = time.monotonic() + 15
+    while (taken := d.ask(do="taken"))["id"] == last and time.monotonic() < end:
+        time.sleep(0.1)
+    d.ask(do="armTaken", id=taken["id"], then={"text": "It is late"})
+    me.tap(F8)
+    time.sleep(4)
+    now = d.ask(do="taken")
+    check(taken["text"] == "it are late" and now["copy"] and not now["armed"] and not os.path.exists("/tmp/mail-did"), f"a mail that can only be read gets no letters, and that is said: {now}")
+    mail.terminate()
+
     # a terminal: nothing runs
     subprocess.Popen(["gnome-terminal", "--", "sh", "-c", "cat >> /tmp/term"])
     time.sleep(3)

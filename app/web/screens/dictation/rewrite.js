@@ -4,7 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail } from "../../app.js";
+import { invoke, fail, toast } from "../../app.js";
 import { canTalk, talk } from "./talk.js";
 import { over, selected } from "./over.js";
 
@@ -24,13 +24,15 @@ export function rewritePage() {
   const said = el("p", { className: "dic-hint", role: "status" });
   const answer = el("p", { className: "dic-say" });
   const replace = small("Replace", async () => {
+    const words = answer.textContent;
     if (from) return inThere(replace, { do: "writeTaken", text: answer.textContent }, (r) => {
       show("");
       undo.hidden = false;
       from.written = true;
       paint();
       tell(r.told ?? "");
-    });
+      if (r.stays) copies("Copy the answer", words);
+    }, () => copies("Copy the answer", words));
     back = over(text, was, answer.textContent);
     if (!back) return tell("Other words are selected now, so nothing was replaced");
     show("");
@@ -40,7 +42,7 @@ export function rewritePage() {
   const card = el("div", { className: "dic-row dic-answer", hidden: true }, el("div", { className: "dic-text" }, answer), replace, small("Discard", () => show("")));
   const undo = small("Undo", () => {
     if (from?.key) return arm("back", `To bring the old words back, go to the text and press ${from.key.replace("_", " ")}`);
-    if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; from.written = false; paint(); tell(""); });
+    if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; from.written = false; paint(); tell(""); }, () => copies("Copy the old text", from.text));
     if (!back()) tell("The text was changed since, so it stays");
     undo.hidden = true;
     text.focus();
@@ -50,11 +52,14 @@ export function rewritePage() {
   const given = el("div", { className: "dic-row", hidden: true }, el("div", { className: "dic-text" }, app, words),
     small("Close", () => { there({ do: "leaveTaken", id: from.id }).catch(fail); turn++; waits(false); from = null; show(""); tell(""); again.replaceChildren(); undo.hidden = given.hidden = true; text.hidden = false; paint(); }));
   // does it in the other app; what goes wrong is said here, and this window comes back for it
-  async function inThere(button, action, done) {
+  async function inThere(button, action, done, not) {
     button.update({ disabled: true });
-    try { done(await there({ ...action, id: from.id })); } catch (e) { tell(String(e?.message ?? e)); }
+    again.replaceChildren();
+    try { done(await there({ ...action, id: from.id })); } catch (e) { tell(String(e?.message ?? e)); not(); }
     button.update({ disabled: false });
   }
+  // the way out where it cannot be written there
+  const copies = (label, words) => again.replaceChildren(small(label, () => navigator.clipboard.writeText(words).then(() => toast("Copied")).catch(fail)));
   const chosen = () => (from ? { text: from.text } : selected(text));
 
   const tell = (words) => { said.textContent = words; };
@@ -65,23 +70,30 @@ export function rewritePage() {
     replace.hidden = !!from?.key;
     if (from?.key && !from.written && (words || armed)) arm(words ? { text: words } : null, words && `To replace the selected words, go back to them and press ${from.key.replace("_", " ")}`);
   };
-  let armed = false;
+  let armed = null; // one object for each time
   // `then`: what that key does next; this page looks until it is done
   async function arm(then, say) {
     const { id } = from;
-    armed = !!then;
-    try { await there({ do: "armTaken", id, then }); } catch (e) { return fail(e); }
+    const back = then === "back", way = () => copies(back ? "Copy the old text" : "Copy the answer", back ? from.text : then.text);
+    const mine = armed = then ? {} : null;
+    if (then) again.replaceChildren();
+    try { await there({ do: "armTaken", id, then }); } catch (e) {
+      if (armed === mine) armed = null;
+      tell(String(e?.message ?? e));
+      return then && way();
+    }
     if (!then) return;
     tell(say);
-    while (armed && from?.id === id && text.isConnected) {
+    while (armed === mine && from?.id === id && text.isConnected) {
       await new Promise((r) => setTimeout(r, 500));
       const t = await there({ do: "taken" }).catch(() => null); // asked again in half a second; after a lock this page is gone
-      if (!armed || from?.id !== id || !t || t.id !== id || t.armed) continue;
-      armed = false;
+      if (armed !== mine || from?.id !== id || !t || t.id !== id || t.armed) continue;
+      armed = null;
       from.written = t.written;
       undo.hidden = !t.written;
-      if (t.written !== (then === "back")) show("");
+      if (t.written !== back) show("");
       tell(t.told ?? "");
+      if (t.copy) way();
       paint();
     }
   }

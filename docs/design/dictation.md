@@ -652,8 +652,14 @@ Built:
   - Replace goes back to that window and writes, only if the same app is in front, the very words that were
     taken are still selected, and no Ctrl, Alt, Shift or Super is held. A line break goes only where
     one is safe, as in any dictation.
+  - Letters are never pressed in a place that is not known to take text: in a mail or a page that is only read, one may archive or delete.
+    On Windows the field is asked (UI Automation, read-only or not), and nothing is written where it does not say. X does not say, so
+    there the text is pasted in one go (`core/voice/typex/src/clipboard.rs`): Ctrl+V does nothing to a text that is only read. What was
+    on the clipboard is put back in every form it had; where it is too large for that, nothing is written. If the words
+    still seem to be selected afterwards, the page says that the text may only be readable, and offers to copy the answer.
   - Undo selects as many characters back as were written, and brings the old words back only if those
-    are the ones that were written. Otherwise the cursor goes to their end and nothing changes.
+    are the ones that were written. Otherwise the cursor goes to their end and nothing changes. Old words with a line break come back
+    only where one is safe: elsewhere nothing changes, and the page offers to copy them.
   - A lock forgets the text; so does the next one, and Close. One text is held, in memory only.
   - Tried in a real X server with a window manager and Whisper small (`tests/dictation/x11.sh`).
 - The same on GNOME before 48 (`own_key` in `app/dictation/src/wayland.rs`): a second key of the person's own, set up in Dictation's
@@ -662,7 +668,10 @@ Built:
     come forward by itself.
   - The person goes back to the text and presses the same key: the answer is written if the very words are still selected. Undo
     waits for a press there too. With other words selected, the press is a new command.
-  - A terminal cannot be told from another app there. What is written has no line break, so nothing is run.
+  - The answer is pasted in one go, as on X11: Ctrl+V, by the clipboard of the X server GNOME runs, which it hands to every app.
+    A layout without a V cannot paste, and the page says so. Old words with a line break never come back by Undo, for the app is not known: the page
+    offers to copy them.
+  - A terminal cannot be told from another app there. Ctrl+V pastes nothing in one, and what is written has no line break.
   - Tried in the real GNOME 46 (`tests/dictation/gnome.sh`).
 - Reading what is selected in another app, with no key pressed and the clipboard not touched:
   - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle

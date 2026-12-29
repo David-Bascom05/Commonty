@@ -21,6 +21,9 @@ pub(crate) trait There: Platform {
     fn selected(&mut self) -> Result<String, Unread>;
     /// Gives that window the keyboard again; whether it has it
     fn go_to(&mut self, window: u64) -> bool;
+    /// Writes over what is selected; never by pressing letters in a place that is not known to take text, where one may archive or
+    /// delete. An error: nothing was written, or not all
+    fn put(&mut self, text: &str) -> Result<(), String>;
     /// Selects so many characters back from the cursor
     fn select_back(&mut self, n: usize) -> Result<(), TypeError>;
     /// The cursor to the end of what is selected
@@ -47,6 +50,8 @@ pub(crate) struct Taken {
     armed: Option<Armed>,
     /// what became of it, for the page: why nothing was written, or that a line break was left out
     told: Option<String>,
+    /// it was not written, or perhaps not: the page offers to copy it
+    copy: bool,
 }
 
 // only GNOME has a key that waits (`pressed`)
@@ -259,7 +264,7 @@ impl Commands {
 /// For the page: what was taken last
 pub(crate) fn taken(sitting: &Sitting) -> Value {
     let t = sitting.memory(|l: &mut Live| l.taken.clone()).flatten();
-    t.map_or(Value::Null, |t| json!({ "id": t.id, "app": t.app, "text": t.text, "say": t.say, "send": t.send, "why": t.why, "written": t.written.is_some(), "key": t.key, "told": t.told, "armed": t.armed.is_some() }))
+    t.map_or(Value::Null, |t| json!({ "id": t.id, "app": t.app, "text": t.text, "say": t.say, "send": t.send, "why": t.why, "written": t.written.is_some(), "key": t.key, "told": t.told, "copy": t.copy, "armed": t.armed.is_some() }))
 }
 
 /// What the key does the next time it is pressed: `then` is the text to write over the words, or "back"; else what it always does
@@ -267,10 +272,13 @@ pub(crate) fn arm(sitting: &Sitting, id: u64, then: &Value) -> Result<Value, Str
     let t = this(sitting, id)?;
     let armed = match (then["text"].as_str(), then == "back") {
         (Some(text), _) => Some(Armed::Write(text.into())),
-        (_, true) if t.written.is_some() => Some(Armed::Back),
+        (_, true) if t.written.is_some() => {
+            undoable(&accounts(sitting, &device_id(sitting.device())?)?, &t)?;
+            Some(Armed::Back)
+        }
         _ => None,
     };
-    let _ = sitting.memory(|l: &mut Live| if let Some(t) = l.taken.as_mut().filter(|t| t.id == id) { (t.armed, t.told) = (armed, None) });
+    let _ = sitting.memory(|l: &mut Live| if let Some(t) = l.taken.as_mut().filter(|t| t.id == id) { (t.armed, t.told, t.copy) = (armed, None, false) });
     Ok(json!({}))
 }
 
@@ -286,10 +294,10 @@ pub(crate) fn pressed(sitting: &Sitting, there: &mut dyn There, id: &str) -> Opt
     };
     let told = match &done {
         Err(why) => Some(why.clone()),
-        Ok(r) if r["lines"] == false => Some(ONE_LINE.into()),
-        Ok(_) => None,
+        Ok(r) => r["told"].as_str().map(String::from),
     };
-    let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == t.id) { (n.armed, n.told) = (None, told) });
+    let copy = done.as_ref().map_or(true, |r| r["stays"] == true);
+    let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == t.id) { (n.armed, n.told, n.copy) = (None, told, copy) });
     Some(done.map(drop))
 }
 
@@ -328,13 +336,22 @@ fn back(there: &mut dyn There, t: &Taken) -> Result<(), String> {
     Ok(())
 }
 
-fn put(there: &mut dyn There, text: &str) -> Result<(), String> {
-    match there.type_text(text, Mode::Raw) {
-        Ok(()) => Ok(()),
-        Err(TypeError::Refused(why)) => Err(why),
-        Err(TypeError::Unsuitable) => there.paste_text(text),
+/// Whether the words, or some of them, still seem to be selected there a moment after something was put in their place: then they may
+/// only be readable there. Not certain: some apps go on saying what was selected last
+fn stays(there: &mut dyn There, words: &str) -> bool {
+    let until = Instant::now() + Duration::from_millis(400);
+    while there.selected().is_ok_and(|s| same(&s, words)) {
+        if Instant::now() > until {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
+    false
 }
+
+const NO_LINES: &str = "The old text has line breaks, and one could send it there, so nothing was changed. Copy it instead";
+
+const STAYS: &str = "If nothing changed there, that text can only be read: copy the answer instead";
 
 /// Writes `text` over the words it was taken for, if they are still what is selected there. `Ok`: what the page says of it
 pub(crate) fn write(sitting: &Sitting, there: &mut dyn There, account: &Account, id: u64, text: &str) -> Result<Value, String> {
@@ -352,13 +369,18 @@ pub(crate) fn write(sitting: &Sitting, there: &mut dyn There, account: &Account,
     if !there.selected().is_ok_and(|s| same(&s, &t.text)) {
         return Err("Other words are selected there now, so nothing was replaced".into());
     }
-    let done = put(there, &written);
+    let done = there.put(&written);
     // typed in part: it is not known what stands there
     let kept = done.is_ok().then(|| written.clone());
     let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == id) { n.written = kept });
     done?;
-    let lines = lines || !text.contains('\n');
-    Ok(json!({ "lines": lines, "told": (!lines).then_some(ONE_LINE) }))
+    let (lines, stays) = (lines || !text.contains('\n'), stays(there, &t.text));
+    Ok(json!({ "stays": stays, "told": if stays { Some(STAYS) } else { (!lines).then_some(ONE_LINE) } }))
+}
+
+/// Whether the old words may go there again: the rule the answer was written by. On one line they would not be the old words
+fn undoable(account: &Account, t: &Taken) -> Result<(), String> {
+    if t.text.contains(['\n', '\r']) && !account.takes_lines(t.app.as_deref()) { Err(NO_LINES.into()) } else { Ok(()) }
 }
 
 /// Brings the old words back, if what was written still stands right before the cursor
@@ -368,6 +390,7 @@ pub(crate) fn write_back(sitting: &Sitting, there: &mut dyn There, account: &Acc
         return Err("Dictation is off in that app".into());
     }
     let written = t.written.clone().ok_or("Nothing was replaced")?;
+    undoable(account, &t)?;
     back(there, &t)?;
     there.select_back(written.chars().count()).map_err(|e| match e {
         TypeError::Refused(why) => why,
@@ -382,7 +405,7 @@ pub(crate) fn write_back(sitting: &Sitting, there: &mut dyn There, account: &Acc
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    put(there, &t.text)?;
+    there.put(&t.text)?;
     let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == id) { n.written = None });
     Ok(json!({}))
 }

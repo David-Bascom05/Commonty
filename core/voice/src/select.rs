@@ -54,6 +54,12 @@ pub enum May {
     Send,
 }
 
+/// Whether letters may be typed over the selected words: what an app says of the words, or else of their field. One that says nothing may
+/// be a page that is only read, where a letter is a shortcut
+pub fn takes_text(words_only_read: Option<bool>, field_only_read: Option<bool>) -> bool {
+    !words_only_read.or(field_only_read).unwrap_or(true)
+}
+
 /// Whether the text selected in `app` may be read, sent and written over. Not in an app the person said never for. Not in a terminal: what is
 /// selected there is what a program printed, and what is typed goes to the prompt.
 pub fn allowed(account: &Account, app: Option<&str>) -> May {
@@ -84,6 +90,14 @@ mod tests {
             assert_eq!(text(t.into()), Err(Unread::Nothing), "{t}");
         }
         assert_eq!(text("• milk\n• bread".into()).unwrap(), "• milk\n• bread");
+    }
+
+    #[test]
+    fn letters_are_typed_only_where_the_app_says_that_it_takes_them() {
+        let cases = [((Some(false), None), true), ((None, Some(false)), true), ((Some(false), Some(true)), true), ((Some(true), Some(false)), false), ((None, Some(true)), false), ((None, None), false)];
+        for ((words, field), yes) in cases {
+            assert_eq!(takes_text(words, field), yes, "{words:?} {field:?}");
+        }
     }
 
     #[test]

@@ -10,13 +10,13 @@ struct App {
     front: u64,
     gone: bool,
     held: bool,
-    /// what is typed is only good for a paste
-    pastes: bool,
+    /// a mail or a page, where a letter is a shortcut
+    only_read: bool,
 }
 
 impl App {
     fn new() -> App {
-        App { name: Some("Firefox"), field: ("Dear Ann, ".into(), "it are late".into(), ". Bye".into()), window: 7, front: 1, gone: false, held: false, pastes: false }
+        App { name: Some("Firefox"), field: ("Dear Ann, ".into(), "it are late".into(), ". Bye".into()), window: 7, front: 1, gone: false, held: false, only_read: false }
     }
     fn all(&self) -> String {
         format!("{}{}{}", self.field.0, self.field.1, self.field.2)
@@ -31,16 +31,10 @@ impl Platform for App {
         self.held
     }
     fn type_text(&mut self, text: &str, _: Mode) -> Result<(), TypeError> {
-        if self.pastes {
-            return Err(TypeError::Unsuitable);
-        }
-        self.paste_text(text).map_err(TypeError::Refused)
+        panic!("letters were pressed: {text}");
     }
-    fn paste_text(&mut self, text: &str) -> Result<(), String> {
-        assert_eq!(self.front, self.window, "typed into another window");
-        self.field.1.clear();
-        self.field.0 += text;
-        Ok(())
+    fn paste_text(&mut self, _: &str) -> Result<(), String> {
+        unreachable!()
     }
 }
 
@@ -56,6 +50,14 @@ impl There for App {
             self.front = window;
         }
         !self.gone
+    }
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        assert_eq!(self.front, self.window, "written into another window");
+        if !self.only_read {
+            self.field.1.clear();
+            self.field.0 += text;
+        }
+        Ok(())
     }
     fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
         let before: Vec<char> = self.field.0.chars().collect();
@@ -86,18 +88,16 @@ fn with(body: impl FnOnce(&Device, &Sitting, &Account)) {
 #[test]
 fn the_answer_takes_the_words_place_and_undo_brings_them_back() {
     with(|_, s, a| {
-        for pastes in [false, true] {
-            let mut app = App { pastes, ..App::new() };
-            let id = taken_from(s, &app);
-            write(s, &mut app, a, id, "It is late, 会.").unwrap();
-            assert_eq!(app.all(), "Dear Ann, It is late, 会.. Bye");
-            assert_eq!(taken(s)["written"], true);
-            write_back(s, &mut app, a, id).unwrap();
-            assert_eq!(app.all(), "Dear Ann, it are late. Bye");
-            // once
-            assert!(write_back(s, &mut app, a, id).is_err());
-            assert_eq!(app.all(), "Dear Ann, it are late. Bye");
-        }
+        let mut app = App::new();
+        let id = taken_from(s, &app);
+        assert_eq!(write(s, &mut app, a, id, "It is late, 会.").unwrap()["stays"], false);
+        assert_eq!(app.all(), "Dear Ann, It is late, 会.. Bye");
+        assert_eq!(taken(s)["written"], true);
+        write_back(s, &mut app, a, id).unwrap();
+        assert_eq!(app.all(), "Dear Ann, it are late. Bye");
+        // once
+        assert!(write_back(s, &mut app, a, id).is_err());
+        assert_eq!(app.all(), "Dear Ann, it are late. Bye");
     });
 }
 
@@ -159,9 +159,39 @@ fn a_line_break_goes_only_where_it_is_safe() {
         // not known to take one: it could send the message
         let mut app = App { name: Some("Unheard of"), ..App::new() };
         let id = taken_from(s, &app);
-        assert_eq!(write(s, &mut app, a, id, "- it\n- is late").unwrap(), json!({ "lines": false, "told": ONE_LINE }));
+        assert_eq!(write(s, &mut app, a, id, "- it\n- is late").unwrap()["told"], ONE_LINE);
         assert!(!app.all().contains('\n'), "{}", app.all());
         write_back(s, &mut app, a, id).unwrap();
+        assert_eq!(app.all(), "Dear Ann, it are late. Bye");
+    });
+}
+
+#[test]
+fn undo_sends_no_line_break_where_the_answer_was_written_on_one_line() {
+    with(|_, s, a| {
+        for (name, comes_back) in [(Some("Unheard of"), false), (None, false), (Some("libreoffice-writer"), true)] {
+            let mut app = App { name, ..App::new() };
+            app.field.1 = "it are\nlate".into();
+            let id = taken_from(s, &app);
+            write(s, &mut app, a, id, "It is late").unwrap();
+            let back = write_back(s, &mut app, a, id);
+            if comes_back {
+                back.unwrap();
+                assert_eq!(app.all(), "Dear Ann, it are\nlate. Bye");
+            } else {
+                assert_eq!(back.unwrap_err(), NO_LINES);
+                assert_eq!((app.all().as_str(), app.field.1.as_str()), ("Dear Ann, It is late. Bye", ""), "{name:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_text_that_can_only_be_read_gets_no_letters_and_the_page_says_so() {
+    with(|_, s, a| {
+        let mut app = App { only_read: true, ..App::new() };
+        let id = taken_from(s, &app);
+        assert_eq!(write(s, &mut app, a, id, "It is late").unwrap()["told"], STAYS);
         assert_eq!(app.all(), "Dear Ann, it are late. Bye");
     });
 }
@@ -218,6 +248,20 @@ fn the_key_pressed_there_writes_what_waits_and_only_over_those_words() {
         arm(s, id, &json!("back")).unwrap();
         pressed(s, &mut app, &me).unwrap().unwrap();
         assert_eq!(app.all(), "Dear Ann, it are late. Bye");
+        // old words with a line break: refused before the person goes there
+        let before = std::mem::replace(&mut app.field.1, "it\nare late".into());
+        let two = taken_from(s, &app);
+        arm(s, two, &json!({ "text": "It is late" })).unwrap();
+        pressed(s, &mut app, &me).unwrap().unwrap();
+        assert_eq!(arm(s, two, &json!("back")).unwrap_err(), NO_LINES);
+        assert!(pressed(s, &mut app, &me).is_none());
+        // a text that can only be read: the page offers to copy the answer
+        app = App { name: None, only_read: true, ..App::new() };
+        app.field.1 = before;
+        let id = taken_from(s, &app);
+        arm(s, id, &json!({ "text": "It is late" })).unwrap();
+        pressed(s, &mut app, &me).unwrap().unwrap();
+        assert_eq!((&taken(s)["told"], &taken(s)["copy"]), (&json!(STAYS), &json!(true)));
         // the answer was discarded on the page
         arm(s, id, &json!({ "text": "It is late" })).unwrap();
         arm(s, id, &Value::Null).unwrap();
