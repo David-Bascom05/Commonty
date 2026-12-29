@@ -586,12 +586,16 @@ impl Api {
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
-                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
+                let p = match action["words"].as_u64() {
+                    Some(n) => crate::made::words(n as usize, action["digits"] != false),
+                    None => crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false),
+                };
                 if o.made.len() >= crate::recent::MOST {
                     o.made.remove(0);
                 }
                 o.made.push(p.clone());
-                return Ok(json!({ "password": p }));
+                // `words`: that it makes those too, which a browser from after an app asks for only then
+                return Ok(json!({ "password": p, "words": true }));
             }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too

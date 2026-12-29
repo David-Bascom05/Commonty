@@ -67,7 +67,21 @@ $("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); 
 
 // ---- a new password: made by the app, shown here, kept in the app once it is taken ----
 let turn = 0, soon;
-const make = () => port.postMessage({ do: "make", n: ++turn, length: Number($("length").value), digits: $("digits").checked, symbols: $("symbols").checked });
+const make = () => { const n = Number($("length").value), easy = $("words").checked;
+  port.postMessage({ do: "make", n: ++turn, length: easy ? 20 : n, digits: $("digits").checked, symbols: $("symbols").checked, words: easy ? n : null }); };
+// of characters or of words, each with its own length
+let longs = { false: 20, true: 5 };
+$("words").onchange = () => {
+  const easy = $("words").checked, l = $("length");
+  longs[!easy] = l.value;
+  [l.min, l.max] = easy ? [3, 8] : [8, 64];
+  $("long").textContent = l.value = longs[easy];
+  $("of").textContent = easy ? "Words" : "Length";
+  $("mixed").textContent = easy ? "Capital and digit" : "Digits";
+  $("others").hidden = easy;
+  $("said").textContent = "";
+  make();
+};
 function making(on) {
   if (on) setting(false);
   gen.hidden = !on;
@@ -81,6 +95,8 @@ function made(v) {
   if (gen.hidden || v.made !== turn) return; // closed, or asked for another since
   if (!v.ok) { making(false); $("foot").hidden = find.hidden = true; return draw(list, v, press); }
   $("pw").textContent = v.ok.password;
+  // an app from before makes none
+  $("easy").hidden = v.ok.words !== true;
   $("put").hidden = !v.field;
 }
 $("new").onclick = () => making(gen.hidden);

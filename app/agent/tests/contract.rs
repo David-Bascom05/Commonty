@@ -73,6 +73,9 @@ fn a_browsers_request_is_one_site_and_one_login() {
     assert!(!parse(json!({ "do": "passwords.newPasskey", "origin": "https://example.com", "rp": "example.com", "user": "ana" })).unwrap().writes());
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true })).is_ok());
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true, "digits": false })).is_ok());
+    for (n, ok) in [(2, false), (3, true), (8, true), (9, false)] {
+        assert_eq!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true, "words": n })).is_ok(), ok, "{n} words");
+    }
     for n in [0, 7, 65, 1_000_000] {
         assert!(parse(json!({ "do": "passwords.make", "length": n, "symbols": true })).is_err(), "{n}");
     }
@@ -82,7 +85,8 @@ fn a_browsers_request_is_one_site_and_one_login() {
         assert!(parse(json!({ "do": "passwords.find", "text": text, "origin": origin })).is_err(), "{text:?} {origin}");
     }
     assert!(parse(json!({ "do": "passwords.used", "password": "a-made-up-one" })).unwrap().writes());
-    for p in ["", "short", "a b c d e f g", "l\u{f6}ngeres-wort", &"x".repeat(65)] {
+    assert!(parse(json!({ "do": "passwords.used", "password": "x".repeat(96) })).is_ok(), "one of words is longer than one of letters");
+    for p in ["", "short", "a b c d e f g", "l\u{f6}ngeres-wort", &"x".repeat(97)] {
         assert!(parse(json!({ "do": "passwords.used", "password": p })).is_err(), "{p}");
     }
     let keep = |more: serde_json::Value| {

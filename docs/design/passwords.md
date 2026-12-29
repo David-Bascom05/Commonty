@@ -676,9 +676,11 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   trash, conflicts at the top until resolved.
 - Edit any item type, TOTP codes shown live, password history.
 - Share a folder (the Files dialog), see who has it, stop sharing.
-- Generator: passwords (length, sets, ambiguity), passphrases (the EFF long
-  word list, shipped with the app), usernames; its defaults in
-  `settings.json`.
+- Generator: passwords (length, sets, ambiguity), passphrases (EFF's long
+  word list, shipped with the app: 7776 words, five unless asked, which is
+  about 65 bits; the app picks them from the system's random source, never the
+  page or the browser; with a capital and a digit where a site wants them),
+  usernames; its defaults in `settings.json`.
 - Sends: make, list, copy, delete.
 - Emergency access: grants made, requests to refuse, vaults given to me.
 - Import and export (Bitwarden JSON, plain or password-protected).

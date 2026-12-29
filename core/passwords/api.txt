@@ -393,7 +393,10 @@ crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
 crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
 crate::made: pub const LENGTHS: std::ops::RangeInclusive<usize>
+crate::made: pub const LONGEST: usize
+crate::made: pub const WORDS: std::ops::RangeInclusive<usize>
 crate::made: pub fn password(length: usize, digits: bool, symbols: bool) -> String
+crate::made: pub fn words(count: usize, digit: bool) -> String
 crate::passkey: pub fn counted(r: &Value, id: &str, counter: u32) -> Value
 crate::passkey: pub fn id_bytes(id: &str) -> Option<Vec<u8>>
 crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>

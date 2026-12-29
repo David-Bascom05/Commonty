@@ -1051,8 +1051,21 @@ test("a new password from the popup", async () => {
   assert.deepEqual(await values(q), ["", ""], "nothing in the login");
   await other.click("#new");
   assert.ok(await other.locator("#find").isVisible() && await other.locator(".row").count());
-  // locked while it is open
+  // of words, five to begin with; the other kind has its own length again
   await other.click("#new"); await until(() => other.locator("#pw").textContent());
+  const now = () => other.locator("#pw").textContent(), turns = (want) => until(async () => want.test(await now()), `${want}`);
+  await other.uncheck("#digits");
+  await other.check("#words"); await turns(/^[a-z]+(-[a-z]+){4,9}$/);
+  assert.deepEqual([await other.locator("#long").textContent(), await other.locator("#symbols").isVisible()], ["5", false]);
+  await other.check("#digits"); await turns(/^(?=.*[2-9])[A-Z][a-z2-9]*(-[a-z2-9]+){4,9}$/);
+  if (shots) await other.screenshot({ path: join(shots, "words.png") });
+  await other.focus("#length"); await other.keyboard.press("End"); await turns(/^[A-Z][a-z2-9]*(-[a-z2-9]+){7,15}$/);
+  await wait(200);
+  const eight = await now();
+  await other.click("#copy");
+  await until(() => seen.includes(`used ${eight}`) && seen.includes(`copied ${eight}`), "words are kept and copied too");
+  await other.uncheck("#words"); await turns(/^[!-~]{20}$/);
+  // locked while it is open
   await say("lock");
   await other.click("#another");
   await until(async () => /locked/.test(await other.locator(".note").textContent().catch(() => "")), "locked, said");

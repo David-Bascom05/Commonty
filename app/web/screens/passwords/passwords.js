@@ -508,12 +508,25 @@ function editor(page, r) {
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
   generator.onclick = () => {
     if (panel.firstChild) { panel.replaceChildren(); return; }
-    const g = { len: 20, symbols: true, value: "" };
+    const g = { len: 20, symbols: true, words: false, many: 5, mixed: true, value: "" };
     const shown = el("div", { className: "pw-gen mono" });
     const bar = el("c-meter", {});
-    const again = () => { g.value = generate(g.len, g.symbols); shown.textContent = g.value; const s = strength(g.value); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    const show = (v) => { g.value = v; shown.textContent = v; const s = strength(v); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    // the words are picked by the app, which has the list
+    let turn = 0;
+    const again = () => {
+      const n = ++turn;
+      if (!g.words) return show(generate(g.len, g.symbols));
+      ask({ do: "make", words: g.many, digits: g.mixed }).then(({ password }) => { if (n === turn) show(password); }).catch(fail);
+    };
     const length = el("c-slider", { label: "Length", min: 8, max: 48, step: 1, value: g.len });
     length.addEventListener("input", (e) => { g.len = e.detail; again(); });
+    const many = el("c-slider", { label: "Words", min: 3, max: 8, step: 1, value: g.many });
+    many.addEventListener("input", (e) => { g.many = e.detail; again(); });
+    const mixed = el("c-toggle", { label: "Capital and digit", checked: true });
+    mixed.addEventListener("change", (e) => { g.mixed = e.detail; again(); });
+    const easy = el("c-toggle", { label: "Easy to say", checked: false });
+    const line = (word, t) => el("label", { className: "pw-line" }, el("span", { text: word }), t);
     const symbols = el("c-toggle", { label: "Symbols", checked: true });
     symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
     // one made and used is kept on this device for a while: the form may never be saved
@@ -525,8 +538,11 @@ function editor(page, r) {
       before.append(el("c-button", { label: "Made before", variant: "quiet", size: "small", onclick: () => { list.hidden = !list.hidden; } }), list);
     }).catch(fail);
     const use = el("c-button", { label: "Use this", onclick: () => { ask({ do: "madeKeep", password: g.value }).catch(fail); pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); typed(); } });
-    again();
-    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+    const ofLetters = [length, line("Symbols", symbols)], ofWords = [many, line("Capital and digit", mixed)];
+    const kind = () => { for (const [l, on] of [[ofLetters, !g.words], [ofWords, g.words]]) for (const x of l) x.hidden = !on; again(); };
+    easy.addEventListener("change", (e) => { g.words = e.detail; kind(); });
+    kind();
+    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, line("Easy to say, made of words", easy), ...ofLetters, ...ofWords,
       el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use), before));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
