@@ -3,12 +3,13 @@
 // app: `ask(what)` asks the app's own device part ("view", "add", "now", or
 // "remove" with `at`) and gives back what it said; `look` is what the app's
 // classes start with; `button(text, press, more)` makes one of the app's
-// buttons; `stopping(name)` names a folder's Stop for a reader
+// buttons; `stopping(name)` names a folder's Stop for a reader; `words` are
+// the app's own for what is done with a file
 "use strict";
 
 import { el } from "../../kit/dom.js";
 
-export function watched({ ask, look, button, when, fail, stopping }) {
+export function watched({ ask, look, button, when, fail, stopping, words = { going: "Backing up", missed: "not sent", now: "Back up now" } }) {
   const c = (name) => `${look}-${name}`;
   const folders = el("div", { className: c("folders") });
   const state = el("p", { className: c("status") });
@@ -17,8 +18,8 @@ export function watched({ ask, look, button, when, fail, stopping }) {
     folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: c("line") }, el("span", { text: f.name }),
       button("Stop", () => get("remove", { at: f.at }), { ariaLabel: stopping(f.name) })))
       : [el("p", { className: c("status"), text: "No folders yet" })]));
-    state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
-      : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
+    state.textContent = b.running ? `${words.going}: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
+      : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} ${words.missed}` : ""}` : "";
     clearTimeout(again);
     if (b.running && !left) again = setTimeout(() => get("view"), 1000);
   };
@@ -26,7 +27,7 @@ export function watched({ ask, look, button, when, fail, stopping }) {
   const get = (what, more = {}) => ask(what, more).then((b) => (b.folders ? show(b) : get("view")), fail);
   return {
     parts: [folders, state, el("div", { className: c("tools") },
-      button("Add a folder", () => get("add"), { primary: true }), button("Back up now", () => get("now"), {}))],
+      button("Add a folder", () => get("add"), { primary: true }), button(words.now, () => get("now"), {}))],
     start: () => get("view"),
     leave() { left = true; clearTimeout(again); },
   };

@@ -268,7 +268,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
     ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Photos,Git,Movies,Pages' && document.querySelector('.big-search input').placeholder === 'Search'"),
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Photos,Git,Movies,Music,Pages' && document.querySelector('.big-search input').placeholder === 'Search'"),
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'Design' && !document.querySelector('.fs c-sidebar c-button button').disabled"),
     ("SpaceFolder", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'Design').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'overview.txt'"),
     ("SpaceWho", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Who has it'), 300)", "=[...document.querySelectorAll('.fs-pane .fs-past .fact')].map((f) => f.textContent).join() === 'davidCan open and change,samCan only open'"),
@@ -291,6 +291,11 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
+    // a family's music: started once, then its songs; back in the person's own space, their own
+    ("SpaceMusicStart", "import('./space.js').then((m) => m.pickSpace('b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2')).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))",
+     "=document.querySelector('.mu-start h2')?.textContent === 'A library for everyone here' && Boolean(document.querySelector('.mu-start c-button'))"),
+    ("SpaceMusicStarted", "__w.click('.mu-start c-button button')", "=!document.querySelector('.mu-start') && [...document.querySelectorAll('.mu-home .mu-card b')].some((b) => b.textContent === 'Kitchen Waltz')"),
+    ("SpaceMusicOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-home') && ![...document.querySelectorAll('.mu-home b')].some((b) => b.textContent === 'Kitchen Waltz') && document.querySelector('.mu-start h2')?.textContent !== 'A library for everyone here'"),
     // Home keeps the order HomeKeys left it in: Git moved to after Photos
     ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeGitAt(3)"),
     // the header's switcher (header A): a pill beside the initial, its menu

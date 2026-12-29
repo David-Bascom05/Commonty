@@ -42,9 +42,7 @@ jobs:
         with:
           persist-credentials: false
       - if: steps.key.outputs.set == 'true'
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: 1.100.1
+        uses: ./.github/actions/rust
       # built here from main, with no cache: it is given the key
       - if: steps.key.outputs.set == 'true'
         run: cargo build --release --locked -p commonty-storage-net --bin commonty-storage

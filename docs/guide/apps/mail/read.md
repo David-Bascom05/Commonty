@@ -10,14 +10,17 @@ description: Open messages, view and save attachments, follow links and search.
 - The list's filter shows **All**, **Unread** or **From members**.
 - Type in the search box at the top to search.
 - **Mark unread** or **Mark read** changes its mark.
+- On a computer, open the menu with three dots beside the message's time and pick **Print**, or press `Ctrl + P`.
 - Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.
 - On a computer, press `?` to see the keys.
+- **Unsubscribe**, beside the sender of a mailing, opens the page where you leave it.
 
 ## Attachments
 
 - Click **View** to open a picture, PDF, Word or Excel file, video or other file the app can show.
 - The arrows at the top step through the message's other files. **Back** returns to the message.
 - Click **Save** to keep a copy.
+- With several files, **Save all** puts them in a folder you pick. Files already there stay. On a phone they are saved together as one zip file.
 
 ## Read without a connection
 
@@ -25,7 +28,7 @@ Under the folders, press **Download** below **All mail**. On a phone, open the m
 
 ## Links and pictures
 
-A link asks before it opens: check the address, then click **Open**. Pictures from other servers are not loaded, and the message says how many.
+A link asks before it opens: check the address, then click **Open**. Pictures from other servers are not loaded, and the message says how many. To see them, press **Show pictures** above the message. The sender can then see that you opened it. The button is for this one message, and there is none in Spam.
 
 ## If something goes wrong
 

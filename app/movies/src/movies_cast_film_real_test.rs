@@ -1,6 +1,6 @@
 // A cast with real films and real ffmpeg, on Linux, where the checks have it
 use super::*;
-use crate::movies_convert::convert_here;
+use crate::movies_convert::{convert_here, Tracks};
 use commonty_movies_convert::plan::Target;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,7 +37,7 @@ fn of(path: &std::path::Path, subs: &[&str], begun: Arc<AtomicUsize>) -> Film {
         size, container, mime: None, picture: track("video").unwrap(), sound: track("audio"), ms: p.duration_ms,
         subs: subs.iter().map(|s| s.to_string()).collect(), read,
         subtitle: Arc::new(|n| Ok(format!("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nline {n}\n\n"))),
-        convert: Arc::new(move |from, copy, burn| { begun.fetch_add(1, Ordering::SeqCst); convert_here(size, &c2, r2.clone(), Target::for_link(12_000), from, copy, burn) }),
+        convert: Arc::new(move |from, copy, burn| { begun.fetch_add(1, Ordering::SeqCst); convert_here(size, &c2, r2.clone(), Target::for_link(12_000), from, copy, Tracks { sound: 0, burn }) }),
     }
 }
 

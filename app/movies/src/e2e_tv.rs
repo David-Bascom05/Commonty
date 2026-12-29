@@ -4,7 +4,7 @@
 //! core/storage/net/tests/tv.rs's.
 use crate::movies_on_tv::TvMovies;
 use commonty_app_device::tv_page::TvPage;
-use crate::no_wait::film;
+use crate::e2e_no_wait::film;
 use crate::prelude::*;
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;

@@ -858,12 +858,69 @@ fn a_batch_says_which_were_stored_wherever_the_disk_fills() {
     }
 }
 
+fn parts(p: &Packs) -> serde_json::Value { serde_json::to_value(p).unwrap() }
+
+// every way the library changes here or elsewhere, in any order: what a
+// restart opens is what was there before it, though a change of one photo
+// writes that photo alone
+#[test]
+fn a_restart_opens_the_library_as_it_was_after_any_change() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut p, mut other) = (device(d1.path()), device(d2.path()));
+    let same = |p: &Photos, dir: &Path, step: &str| {
+        let again = device(dir);
+        assert_eq!(*again.lib, *p.lib, "{step}");
+        assert_eq!(*again.stamps, *p.stamps, "{step}");
+        assert!(parts(&again.packs) == parts(&p.packs) && again.seen_marks == p.seen_marks && again.last_weekly == p.last_weekly, "{step}");
+    };
+    // enough of them for a change not to write them all
+    p.add(&b, (0..80).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap();
+    let all = ids(&p.add(&b, (0..6).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i) * 90 * core::DAY)).collect(), T).unwrap());
+    other.refresh(&b).unwrap();
+    let (mut x, mut whole, mut n) = (5u64, 0, 6);
+    for i in 0..400i64 {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let (what, id, now) = ((x >> 33) % 10, all[(x >> 40) as usize % all.len()], T + i);
+        let record = p.disk.get(STATE).unwrap();
+        let who = if (x >> 50).is_multiple_of(3) { &mut other } else { &mut p };
+        let there = who.lib.get(&id).is_some();
+        match what {
+            // the original of an entry gone on the other device may be on its way out
+            0..=2 if there => drop(who.change(&b, &id, now, |l| { let on = !l.get(&id).unwrap().favourite; l.favourite(&id, on) })),
+            3 if there => drop(who.change(&b, &id, now, |l| l.caption(&id, Some(format!("step {i}"))))),
+            4 => drop(who.album(&b, &format!("a{}", i % 3), |l| if l.albums.contains_key(&format!("a{}", i % 3)) { l.albums.remove(&format!("a{}", i % 3)); Ok(()) } else { l.album_new(&format!("a{}", i % 3), "an album", now) })),
+            5 => who.set_trash_days(&b, 7 + (i as u32) % 20).unwrap(),
+            6 if there && i % 4 == 0 => drop(who.change(&b, &id, now, |l| l.trash(&id, now))),
+            7 if i % 5 == 0 => drop(who.purge(&b, now, true, true)),
+            8 if i % 5 == 0 => { n += 1; drop(who.add(&b, vec![up("new.jpg", jpeg(n), T)], now).unwrap()) }
+            9 if i % 9 == 0 => drop(who.weekly(&b, now + i * core::DAY).unwrap()),
+            _ => p.refresh(&b).unwrap(),
+        }
+        whole += u32::from(p.disk.get(STATE).unwrap() != record);
+        same(&p, d1.path(), &format!("step {i}, {what}"));
+        same(&other, d2.path(), &format!("step {i}, {what}, the other"));
+        // from here as an older version would: it knows of no file beside
+        if i % 40 == 0 {
+            let d = tempfile::tempdir().unwrap();
+            let old = device(d.path());
+            old.disk.put(STATE, &p.disk.get(STATE).unwrap()).unwrap();
+            let mut old = device(d.path());
+            old.refresh(&b).unwrap();
+            p.refresh(&b).unwrap();
+            assert!(*old.lib == *p.lib && *old.stamps == *p.stamps && parts(&old.packs) == parts(&p.packs), "step {i}: read again from an older record");
+        }
+    }
+    assert!(whole < 150, "the whole record written {whole} times of 400");
+}
+
 // Reading the library again takes steps by the photos, not by their square
 // (50,000 photos: 8 seconds of comparing names at every sync). Counted, not timed
 #[test]
 #[allow(clippy::mutable_key_type)] // the counter in a name has no part in its order
 fn reading_again_grows_with_the_photos_not_their_square() {
     use std::cell::Cell;
+    #[derive(Clone)]
     struct Name<'a>(u32, &'a Cell<u64>);
     impl Ord for Name<'_> {
         fn cmp(&self, o: &Self) -> std::cmp::Ordering { self.1.set(self.1.get() + 1); self.0.cmp(&o.0) }

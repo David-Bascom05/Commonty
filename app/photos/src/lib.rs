@@ -43,7 +43,6 @@ mod photos_tv;
 pub mod photos_named;
 pub mod photos_search;
 pub mod photos_zoom;
-mod photos_saves;
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;

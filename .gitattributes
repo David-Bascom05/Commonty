@@ -5,3 +5,6 @@ core/photos/render/fonts/** -text
 # the speech engine's sources, pinned by core/ai/engine/vendor/FILES
 core/ai/engine/vendor/** -text
 core/ai/engine/patches/** -text
+# the list of public suffixes is looked up line by line, as it is built in
+# (core/passwords/src/endings.rs)
+core/passwords/pages/suffixes.txt -text

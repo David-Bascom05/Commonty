@@ -311,3 +311,35 @@ fn what_is_told_outside_the_app_is_told_once() {
     ask(&mut p.bob, json!({ "do": "setReach", "kind": "due", "reach": "inbox" }));
     assert!(p.bob.due_on(day("2025-12-21"), NOW).is_empty());
 }
+
+// a team just shared says what the person was given in it; a new device of
+// theirs, which finds the same team, says nothing
+#[test]
+fn a_team_just_shared_says_what_they_were_given() {
+    let acc = access();
+    let mut ann = ws(acc.clone(), "ann");
+    let team = ask(&mut ann, json!({ "do": "newTeam", "name": "Eng", "prefix": "ENG" }))["id"].as_str().unwrap().to_string();
+    let mut make = |title: &str, more: Value| {
+        let id = ask(&mut ann, json!({ "do": "create", "team": team, "title": title }))["id"].clone();
+        for (field, value) in more.as_object().unwrap() {
+            ask(&mut ann, json!({ "do": "set", "ids": [id], "field": field, "value": value }));
+        }
+        id
+    };
+    make("Fix the gate", json!({ "assignee": "bob" }));
+    make("Long done", json!({ "assignee": "bob", "status": "done" }));
+    make("Nobody's", json!({}));
+    let c = make("Oil the hinge", json!({}));
+    ask(&mut ann, json!({ "do": "comment", "id": c, "text": "@bob which oil?" }));
+    ask(&mut ann, json!({ "do": "comment", "id": c, "text": "Any" }));
+    let found = |given: bool| {
+        let mut bob = ws(acc.clone(), "bob");
+        bob.join(&team, "", ann.teams[0].team.changes().to_vec(), NOW);
+        bob.given(given.then(|| team.clone()));
+        let mut said = whats(&mut bob);
+        said.sort();
+        said
+    };
+    assert_eq!(found(true), ["assigned", "mentioned"]);
+    assert_eq!(found(false), [""; 0]);
+}

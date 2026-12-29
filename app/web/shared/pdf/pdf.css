@@ -108,6 +108,15 @@
 .pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
 .pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
+/* what is measured (measure.js): a finger scrolls, and a tap puts a point */
+.pdfv .pdfv-measure { position: absolute; inset: 0; z-index: 2; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-measure:focus-visible { outline: 2px solid var(--navy); }
+.pdfv .pdfv-measure svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pdfv .pdfv-measure polyline { fill: none; }
+.pdfv .pdfv-measure polygon { fill: color-mix(in srgb, var(--picked) 50%, transparent); }
+.pdfv .pdfv-measure :is(polyline, polygon) { stroke: var(--navy); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.pdfv .pdfv-point { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid var(--navy); border-radius: 50%; background: var(--paper); cursor: move; touch-action: none; }
+.pdfv .pdfv-point:focus-visible { outline: 3px solid var(--amber); }
 /* a picture as a watermark will look: pale */
 .pdfv-mild { display: block; max-width: 100%; max-height: 160px; margin: 0 auto; opacity: 0.2; }
 /* what is to be redacted (redact.js): dark, and seen through until it is gone */

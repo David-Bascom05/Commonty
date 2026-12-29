@@ -75,11 +75,14 @@ fn read(d: &Device) -> Result<Arc<Rules>, String> {
 struct Ready {
     rule: MailRule,
     from: String,
+    // the member whose whole address `from` is; "": any member
+    member: Option<String>,
     to: String,
     asked: Asked,
 }
 
-fn ready(rule: MailRule) -> Ready {
+// `domain`: where members have their addresses, which the list has them without
+fn ready(rule: MailRule, domain: &str) -> Ready {
     let low = |s: &Option<String>| s.as_deref().unwrap_or_default().trim().to_lowercase();
     let quoted = |s: &str| s.replace('"', " ");
     let subject = low(&rule.subject);
@@ -87,7 +90,9 @@ fn ready(rule: MailRule) -> Ready {
     if !subject.is_empty() {
         typed = format!("{typed} subject:\"{}\"", quoted(&subject));
     }
-    Ready { from: low(&rule.from), to: low(&rule.to), asked: Asked::of(&typed), rule }
+    let from = low(&rule.from);
+    let member = from.strip_suffix(&domain.to_lowercase()).and_then(|f| f.strip_suffix('@')).map(str::to_string);
+    Ready { from, member, to: low(&rule.to), asked: Asked::of(&typed), rule }
 }
 
 // `name` in `text` as a whole: "bob" is not in "bobby", "@shop.org" is in
@@ -105,8 +110,9 @@ impl Ready {
     fn left(&self, e: &Entry) -> Option<u32> {
         let short = |a: &str| a.to_lowercase();
         let mine = short(&e.to) == self.to || self.to.split_once('@').is_some_and(|(name, _)| !e.to.contains('@') && short(&e.to) == name);
+        let theirs = (e.member || e.from_removed_device()) && self.member.as_ref().is_some_and(|m| m.is_empty() || *m == short(&e.from));
         let is = !e.sent
-            && (self.from.is_empty() || says(&e.from, &self.from) || says(&e.from_address, &self.from))
+            && (self.from.is_empty() || theirs || says(&e.from, &self.from) || says(&e.from_address, &self.from))
             && (self.to.is_empty() || mine)
             && (!self.rule.file || e.attachments > 0);
         is.then(|| self.asked.left(e)).flatten()
@@ -156,7 +162,7 @@ pub(crate) fn now(d: &Device) -> Now {
         return Now::default();
     }
     let folders = folders::settled(d);
-    Now { rules: rules.rules.values().cloned().map(ready).collect(), folders }
+    Now { rules: rules.rules.values().cloned().map(|r| ready(r, &d.cfg.domain)).collect(), folders }
 }
 
 impl Now {
@@ -178,7 +184,7 @@ impl Now {
             }
             let placed = e.folder(&self.folders.names()).is_some();
             if placed && r.rule.folder.is_some() {
-                let rest = Ready { rule: MailRule { folder: None, archive: false, ..r.rule.clone() }, from: String::new(), to: String::new(), asked: Asked::default() };
+                let rest = Ready { rule: MailRule { folder: None, archive: false, ..r.rule.clone() }, from: String::new(), member: None, to: String::new(), asked: Asked::default() };
                 rest.act(e, &self.folders);
             } else {
                 r.act(e, &self.folders);
@@ -196,7 +202,7 @@ fn checked(d: &Device, mut rule: MailRule) -> Result<MailRule, String> {
             return Err(format!("at most {LONGEST} characters each"));
         }
     }
-    let r = ready(rule.clone());
+    let r = ready(rule.clone(), &d.cfg.domain);
     if r.from.is_empty() && r.to.is_empty() && !rule.file && r.asked == Asked::default() {
         return Err("Which mail is it for?".into());
     }
@@ -228,13 +234,18 @@ pub(crate) fn save(d: &Device, id: Option<&str>, rule: MailRule) -> Result<Strin
     if !does(&rule) {
         return Err("What is done with it?".into());
     }
+    let new = id.is_none();
     let id = match id {
         Some(id) => id.to_string(),
         None => hex::encode(commonty_mail::sealed::random_id().map_err(|e| format!("{e:?}"))?),
     };
     let mut full = false;
-    records::update(d, RULES, |now: Option<&Rules>| {
+    records::update_seen(d, RULES, |now: Option<&Rules>, read| {
         let mut all = now.cloned().unwrap_or_default();
+        // a rule has no time: of two texts of one, neither is known as the newer
+        if !read && !new && !all.rules.contains_key(&id) {
+            return Err(records::UNREAD.into());
+        }
         all.rules.insert(id.clone(), rule);
         full = all.rules.len() > MOST;
         Ok((!full && Some(&all) != now).then_some(all))
@@ -243,9 +254,12 @@ pub(crate) fn save(d: &Device, id: Option<&str>, rule: MailRule) -> Result<Strin
 }
 
 pub(crate) fn remove(d: &Device, id: &str) -> Result<(), String> {
-    records::update(d, RULES, |now: Option<&Rules>| {
+    records::update_seen(d, RULES, |now: Option<&Rules>, read| {
         let mut all = now.cloned().unwrap_or_default();
-        Ok(all.rules.remove(id).is_some().then_some(all))
+        match all.rules.remove(id) {
+            None if !read => Err(records::UNREAD.into()),
+            had => Ok(had.map(|_| all)),
+        }
     })
 }
 
@@ -281,14 +295,14 @@ fn here(d: &Device, r: &Ready) -> Result<(Vec<Entry>, usize), String> {
 
 /// Which mail that is here already a rule would take
 pub(crate) fn look(d: &Device, rule: MailRule) -> Result<RuleLook, String> {
-    let (found, unsure) = here(d, &ready(checked(d, rule)?))?;
+    let (found, unsure) = here(d, &ready(checked(d, rule)?, &d.cfg.domain))?;
     let entries = found.iter().take(SHOWN).map(crate::mail::view).collect();
     Ok(RuleLook { count: found.len(), unsure, entries })
 }
 
 /// Done with the mail that is here already: how much there was
 pub(crate) fn run(d: &Device, rule: MailRule) -> Result<usize, String> {
-    let r = ready(checked(d, rule)?);
+    let r = ready(checked(d, rule)?, &d.cfg.domain);
     let ids: std::collections::HashSet<String> = here(d, &r)?.0.into_iter().map(|e| e.id).collect();
     crate::arrived::settled(d, &ids.iter().cloned().collect::<Vec<_>>());
     let there = folders::settled(d);

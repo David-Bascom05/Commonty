@@ -716,6 +716,12 @@ nothing about it is stored where others read.
   issue's dates moved by scheduling; a blocking issue closed; a project
   they lead or subscribe to has an update; a guest's issue in triage (for
   those who triage); their due dates (local alarms).
+- What a device last saw is in its memory only. So what it already holds of the
+  shared teams is looked at before anything new is fetched, also when no
+  window of Projects is open: what others did while the app was shut comes
+  after that look, and is told. The first look at a team tells nothing (a new
+  device repeats no old news), but in a team just shared with the person it
+  tells the open issues they were given in it and where they are mentioned.
 - Subscriptions are the person's own: a sealed file in their personal
   storage, synced between their devices, never in the team's documents. A
   person is subscribed to issues they created, are assigned, commented on
@@ -734,6 +740,14 @@ nothing about it is stored where others read.
   person's is said on the day it is due, by the clock of the device, once a
   day: the device keeps, sealed and for itself, which it said. One switch
   turns the pop-ups off on one device; a kind's choice is for all of them.
+- A team shared with a person, or one of a family or organisation they come
+  into, is said once: "ann shared House with you", and a press opens the team.
+  A guest is told of the one project in the same way, and a press opens it.
+  Each of their devices says it when it first finds the team (`tell::shared`).
+  What a new device finds the first time it looks is no news, nor is a team of
+  one's own from another device. It has a switch of its own on each device and
+  no entry in the inbox: an older app could not read the inbox with a new kind
+  in it.
 - Phones, designed and not built. A phone parked on a box is woken by changes
   as feed.md says. A busy team changes all day, and a phone does not need waking for each
   change, so a phone follows Projects spaces quietly: a change makes no

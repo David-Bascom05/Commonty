@@ -38,7 +38,7 @@ mod based;
 mod listed;
 #[path = "last_word.rs"]
 mod last_word;
-pub use based::safe_name;
+pub use based::{safe_name, Saved};
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
@@ -4444,7 +4444,7 @@ impl Client {
             parent,
             content,
             size,
-            time: if let Base::Late(made) = base { made } else { self.now() },
+            time: self.time_for(path, base, &[]),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
@@ -4487,6 +4487,14 @@ impl Client {
         };
         let refs = self.append_chunks(prepared)?;
         let time = self.now();
+        let done = self.commit_over(&path, refs, data.len() as u64, base, time, over);
+        self.unpin(&ids);
+        done
+    }
+
+    // a version and the deletes of what it took the place of, in one commit
+    // and at one time, one by one after it (merged.rs, `History`)
+    pub(super) fn commit_over(&mut self, path: &str, refs: Vec<ChunkRef>, size: u64, parent: Option<VersionId>, time: u64, over: &[VersionId]) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs.into());
@@ -4494,9 +4502,9 @@ impl Client {
         let mut new = vec![Version {
             id,
             path: path.as_bytes().to_vec(),
-            parent: base,
+            parent,
             content,
-            size: data.len() as u64,
+            size,
             time,
             deleted: false,
         }];
@@ -4522,9 +4530,7 @@ impl Client {
             self.insert_version(v);
         }
         self.pending.push(Entry::Seq(self.cat.seq));
-        let done = self.commit_new(&ids_new);
-        self.unpin(&ids);
-        done.map(|()| id)
+        self.commit_new(&ids_new).map(|()| id)
     }
 
     /// The live versions at exactly `path`: the one that holds the name

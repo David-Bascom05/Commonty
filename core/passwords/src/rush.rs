@@ -75,6 +75,7 @@ pub struct Rush {
     hour: Seen,
     shown: Seen,
     compared: Vec<(Instant, String)>,
+    pasted: Vec<Instant>,
     no: Option<Instant>,
     refused: Vec<(Instant, String)>,
     given: Option<(Instant, String, String, Vec<String>)>,
@@ -120,6 +121,17 @@ impl Rush {
             return Err(self.held(now, Many::Found));
         }
         ids.for_each(|id| self.shown.add(now, id));
+        Ok(())
+    }
+
+    /// A pasted password about to be looked for among all logins: a few in a
+    /// minute whatever the site, so that nobody finds one by trying
+    pub fn paste(&mut self, now: Instant) -> Result<(), Held> {
+        self.pasted.retain(|t| now.duration_since(*t) < MINUTE);
+        if self.pasted.len() >= AT_ONCE {
+            return Err(Held::Wait);
+        }
+        self.pasted.push(now);
         Ok(())
     }
 
@@ -280,5 +292,15 @@ mod tests {
         r.given(t, "a", "x.example");
         assert!(r.take(t, "a", "x.example", "fill") && r.take(t, "a", "x.example", "code"), "one form's two parts");
         assert!(!r.take(t, "a", "x.example", "code") && !r.take(t, "a", "x.example", "fill"));
+    }
+
+    #[test]
+    fn a_pasted_password_is_looked_for_a_few_times_a_minute() {
+        let (mut r, now) = (Rush::default(), Instant::now());
+        for _ in 0..AT_ONCE {
+            assert!(r.paste(now).is_ok());
+        }
+        assert!(matches!(r.paste(now + Duration::from_secs(59)), Err(Held::Wait)));
+        assert!(r.paste(now + MINUTE).is_ok());
     }
 }

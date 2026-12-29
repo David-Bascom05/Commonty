@@ -507,10 +507,38 @@ fn a_shared_page_whose_place_does_not_open_holds_up_nothing() { two(|Two { ann, 
     assert!(lines(ann, &bad).contains(&"after that".to_string()));
 }) }
 
+// The window and the work behind an unlock read what is kept at the same moment: that a page
+// was set aside is told all the same, and once
+#[test]
+fn what_was_set_aside_is_told_once_however_many_ask() { two(|Two { ann, ravi, .. }| {
+    let page = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
+    write(ann, &page, "Tickets").unwrap();
+    ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    for d in [ann, ravi] { d.shared_maintenance().unwrap(); shared::all(d).unwrap(); }
+    assert!(lines(ravi, &page).contains(&"Tickets".to_string()));
+    let dir = shared::folder_of(ravi, &page);
+    for n in 0..12 {
+        ravi.lock(Why::Asked);
+        std::fs::write(dir.join("place"), [n; 300]).unwrap();
+        ravi.unlock(Some(PIN)).unwrap();
+        let told = std::thread::scope(|on| {
+            let ask: Vec<_> = (0..6).map(|_| on.spawn(|| ravi.pages(&json!({ "do": "open" })).unwrap()["said"].is_string())).collect();
+            ask.into_iter().map(|a| a.join().unwrap()).filter(|said| *said).count()
+        });
+        assert_eq!(told, 1, "round {n}");
+    }
+}) }
+
 // A page inside the one that is shared is not read on this device yet: it is read first, and
 // nobody is asked in to a blank one, also where no box answers for a while
 #[test]
-fn a_page_is_shared_when_all_in_it_has_been_read() { two(|Two { ann, ravi, .. }| {
+fn a_page_is_shared_when_all_in_it_has_been_read() { shared_when_read(true) }
+
+// The same where its words are still on their way to storage, with core's saves
+#[test]
+fn a_page_is_shared_when_all_in_it_that_waits_here_has_been_read() { shared_when_read(false) }
+
+fn shared_when_read(given: bool) { two(|Two { ann, ravi, .. }| {
     crate::register();
     let id = |v: Value| v["id"].as_str().unwrap().to_string();
     let page = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
@@ -520,7 +548,8 @@ fn a_page_is_shared_when_all_in_it_has_been_read() { two(|Two { ann, ravi, .. }|
     for (p, text) in [(&page, "Flour"), (&inside, "Yeast"), (&deep, "Wait an hour")] { write(ann, p, text).unwrap(); }
     // stored, and then as on a device that has the list and not that page
     let stored = || ann.with_client(|c| Ok(c.list().iter().any(|l| l.path.starts_with(&format!(".commonty/pages/{deep}/"))))).unwrap();
-    assert!((0..200).any(|_| { let _ = ann.sync_now(); stored() || { std::thread::sleep(std::time::Duration::from_millis(50)); false } }), "{:?}", ann.with_client(|c| Ok(c.list().iter().map(|l| l.path.clone()).collect::<Vec<_>>())));
+    if given { ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap(); }
+    assert!(stored() || !given);
     shared::not_read(ann, &deep);
     shared::reach(ann, false);
     let share = || ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN }));

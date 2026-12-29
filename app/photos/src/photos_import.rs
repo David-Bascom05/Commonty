@@ -10,7 +10,8 @@
 //! no copy of them is kept here. What is not in yet is listed, sealed beside
 //! the library (`Pending`: path, size, modified time, hash): when the boxes
 //! were away, or the app stopped, the import goes on later by itself,
-//! reading each source again, and refuses one that changed.
+//! reading each source again, and refuses one that changed. A file leaves the
+//! list once it is in the library and in its albums, or was refused.
 #[allow(unused_imports)]
 use crate::prelude::*;
 #[allow(unused_imports)]
@@ -21,7 +22,7 @@ use commonty_photos_import::{ente, plan::{self, Found}};
 use crate::photos::Bring;
 use commonty_photos_store::{library::{Upload, BIG}, Added, Given};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use commonty_app_device::sitting::OfSitting;
 use std::sync::Mutex;
@@ -112,6 +113,10 @@ static ONE: Mutex<()> = Mutex::new(());
 
 fn names(paths: &[PathBuf]) -> Vec<String> { paths.iter().map(|p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())).collect() }
 
+/// The files brought in and not in their albums yet, by album: each its
+/// place in the import's list, and its id in the library
+pub type Albums = BTreeMap<String, Vec<(usize, [u8; 32])>>;
+
 /// What photos_import.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosImportExt {
     fn photos_import_state(&self) -> Value;
@@ -129,6 +134,7 @@ pub trait PhotosImportExt {
     fn photos_resume(&self);
     fn photos_import_pending(&self, list: Vec<Pending>, stage: &str);
     fn already_in(&self, f: &Pending) -> Option<[u8; 32]>;
+    fn join_albums(&self, albums: &mut Albums) -> Vec<String>;
 }
 
 impl PhotosImportExt for Device {
@@ -288,21 +294,17 @@ impl PhotosImportExt for Device {
         let set = |f: &dyn Fn(&mut Progress)| { s.memory(|i: &mut Import| f(&mut i.progress)); };
         set(&|p| *p = Progress { running: true, total: list.len(), stage: stage.into(), ..Progress::default() });
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut albums: BTreeMap<String, Vec<[u8; 32]>> = BTreeMap::new();
+        let mut albums = Albums::new();
+        // brought in or refused; it stays listed while an album still lacks it
+        let mut done = vec![false; list.len()];
+        let left = |list: &[Pending], done: &[bool], albums: &Albums| -> Vec<Pending> {
+            let lacking: BTreeSet<usize> = albums.values().flatten().map(|(i, _)| *i).collect();
+            list.iter().enumerate().filter(|(i, _)| !done[*i] || lacking.contains(i)).map(|(_, p)| p.clone()).collect()
+        };
         let mut written = std::time::Instant::now();
         let mut at = 0;
         let mut boxes_away = false;
         let mut full = false;
-        // the albums first, then the list without what came in: a stop between
-        // the two joins them again. False, and the list stays, when an album
-        // could not be written
-        let join = |albums: &mut BTreeMap<String, Vec<[u8; 32]>>| {
-            albums.retain(|name, ids| match self.photos_album_named_add(name, ids) {
-                Ok(()) => false,
-                Err(e) => { if s.now() { set(&|p| p.failed.push(format!("album {name}: {e}"))); } true }
-            });
-            albums.is_empty()
-        };
         while at < list.len() {
             // locked: it goes on after the next unlock
             if !s.now() || self.photos_unlocked().is_err() { return; }
@@ -313,27 +315,26 @@ impl PhotosImportExt for Device {
                 let i = at;
                 at += 1;
                 let f = &list[i];
-                if let Err(e) = f.unchanged() { set(&|p| { p.failed.push(e.clone()); p.done += 1; }); list[i].size = u64::MAX; continue; }
                 if let Some(id) = self.already_in(f) {
-                    // in before the stop, its albums not yet joined
-                    for album in &f.albums { albums.entry(album.clone()).or_default().push(id); }
+                    for album in &f.albums { albums.entry(album.clone()).or_default().push((i, id)); }
                     set(&|p| p.done += 1);
-                    list[i].size = u64::MAX;
+                    done[i] = true;
                     continue;
                 }
+                if let Err(e) = f.unchanged() { set(&|p| { p.failed.push(e.clone()); p.done += 1; }); done[i] = true; continue; }
                 if f.size >= BIG { batch.push((i, Bring::Big(Picked::at(f.path.clone()), f.upload(Vec::new())))); held = BIG; continue; }
                 match std::fs::read(&f.path) {
                     Ok(bytes) => {
                         let hash = blake3::hash(&bytes).to_hex().to_string();
                         if f.hash.as_ref().is_some_and(|h| *h != hash) {
                             set(&|p| { p.failed.push(format!("{}: changed since the import began; import it again", f.name)); p.done += 1; });
-                            list[i].size = u64::MAX;
+                            done[i] = true;
                             continue;
                         }
                         held += bytes.len() as u64;
                         batch.push((i, Bring::Whole(f.upload(bytes))));
                     }
-                    Err(e) => { set(&|p| { p.failed.push(format!("{}: {e}", f.name)); p.done += 1; }); list[i].size = u64::MAX; }
+                    Err(e) => { set(&|p| { p.failed.push(format!("{}: {e}", f.name)); p.done += 1; }); done[i] = true; }
                 }
             }
             if batch.is_empty() { continue; }
@@ -346,14 +347,14 @@ impl PhotosImportExt for Device {
                     for (i, (a, hash, no_room)) in which.into_iter().zip(added) {
                         match a {
                             Added::Entry { id, .. } => {
-                                for album in &list[i].albums { albums.entry(album.clone()).or_default().push(id); }
-                                list[i].size = u64::MAX;
+                                for album in &list[i].albums { albums.entry(album.clone()).or_default().push((i, id)); }
+                                done[i] = true;
                                 set(&|p| p.done += 1);
                             }
                             // the boxes did not take it, or this device had no
                             // room: it waits, its hash kept
                             Added::Failed(_) if away || no_room => { list[i].hash = hash.map(hex::encode); full |= no_room; }
-                            Added::Failed(e) => { list[i].size = u64::MAX; set(&|p| { p.failed.push(e.clone()); p.done += 1; }); }
+                            Added::Failed(e) => { done[i] = true; set(&|p| { p.failed.push(e.clone()); p.done += 1; }); }
                         }
                     }
                 }
@@ -364,23 +365,35 @@ impl PhotosImportExt for Device {
             if full { set(&|p| p.failed.push("This device's disk is full: the import goes on once there is room.".into())); }
             if boxes_away || full { break; }
             if written.elapsed() > PENDING_EVERY {
-                if join(&mut albums) { self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>()); }
+                // an album that failed is tried again at the end, and said then
+                self.join_albums(&mut albums);
+                self.pending_write(&left(&list, &done, &albums));
                 written = std::time::Instant::now();
             }
         }
-        // what came in leaves the list; what is left waits
         set(&|p| p.stage = "Albums".into());
-        let joined = join(&mut albums);
-        if joined {
-            list.retain(|p| p.size != u64::MAX);
-            self.pending_write(&list);
-        }
-        let waiting = if joined { list.len() } else { self.photos_pending() };
+        for e in self.join_albums(&mut albums) { set(&|p| p.failed.push(e.clone())); }
+        // what came in leaves the list; what is left waits
+        let list = left(&list, &done, &albums);
+        self.pending_write(&list);
+        let waiting = list.len();
         set(&|p| {
             p.running = false;
             p.waiting = waiting;
             p.stage = if waiting == 0 { "Done".into() } else if boxes_away { "Waiting for your boxes".into() } else { "Not finished".into() };
         });
+    }
+
+    // the files put in their albums; those of an album that failed stay, and why
+    fn join_albums(&self, albums: &mut Albums) -> Vec<String> {
+        let mut failed = Vec::new();
+        albums.retain(|name, files| {
+            let ids: Vec<[u8; 32]> = files.iter().map(|(_, id)| *id).collect();
+            let put = self.photos_album_named_add(name, &ids);
+            if let Err(e) = &put { failed.push(format!("album {name}: {e}")); }
+            put.is_err()
+        });
+        failed
     }
 
     // a listed file that is in the library already: one of its name and size,
@@ -398,7 +411,10 @@ impl PhotosImportExt for Device {
         };
         if like.is_empty() { return None; }
         let mut h = blake3::Hasher::new();
-        h.update_reader(std::fs::File::open(&f.path).ok()?).ok()?;
+        // its source is gone since: it was brought in before the import stopped
+        if std::fs::File::open(&f.path).and_then(|file| h.update_reader(file).map(drop)).is_err() {
+            return like.into_iter().find(|(_, trashed)| !trashed).map(|(id, _)| id);
+        }
         let (b, hash) = (crate::photos::Store(self), *h.finalize().as_bytes());
         for (id, trashed) in like {
             if p.read().made_from(&b, &id, &hash) != Ok(true) { continue; }
