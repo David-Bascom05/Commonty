@@ -259,11 +259,16 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone()).sharing_daemon(&peer_cache, &throttle);
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
+                    .with_time_scale(cfg.time_scale)
                     .with_removed(repairer.removed.clone())
                     .with_listed(listed.clone())
                     .on_disk(d);
                 let s = match dcfg.shared_gate(key.verifying_key().to_bytes())? {
                     Some(gate) => s.with_shared(Arc::new(gate)),
+                    None => s,
+                };
+                let s = match dcfg.tv_gate()? {
+                    Some(gate) => s.with_tvs(Arc::new(gate)),
                     None => s,
                 };
                 // chains only at the root the users log holds, when the box reads it
@@ -681,6 +686,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
                 }
+                if cfg.ai.is_some() {
+                    c.alpns.push(commonty_storage_net::ai::ALPN.to_vec());
+                }
                 if copies.is_some() {
                     c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
                     c.alpns.push(commonty_storage_net::front::ALPN.to_vec());
@@ -834,6 +842,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(paths) = cfg.ai.clone() {
+                    eprintln!("AI: the owner's asks through {}", paths.answer.display());
+                    let of = disk_servers.clone();
+                    let ai = commonty_storage_net::ai::Ai::new(paths, Arc::new(move |space, device| of.iter().any(|s| s.may_read(space, device))));
+                    extra.push((commonty_storage_net::ai::ALPN, Arc::new(move |conn| Box::pin(ai.clone().answer(conn)))));
+                }
                 if let Some(c) = &copies {
                     // a newer placement passed on by another copy counts as
                     // the owner's device signed it, by the owner's account here

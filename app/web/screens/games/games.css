@@ -141,7 +141,6 @@
 .games-page .spanel .copy input { font-size: var(--t-sm); letter-spacing: 0; }
 .server-page c-tabs { margin-bottom: var(--s4); }
 .gsection { background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 20px 24px; }
-.gsection .fields { max-width: 640px; }
 .games-page .gsection .spec { max-width: none; }
 .games-page .plist { list-style: none; margin: 0; padding: 0; }
 .games-page .plist li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
@@ -170,6 +169,10 @@
 .games-page .term:focus-within { border-color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } .games-page .spanel .copy input { font-size: var(--t-xs); padding-inline: 8px; } }
 .games-page .check .mins { width: 84px; flex: none; }
+.games-page .schedule .row { flex-wrap: wrap; align-items: center; font-size: 14px; }
+.games-page .schedule .mins { width: 84px; flex: none; }
+.games-page .schedule .why { flex: 1 1 200px; }
+.games-page .schedule > c-select { max-width: 360px; }
 .games-page .secrets .copy c-field { width: 260px; }
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }

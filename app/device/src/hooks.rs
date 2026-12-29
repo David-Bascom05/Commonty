@@ -15,6 +15,8 @@
 //! waits for that, and a service that does not come to it ends the app
 use crate::device::Device;
 use crate::sitting::Sitting;
+use crate::tvs::{Record, TvPart};
+use commonty_storage_net::tv_give::Giving;
 use commonty_accounts_worker::content::Namespace;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, VecDeque};
@@ -51,6 +53,21 @@ pub trait Service: Sync + Send {
     fn held(&self, _device: &Device) -> u64 {
         0
     }
+    /// The stored names of the files that the thing `id` of this app is now,
+    /// for one the person keeps on this device (here.rs); None: no such thing
+    /// now. Asked again after every sync and change, and answered from what
+    /// this device has
+    fn kept_files(&self, _device: &Device, _id: &str) -> Result<Option<Vec<String>>, String> {
+        Err("nothing of it is kept".into())
+    }
+    /// The texts of this app's things, for a question the person asks of their
+    /// own things (docs/design/ai.md, Your data in chat): the person's own
+    /// alone, never a group's, and only what is on this device: no box is
+    /// asked. Of `wanted` those, else every one, given to `take` until it says
+    /// no. None by default: an app says itself what may be asked of it
+    fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+        Ok(())
+    }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state, a copy
     fn client_synced(&self, _device: &Device, _client: &Client) {}
@@ -59,7 +76,7 @@ pub trait Service: Sync + Send {
     fn take_staged(&self, _device: &Device) {}
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
-    fn revoked(&self) {}
+    fn revoked(&self, _device: &Device) {}
     /// What a link to `from` shows to people without Commonty, and what it is
     /// headed with (links.rs); `from` is as the app's own screen named it.
     /// None: the app has no links
@@ -87,10 +104,28 @@ pub trait Service: Sync + Send {
     fn after_sync(&self, _device: &Device) {}
     /// After the unlock's sync, behind Home: the service's own passes
     fn after_unlock(&self, _device: &Device) {}
+    /// The person turned this app on or off (Settings, Apps), here or on
+    /// another device: `Device::app_on` says which. What the service does by
+    /// itself begins or ends now. An unlock is not one: `after_unlock` looks
+    fn switched(&self, _device: &Device) {}
     /// A shared space of the service's changed (a feed signal); None when
     /// the space is not the service's
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
+    }
+    /// The folders of its files that a TV's part is made from; none: nothing
+    /// of the service is for a TV (docs/design/tv.md)
+    fn tv_folders(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// What a TV that was given `given` of the service has on its shelf now
+    /// (tvs.rs), each item put. An error gives the TV nothing new, of any app
+    fn tv_part(&self, _device: &Device, _given: &serde_json::Value, _giving: &mut Giving) -> Result<TvPart, String> {
+        Err("nothing of it is for a TV".into())
+    }
+    /// What a TV left for the service is taken in
+    fn tv_left(&self, _device: &Device, _record: &Record) -> Result<(), String> {
+        Ok(())
     }
     /// Files of these services (by name) came from another device, or were
     /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
@@ -109,6 +144,15 @@ pub trait Service: Sync + Send {
     fn update_ready(&self) -> Option<String> {
         None
     }
+}
+
+/// A thing of an app's and its text, as `Service::texts` gives it: `id` is
+/// what the app's page opens it by
+#[derive(Clone, Copy, Debug)]
+pub struct Said<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub text: &'a str,
 }
 
 /// One of the account's boxes, as `Service::boxes_known` hears of it
@@ -397,7 +441,7 @@ pub(crate) fn behind(name: &'static str, sitting: Sitting, f: impl FnOnce(&Sitti
         (Some(s), Some(now)) if sitting.now() => {
             in_sitting(sitting.device(), now, name, s, || f(&sitting));
         }
-        // a test that registered no service
+        // the device's own work, or a test that registered no service
         (None, Some(_)) if sitting.now() => f(&sitting),
         _ => {}
     });
@@ -440,6 +484,17 @@ pub fn links_open_so_often(name: &str) -> bool {
 /// Whether the app `name` wants the device PIN for a link to `from`
 pub fn link_asks(device: &Device, name: &str, from: &[String]) -> Result<bool, String> {
     services().into_iter().find(|(n, _)| *n == name).map_or(Ok(false), |(_, s)| s.link_asks(device, from))
+}
+
+pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String> {
+    services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("no app {name}")), |(_, s)| s.kept_files(device, id))
+}
+
+/// The texts of `service`'s things, on the thread that asks, which is behind
+/// the window: they go by as they are read, and `take` ends it
+pub fn texts(device: &Device, service: &str, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+    let Some((name, s)) = services().into_iter().find(|(n, _)| *n == service) else { return Ok(()) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.texts(device, wanted, take))).unwrap_or_else(|_| Err(format!("{name}: failed at texts, left out")))
 }
 
 /// What the recently viewed copies of every service but those named hold; a
@@ -626,6 +681,16 @@ pub fn after_unlock(device: &Device) {
     tell_sitting(device, "after_unlock", "after_unlock", WAIT_BEHIND, |s, d| s.after_unlock(d));
 }
 
+/// The apps of these names were turned on or off; never waits, for a sync
+/// may be what brought it
+pub fn switched(device: &Device, apps: &[String]) {
+    let Some(sitting) = device.sitting() else { return };
+    for (name, s) in services().into_iter().filter(|(n, _)| apps.iter().any(|a| a == n)) {
+        let d = device.clone();
+        ask(name, "switched", &device.dir, "switched".into(), &["switched"], move || in_sitting(&d, sitting, name, s, || s.switched(&d)));
+    }
+}
+
 pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
     let Some(sitting) = device.sitting() else { return Ok(()) };
     let end = Instant::now() + WAIT_BEHIND;
@@ -659,7 +724,8 @@ pub fn take_staged(device: &Device) {
 
 pub fn revoked(device: &Device) {
     let instead = [HOLDS_KEYS, &["revoked"]].concat();
-    tell(SITTING, &device.dir, "revoked", &instead, WAIT, |s| s.revoked());
+    let d = device.clone();
+    tell(SITTING, &device.dir, "revoked", &instead, WAIT, move |s| s.revoked(&d));
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
@@ -689,6 +755,25 @@ pub(crate) fn changed_here(device: &Device, changed: &ChangedBy) {
 
 pub fn records_changed(device: &Device) {
     tell_sitting(device, SYNC, "records_changed", WAIT_BEHIND, |s, d| s.records_changed(d));
+}
+
+fn for_tvs(app: &str) -> Result<One, String> {
+    services().into_iter().find(|(n, s)| *n == app && !s.tv_folders().is_empty()).map(|(_, s)| s).ok_or(format!("{app} is not known here"))
+}
+
+/// The folders a TV's part of `app` is made from. An error for an app this
+/// device knows nothing of, as from a newer version: a list without its part
+/// would take it from the TV
+pub fn tv_folders(app: &str) -> Result<&'static [&'static str], String> {
+    for_tvs(app).map(|s| s.tv_folders())
+}
+
+pub fn tv_part(device: &Device, app: &str, given: &serde_json::Value, giving: &mut Giving) -> Result<TvPart, String> {
+    for_tvs(app)?.tv_part(device, given, giving).map_err(|e| format!("{app}: {e}"))
+}
+
+pub fn tv_left(device: &Device, app: &str, record: &Record) -> Result<(), String> {
+    for_tvs(app)?.tv_left(device, record).map_err(|e| format!("{app}: {e}"))
 }
 
 pub fn boxes_changed() {

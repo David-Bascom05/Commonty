@@ -8,6 +8,8 @@
 
 import { picker } from "../../shared/people/picker.js";
 import { el, icon } from "../../kit/dom.js";
+import { planned } from "./plan.js";
+import { scheduleSection } from "./schedule.js";
 import { networkSwitch } from "../settings/network.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
@@ -87,6 +89,16 @@ export function warm() {
   });
   return warming;
 }
+// the servers people who are no friends invited this person to, each waiting
+// for a yes (Home says so)
+export function offered() {
+  const mine = sitting;
+  return ask({ do: "servers" }).then((s) => {
+    if (mine !== sitting) return [];
+    servers = s;
+    return s.offers ?? [];
+  });
+}
 // commands sent this session, by server, and how many lines a console keeps
 const history = new Map();
 const KEPT_LINES = 5000;
@@ -135,6 +147,12 @@ function serverCard(s) {
       el("span", { className: "game", text: g?.name ?? s.game }),
       stateWord(s.state),
       s.owner ? el("span", { className: "game", text: `${s.owner}'s` }) : null));
+}
+
+// an invitation from somebody who is no friend (games.md): asked about first
+function offerRow(s, done) {
+  return el("c-row", { icon: "game", title: s.name, meta: `${s.owner} invited you`, action: "Join",
+    onaction: async () => { try { done(await ask({ do: "agree", id: s.id })); } catch (e) { fail(e); } } });
 }
 
 // a friend's server (games.md, Friends' servers): its name and game are all
@@ -211,10 +229,8 @@ function settingsFields(g, values) {
   const seen = new Set();
   const first = ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours));
   const more = g.settings.filter((s) => !first.includes(s));
-  return [
-    ...first.map((f) => field(f, values?.[f.var])),
-    more.length ? el("details", {}, el("summary", { text: "More settings" }), ...more.map((f) => field(f, values?.[f.var]))) : null,
-  ];
+  const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var])));
+  return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
 
 // Search (home.js): the member's servers and the library's games by name
@@ -301,7 +317,7 @@ function guestGames() {
   } }, link, el("c-button", { type: "submit", label: "Add" }));
   if (guestList) draw(guestList);
   guests({ do: "servers" }).then((r) => { if (page.isConnected || !guestList) draw(r.servers); }).catch(() => {});
-  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch("Join through the system"));
+  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch("Use your networks in every program"));
   return page;
 }
 
@@ -380,7 +396,13 @@ export const games = {
     });
     const trash = el("details", { className: "trash", hidden: true });
     let again = null;
+    const offers = el("section", { className: "offers", hidden: true });
+    const drawOffers = (l) => {
+      offers.hidden = !l.length;
+      offers.replaceChildren(el("h2", { text: "Invitations" }), el("div", { className: "card" }, ...l.map((s) => offerRow(s, (now) => { servers = now; go("gameServer", { id: s.id }); }))));
+    };
     const drawServers = (list) => {
+      drawOffers(list.offers ?? []);
       const all = [...list.mine, ...list.invited];
       const gone = list.trash ?? [];
       mine.hidden = all.length + gone.length === 0;
@@ -429,7 +451,7 @@ export const games = {
     };
     again();
     page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), q),
-      mine, friends, el("section", {}, grid, none));
+      offers, mine, friends, el("section", {}, grid, none));
     return page;
   },
   leave() { document.querySelectorAll(".games-page .veil, .games-page .ribbon").forEach((n) => n.remove()); },
@@ -437,7 +459,7 @@ export const games = {
 
 // A server's page: how to join, its state and Start/Stop, then its sections
 const SECTIONS = [
-  ["players", "Players"], ["settings", "Settings"], ["chip", "Chip in"], ["worlds", "Worlds"],
+  ["players", "Players"], ["settings", "Settings"], ["schedule", "Schedule"], ["chip", "Chip in"], ["worlds", "Worlds"],
   ["mods", "Mods"], ["console", "Console"],
 ];
 
@@ -682,7 +704,7 @@ function chipSection(s, again) {
 }
 
 function worldRow(s, w, again, from) {
-  return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
+  return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) + (w.without_mods ? ", without mods" : "") }),
     !s.can.rollBack ? null : confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
@@ -723,6 +745,22 @@ const modsForPlayers = (needs, game) => el("p", { className: "spec", text: {
 // a mod's name with its version, and its page where the app knows one
 const modName = (m) => [el("span", { text: m.version ? `${m.name} ${m.version}` : m.title ?? m.name }),
   m.page ? btn("Its page", () => { ask({ do: "modPage", url: m.page }).catch(fail); }) : null];
+
+// a code with which a player's mod manager gets these mods; one made before a
+// change is not shown any more
+function packCode(s, kept) {
+  const mods = JSON.stringify(s.mods);
+  const root = el("div", { className: "pack-code" });
+  const show = () => root.replaceChildren(kept.pack?.mods === mods
+    ? el("div", {},
+      copyable(kept.pack.code, "Code"),
+      el("p", { className: "spec", text: `In r2modman or Thunderstore Mod Manager: Import, From code. It brings these mods at these versions, and BepInEx.${kept.pack.byHand.length ? ` Not in the code: ${kept.pack.byHand.join(", ")}.` : ""}` }))
+    : btn("Make a pack code", async () => {
+      try { kept.pack = { mods, ...await ask({ do: "modCode", id: s.id }) }; show(); } catch (e) { fail(e); }
+    }));
+  show();
+  return root;
+}
 
 // the mods tab that takes what is dropped on the window (lib.rs keeps the
 // paths; the page only hears that something came)
@@ -791,7 +829,7 @@ function modsSection(s, again) {
   const results = el("ul", { className: "plist" });
   const running = s.state.state === "running";
   // one that is off has it with its next start
-  if (["stopped", "asleep"].includes(s.state.state)) kept.restart = false;
+  if (["stopped", "asleep", "down"].includes(s.state.state)) kept.restart = false;
   const restart = el("div", { className: "row restart", hidden: !kept.restart },
     el("span", { text: g.mods === "ids" ? "Restart the server to use the change: it fetches new mods as it starts." : "Restart the server to use the change." }),
     main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
@@ -816,6 +854,7 @@ function modsSection(s, again) {
     !s.can.modsNow || g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, s.can.modsNow ? restart : null,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
+    s.can.modCode && s.mods.length ? packCode(s, kept) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),
       s.can.modsNow && g.modOrdered && i ? earlier(i) : null,
       s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
@@ -829,7 +868,7 @@ const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice
 function consoleSection(s) {
   const place = el("div", { className: "screen" });
   const note = el("p", { className: "term-note", role: "status" });
-  const off = () => ["stopped", "asleep", "trash"].includes((pages.get(s.id) ?? s).state.state);
+  const off = () => ["stopped", "asleep", "down", "trash"].includes((pages.get(s.id) ?? s).state.state);
   const wait = (text) => { note.textContent = text; note.hidden = !text; };
   wait(off() ? "The server is off. Its console starts with it." : "Waiting for the server's box to answer…");
   let next = 0;
@@ -925,8 +964,9 @@ function head(s, again) {
   return el("div", { className: "spanel", dataset: { id: s.id } }, cover(g),
     el("div", { className: "body" },
       el("h2", { text: s.name }),
-      el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
+      el("p", { className: "desc" }, stateWord(s.state), ...[g?.name ?? s.game, s.owner && `${s.owner}'s`].filter(Boolean).map((x) => ` · ${x}`)),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
+      planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       s.owner && st === "stopped" && !s.can.start ? stopped(s.owner, s.can.up) : null,
@@ -943,10 +983,10 @@ function unheard(s, again) {
 }
 
 // the tabs this person's place has
-const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds));
+const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds) && (k !== "schedule" || s.can.schedule));
 
 function serverPage(s, again, tab, pick) {
-  const bodies = { players: playersSection, settings: settingsSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
+  const bodies = { players: playersSection, settings: settingsSection, schedule: scheduleSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
   const shown = sections(s);
   if (!shown.some(([k]) => k === tab)) tab = "players";
   const tabs = el("c-tabs", { tabs: shown.map(([key, label]) => ({ key, label })), active: tab });
@@ -965,7 +1005,7 @@ function serverPage(s, again, tab, pick) {
     const busy = body.contains(a) && a.matches("input, select, textarea");
     // a guest link just made stays until the page is left
     const linkShown = body.querySelector(".invite-link .copy");
-    if (t === "console" || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
+    if (t === "console" || (t === "schedule" && !(n.plan && body.querySelector("[data-waits]"))) || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
     body.replaceChildren(bodies[t](n, again));
   };
   return page;
@@ -1020,7 +1060,7 @@ export const guestServer = {
   render(p) {
     const root = el("div", { className: "games-page" });
     // kept over a redraw, a question open in it too
-    const net = networkSwitch("Join through the system");
+    const net = networkSwitch("Use your networks in every program");
     const draw = (s) => {
       const join = main("Join", async () => {
         try { await guests({ do: "join", thing: p.thing }); toast(`Start the game and join ${s.address}`, "long"); } catch (e) { fail(e); }
@@ -1030,12 +1070,13 @@ export const guestServer = {
         el("div", { className: "spanel" }, cover(null),
           el("div", { className: "body" },
             el("h2", { text: s.name }),
-            el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
+            el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", `${s.state ? " · " : ""}${s.owner}'s`),
             copyable(s.address, "Address"),
+            planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
             s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
             el("p", { className: "spec", text: "Needs this device on the server's network." }),
             net,
-            el("div", { className: "row" }, ["stopped", "failed"].includes(s.state?.state) ? null : join,
+            el("div", { className: "row" }, ["stopped", "failed", "down"].includes(s.state?.state) ? null : join,
               btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),

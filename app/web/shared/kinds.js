@@ -1,5 +1,5 @@
-// What a file is, by its name: the one place that says so, for Files and for
-// the page a link opens (app/links-site)
+// What a file is, by its name, for the page a link opens (app/links-site),
+// which draws these kinds alone. The app's own list: file/kinds.js
 "use strict";
 
 const KINDS = [

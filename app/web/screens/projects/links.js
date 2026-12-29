@@ -6,6 +6,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
+import { currentSpace, pickSpace } from "../../space.js";
 import { to as gitTo } from "../git/git.js";
 import { act, addLine, field } from "./parts.js";
 import { PROJECT_ICONS } from "./symbols.js";
@@ -32,21 +33,43 @@ const manages = (r) => ["manage", "owner"].includes(r);
 
 // where a web page is, in short: what one with no title is called
 const host = (url) => { try { const u = new URL(url); return u.host.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch { return url; } };
-const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); ctx.go("git", { to: path(owner, repo.join("/")) }); };
+const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); own("git", { to: path(owner, repo.join("/")) })(); };
+// a place of the person's own, whichever space is picked
+const own = (...to) => async () => { if (currentSpace()?.id) await pickSpace(null); ctx.go(...to); };
 
 // what a press on a link opens, where the app has a place for it
 function opener(l) {
   if (!l.open || l.id === "new") return null;
   if (l.kind === "web") return () => ctx.openSite(l.url);
-  if (l.kind === "page") return () => ctx.go("pages", { page: l.ref });
+  if (l.kind === "page") return own("pages", { page: l.ref });
+  if (l.kind === "file" && l.ref) return own("file", { name: l.title });
+  if (l.kind === "photo" && l.ref) return own("photo", { id: l.ref, view: "timeline" });
   if (l.kind === "repo") return () => inGit(l.title, gitTo.repo);
   if (l.kind === "pull") return () => inGit(l.repo, (o, r) => gitTo.pull(o, r, l.number));
   if (l.kind === "gitIssue") return () => inGit(l.repo, (o, r) => gitTo.issue(o, r, l.number));
   return null;
 }
 
+// what can be done to a link, behind one symbol
+function tools(l, title, project) {
+  const gone = async () => {
+    for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
+    ctx.draw();
+    try { await ctx.ask(l.kind === "web" ? { do: "resource", project, id: l.id, deleted: true } : { do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
+    ctx.refresh();
+  };
+  const items = [...(l.kind === "web" ? [{ label: "Change", icon: "pen", onpick: () => webPage(project, l) }] : []), { label: "Remove", icon: "trash", danger: true, onpick: gone }];
+  // (inside a chip, which the kit has not; the menu is read when it is asked for)
+  const b = el("button", { type: "button", className: "x", ariaLabel: `More for ${title}`, title: "More", ariaHasPopup: "menu", ariaExpanded: "false", onclick: () => import("../../kit/menu.js").then(({ menu }) => {
+    if (!b.isConnected) return;
+    b.ariaExpanded = "true";
+    menu(b, items, { label: title, onclose: () => { b.ariaExpanded = "false"; } });
+  }, ctx.fail) }, icon("more", 14));
+  return b;
+}
+
 function chip(l, canEdit, project) {
-  const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.title || host(l.url);
+  const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.kind === "file" && l.open ? l.title.split("/").pop() : l.title || host(l.url);
   const open = opener(l);
   return el("span", { className: `pj-linkchip${l.open ? "" : " shut"}`, dataset: { kind: l.kind, id: l.id }, title: l.url ?? (l.branch ? `${title} (${l.branch})` : title) },
     icon(PROJECT_ICONS.includes(l.icon) ? l.icon : ICON[l.kind] ?? "clip", 14),
@@ -57,13 +80,7 @@ function chip(l, canEdit, project) {
     l.kind === "pull" && canEdit
       ? act(l.closes ? "closes" : "links", async () => { l.closes = !l.closes; ctx.draw(); try { await ctx.ask({ do: "setCloses", id: l.id, closes: l.closes }); } catch (e) { ctx.fail(e); } ctx.refresh(); }, { variant: "quiet", cls: "closes", title: "Whether merging closes the issue" })
       : (l.kind === "pull" && l.closes ? el("span", { className: "closes", text: "closes" }) : null),
-    canEdit && l.kind === "web" && l.id !== "new" ? el("button", { type: "button", className: "x pen", ariaLabel: `Change ${title}`, onclick: () => webPage(project, l) }, icon("pen", 12)) : null, // as the x beside it
-    canEdit ? el("button", { type: "button", className: "x", ariaLabel: `Remove ${title}`, onclick: async () => {
-      for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
-      ctx.draw();
-      try { await ctx.ask(l.kind === "web" ? { do: "resource", project, id: l.id, deleted: true } : { do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
-      ctx.refresh();
-    } }, icon("x", 10)) : null);
+    canEdit && (l.kind !== "web" || l.id !== "new") ? tools(l, title, project) : null);
 }
 
 // the link among the others at once, saved behind
@@ -101,9 +118,9 @@ function linkGitIssue(issue) {
 }
 
 function linkLibrary(from) {
-  ctx.picker("Link a page or file", ctx.ask({ do: "library" }).then((ans) => ans.items.map((x) => ({ value: x, label: x.title, mark: icon(ICON[x.kind] ?? "clip", 14) }))), {
+  ctx.picker("Link a page or file", (text) => ctx.ask({ do: "library", text }).then((ans) => ans.items.map((x) => ({ value: x, label: x.title, mark: icon(ICON[x.kind] ?? "clip", 14) }))), {
     none: "Nothing in Pages, Files or Photos to link",
-    onpick: (x) => add({ from, to: x.kind === "page" ? { kind: "page", page: x.id } : { kind: "file", file: x.id, photo: x.kind === "photo" } }, { title: x.title }),
+    onpick: (x) => add({ from, to: x.kind === "page" ? { kind: "page", page: x.id } : { kind: "file", file: x.id, photo: x.kind === "photo" } }, { kind: x.kind, title: x.title, ref: x.id }),
   });
 }
 

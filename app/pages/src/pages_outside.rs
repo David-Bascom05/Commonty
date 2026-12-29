@@ -1,5 +1,5 @@
 //! A link to a page, for people without Commonty (links.md, Pages): what
-//! pages_shown.rs gives, as the parts of a link.
+//! pages_given.rs gives, as the parts of a link.
 use crate::PagesExt;
 use commonty_app_device::device::Device;
 use commonty_app_device::links::{stored, From, Want, WHOLE};

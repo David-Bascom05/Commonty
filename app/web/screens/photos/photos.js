@@ -13,13 +13,15 @@ import { invoke, go, fail, toast, when, size as bytes, status, take } from "../.
 
 // a shared change that is made and seen, of which this device kept no copy
 const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
+import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { photoEdit } from "./editor.js";
+import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -468,15 +470,16 @@ export function side(at) {
 export const photos = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render(p) {
-    const view = p.view ?? "timeline";
+    let view = p.view ?? "timeline";
     photos.leave = leftHidden;
     if (view === "hidden" && !hiddenOpen) return hiddenAsk(side("hidden"));
     inHidden = view === "hidden";
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
+    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view] : `“${typed}”`; };
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
@@ -492,12 +495,14 @@ export const photos = {
       ask.el.querySelector(".quiet").focus();
     } }) : null;
     const count = el("span", { className: "ph-count" });
-    const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
+    const heading = el("h1", { text: titleOf() }), meant = el("div", { className: "ph-suggest" });
+    const head = el("div", { className: "ph-head" }, heading, count, el("span", { className: "grow" }), empty, view === "timeline" || typedIn(view) !== null ? add : null);
+    add.hidden = view !== "timeline";
     // quiet word on the page when the device is slow or could not answer:
     // the grid stays as it was
     const note = el("span", { className: "ph-note", role: "status" });
     head.insertBefore(note, head.querySelector(".grow"));
-    const page = el("div", { className: "ph-page ph-timeline" }, side(view), el("main", { className: "ph-main" }, head, scroller));
+    const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) === null ? view : "timeline"), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
     let tile = 0, cols = 1;
@@ -538,7 +543,7 @@ export const photos = {
     // a drag while some are still being made
     let glancesAt = -Infinity, reading = false;
     const readGlances = (wait = 5000) => {
-      if (view === "hidden" || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
+      if (view === "hidden" || typedIn(view) !== null || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
       glancesAt = performance.now();
       reading = true;
       fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
@@ -819,6 +824,7 @@ export const photos = {
     let shown = "";
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
+      meant.replaceChildren(...suggestions(o.suggest, choose));
       const key = JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;
@@ -830,7 +836,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -844,13 +850,16 @@ export const photos = {
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
     let asking = 0, again = 0;
+    let wants = view; // what is typed since is looked for on this same page
     const open = () => {
       if (left) return;
+      const of = wants;
       const n = ++asking;
       const slow = setTimeout(() => { if (n === asking) note.textContent = "Waiting for this device"; }, SLOW_OPEN);
-      invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+      invoke("photos", { action: { do: "open", view: of, dpr: devicePixelRatio } }).then((o) => {
         clearTimeout(slow);
-        if (n !== asking) return;
+        if (n !== asking || left) return;
+        if (of !== view) turn(of);
         if (!/^Importing/.test(note.textContent)) note.textContent = "";
         opens.set(view, o);
         show(o);
@@ -863,6 +872,34 @@ export const photos = {
         again = setTimeout(open, 3000);
       });
     };
+    const turn = (to) => {
+      if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
+      view = p.view = to;
+      p.query = typedIn(to) ?? "";
+      heading.textContent = titleOf();
+      add.hidden = view !== "timeline";
+      shown = "";
+      scroller.scrollTop = 0;
+    };
+    const typing = new AbortController();
+    const header = document.querySelector("c-header"), field = () => header.querySelector("input[type=search]");
+    // back from a photo that was found: the words are in the field again
+    if (typedIn(view) !== null && field() !== document.activeElement) field().value = typedIn(view);
+    let soon = 0;
+    const look = (typed) => {
+      const to = viewOf(typed);
+      clearTimeout(soon);
+      if (to === wants) return;
+      soon = setTimeout(() => {
+        if (left) return;
+        // Trash, Favourites and Hidden are pages of their own
+        if (view !== "timeline" && typedIn(view) === null) { go("photos", { view: to, query: typed }); return; }
+        wants = to;
+        open();
+      }, 80);
+    };
+    function choose(search) { field().value = search; field().focus(); look(search); }
+    header.addEventListener("input", (e) => { if (e.target.matches("input[type=search]")) look(e.target.value); }, { signal: typing.signal });
     open();
     // another device's photos: read again and drawn in place, where the grid
     // was scrolled to
@@ -893,7 +930,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -926,6 +963,7 @@ export const copyLink = (from) => { linksWith({ invoke, fail, size: bytes, when,
 export const photoAlbums = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render() {
     const t0 = performance.now();
     window.__albums = { first: -1 };
@@ -1012,6 +1050,7 @@ export const photoAlbums = {
 export const photoShared = {
   frame: "app",
   service: "Photos",
+  ...searched,
   render(p) {
     const album = p.album;
     const t0 = performance.now();
@@ -1166,18 +1205,30 @@ export const photoShared = {
       const there = new Set((v?.entries ?? []).map((e) => e.id));
       const o = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } });
       if (!base) await ready();
-      const months = [o.first?.entries ?? []];
-      for (const s of o.summary.slice(1, 6)) months.push(await month("timeline", s.month));
-      for (const e of months.flat()) {
-        if (there.has(e.id)) continue;
+      const show = (entries) => pickGrid.append(...entries.filter((e) => !there.has(e.id)).map((e) => {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick: () => {
           if (chosen.has(e.id)) chosen.delete(e.id); else chosen.add(e.id);
           b.classList.toggle("picked", chosen.has(e.id));
           go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
         squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
-        pickGrid.append(b);
-      }
+        return b;
+      }));
+      // the newest at once; a month before them as the last of these comes near
+      // (thousands made together held the page for a second)
+      const before = o.summary.slice(1, 6);
+      const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { near.disconnect(); older(); } }, { rootMargin: "1200px 0px" });
+      const older = async () => {
+        const next = before.shift();
+        if (!next) return;
+        const entries = await month("timeline", next.month);
+        if (pickGrid.isConnected) more(entries);
+      };
+      const more = (entries) => {
+        show(entries);
+        if (pickGrid.lastChild) near.observe(pickGrid.lastChild); else older();
+      };
+      more(o.first?.entries ?? []);
     }
 
     function draw() {
@@ -1246,11 +1297,15 @@ export const photoSettings = {
       el("div", { className: "ph-tools" },
         el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
         el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
-    backup.classList.add("wide", "fill");
+    backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
-    return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
+    const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
+      el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
+    onDevice.classList.add("wide");
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
+        onDevice,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));

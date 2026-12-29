@@ -73,6 +73,34 @@ leave the boxes once the encrypted copy is safe.
   the current one (for a repository it does not order: every box answering
   and no newer record seen, by the device's own newest number). Unconfirmed,
   it waits; it is dropped only once a newer record is confirmed current.
+- No device clears anything of the public copy, the purge included, before
+  the very record that says private is in its own storage and every file
+  beside it is on the boxes. Until then another device is still sending
+  them; the next look clears.
+- Nor does any device write a record on top of one that is not in its own
+  storage yet. What a person changes there meanwhile (description, topics,
+  default branch, name, going public) is kept on the device (`later.json`,
+  later.rs) and shown as made, a new name and going public as still to come;
+  it is written once the record is there. What cannot be written then stays,
+  with the reason.
+- The public copy of a private repository is cleared and purged only when it
+  holds nothing of a device that has left the account that the private side
+  lacks (`only_in_the_clear`, left_out.rs): a branch, a release, a package, a
+  run, or a repository of another id. Of one number, two records are the same
+  only where they say the same. A record of a later version, or one nobody can
+  read, keeps the copy, unless the person went private without it; a comment
+  that counts is taken along first. Build caches, pinned actions and check
+  results keep nothing back: a check result only the public copy has is
+  cleared with it. A box that does not say all it holds is
+  left as it is until it does.
+- What the person takes back or says otherwise meanwhile is dropped before
+  anything else is done, also before the request waits for the storage: what
+  is taken back never happens, not even for a moment. Each part that waits
+  is read again right before it is written.
+- Going public is not done by itself more than 24 hours after the person
+  asked for it (or when the clock is set to before then). The repository
+  stays private and its pages ask again, with the number of commits its
+  branches and tags got since; only a new yes makes it public.
 - The purge names the owner, `git/pub/<repo>/` and the sequence number of
   the private record, signed by a device of the owner's account. A box
   checks the signature against the account it holds for the owner and
@@ -107,6 +135,17 @@ leave the boxes once the encrypted copy is safe.
   (its whole copy is purged then), never for want of a record.
 
 ### Deleting
+
+Where an earlier repository of the same name is stored too, made by a device
+that has left the account (storage.md, A name made again), the app names it and
+asks before it deletes both; without a yes nothing is deleted. The same where
+it cannot be told, as some settings listed cannot be read here or are of a
+later version. A box that was away and holds only the earlier one, or settings
+it does not give back, removes nothing; Git's front page names the earlier one
+and offers to delete it too, as long as nothing else has the name: that request
+never deletes a repository made since. A yes is noted, for that one delete, on
+the device it was given on, which has a box that is away remove both once it is
+back. Renaming is refused while there are two: both are under the name.
 
 - The order is written in storage, so every device of the owner has it,
   before anything is removed, and said by names alone, so it counts where no
@@ -285,6 +324,9 @@ Decided 2026-12-05 (David approved the direction).
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
   deletes them.
+- A repository keeps its name while an active rule needs checks, approvals or
+  a pull request, or a branch holds a record judged by such a rule: those are
+  filed under the name. The app says so.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`
   on Mac, Git for Windows includes it. Android has no git-lfs beside the
   app; large files of a private repository show as their pointer there for
@@ -631,13 +673,13 @@ another member's repositories.
 A program that cannot go through `commonty` (a build server's own git, a tool
 that wants a password) uses stock git at
 `http://127.0.0.1:41732/<you>/<repo>.git`, with a limited key: its id is the
-user name and its secret the password. Keys are made under Git, Keys, and on a
-repository's settings for that repository alone, its deploy keys
-(`core/git/keys`, `app/git` keys.rs, `app/web/screens/git/keys.js`). A key has a
+user name and its secret the password. Keys are made in Settings, API keys, and
+from a repository's settings with it chosen, in the one form for every
+service's keys (`core/git/keys`, `app/git` keys.rs,
+`app/web/shared/keys/keys.js`). A key has a
 name, its repositories, read or write, and an end date at most a year away, a
 month if none is chosen. The secret is shown once; the list says when each key
-was last used; a revoked key is refused from its next request. Settings,
-Programs lists them with every other program's key.
+was last used; a stopped key is refused from its next request.
 
 - Loopback only, and only while the app is unlocked. No box serves it, so there
   is no push from another computer and none while the app is closed, and no box
@@ -694,7 +736,8 @@ rulesets are no key's action.
   assigned to wherever they are, and @mentions of them as a word; never of
   what they did themselves. Others' repositories are looked in once the
   member wrote in them or watches them. Read up to a time kept on the device
-  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
+  (`notify.json`). Not yet: phone and desktop pop-ups (to be said through
+  notifications.md's part), custom watching
   (releases only and so on) and email.
 
 ### How the records are built
@@ -909,6 +952,22 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   copy (the app keeps one per repository it opened), so it works offline; a
   push while offline is saved on the device and uploaded at the next sync,
   as storage does. Public repositories are browsed online, or from a clone.
+- Kept on this device: under Clone, "Keep on this device" on a private
+  repository of the person's own. The copies above are lately viewed things
+  and are cleared away to make room; what is kept is not. It is the shared
+  piece (storage.md, Kept on this device): Git says which stored files the
+  repository is, all under `git/<its name>/` (packs, records, issues and pull
+  requests, large files; `app/git/src/git_here.rs`), and the copy the pages
+  read is made from them again with no box. A later push, from any device,
+  follows by itself. On the disk are then the stored files and, while it is
+  viewed, the copy too. Kept by its name: a renamed repository is another.
+  A public one is stored in the clear on the boxes, not among the person's
+  files, and is not kept.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | A name reaches other files of the storage | only names a repository can have, and its own folder whole | `a_later_push_is_kept_too_and_no_other_name_is_a_repository` |
+  | The copy is cleared away while the boxes are gone | it is made again from what is kept | `a_kept_repository_opens_with_no_box_once_its_copy_was_cleared_away` |
 - Importing with full history: `git clone --bare <url>`, then `git push
   --mirror commonty://<me>/<repo>` from it. Refs other than branches and
   tags are refused by name. Mirroring to GitHub: later.

@@ -7,6 +7,19 @@
 //! stay the core's.
 use super::*;
 
+/// What became of a version (`Client::since`)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Since {
+    /// it is the newest there
+    Here,
+    /// this one was made from it, at its place
+    Changed(VersionId),
+    /// renamed or moved, by the deletion `by` at its old place
+    Moved { path: String, id: VersionId, by: VersionId },
+    /// thrown away, or let go by the history rules
+    Gone,
+}
+
 // a folder's own entry: its path with a slash after it, so it never shares
 // a path with a file and plain listings pass it over
 pub(crate) fn is_folder_entry(path: &[u8]) -> bool {
@@ -41,7 +54,7 @@ impl Client {
     }
 
     // the live head holding a path's name, if any
-    fn live_head(&self, path: &str) -> Option<VersionId> {
+    pub(super) fn live_head(&self, path: &str) -> Option<VersionId> {
         self.head_of(path).filter(|v| !v.deleted).map(|v| v.id)
     }
 
@@ -66,6 +79,10 @@ impl Client {
         self.settle()?;
         let to = usable_name(to)?;
         let src = self.resolve(from)?.clone();
+        self.rename_version(src, to, base)
+    }
+
+    pub(super) fn rename_version(&mut self, src: Version, to: String, base: Base) -> Result<VersionId, Error> {
         let target = match base {
             Base::Head => self.live_head(&to),
             _ => self.parent_for(&to, base),
@@ -135,29 +152,41 @@ impl Client {
         Ok(here.filter(|v| !v.deleted && self.is_newest(v)).map(|v| (v.clone(), v.id != first)).collect())
     }
 
-    fn move_all(&mut self, mut moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+    fn move_all(&mut self, moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+        self.move_each(moving, true).map(|m| m.len())
+    }
+
+    // the same, no file over another of its new name: it stands beside it.
+    // Each version before and after
+    pub(super) fn move_beside(&mut self, moving: Vec<(Vec<u8>, Version, bool)>) -> Result<Vec<(VersionId, VersionId)>, Error> {
+        self.move_each(moving, false)
+    }
+
+    fn move_each(&mut self, mut moving: Vec<(Vec<u8>, Version, bool)>, over_files: bool) -> Result<Vec<(VersionId, VersionId)>, Error> {
         // all get one time, and of two at one time the later added has the
         // name: the copies first, so each file keeps its name from them
         moving.sort_by_key(|(_, _, conflict)| !conflict);
         let mut plan = Vec::with_capacity(moving.len());
         for (new, v, conflict) in moving {
-            let over = if conflict { None } else { self.live_head(&String::from_utf8_lossy(&new)) };
+            let over = if conflict || !(over_files || is_folder_entry(&new)) { None } else { self.live_head(&String::from_utf8_lossy(&new)) };
             plan.push((v, new, over));
         }
         let gone = self.empty_content();
-        let n = plan.len();
-        let mut made = Vec::with_capacity(2 * n);
+        let mut moved = Vec::with_capacity(plan.len());
+        let mut made = Vec::with_capacity(2 * plan.len());
         for (v, new, over) in plan {
             made.push(self.add_as(v.path.clone(), gone, 0, true, Some(v.id)));
-            made.push(self.add_as(new, v.content, v.size, false, over.or(Some(v.id))));
+            let now = self.add_as(new, v.content, v.size, false, over.or(Some(v.id)));
+            made.push(now);
+            moved.push((v.id, now));
         }
         self.commit_new(&made)?;
-        Ok(n)
+        Ok(moved)
     }
 
     // every live head under a folder (its own entry too), and whether it is
     // a conflict copy
-    fn under(&self, folder: &str) -> Vec<(Version, bool)> {
+    pub(super) fn under(&self, folder: &str) -> Vec<(Version, bool)> {
         let prefix = format!("{folder}/");
         self.cat
             .index
@@ -266,16 +295,142 @@ impl Client {
         self.delete_these(going.into_iter().flatten().map(|(v, _)| v).collect())
     }
 
-    fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
+    pub(super) fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
         let gone = self.empty_content();
         let made: Vec<VersionId> = going.iter().map(|v| self.add_as(v.path.clone(), gone, 0, true, Some(v.id))).collect();
         self.commit_new(&made)?;
         Ok(going.len())
     }
 
+    /// Files copied, each `(from, to)`, as one commit or none of them: the
+    /// content is there already, so nothing is read or sent again. `from` is
+    /// a listed name, `to` one nothing has
+    pub fn copy_all(&mut self, copies: &[(String, String)]) -> Result<usize, Error> {
+        self.settle()?;
+        let mut plan = Vec::with_capacity(copies.len());
+        let mut into = BTreeSet::new();
+        for (from, to) in copies {
+            let to = usable_name(to)?;
+            if self.live_head(&to).is_some() || !into.insert(to.clone()) {
+                return Err(Error::Refused(format!("{to}: the name is taken")));
+            }
+            let v = self.resolve(from)?;
+            plan.push((to, v.content, v.size));
+        }
+        let n = plan.len();
+        let mut made = Vec::with_capacity(n);
+        for (to, content, size) in plan {
+            // after what a deleted file of that name left, else a line of its own
+            let parent = self.head_of(&to).map(|v| v.id);
+            made.push(self.add_as(to.into_bytes(), content, size, false, parent));
+        }
+        self.commit_new(&made)?;
+        Ok(n)
+    }
+
     /// A version by its id, unless the history rules have let it go
     pub fn version(&self, id: VersionId) -> Option<&Version> {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
+    }
+
+    /// The files these versions are of as they are now, each by the version of
+    /// it that is current: a file written again, moved or renamed since is the
+    /// same file, and so is one put back after it was deleted. One that is
+    /// deleted, or never was here, is left out
+    pub fn now_of(&self, ids: &BTreeSet<VersionId>) -> BTreeMap<VersionId, VersionId> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return out;
+        }
+        let by_id: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        // the file that kept its name before a conflicting copy of it
+        let mut now = self.list();
+        now.sort_by_key(|l| l.conflict);
+        // where it went before what is at its old name since: that one comes
+        // after a deletion
+        for past_deletion in [false, true] {
+            for l in &now {
+                let (mut at, mut seen) = (Some(l.version), BTreeSet::new());
+                while let Some(v) = at.filter(|v| seen.insert(*v)).and_then(|v| by_id.get(&v)) {
+                    if v.deleted && !past_deletion {
+                        break;
+                    }
+                    if ids.contains(&v.id) {
+                        out.entry(v.id).or_insert(l.version);
+                    }
+                    at = v.parent;
+                }
+            }
+        }
+        out
+    }
+
+    /// What became of the version `id`, stored at `path`. One whose newer
+    /// version is still on its way is here until that can be read
+    pub fn since(&self, path: &str, id: VersionId) -> Since {
+        let here = self.cat.index.versions.of_path(path.as_bytes());
+        let Some(v) = here.iter().find(|v| v.id == id) else { return Since::Gone };
+        if self.is_newest(v) && !v.deleted {
+            return Since::Here;
+        }
+        let from = |id: VersionId| here.iter().filter(move |n| n.parent == Some(id));
+        if let Some(n) = from(id).filter(|n| !n.deleted).max_by_key(|n| (n.time, n.id)) {
+            return Since::Changed(n.id);
+        }
+        let by_id = |id: VersionId| self.cat.index.versions.iter().find(|v| v.id == id);
+        for gone in from(id).filter(|n| n.deleted) {
+            // put back where it was, or saved there again
+            if let Some(n) = from(gone.id).filter(|n| !n.deleted).max_by_key(|n| (n.time, n.id)) {
+                return Since::Changed(n.id);
+            }
+            if let Some(to) = arrival::moved_to(gone, &by_id) {
+                return Since::Moved { path: String::from_utf8_lossy(&to.path).into_owned(), id: to.id, by: gone.id };
+            }
+        }
+        Since::Gone
+    }
+
+    /// Where the file is now that was opened as version `id` at `path`, and
+    /// the version a save of it is based on there (`put_on`): the one that was
+    /// opened, as it came along through every rename. None where the file was
+    /// changed and then renamed: the save goes beside that
+    pub fn followed(&self, path: &str, id: VersionId) -> (String, Option<VersionId>) {
+        let (mut at, mut now, mut base) = (path.to_string(), id, Some(id));
+        let mut seen = BTreeSet::new();
+        while seen.insert(now) {
+            // its rename first: `since` takes another file saved under the old
+            // name since for this one
+            if let Some((path, id)) = self.renamed_to(&at, now) {
+                base = (base == Some(now)).then_some(id);
+                (at, now) = (path, id);
+            } else if let Since::Changed(id) = self.since(&at, now) {
+                now = id;
+            }
+        }
+        (at, base)
+    }
+
+    // where the version `id` at `path` was renamed to, unless it was changed there
+    fn renamed_to(&self, path: &str, id: VersionId) -> Option<(String, VersionId)> {
+        let next: Vec<&Version> = self.cat.index.versions.of_path(path.as_bytes()).into_iter().filter(|n| n.parent == Some(id)).collect();
+        if next.iter().any(|n| !n.deleted) {
+            return None;
+        }
+        let by_id = |id: VersionId| self.cat.index.versions.iter().find(|v| v.id == id);
+        next.iter().find_map(|gone| arrival::moved_to(gone, &by_id)).map(|to| (String::from_utf8_lossy(&to.path).into_owned(), to.id))
+    }
+
+    /// The versions the device `by` moved from under `from` to under `to`,
+    /// both with a slash after them
+    pub fn moved_by(&self, by: u64, from: &str, to: &str) -> Vec<VersionId> {
+        let all: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        let gone = all.values().filter(|v| v.id.device == by && v.path.starts_with(from.as_bytes()));
+        gone.filter(|v| arrival::moved_to(v, &|id| all.get(&id).copied()).is_some_and(|n| n.path.strip_prefix(to.as_bytes()) == v.path.strip_prefix(from.as_bytes()))).filter_map(|v| v.parent).collect()
+    }
+
+    /// The number this device's versions have
+    pub fn this_device(&self) -> u64 {
+        self.cat.device
     }
 
     /// Old versions made current again, each `(path, version)`, as one commit

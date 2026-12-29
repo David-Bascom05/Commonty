@@ -28,6 +28,7 @@ use commonty_people::Key;
 use kept::{Kept, Out, Read};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 pub const APP: &str = "people";
@@ -82,6 +83,9 @@ pub enum Ask {
     SetPicture { pictures: Vec<String> },
     /// a friend's link read with this phone's camera, as if pasted
     Scan,
+    /// a yes to being in an organisation somebody added this person to, by its
+    /// access record's id
+    AcceptOrg { org: String },
 }
 
 /// This sitting's: the line changes stand in, and what the boxes were given
@@ -103,6 +107,14 @@ pub trait PeopleExt {
     fn people_post(&self);
     /// Whom this person blocked, for what those would put in front of them
     fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>;
+    /// This person says yes to being invited to `thing`, somebody else's game
+    /// server: it is among theirs from now on
+    fn server_agreed(&self, thing: &str) -> Result<(), String>;
+    /// The organisations this person said yes to being in, by their access
+    /// records' ids. A yes to one they are in no longer ends here
+    fn orgs_agreed(&self) -> Result<BTreeSet<Key>, String>;
+    /// This person said yes to the organisation `id`, or left it
+    fn org_agreed(&self, id: &str, yes: bool) -> Result<(), String>;
     /// This person's game server `name` is deleted: a new one of that name is
     /// shown to nobody
     fn server_deleted(&self, name: &str) -> Result<(), String>;
@@ -129,26 +141,43 @@ pub(crate) fn name_of(st: &Names, k: &Key) -> Option<String> {
 pub(crate) fn reading(sitting: &Sitting) -> Result<Read, String> {
     let line = sitting.memory(|h: &mut Held| h.line.clone()).ok_or("locked")?;
     let _one = line.lock().unwrap_or_else(|e| e.into_inner());
-    kept::read(sitting.device())
+    let r = kept::read(sitting.device())?;
+    tell_net(sitting, &r.all);
+    Ok(r)
+}
+
+// in the line of changes, so that an older list is never told after a newer
+fn tell_net(sitting: &Sitting, all: &Kept) {
+    if sitting.now() {
+        sitting.device().privnet.let_in(kept::let_in(all, now()));
+    }
 }
 
 /// `change` to what this device keeps, in the line of all such changes: what
 /// it gives is saved before it is answered
 pub(crate) fn changing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> Result<T, String>) -> Result<T, String> {
+    writing(sitting, |r| {
+        if r.all.settings.is_none() {
+            let new = Settings::new()?;
+            (r.mine.settings, r.all.settings) = (Some(new), Some(new));
+        }
+        change(r)
+    })
+}
+
+// `changing` for what is no choice about Friends: it begins nothing there
+fn writing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> Result<T, String>) -> Result<T, String> {
     let line = sitting.memory(|h: &mut Held| h.line.clone()).ok_or("locked")?;
     let _one = line.lock().unwrap_or_else(|e| e.into_inner());
     let device = sitting.device();
     let mut r = kept::read(device)?;
-    if r.all.settings.is_none() {
-        let new = Settings::new()?;
-        (r.mine.settings, r.all.settings) = (Some(new), Some(new));
-    }
     let out = change(&mut r)?;
     // a round of a sitting that is over saves nothing into the next one
     if !sitting.now() {
         return Err("locked".into());
     }
     kept::write(device, &mut r.mine, now())?;
+    tell_net(sitting, &r.all);
     Ok(out)
 }
 
@@ -241,7 +270,13 @@ impl PeopleExt for Device {
         let choose = |them: Key, link: Option<String>, rule: &dyn Fn(&Record, Pair) -> Result<Change, String>| {
             changing(&sitting, |r| {
                 let c = rule(&r.all.of(&them), r.pair(me, them))?;
-                r.keep(&them, c, link)
+                r.keep(&them, c, link)?;
+                if r.all.of(&them).state_at(t) == State::Blocked {
+                    r.all.end_yes(&them, t);
+                    let who = hex::encode(them);
+                    r.mine.agreed.insert(who.clone(), r.all.agreed[&who]);
+                }
+                Ok(())
             })?;
             // whoever is no friend any more leaves the servers at once
             servers::settle(&sitting, &me);
@@ -276,6 +311,7 @@ impl PeopleExt for Device {
                 list()
             }
             Ask::Scan => scan(),
+            Ask::AcceptOrg { org } => self.org_agreed(org, true).map(|()| Value::Null),
             Ask::List => {
                 self.people_post();
                 list()
@@ -379,9 +415,46 @@ impl PeopleExt for Device {
         Ok(all.people.iter().filter(|(_, r)| r.state == State::Blocked).filter_map(|(who, _)| person(who).ok()).collect())
     }
 
+    fn server_agreed(&self, thing: &str) -> Result<(), String> {
+        let owner = commonty_accounts_guests::thing_owner(thing).ok_or("That is no game server.")?;
+        writing(&self.this_sitting().ok_or("locked")?, |r| {
+            r.all.agree(&owner, thing, now());
+            r.mine.agreed.insert(thing.into(), r.all.agreed[thing]);
+            Ok(())
+        })
+    }
+
+    fn orgs_agreed(&self) -> Result<BTreeSet<Key>, String> {
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let mut yes = reading(&sitting)?.all.orgs();
+        let me = self.account_key()?;
+        // out of it by the records: added again, they are asked again
+        let facts = if yes.is_empty() { None } else { self.privnet.held().map(|k| k.facts(now())) };
+        for o in facts.iter().flat_map(|f| &f.orgs).filter(|o| !commonty_accounts_core::access::belongs(&o.access, &me)) {
+            if yes.remove(&o.record) {
+                self.org_agreed(&hex::encode(o.record), false)?;
+            }
+        }
+        Ok(yes)
+    }
+
+    fn org_agreed(&self, id: &str, yes: bool) -> Result<(), String> {
+        let id = commonty_accounts::users::hex32(id).map_err(|_| "Which organisation?")?;
+        writing(&self.this_sitting().ok_or("locked")?, |r| {
+            let (k, at) = r.all.org(&id, yes, now());
+            r.all.agreed.insert(k.clone(), at);
+            r.mine.agreed.insert(k, at);
+            Ok(())
+        })
+    }
+
     fn server_deleted(&self, name: &str) -> Result<(), String> {
         let sitting = self.this_sitting().ok_or("locked")?;
         servers::deleted(&sitting, &self.account_key()?, name)?;
+        // the server is gone whatever becomes of this note
+        if let Err(e) = self.invites_end(name) {
+            eprintln!("people: a deleted server's invite list has no end noted: {e}");
+        }
         self.people_post();
         Ok(())
     }

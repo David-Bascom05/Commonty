@@ -66,8 +66,29 @@ struct Pending {
     /// (sent by hand, or by an older app) is the whole box
     #[serde(default)]
     takes: Option<(Size, bool)>,
+    /// what was put into the owner's storage for its box: its delivery and
+    /// its source (none kept by an older app)
+    #[serde(default)]
+    sealed: Vec<commonty_control_worker::jobs::ObjectRef>,
 }
 const PENDING: &str = "control-jobs";
+
+/// A sealed file no job needs any more, on one box or on all
+struct Spent {
+    place: Option<u64>,
+    object: commonty_control_worker::jobs::ObjectRef,
+}
+/// What a job gives back
+const RESULTS: [&str; 4] = ["result", "log", "artifacts", "check"];
+
+fn everywhere(sealed: Vec<commonty_control_worker::jobs::ObjectRef>) -> impl Iterator<Item = Spent> {
+    sealed.into_iter().map(|object| Spent { place: None, object })
+}
+
+/// A box names its results itself: they are taken off that box, and no other
+fn results_on(place: u64, report: commonty_control_worker::jobs::JobReport) -> impl Iterator<Item = Spent> {
+    report.outputs.into_iter().filter(|o| RESULTS.contains(&o.name.as_str())).map(move |o| Spent { place: Some(place), object: o.object })
+}
 
 // the controller has this job from another device
 fn taken(e: &str) -> bool {
@@ -152,11 +173,11 @@ impl Ci<'_> {
             resolved: None, cache: None,
         };
         let input = for_box(input, image, &job.runs_on, &offer, box_key)?;
-        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[], false)?;
+        let (kept, sent, sealed) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[], false)?;
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
-            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
+            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None, sealed,
         })?;
         Ok(job)
     }
@@ -165,7 +186,7 @@ impl Ci<'_> {
     /// collected. A queued job stops with its run
     pub fn stop_private_job(&self, job: &str) -> Result<(), String> {
         let control = Control::from_fleet()?;
-        let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = self.pending()?;
         let at = list.iter().position(|p| p.kept.job == job).ok_or("no such job waiting")?;
         if list[at].spec.is_some() {
@@ -176,8 +197,11 @@ impl Ci<'_> {
             let body = serde_json::to_string(&(&a.box_key, job)).map_err(|e| e.to_string())?;
             self.owner_call(&control, &a, "job-stop", body)?;
         }
-        list.remove(at);
-        self.save_pending(&list)
+        let over = list.remove(at);
+        self.save_pending(&list)?;
+        drop(held);
+        self.clear_spent(&everywhere(over.sealed).collect::<Vec<_>>());
+        Ok(())
     }
 
     fn remember(&self, pending: Pending) -> Result<(), String> {
@@ -198,7 +222,8 @@ impl Ci<'_> {
     }
 
     /// Seals the job and its source to the box, puts them in the owner's space
-    /// there and tells the box; returns what opens its results, and when
+    /// there and tells the box; returns what opens its results, when, and what
+    /// was put there
     #[allow(clippy::too_many_arguments)]
     fn send_to_box(
         &self,
@@ -210,7 +235,7 @@ impl Ci<'_> {
         assignment: String,
         secrets: &[(String, Zeroizing<String>, String)],
         once: bool,
-    ) -> Result<(commonty_ci_client::private::Kept, u64), String> {
+    ) -> Result<(commonty_ci_client::private::Kept, u64, Vec<commonty_control_worker::jobs::ObjectRef>), String> {
         use commonty_ci_client::private;
         let box_key = a.box_key.as_str();
         let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
@@ -256,11 +281,12 @@ impl Ci<'_> {
                 hex::encode(c.owner()),
             ))
         })?;
+        let sealed = vec![delivery.clone(), source.clone()];
         let notice = commonty_control_worker::jobs::JobNotice {
             job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, assignment, sent: 0, once,
         };
         self.owner_call(control, a, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
-        Ok((prepared.kept.clone(), at))
+        Ok((prepared.kept.clone(), at, sealed))
     }
 
     /// What a queued job may read: the secrets its text names that its ref
@@ -341,7 +367,8 @@ impl Ci<'_> {
                 Some((image, a, offer))
             }) else { continue };
             let spec = commonty_git::dispatch::JobSpec { image: Some(image.name.clone()), ..spec };
-            let sent = (|| -> Result<(), String> {
+            // why it cannot go at all, if it cannot
+            let sent = (|| -> Result<Option<String>, String> {
                 let _use = commonty_git::mirrors::using();
                 let fork = spec.pull.filter(|_| spec.fork);
                 let bare = match fork {
@@ -356,6 +383,9 @@ impl Ci<'_> {
                         local.bare(&spec.repo)
                     }
                 };
+                if let Some(why) = self.git_beside(|c| out_of_reach(c, local, &bare, &spec))? {
+                    return Ok(Some(why));
+                }
                 let mut input = public_input(&spec).ok_or("no runner image")?;
                 if spec.once.is_some() {
                     input.job = spec.job.clone();
@@ -374,15 +404,22 @@ impl Ci<'_> {
                 let check = commonty_git::dispatch::assignment(&spec, &local.username, &a.box_key, now()).sign_with(key.public(), &sign)?;
                 let stub = serde_json::json!({ "assignment": check, "event": spec.event }).to_string();
                 let secrets = self.secrets_of(local, &spec)?;
-                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets, spec.once.is_some())?;
+                let (kept, sent, sealed) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets, spec.once.is_some())?;
                 self.remember(Pending {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
                     takes: Some((size_on(image, &spec.runs_on, offer), image.box_licence)),
-                })
+                    sealed,
+                })?;
+                Ok(None)
             })();
             match sent {
-                Ok(()) => {
+                Ok(Some(why)) => {
+                    self.unrun_run(&spec, "failure", &why)?;
+                    queue.take(&spec.job)?;
+                    self.report_run(&spec, false, BTreeMap::new())?;
+                }
+                Ok(None) => {
                     loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
                 }
@@ -401,10 +438,13 @@ impl Ci<'_> {
         let control = Control::from_fleet()?;
         let mut still = Vec::new();
         let mut done = Vec::new();
-        let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // the sealed files of jobs that are over
+        let mut spent = Vec::new();
+        let held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for p in self.pending()? {
             let Some(a) = self.added()?.into_iter().find(|a| a.box_key == p.box_key) else {
                 self.moved_on(&p, false, Default::default())?;
+                spent.extend(everywhere(p.sealed));
                 continue;
             };
             let status: serde_json::Value = serde_json::from_str(&self.owner_call(&control, &a, "job-status",
@@ -418,14 +458,30 @@ impl Ci<'_> {
                 } else {
                     done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "failure" }));
                     self.moved_on(&p, false, Default::default())?;
+                    spent.extend(everywhere(p.sealed));
                 }
                 continue;
             };
             let report: commonty_control_worker::jobs::JobReport = serde_json::from_value(report).map_err(|e| e.to_string())?;
             match report.state.as_str() {
                 "candidate" => {
-                    let run = self.store_private_run(&p, &report)?;
-                    done.push(run);
+                    // one whose results do not come holds up no other
+                    match self.store_private_run(&p, &report) {
+                        Ok((run, place)) => {
+                            done.push(run);
+                            spent.extend(results_on(place, report));
+                        }
+                        Err(e) => {
+                            eprintln!("job {}: {e}", p.job_name);
+                            if now().saturating_sub(report.at) < GIVE_UP_SECONDS || !self.results_gone(&report) {
+                                still.push(p);
+                                continue;
+                            }
+                            done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "failure" }));
+                            self.moved_on(&p, false, Default::default())?;
+                        }
+                    }
+                    spent.extend(everywhere(p.sealed));
                 }
                 "failing" => {
                     if let Some(spec) = &p.spec {
@@ -436,6 +492,7 @@ impl Ci<'_> {
                 "failed" => {
                     done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "failure" }));
                     self.moved_on(&p, false, Default::default())?;
+                    spent.extend(everywhere(p.sealed));
                 }
                 _ => still.push(p),
             }
@@ -457,6 +514,7 @@ impl Ci<'_> {
                 Ok(_) => {
                     done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "stopped" }));
                     self.halt(spec, because.as_deref())?;
+                    spent.extend(everywhere(p.sealed));
                 }
                 Err(e) => {
                     eprintln!("CI: a job not stopped: {e}");
@@ -465,10 +523,54 @@ impl Ci<'_> {
             }
         }
         self.save_pending(&kept)?;
+        drop(held);
+        // only now that no list waits for them
+        self.clear_spent(&spent);
         Ok(serde_json::json!({ "done": done, "waiting": kept.len() }))
     }
 
-    fn store_private_run(&self, p: &Pending, report: &commonty_control_worker::jobs::JobReport) -> Result<serde_json::Value, String> {
+    /// Whether every one of this account's boxes answers that it has nothing
+    /// of a job's result
+    fn results_gone(&self, report: &commonty_control_worker::jobs::JobReport) -> bool {
+        let Some(o) = report.outputs.iter().find(|o| o.name == "result") else { return true };
+        self.with_client(|c| {
+            for p in c.places() {
+                let store = c.store(p.id).ok_or("a box does not answer")?;
+                if !commonty_ci_client::objects::gone(store.as_ref(), &o.object)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .unwrap_or(false)
+    }
+
+    /// The sealed files of jobs that are over, taken off the boxes: this
+    /// device has stored what it wanted of them. One on a box that does not
+    /// answer now stays there
+    fn clear_spent(&self, spent: &[Spent]) {
+        if spent.is_empty() {
+            return;
+        }
+        let cleared = self.with_client(|c| {
+            for p in c.places() {
+                let Some(store) = c.store(p.id) else { continue };
+                let here = spent.iter().filter(|s| s.place.is_none_or(|at| at == p.id));
+                // the next box after the first refusal: it does not answer
+                if let Err(e) = { here }.try_for_each(|s| commonty_ci_client::objects::remove(store.as_ref(), &s.object)) {
+                    eprintln!("CI: a finished job's files stay on a box: {e}");
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = cleared {
+            eprintln!("CI: finished jobs' files stay: {e}");
+        }
+    }
+
+    fn store_private_run(&self, p: &Pending, report: &commonty_control_worker::jobs::JobReport) -> Result<(serde_json::Value, u64), String> {
+        // the box that gave the result back
+        let ran = std::cell::Cell::new(0);
         let get = |name: &str| -> Result<Vec<u8>, String> {
             let o = report.outputs.iter().find(|o| o.name == name).ok_or("an output is missing")?;
             self.with_client(|c| {
@@ -476,7 +578,12 @@ impl Ci<'_> {
                 for p in c.places() {
                     if let Some(s) = c.store(p.id) {
                         match commonty_ci_client::objects::get(s.as_ref(), &o.object) {
-                            Ok(bytes) => return Ok(bytes),
+                            Ok(bytes) => {
+                                if name == "result" {
+                                    ran.set(p.id);
+                                }
+                                return Ok(bytes);
+                            }
                             Err(e) => last = e,
                         }
                     }
@@ -525,7 +632,7 @@ impl Ci<'_> {
             self.keep_artifacts(spec, &artifacts)?;
         }
         self.moved_on(p, passed, outputs)?;
-        Ok(run)
+        Ok((run, ran.get()))
     }
 
     /// The box's check of a run kept beside the repository's records, when it
@@ -686,6 +793,10 @@ struct PublicPending {
     sent: u64,
     /// where they were sent: the assignment, the box's key and name
     placed: Option<(commonty_control_worker::protocol::JobAssignment, String, String)>,
+    /// what is in this account's storage for it, and on which box: its
+    /// deliveries, and its results once it is over
+    #[serde(default)]
+    sealed: Vec<(u64, commonty_control_worker::jobs::ObjectRef)>,
 }
 const PUBLIC: &str = "control-public-jobs";
 /// A public job's run, at most (its minutes are reserved from the account's)
@@ -802,6 +913,52 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
         return Err(String::from_utf8_lossy(&o.stderr).into_owned());
     }
     Ok(o.stdout)
+}
+
+/// Why the job cannot run, when it uses an action from a private repository of
+/// this account, which its box cannot fetch. `bare` holds the job's commit
+pub(crate) fn out_of_reach(c: &mut dyn commonty_git::storage::Storage, local: &commonty_git::app::Local, bare: &std::path::Path, spec: &commonty_git::dispatch::JobSpec) -> Result<Option<String>, String> {
+    use commonty_ci_workflow::actions::{key, parse, used, Source, Uses};
+    let workflow = git_in(bare, &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
+    // links followed, as the engine follows them
+    let mut read = |path: &str| file_at(bare, &spec.commit, path);
+    let mine: Vec<_> = used(&workflow, &spec.job_name, &mut read)?.into_iter().filter(|(owner, ..)| owner.eq_ignore_ascii_case(&local.username)).collect();
+    if mine.is_empty() {
+        return Ok(None);
+    }
+    let held = commonty_git::repo::list(c);
+    let pins = spec.actions.as_ref().map(|l| &l.pins);
+    Ok(mine.into_iter().find_map(|(owner, repo, uses)| {
+        let pinned = match parse(&uses) {
+            Ok(Uses::Remote { reference, .. }) => pins.and_then(|p| p.get(&key(false, &owner, &repo, &reference))),
+            _ => None,
+        };
+        // copied from GitHub: its public name there, whatever has it here
+        if pinned.is_some_and(|p| matches!(p.source, Source::GitHub { .. })) {
+            return None;
+        }
+        match held.iter().find(|m| m.repo.eq_ignore_ascii_case(&repo)) {
+            Some(m) if m.public => None,
+            Some(_) => Some(format!("{owner}/{repo} is private, and a job cannot use an action from another private repository yet. Put the action's files in this repository and write `uses: ./` and their folder.")),
+            None => pinned.map(|_| format!("{owner}/{repo}, whose action this job uses, is not there any more.")),
+        }
+    }))
+}
+
+/// A file of a commit, a link in the way followed inside the repository
+fn file_at(bare: &std::path::Path, commit: &str, path: &str) -> Option<Vec<u8>> {
+    use std::io::Write;
+    if path.contains('\n') {
+        return None;
+    }
+    let mut child = commonty_git::gitcli::Git::at(bare).cmd().args(["cat-file", "--batch", "--follow-symlinks"])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    child.stdin.take()?.write_all(format!("{commit}:{path}\n").as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?.stdout;
+    let end = out.iter().position(|b| *b == b'\n')?;
+    let mut head = std::str::from_utf8(&out[..end]).ok()?.split(' ');
+    let (Some(_), Some("blob"), Some(size)) = (head.next(), head.next(), head.next()) else { return None };
+    out.get(end + 1..end + 1 + size.parse::<usize>().ok()?).map(<[u8]>::to_vec)
 }
 
 fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Input> {
@@ -996,7 +1153,7 @@ impl Ci<'_> {
             };
             match control.call(&sign, &subject, "submit", serde_json::to_string(&submission).map_err(|e| e.to_string())?) {
                 Ok(_) => {
-                    list.push(PublicPending { spec: spec.clone(), made, submitted: at, sent: 0, placed: None });
+                    list.push(PublicPending { spec: spec.clone(), made, submitted: at, sent: 0, placed: None, sealed: vec![] });
                     self.save_public_pending(&list)?;
                     queue.take(&spec.job)?;
                 }
@@ -1005,23 +1162,30 @@ impl Ci<'_> {
             }
         }
         let mut still = Vec::new();
+        let mut spent = Vec::new();
+        let on_its_box = |(place, object)| Spent { place: Some(place), object };
         for mut p in list {
             match self.public_step(&control, &sign, &subject, key.as_ref(), &me, &mut p, at) {
-                Ok(true) => {}
+                Ok(true) => spent.extend(p.sealed.into_iter().map(on_its_box)),
                 Ok(false) if at.saturating_sub(p.submitted) < GIVE_UP_SECONDS => still.push(p),
                 Ok(false) => {
                     eprintln!("public job {}: given up", p.spec.job_name);
                     self.report_run(&p.spec, false, BTreeMap::new())?;
+                    spent.extend(p.sealed.into_iter().map(on_its_box));
                 }
                 Err(e) => {
                     eprintln!("public job {}: {e}", p.spec.job_name);
                     if at.saturating_sub(p.submitted) < GIVE_UP_SECONDS {
                         still.push(p);
+                    } else {
+                        spent.extend(p.sealed.into_iter().map(on_its_box));
                     }
                 }
             }
         }
-        self.save_public_pending(&still)
+        self.save_public_pending(&still)?;
+        self.clear_spent(&spent);
+        Ok(())
     }
 
     /// One public job moved on; true once it is done with
@@ -1061,6 +1225,10 @@ impl Ci<'_> {
         if same && report["state"] == "candidate" {
             let report: commonty_control_worker::jobs::JobReport = serde_json::from_value(report).map_err(|e| e.to_string())?;
             self.collect_public(control, sign, subject, key, p, &assignment, &report)?;
+            let place = self.with_client(|c| Ok(c.cat.boxes.iter().find(|b| b.name == name).map(|b| b.place)))?;
+            if let Some(place) = place {
+                p.sealed.extend(results_on(place, report).map(|s| (place, s.object)));
+            }
             return Ok(true);
         }
         if same && report["state"] == "failed" {
@@ -1099,11 +1267,12 @@ impl Ci<'_> {
         };
         let deliveries = p.made.deliveries(&assignment, &prepare, &start, key, &info, &pins, now())?;
         // into this account's own space on the placed box, found by its name
-        let (delivery, space) = self.with_client(|c| {
+        let (delivery, space, place) = self.with_client(|c| {
             let place = c.cat.boxes.iter().find(|b| b.name == name).map(|b| b.place).ok_or_else(|| format!("no box named {name} in storage"))?;
             let store = c.store(place).ok_or("that box is not reachable")?;
-            Ok((commonty_ci_client::objects::put(&[store.as_ref()], &deliveries)?, hex::encode(c.owner())))
+            Ok((commonty_ci_client::objects::put(&[store.as_ref()], &deliveries)?, hex::encode(c.owner()), place))
         })?;
+        p.sealed.push((place, delivery.clone()));
         // the run's check assignment, for the box to sign its check with
         let check = commonty_git::dispatch::assignment(&p.spec, me, &box_key, at).sign_with(key.public(), sign)?;
         let notice = commonty_control_worker::jobs::PublicNotice {
@@ -1222,6 +1391,21 @@ mod sender_tests {
             "context": commonty_ci_workflow::context::Context::default(), "run_id": 1, "queued": 1,
         }))
         .unwrap()
+    }
+
+    // a box names its own results in its report: whatever it names, only what
+    // is on that box goes, and only a job's four files
+    #[test]
+    fn a_box_names_only_its_own_results() {
+        let object = |n: &str| commonty_control_worker::jobs::ObjectRef { oid: n.repeat(32), size: 1 };
+        let named = |name: &str, n: &str| commonty_control_worker::jobs::NamedObject { name: name.into(), object: object(n) };
+        let report = commonty_control_worker::jobs::JobReport {
+            job: "a".repeat(64), state: "candidate".into(), at: 0, ran_seconds: None,
+            outputs: vec![named("result", "01"), named("check", "02"), named("another", "03")],
+        };
+        let spent: Vec<_> = results_on(7, report).map(|s| (s.place, s.object)).collect();
+        assert_eq!(spent, [(Some(7), object("01")), (Some(7), object("02"))]);
+        assert!(everywhere(vec![object("04")]).all(|s| s.place.is_none()));
     }
 
     #[test]

@@ -251,6 +251,9 @@ if [[ $beside != 0 ]]; then
   # what a locked app answers, every call: seconds, so before the walk
   run_case door-test 120 1280x800
   grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
+  # and what a TV answers: its own page alone (tauri/src/tvtest.rs)
+  run_case tv-test 120 1280x800
+  grep -qF 'calls refused, a TV answers its own page alone' "$ui_logs/tv-test.log"
 fi
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples
@@ -258,6 +261,9 @@ bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
 ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
 ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
 export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
+# a sound for Files, as long as a song
+ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=220:duration=240 -c:a aac -b:a 96k -movflags +faststart "$samples/walk-sound.m4a"
+export WALK_SOUND=$samples/walk-sound.m4a
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv

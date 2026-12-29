@@ -392,7 +392,8 @@ says plainly what each protects.
     accept by key, datagrams).
   - Three kinds of network (decided 2026-12-09): a member's own (their
     devices and everything they run), an organisation's (everything it
-    runs, and the devices of everyone whose rung is Write or above), and a
+    runs, and the devices of everyone whose rung is Write or above who accepted
+    it, accounts.md, Organisations), and a
     game server's (the server, and the devices of everyone who may join it:
     owner, managers, invited members, invited guests). On a game server's
     network each player reaches the server and nobody else; guests have no
@@ -730,6 +731,9 @@ Built:
   while a quarter of the disk stays free, never failing the unit. The ready
   image is `/var/lib/commonty-compute-images/<os>.qcow2`; the one before
   goes once the next is in, since each computer's disk has its own copy.
+  A games image not of the pinned revision is taken away at boot
+  (`pinned.nix` there): new game servers wait for the pin's, those made
+  before start from their copy.
   Move the pin when the image recipe or what the guest expects of the seed
   changes.
 - Who gives way (David, 2026-12-23). Computers and CI jobs share that room:
@@ -863,9 +867,12 @@ Built:
   already holds, for a computer this box carries; it asks the compute
   service's `now.sock` (group `commonty-compute-now`, the storage
   service's only), which answers by that node: running, since when (its
-  unit's start), CPU as a share of its cores (its cgroup's `cpu.stat`),
-  memory (its cgroup's `memory.current`, never past its size), / and
-  /home from the guest agent's `guest-get-fsinfo` (never beside an
+  unit's start), CPU as a share of its cores over the last seconds (its
+  cgroup's `cpu.stat`, read every five seconds all along, so that a first
+  ask is answered at once and a computer that works in bursts is not told
+  by chance), memory as the computer itself says (`/proc/meminfo` through
+  its guest agent: from its box a guest's file cache looks like memory in
+  use), / and /home from the agent's `guest-get-fsinfo` (never beside an
   order's own talk with the guest), and its last 20 events. Events are
   kept on the box's record: created, started, stopped, rebuilt, resized,
   trashed, restored, failed with the box's words, and a start after the

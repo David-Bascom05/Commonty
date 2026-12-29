@@ -101,7 +101,7 @@ class Shared(unittest.TestCase):
         self.assertEqual((android["walk"], android["linux"], android["platforms"], android["android"]), (set(), [], [], True))
         # with another change, both
         both = self.app({yml: ("commonty-app --smoke", "commonty-app --smoke x")}, ["app/web/screens/music/music.js"])
-        self.assertEqual((both["walk"], both["linux"]), ({"music"}, ["commonty-app-core"]))
+        self.assertEqual((both["walk"], both["linux"]), ({"home", "music"}, ["commonty-app-core"]))
         # what they share, the plan's own job, or one this does not know: all
         for edit in (("CARGO_TERM_COLOR: always", "CARGO_TERM_COLOR: never"), ("changes.py app\n", "changes.py app \n"),
                      ("\n  walk:\n", "\n  new:\n    runs-on: x\n  walk:\n")):
@@ -113,14 +113,14 @@ class Shared(unittest.TestCase):
 
     def test_every_job_of_the_workflow_is_known(self):
         jobs = set(re.findall(r"(?m)^  ([\w-]+):$", there(changes.APP_YML).partition("\njobs:\n")[2]))
-        self.assertEqual(jobs, changes.APP_JOBS | {"changes", "app-required", "caches"})
+        self.assertEqual(jobs, changes.APP_JOBS | {"changes", "app-required", "caches", "mac"})
 
     def test_a_step_of_the_walk_walks_its_section(self):
         rs = changes.WALK_RS
-        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "PhonePhotos": {"photos"},
+        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "Docs": set(), "ForgotPin": set(), "PhonePhotos": {"photos"},
                                "SettingsAccount": {"settings", "org"}}.items():
             out = self.app({rs: (f'        s("{step}", "', f'        s("{step}", " ')})
-            self.assertEqual(out["walk"], sections, step)
+            self.assertEqual(out["walk"], sections | {"home"}, step)
             self.assertEqual((out["linux"], out["platforms"]), (["commonty-app"], []), step)
         # the shell's steps, a table, a helper, the walk itself: all
         for edit in (('        s("Login", "', '        s("Login", " '), ('("Music", "music")', '("Music", "movies")'),
@@ -139,7 +139,7 @@ class Shared(unittest.TestCase):
         self.assertIn("commonty-app-music", one["linux"])
         self.assertIn("commonty-app", one["linux"])
         self.assertNotIn("commonty-app-mail", one["linux"])
-        self.assertEqual(one["walk"], {"music"})
+        self.assertEqual(one["walk"], {"home", "music"})
         self.assertEqual(one["platforms"][0]["os"], "windows-latest")
         # what they are all built from
         all_of = self.app({"Cargo.lock": (outside("serde_core"), outside("serde_core") + "0")})
@@ -153,11 +153,11 @@ class Shared(unittest.TestCase):
         for screen in ("passwords", "music", "photos"):
             out = self.app({}, [f"app/web/screens/{screen}/{screen}.js"])
             self.assertEqual((out["walk"], out["linux"], out["app_build"], out["platforms"], out["lint"], out["android"]),
-                             ({screen}, ["commonty-app-core"], False, [], "", False))
+                             ({"home", screen}, ["commonty-app-core"], False, [], "", False))
 
     def test_what_a_desktop_system_runs_starts_them(self):
         for f in ("app/tauri/tauri.conf.json", "app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/capabilities/main.json"):
-            self.assertEqual(len(self.app({}, [f])["platforms"]), 2, f)
+            self.assertEqual([p["os"] for p in self.app({}, [f])["platforms"]], ["windows-latest"], f)
 
 
 class Asked(Case):
@@ -386,7 +386,7 @@ class Asked(Case):
             app = self.plan("app", **kw)
             self.assertEqual((app["mode"], app["walk"], app["lint"]), ("cache", "[]", ""))
         self.assertNotIn("macos", self.plan("app", event="push")["platforms"])
-        self.assertIn("macos-15-intel", self.plan("app", event="schedule")["platforms"])
+        self.assertEqual([p["os"] for p in json.loads(self.plan("app", event="schedule")["platforms"])], ["macos-15-intel"])
         # the queue's dispatch after a merge says a base; a complete run none
         self.assertEqual(changes.plan("storage", BASE, NOW, ref=MAIN)["mode"], "cache")
         self.assertEqual(self.plan("storage")["mode"], "test")
@@ -510,6 +510,46 @@ class Passed(Case):
         self.assertEqual((asked["git-vm"], asked["mail-vm"]), (["1"], []))
         # and nothing of another workflow
         self.assertFalse(changes.Run(run(1, title="vm by hand git-vm"), "app").counts)
+
+    def test_main_s_mac_tests_the_newest_tip(self):
+        title = {"title": changes.MAC}
+        mac = self.plan("app", only="mac")
+        self.assertEqual({k: v for k, v in mac.items() if k != "platforms"},
+                         {"mode": "test", "linux": "", "app_build": "false", "walk": "[]", "lint": "", "android": "false"})
+        self.assertEqual(json.loads(mac["platforms"]), [{"os": "macos-latest", "units": " ".join(changes.DESKTOP)}])
+        # its own pass is the next one's and the complete run's, for that job and no other
+        green = {"runs": [run(1, **title)], "jobs": {1: {"platforms (macos-latest)": "success", "linux": "skipped", "platforms-lint": "skipped"}}}
+        self.assertEqual(self.plan("app", only="mac", **green)["platforms"], "[]")
+        whole = self.plan("app", **green)
+        self.assertEqual([p["os"] for p in json.loads(whole["platforms"])], ["windows-latest", "macos-15-intel"])
+        self.assertTrue(whole["linux"] and whole["lint"] and whole["walk"] != "[]")
+        some = json.loads(self.plan("app", only="mac", since=["core/photos/core/src/lib.rs"], **green)["platforms"])[0]["units"].split()
+        self.assertIn("commonty-app-photos", some)
+        self.assertNotIn("commonty-app-mail", some)
+        # red, or never given a machine: again
+        for ended in ("failure", "cancelled"):
+            kw = {"runs": [run(1, **title)], "jobs": {1: {"platforms (macos-latest)": ended}}}
+            self.assertEqual(len(json.loads(self.plan("app", only="mac", **kw)["platforms"])[0]["units"].split()), len(changes.DESKTOP))
+
+    def test_a_change_starts_a_mac_for_a_mac_s_code_alone(self):
+        def changed(f, was, now):
+            with mock.patch.object(changes, "git", lambda _, what: was if what.startswith(BASE) else now):
+                return changes.mac_change([f], BASE, NOW)
+        rs = "app/device/src/device.rs"
+        for cfg in ('#[cfg(target_os = "macos")]', '#[cfg(any(target_os = "linux", target_os = "macos"))]', '#[cfg(not(target_os = "macos"))]',
+                    '#[cfg(target_vendor = "apple")]', '#[cfg(not(any(windows, target_os = "linux")))]'):
+            self.assertTrue(changed(rs, f"{cfg}\nfn f() {{ 1 }}", f"{cfg}\nfn f() {{ 2 }}"), cfg)
+            # beside it, not in it
+            self.assertFalse(changed(rs, f"{cfg}\nfn f() {{}}\nfn g() {{ 1 }}", f"{cfg}\nfn f() {{}}\nfn g() {{ 2 }}"), cfg)
+        for cfg in ("#[cfg(unix)]", "#[cfg(windows)]", '#[cfg(target_os = "linux")]', "", "// as on a macos machine"):
+            self.assertFalse(changed(rs, f"{cfg}\nfn f() {{ 1 }}", f"{cfg}\nfn f() {{ 2 }}"), cfg)
+        self.assertTrue(changed("app/keystore/src/macos.rs", "fn f() { 1 }", "fn f() { 2 }"))
+        toml = '[dependencies]\na = "%s"\n[target.\'cfg(target_os = "macos")\'.dependencies]\nb = "%s"\n'
+        self.assertTrue(changed("app/keystore/Cargo.toml", toml % (1, 1), toml % (1, 2)))
+        self.assertFalse(changed("app/keystore/Cargo.toml", toml % (1, 1), toml % (2, 1)))
+        # no page and no box; the walk, which the Mac's clippy reads
+        for f, asks in (("app/web/app.js", False), ("core/ci/executor/src/vm.rs", False), ("app/tauri/src/walk_computers.rs", True)):
+            self.assertEqual(changed(f, "", '#[cfg(target_os = "macos")]\nfn f() {}'), asks, f)
 
     def test_one_system_by_hand(self):
         nothing = {"mode": "test", "linux": "", "app_build": "false", "walk": "[]", "platforms": "[]", "lint": "", "android": "false"}

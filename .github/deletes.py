@@ -11,6 +11,8 @@ CALL = re.compile(
     r"(?:\.\s*|\b\w+::|(?<![\w.:]))(?:delete|delete_version|delete_multiple|purge|erase|remove_file|remove_dir|remove_dir_all|unlink|unlinkat|lfs_delete)\s*\("
     # the same handed on by name
     r"|\b(?:fs|nofollow)::remove_(?:file|dir|dir_all)\b"
+    # a build's sealed files in storage
+    r"|\bobjects::remove\s*\("
     # the wrappers with a name of their own
     r"|\b(?:collect_object|delete_catalog|delete_key|delete_repository|drop_strays|drop_stripe|erase_space|forget_account|forget_links|remove_packs|remove_private)\s*\("
     # a storage folder's file, a server's saved worlds, a kept version on a box
@@ -20,7 +22,7 @@ CALL = re.compile(
     r"|\.\s*delete\s*\.\s*(?:push|extend|insert)\s*\(|\bDELETE FROM |\"destroy\""
 )
 # what only tests and the app's own walks through itself run
-TRIES = re.compile(r"/(?:testing|careless|agenttest|doortest|livecheck|walk\w*)\.rs$|/e2e_\w+/|/build\.rs$")
+TRIES = re.compile(r"/(?:testing|careless|agenttest|backupstest|doortest|livecheck|walk\w*)\.rs$|/e2e_\w+/|/build\.rs$")
 FN = re.compile(r"\bfn\s+(\w+)")
 
 

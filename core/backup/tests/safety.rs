@@ -6,9 +6,9 @@
 use commonty_backup::check::Expect;
 use commonty_backup::image::{read_back, restore_volume, write_streams, VolumeImage};
 use commonty_backup::parttable::read_table;
-use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Candidate, DiskIdentity, DiskLayer, InstallGate, Target};
+use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Held, InstallGate, Target};
 use commonty_backup::restore::{plan, run, Step, TargetDisk};
-use commonty_backup::bytes::ReadAt;
+use commonty_backup::bytes::{ReadAt, WriteAt};
 use commonty_backup::snapshot::{commit, BackupKind, CheckRecord, Disk, Snapshot};
 use commonty_backup::store::{BackupStore, ChunkCheck, ChunkId, ChunkRef, MemStore};
 use commonty_backup::Result as Done;
@@ -44,12 +44,12 @@ fn listed(serial: &str, d: &Vec<u8>) -> Disk {
     Disk { serial: serial.into(), model: "M".into(), size: d.len() as u64, table: read_table(d, 512).unwrap() }
 }
 
-fn id(serial: &str, d: &Vec<u8>) -> DiskIdentity {
-    DiskIdentity::read(serial, "M", d, 512).unwrap()
+fn held<'a>(serial: &str, d: &Vec<u8>) -> Held<'a> {
+    Held::holding(d.clone(), serial, "M", 512)
 }
 
 fn permitted(boot: &BootSession, store: &MemStore, serial: &str, d: &Vec<u8>) -> bool {
-    check_storage(boot, store, "pc", "t", &[Candidate { id: id(serial, d), dev: d, sector: 512 }], &mut NoOpener).is_ok()
+    check_storage(boot, store, "pc", "t", &[&held(serial, d)], &mut NoOpener).is_ok()
 }
 
 #[test]
@@ -110,6 +110,17 @@ impl ReadAt for Live {
     }
 }
 
+// written to by others although it is held, as nothing keeps a program that may
+// from doing so
+impl WriteAt for &Live {
+    fn write_at(&mut self, off: u64, data: &[u8]) -> std::io::Result<()> {
+        self.0.borrow_mut().write_at(off, data)
+    }
+    fn size(&self) -> u64 {
+        ReadAt::size(*self)
+    }
+}
+
 #[rustfmt::skip]
 impl BackupStore for Slow<'_> {
     fn name(&self, d: &[u8]) -> ChunkId { self.0.name(d) }
@@ -141,37 +152,30 @@ fn a_disk_written_to_during_the_read_back_gets_no_permit() {
     s.volumes.push(v);
     commit(&mut store, "s", &mut s, &Expect::default(), 1).unwrap();
     assert!(permitted(&BootSession::new(), &store, "A", &a));
-    let (who, live) = (id("A", &a), Live(a.into()));
-    let asked = [Candidate { id: who, dev: &live, sector: 512 }];
+    let live = Live(a.into());
+    let asked = [&Held::holding(&live, "A", "M", 512)];
     assert!(check_storage(&BootSession::new(), &Slow(store, &live), "pc", "t", &asked, &mut NoOpener).is_err());
-}
-
-struct One(Vec<u8>, u32);
-impl DiskLayer for One {
-    fn identity(&mut self, _: &str) -> commonty_backup::Result<DiskIdentity> {
-        Ok(id("A", &self.0))
-    }
-    fn erase(&mut self, _: &str) -> commonty_backup::Result<()> {
-        self.1 += 1;
-        Ok(())
-    }
 }
 
 #[test]
 fn a_disk_checked_again_after_a_change_can_be_erased() {
     let boot = BootSession::new();
-    let mut l = One(disk(8 * MIB, 8 * MIB, 7), 0);
+    let live = Live(disk(8 * MIB, 8 * MIB, 7).into());
+    let mut a = Held::holding(&live, "A", "M", 512);
     let size = shown_size(8 * MIB);
     let mut gate = InstallGate::new(&boot);
-    let first = l.identity("a").unwrap();
-    gate.add(confirm_skip(&boot, &[first], std::slice::from_ref(&size)).unwrap());
+    gate.add(confirm_skip(&boot, &[&a], std::slice::from_ref(&size)).unwrap());
     // near its end, and in no partition's first MiB
-    l.0[5 * MIB as usize] = 1;
-    assert!(gate.erase_disk(&mut l, "a", &[]).is_err());
-    let again = l.identity("a").unwrap();
-    gate.add(confirm_skip(&boot, &[again], &[size]).unwrap());
-    gate.erase_disk(&mut l, "a", &[]).unwrap();
-    assert_eq!(l.1, 1);
+    live.0.borrow_mut()[5 * MIB as usize] = 1;
+    let mut erased = 0;
+    let mut erase = |_: &mut dyn commonty_backup::permit::Disk| {
+        erased += 1;
+        Ok(())
+    };
+    assert!(gate.erase_disk(&mut a, &[], &mut erase).is_err());
+    gate.add(confirm_skip(&boot, &[&a], &[size]).unwrap());
+    gate.erase_disk(&mut a, &[], &mut erase).unwrap();
+    assert_eq!(erased, 1);
 }
 
 fn shrunk(late: bool) -> Result<(bool, Option<Step>), String> {
@@ -191,9 +195,11 @@ fn shrunk(late: bool) -> Result<(bool, Option<Step>), String> {
     let p = plan(&s, 0, &to, &[], 8 << 30, true).unwrap();
     let mut target = vec![0u8; size as usize];
     let boot = BootSession::new();
-    let permit = confirm_skip(&boot, &[id("T", &target)], &[shown_size(size)]).unwrap().remove(0);
-    let mut t = Target::new(&boot, permit, "T", "M", 512, &mut target, &[]).unwrap();
+    let mut held = Held::holding(&mut target, "T", "M", 512);
+    let permit = confirm_skip(&boot, &[&held], &[shown_size(size)]).unwrap().remove(0);
+    let mut t = Target::new(&boot, permit, &mut held, &[]).unwrap();
     let ran = run(&store, &s, &p, 0, &mut t).map_err(|e| e.to_string())?;
+    drop(held);
     Ok((target[510] == 0x55, ran.waits.map(|i| p.steps[i].clone())))
 }
 

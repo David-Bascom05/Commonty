@@ -18,7 +18,7 @@ what is shown and how its page draws it.
 | Passwords: a login or a secure note, opened once (`app/passwords/src/passwords_links.rs`) | built |
 | Passwords: Sends, made here or in a Bitwarden app (`app/passwords/src/passwords_links.rs`, passwords.md) | built |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
-| Pages: a page, alone or with the pages inside (`app/pages/src/pages_shown.rs`) | built |
+| Pages: a page, alone or with the pages inside (`app/pages/src/pages_given.rs`) | built |
 | Movies: a film or a season of one's own (`app/movies/src/movies_links.rs`) | built |
 | Movies: a film of an organisation's library; a copy every browser plays | to do |
 
