@@ -1,0 +1,99 @@
+// The two ends of a device's whole traffic through a box, to measure what our
+// network code carries (tests/network/way-out-speed.py):
+//   privnet way stack <bind> <site>       the box: each connection opened by itself
+//   privnet way kernel <bind> <tun>       the box: an interface, for its system
+//   privnet way device <bind> <box> <tun>
+//   privnet way far <ms> <netns> <tun> <netns> <tun>   a line this long, between two interfaces
+// IPv4 alone, so that it runs on a kernel without IPv6.
+// The box's own names and rules are left out: only how fast it goes is asked.
+use super::{public, seed_key};
+use commonty_network::addr::NetId;
+use commonty_network::rules::{Entry, Kind, Network, Role};
+use commonty_network::userspace::{Local, Stack};
+use commonty_network::{tun, NetTrust, Router};
+use commonty_transport::iroh::{Config, IrohTransport};
+use commonty_transport::{NodeAddr, NodeKey};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const PORTS: [u16; 2] = [5201, 5202];
+
+pub async fn run(args: &[String]) {
+    let (what, bind): (&str, SocketAddr) = (&args[0], args[1].parse().unwrap());
+    let key = |k: &str| NodeKey(public(&seed_key(k)));
+    let node = |name: &str, k: &str| Entry { name: name.into(), owner: "alice".into(), carrier: key(k), device: None, role: Role::Full, hosted: false };
+    let net = Network::new(NetId::of("member", &[10; 32]), Kind::Member, "alice", vec![node("home", "2"), node("laptop", "1")]);
+    let (me, seed) = if what == "device" { ("laptop.alice", "1") } else { ("home.alice", "2") };
+    let trust = NetTrust::new();
+    let mut c = Config::new(seed_key(seed).to_bytes(), trust.clone());
+    c.alpns = vec![commonty_network::ALPN.to_vec()];
+    c.bind = vec![bind];
+    let t = IrohTransport::bind(c).await.unwrap();
+    let router = Router::new(t);
+    trust.set(&router);
+    router.set(vec![net.clone()]);
+    tokio::spawn(router.clone().serve());
+    super::log_refused(router.clone());
+    let port = router.attach(&net.id, me).unwrap();
+    let v4 = net.nodes.iter().find(|n| n.key() == me).unwrap().v4.unwrap();
+    println!("{v4}");
+    if what == "stack" {
+        let site: IpAddr = args[2].parse().unwrap();
+        let dial = Arc::new(move |p| {
+            Box::pin(async move { tokio::net::TcpStream::connect((site, p)).await.ok().map(|s| Box::new(s) as Box<dyn Local>) }) as futures_util::future::BoxFuture<'static, _>
+        });
+        let _stack = Stack::serve(router, port, PORTS.to_vec(), dial).unwrap();
+        return std::future::pending().await;
+    }
+    if what == "device" {
+        let at = NodeAddr { direct: vec![args[2].parse().unwrap()], ..NodeAddr::new(key("2")) };
+        router.set_hints(HashMap::from([(key("2"), at)]));
+    }
+    let name = args.last().unwrap();
+    let fd = tun::open(name).unwrap();
+    for a in [format!("link set {name} mtu {} up", commonty_network::packet::MTU), format!("addr add {v4}/16 dev {name}")] {
+        assert!(std::process::Command::new("ip").args(a.split(' ')).status().unwrap().success(), "{a}");
+    }
+    tun::run(router, port, fd).await.unwrap();
+}
+
+/// Each packet that comes out of one interface goes into the other `ms` later
+pub fn far(args: &[String]) {
+    use std::os::fd::AsRawFd;
+    let late = Duration::from_millis(args[0].parse().unwrap());
+    let open = |ns: &str, name: &str| {
+        let f = std::fs::File::open(format!("/run/netns/{ns}")).unwrap();
+        // SAFETY: an open file; this thread alone moves
+        assert_eq!(unsafe { libc::setns(f.as_raw_fd(), libc::CLONE_NEWNET) }, 0);
+        let fd = tun::open(name).unwrap();
+        // SAFETY: an open descriptor: it waits for a packet, as a plain file does
+        unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, 0) };
+        Arc::new(std::fs::File::from(fd))
+    };
+    let (a, b) = (open(&args[1], &args[2]), open(&args[3], &args[4]));
+    println!("there");
+    let way = |from: Arc<std::fs::File>, to: Arc<std::fs::File>| {
+        let (tx, rx) = std::sync::mpsc::channel::<(Instant, Vec<u8>)>();
+        std::thread::spawn(move || {
+            for (at, p) in rx {
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                let _ = (&*to).write(&p);
+            }
+        });
+        std::thread::spawn(move || {
+            let mut b = [0; 2000];
+            loop {
+                match (&*from).read(&mut b) {
+                    Ok(n) => drop(tx.send((Instant::now() + late, b[..n].to_vec()))),
+                    // not up yet
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        })
+    };
+    let (x, y) = (way(a.clone(), b.clone()), way(b, a));
+    drop((x.join(), y.join()));
+}

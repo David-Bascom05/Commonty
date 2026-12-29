@@ -130,6 +130,8 @@ UNUSED = {
     # (tests/monty/tuning/README.md)
     "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",
     "tests/monty/tuning/train_lora.py": "by hand: a GPU",
+    # its results are in docs/design/network-way-out.md; it checks nothing
+    "tests/network/way-out-speed.py": "by hand, as root: measures how fast the private network carries",
 }
 
 TEST = re.compile(r"#\[(tokio::)?test\b|proptest!")

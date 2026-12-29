@@ -85,8 +85,45 @@ switched the box on: that needs an unlocked device.
   memory. Past that a new connection is refused, and none that runs is cut.
 - It can be no faster than the home's upload. The page says so.
 
-Nothing on a box measures its upload yet, and the network stack in the app and
-box has not been measured with a whole device's traffic. Both come first.
+Nothing on a box measures its upload yet. That comes before the limit.
+
+## Measured (2026-12-29)
+
+`tests/network/way-out-speed.py`: a device, a home with its box and a site in
+network namespaces on one machine, a server core of 2.1 GHz. The box's program
+got 1 core, or half of one to stand for a small box. No real box, home or phone
+was measured. Mbit/s to the device, one connection and eight:
+
+| The box's side | 1 core, next to it | half a core, next to it | 1 core, 20 ms round trip | half a core, 20 ms |
+|---|---|---|---|---|
+| the tunnel alone, the box's system behind it | 878, 821 | 400, 361 | 486, 771 | 362, 93 |
+| our own stack, which opens the connections | 367, 297 | 326, 265 | **12, 53** | **7, 66** |
+| the same with longer queues (an experiment) | not run | not run | 99, 519 | 99, 183 |
+
+- **The tunnel is fast enough** for a home's upload, on half a core too.
+- **Our own stack is not, at a distance.** Two short queues between it and the
+  network drop its packets: 64 packets in the router, 64 KiB of datagrams in
+  the transport. Making only one longer did not help. Both longer did. This has
+  to be mended first; forwards and Devices at home use the same stack.
+- One connection then stops at about 100 Mbit/s with 20 ms, as its window is
+  256 KiB; about 40 with 50 ms.
+
+**A home's upload of 20 Mbit/s.** The box's own upload alone got 19.0. Beside
+the way out it got:
+
+| The way out | It took | Left for the box |
+|---|---|---|
+| the tunnel, one download on the device | 16.4 | 1.7 |
+| the tunnel, eight | 17.5 | 0.3 |
+| the tunnel, held to 10 | 10.0 | 7.5 |
+
+So without a limit one device takes nearly everything, and the limit above is
+no nicety: it is built with the first piece. Held to half, the box's round trip
+was still 40 ms, by its own upload in the line's queue.
+
+The runs differ among themselves by up to a third, and a few of our stack's
+ended without a result, for a reason not found yet. The box's own upload went
+to a nearer place than the device's, which favours it.
 
 ## What we refuse
 
@@ -119,8 +156,8 @@ box has not been measured with a whole device's traffic. Both come first.
 
 ## Order
 
-Measure first. Then Linux, where a machine can test every leak, then the phone,
-where it is needed most. Windows needs more than its service may do today: it
+Measured. Next the two queues, then the limit. Then Linux, where a machine can
+test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
 [never sets a default route](network-windows.md). A Mac needs its first
 interface at all. The box's side needs a box release.
 
