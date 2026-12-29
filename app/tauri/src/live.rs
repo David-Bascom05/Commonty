@@ -10,7 +10,7 @@
 //!
 //! The website keeps its own origin, never one of the app's, and scripts, and gets
 //! nothing else: no permission, no window of its own, no referrer. That no message
-//! of it reaches the window's code is shared/live.js's part.
+//! of it reaches the window's code is shared/embed-frame.js's part.
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use std::time::{Duration, Instant};

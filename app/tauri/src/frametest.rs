@@ -18,7 +18,7 @@
 //! page (so the clicks were real).
 //!
 //! Then a website as Pages shows one (docs/design/pages.md, Live content), in
-//! the frame shared/live.js makes: a page on the loopback that tries all it can
+//! the frame shared/embed-frame.js makes: a page on the loopback that tries all it can
 //! to call a command, to reach the window or its other frames, to move or open
 //! a window and to be given the camera, the microphone, the place or the
 //! clipboard, and tells its own listener what came of it. Passes only when no
@@ -527,7 +527,7 @@ pub fn run(app: tauri::AppHandle) {
         std::thread::sleep(Duration::from_secs(2));
         let own = CALLED.swap(0, Ordering::SeqCst);
         let _ = w.eval(format!(
-            "import('./shared/live.js').then((m) => document.body.append(m.liveFrame('{}', 'A stranger')));",
+            "import('./shared/embed-frame.js').then((m) => {{ const b = m.showButton({{ url: 'https://example.com/', title: 'A stranger', ask: async () => '{}', put: (f) => b.replaceWith(f), fail: () => {{}}, label: 'x' }}); document.body.append(b); b.querySelector('button').click(); }});",
             live(format!("http://127.0.0.1:{port}/"))
         ));
         told();
