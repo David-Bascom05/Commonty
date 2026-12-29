@@ -120,11 +120,14 @@ crate::music_family: impl Record
 crate::music_family: impl<'a> InShared<'_, 'a>
 crate::music_folders: impl OfSitting for Folders
 crate::music_folders: impl Take for Taking<'_>
+crate::music_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
+crate::music_here: pub fn read_again(device: &Device)
 crate::music_keys::system: impl App
 crate::music_keys::system: impl Controls
 crate::music_keys::system: impl Keys
 crate::music_lookup: impl Fetch for Http
 crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
+crate::music_named: pub fn named<'a>(tracks: impl Iterator<Item = &'a Track>) -> Vec<(String, &'a Track)>
 crate::music_phone::phone: impl OfSitting for Told
 crate::music_phone::phone: impl android::MediaKeys for Keys
 crate::music_podcast: impl Feeds for Web

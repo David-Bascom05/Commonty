@@ -62,6 +62,13 @@ fn with_turn<T>(make: impl FnOnce() -> T) -> Alone<T> {
 pub(crate) fn alone(dir: &Path) -> Alone<Device> { with_turn(|| testing::alone(dir)) }
 /// The device of `dir`, as after a restart
 pub(crate) fn again(dir: &Path) -> Alone<Device> { with_turn(|| testing::again(dir)) }
+/// A device signed in, in `dir`, with a box that can be slow or gone
+#[cfg(target_os = "linux")]
+pub(crate) fn with_slow_box(dir: &Path) -> (Alone<Device>, std::sync::Arc<Slow>) {
+    let turn = Turn::take();
+    let (it, slow) = testing::with_slow_box(dir);
+    (Alone { it, _turn: turn }, slow)
+}
 /// A device of these parts, not signed in
 pub(crate) fn with_parts(dir: &Path, keys: Box<commonty_app_keystore::FileStore>, config: commonty_app_device::signin::Config) -> Alone<Device> {
     with_turn(|| Device::with_parts(dir, keys, config, None, None))

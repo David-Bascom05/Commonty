@@ -10,9 +10,11 @@ crate: pub mod photos_backup
 crate: pub mod photos_draft
 crate: pub mod photos_fit
 crate: pub mod photos_glance
+crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_mend
 crate: pub mod photos_named
+crate: pub mod photos_on_tv
 crate: pub mod photos_search
 crate: pub mod photos_zoom
 crate: pub mod prelude
@@ -151,6 +153,7 @@ crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn B
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
 crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
+crate::photos_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending
@@ -177,6 +180,9 @@ crate::photos_mend: pub trait PhotosMendExt
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
+crate::photos_on_tv: #[derive(Default)] pub struct TvPhotos
+crate::photos_on_tv: impl TvApp for TvPhotos
+crate::photos_on_tv: impl TvPhotos
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query

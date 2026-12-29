@@ -21,7 +21,7 @@ pub struct World {
 /// The users service's order of repositories' records, here in memory, for
 /// a test's own devices: the app writes nothing in the clear without one
 /// (commonty_git::order), and none of these accounts has a way to the
-/// service. Set again after every lock, which takes it away
+/// service
 #[derive(Default)]
 pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool);
 
@@ -41,12 +41,17 @@ impl commonty_git::order::Order for MemoryOrder {
     }
 }
 
-// the worlds' order, one for the process: every world's owner has it, put
-// back before each action, as a lock or a restart takes it away
+/// `order` for a made-up account, for as long as the process runs: the lock
+/// of another device in it (order::forget) takes away its own way alone
+pub(crate) fn keep_order(owner: &[u8; 32], order: std::sync::Arc<MemoryOrder>) {
+    commonty_git::order::set_for(owner, order, || Some(u64::MAX));
+}
+
+// the worlds' order, one for the process: every world's owner has it
 pub(crate) fn ordered(owner: &[u8; 32]) {
     static ORDER: std::sync::OnceLock<std::sync::Arc<MemoryOrder>> = std::sync::OnceLock::new();
     if !commonty_git::order::is_set(owner) {
-        commonty_git::order::set(owner, Some(ORDER.get_or_init(Default::default).clone()));
+        keep_order(owner, ORDER.get_or_init(Default::default).clone());
     }
 }
 
@@ -651,5 +656,16 @@ impl commonty_git::talk::Counter for Counter {
         *n += 1;
         let m = commonty_git::talk::number_message(rid, *n, subject);
         Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    #[test]
+    fn a_worlds_order_stays_when_another_device_locks() {
+        let owner = [0xA7; 32];
+        super::ordered(&owner);
+        commonty_git::order::forget(0);
+        assert!(commonty_git::order::is_set(&owner));
     }
 }

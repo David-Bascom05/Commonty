@@ -1130,6 +1130,8 @@ impl MusicExt for Device {
     /// from (`from`: the page's own words and view); it is kept with that queue.
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         let mut v = self.music_does(app, action, pin)?;
+        // what these change may be kept on this device: it is looked at with the change in
+        if matches!(action["do"].as_str(), Some("playlist" | "remove" | "restore" | "emptyTrash" | "refresh")) { self.here_soon(); }
         let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let (Some(p), Some(sitting)) = (player, self.this_sitting()) { started_from(&p, &sitting, &action["from"], &mut v); }
         Ok(v)
@@ -1141,6 +1143,12 @@ impl MusicExt for Device {
         let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
+        // for Files: every song by a name a person reads, and the album it opens in
+        if action["do"] == "named" {
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            return Ok(json!(crate::music_named::named(m.tracks()).into_iter().map(|(name, t)| json!({ "id": t.id, "name": name, "size": t.size, "time": t.added,
+                "album": commonty_music_core::group::album_key(&t.tags()).map(|k| k.id()) })).collect::<Vec<_>>()));
+        }
         // the library shown: the person's own, or a family's
         let space = space_of(action)?;
         let l = opened_in(self, &space)?;

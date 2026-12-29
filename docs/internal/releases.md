@@ -410,7 +410,10 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    of the same commit differ only in the Rust library's two isolation
    identifiers, which Tauri's code generation draws at random in every build
    (61 bytes), so the APK is not compared with another build. It
-   prints the APK's entry for `update.json`. The APK key is
+   prints the APK's entry for `update.json`. It then does the same for
+   `#android-tv-apk`, the app for a TV whose Android is 32-bit
+   (`commonty-0.N-tv32.apk`): GitHub builds that one from main once a day
+   (`android-tv.yml`) and for no change, and signs none. The APK key is
    `~/.config/commonty-os/keys/apk-release.pk8` (RSA 4096, made on the
    admin's laptop 2026-12-05 for the new system; the old system's key is
    not used), its certificate beside it and in
@@ -423,8 +426,9 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    token); a new key goes there too.
 
 4. Write `update.json` with the version, and each platform's package address
-   and `.sig` contents; Android's is `android-aarch64`, the signed
-   `commonty-0.N.apk`. Make `app-v0.N` with all of it as a DRAFT, never as
+   and `.sig` contents; Android's are `android-aarch64`, the signed
+   `commonty-0.N.apk`, and `android-armv7`, the signed
+   `commonty-0.N-tv32.apk`. Make `app-v0.N` with all of it as a DRAFT, never as
    latest: `gh release create app-v0.N --target <commit> --draft --latest=false ...`. It is
    published at step 6, once `SHA256SUMS` is on it too: a published release
    can never be added to (Immutable releases, below).
