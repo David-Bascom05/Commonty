@@ -10,7 +10,9 @@
 //! person may only read is ever planned.
 use crate::guard::{Guard, Question};
 use crate::names;
-use crate::store::{DriveStore, Held, Made, Root, Spot, StageId, StoreError};
+use crate::quit::Again;
+use crate::store::{number, number_or_none, DriveStore, Held, Made, Root, Spot, StageId, StoreError};
+use serde::{Deserialize, Serialize};
 use crate::tree::{Home, Id, Kind, Node, Tree};
 use commonty_storage_core::index::VersionId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -283,6 +285,12 @@ impl Batch {
         }
         None
     }
+    /// The files it puts aside out of a circle of names: from where, to where,
+    /// and at which version
+    pub fn asides(&self) -> Vec<(Spot, Spot, Option<VersionId>)> {
+        let aside = self.todo.iter().filter(|t| t.call.aside);
+        aside.filter_map(|t| if let Op::Rename { from, to, base, .. } = &t.call.op { Some((from.clone(), to.clone(), *base)) } else { None }).collect()
+    }
     /// The calls, in order
     pub fn ops(&self) -> impl Iterator<Item = &Op> {
         self.todo.iter().map(|t| &t.call.op)
@@ -329,6 +337,12 @@ impl Batch {
         op
     }
 
+    /// The program whose change the call last given makes, and whether it
+    /// only puts a file aside, out of a circle of names
+    pub fn given(&self) -> Option<(&str, bool)> {
+        self.given.map(|i| (self.todo[i].call.by.as_str(), self.todo[i].call.aside))
+    }
+
     /// What the call last given came to; one whose answer never came is
     /// `StoreError::Unsure`: whether it landed shows in the next listing
     pub fn answer(&mut self, r: Result<Made, StoreError>) {
@@ -358,18 +372,18 @@ impl Batch {
 
 /// A storage call planned: each is one call of the store, and each write
 /// holds only for the version it was planned on
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Op {
     MakeFolder { at: Spot },
     /// the file at version `base`, onto version `over` of the one it replaces
-    Rename { from: Spot, to: Spot, over: Option<VersionId>, base: Option<VersionId> },
+    Rename { from: Spot, to: Spot, #[serde(with = "number_or_none")] over: Option<VersionId>, #[serde(with = "number_or_none")] base: Option<VersionId> },
     /// `holds`: every file in it when planned; with any other in it, or any
     /// changed, nothing moves
     RenameFolder { from: Spot, to: Spot, holds: Vec<Held> },
-    Copy { from: Spot, to: Spot, over: Option<VersionId>, base: Option<VersionId> },
-    Put { at: Spot, base: Option<VersionId>, stage: StageId },
-    Delete { at: Spot, folder: bool, base: Option<VersionId> },
-    Restore { at: Spot, version: VersionId },
+    Copy { from: Spot, to: Spot, #[serde(with = "number_or_none")] over: Option<VersionId>, #[serde(with = "number_or_none")] base: Option<VersionId> },
+    Put { at: Spot, #[serde(with = "number_or_none")] base: Option<VersionId>, stage: StageId },
+    Delete { at: Spot, folder: bool, #[serde(with = "number_or_none")] base: Option<VersionId> },
+    Restore { at: Spot, #[serde(with = "number")] version: VersionId },
 }
 
 impl Op {
@@ -401,6 +415,13 @@ impl Op {
         match self {
             Op::MakeFolder { at } | Op::Put { at, .. } | Op::Delete { at, .. } | Op::Restore { at, .. } => &at.root,
             Op::Rename { to, .. } | Op::RenameFolder { to, .. } | Op::Copy { to, .. } => &to.root,
+        }
+    }
+    /// The version of the file it goes on from
+    pub(crate) fn base(&self) -> Option<VersionId> {
+        match self {
+            Op::Rename { base, .. } | Op::Copy { base, .. } | Op::Put { base, .. } | Op::Delete { base, .. } => *base,
+            _ => None,
         }
     }
     // where it lands, or what it deletes
@@ -637,6 +658,8 @@ pub struct Stage {
     pub guard: Guard,
     // files open for writing now: never committed half written
     held: BTreeMap<Spot, u32>,
+    // the places `asks` waits on
+    watched: BTreeSet<Spot>,
     seq: u64,
 }
 
@@ -668,7 +691,7 @@ fn stored<'t>(tree: &'t Tree, s: &Spot) -> Option<&'t Node> {
 
 // the stored file at a place, or the stored folder: a name may be both for
 // as long as one waits to go
-fn stored_as<'t>(tree: &'t Tree, s: &Spot, kind: Kind) -> Option<&'t Node> {
+pub(crate) fn stored_as<'t>(tree: &'t Tree, s: &Spot, kind: Kind) -> Option<&'t Node> {
     let folder = kind == Kind::Folder;
     tree.get(&match &s.root {
         Root::Own if s.path.is_empty() => Id::files(),
@@ -707,7 +730,12 @@ fn may_remove(tree: &Tree, s: &Spot) -> Result<(), Refused> {
     Ok(())
 }
 
-fn spot_of(n: &Node) -> Option<Spot> {
+// every version the listing has, by its root
+pub(crate) fn versions(tree: &Tree) -> impl Iterator<Item = (Root, (u64, u64))> + '_ {
+    tree.nodes().filter_map(|n| Some((spot_of(n)?.root, key(n.version?))))
+}
+
+pub(crate) fn spot_of(n: &Node) -> Option<Spot> {
     match &n.home {
         Home::Own(p) => Some(Spot::own(std::str::from_utf8(p).ok()?)),
         Home::Space { record, path } => Some(Spot::space(record, std::str::from_utf8(path).ok()?)),
@@ -1226,6 +1254,46 @@ impl Stage {
             Local::File { stage: Some(id), .. } => Some((*id, p.over.filter(|_| self.overlay.carriers(s).is_empty()))),
             _ => None,
         }
+    }
+
+    /// The version of the moved file that the bytes at `s` were made on: they
+    /// go on it only once its move is made
+    pub fn moved_on(&self, s: &Spot) -> Option<VersionId> {
+        match &self.overlay.get(s)?.local {
+            Local::File { stage: Some(_), file: Some(_), base, .. } => *base,
+            _ => None,
+        }
+    }
+
+    /// Whether a quit now leaves a call to ask about (quit.rs): one without
+    /// an answer, a file put aside and not yet in its place, or a change from
+    /// before the last quit that is not made yet
+    pub fn asks(&self) -> bool {
+        !self.unsure.is_empty() || !self.watched.is_empty()
+    }
+
+    /// A change from before a quit, staged again and watched until it is made.
+    /// Whether it was: not where the file is at another version by now, or
+    /// gone, or another took the name it was to have
+    pub fn record_again(&mut self, tree: &Tree, again: &Again, now: u64) -> Result<bool, Refused> {
+        let ev = again.change.clone();
+        let at = match &ev {
+            Event::Deleted { at: Target::Store(s) } | Event::Renamed { to: Target::Store(s), .. } => Some(s.clone()),
+            _ => None,
+        };
+        if let Event::Deleted { at: Target::Store(s) } | Event::Renamed { from: Target::Store(s), .. } = &ev {
+            let there = match again.was {
+                Some(v) => stored_as(tree, s, Kind::File).and_then(|n| n.version) == Some(v),
+                None => stored_as(tree, s, Kind::Folder).is_some(),
+            };
+            let taken = at.as_ref().filter(|to| *to != s).and_then(|to| stored(tree, to)).is_some_and(|n| n.kind != Kind::File || n.version != again.over);
+            if !there || taken {
+                return Ok(false);
+            }
+        }
+        self.record(tree, ev, &again.by, now)?;
+        self.watched.extend(at);
+        Ok(true)
     }
 
     fn writing(&mut self, s: &Spot, before: Option<Option<(StageId, Option<VersionId>)>>) {
@@ -1855,6 +1923,8 @@ impl Stage {
     fn settle_on(&mut self, tree: &Tree) {
         self.find_files(tree);
         self.drop_settled(tree);
+        let (watched, overlay) = (&mut self.watched, &self.overlay);
+        watched.retain(|s| overlay.contains_key(s) || overlay.file_at(s).is_some());
     }
 
     /// The settled changes' calls taken to make, so the platform layer can
@@ -1916,6 +1986,14 @@ impl Stage {
     pub fn finish(&mut self, mut batch: Batch, now: u64) -> Report {
         self.settle(&mut batch, now);
         self.out = false;
+        // nor one whose rename was not come to
+        for t in batch.todo.iter().filter(|t| t.done.is_none()) {
+            if let (Op::Rename { from, .. }, Some(j)) = (&t.call.op, t.call.saved) {
+                if let (Op::Put { stage, .. }, Some(Ok(_))) = (&batch.todo[j].call.op, &batch.todo[j].done) {
+                    self.stored_bytes(from, *stage);
+                }
+            }
+        }
         let mut report = Report { refused: batch.refused, ..Default::default() };
         for t in batch.todo {
             match t.done {
@@ -2020,10 +2098,15 @@ impl Stage {
     // that landed is settled as if answered, one that did not is planned again
     fn answer_unsure(&mut self, tree: &Tree, now: u64) {
         let at = |s: &Spot| stored_as(tree, s, Kind::File).and_then(|n| n.version);
+        // also beside another file of its name, where a call may put it
+        let mut there: BTreeSet<(Root, (u64, u64))> = BTreeSet::new();
+        if !self.unsure.is_empty() {
+            there.extend(versions(tree));
+        }
         for u in std::mem::take(&mut self.unsure) {
             let landed = match &u.op {
                 Op::Rename { from, base, .. } if at(from).is_some() && (base.is_none() || at(from) == *base) => false,
-                Op::Put { at: to, .. } | Op::Rename { to, .. } | Op::Copy { to, .. } | Op::Restore { at: to, .. } => u.made.version.is_some() && at(to) == u.made.version,
+                Op::Put { at: to, .. } | Op::Rename { to, .. } | Op::Copy { to, .. } | Op::Restore { at: to, .. } => u.made.version.is_some_and(|v| there.contains(&(to.root.clone(), key(v)))),
                 Op::RenameFolder { from, .. } => match u.made.moved.first() {
                     Some(m) => at(&m.to) == Some(m.now),
                     None => stored_as(tree, from, Kind::Folder).is_none(),
@@ -2033,6 +2116,10 @@ impl Stage {
                 Op::MakeFolder { .. } | Op::Delete { folder: true, .. } => false,
             };
             if landed {
+                // a file saved before its rename: not saved again with it
+                if let (Op::Put { at, stage, .. }, true) = (&u.op, u.todo.call.spots.is_empty()) {
+                    self.stored_bytes(at, *stage);
+                }
                 self.landed(&u.todo, &u.op, &u.made, now);
             }
         }
@@ -2077,6 +2164,7 @@ impl Stage {
                     let (at, by) = carried.map_or((now, t.call.by.clone()), |e| (e.at, e.by.clone()));
                     self.seq += 1;
                     let file = self.overlay.file_at(to);
+                    self.watched.insert(to.clone());
                     self.overlay.insert(to.clone(), Pending { local: Local::Gone { folder: false, file }, at, by, refused: None, seq: self.seq, del: None, over: Some(v), writing: None });
                 } else {
                     self.now_here(to, Some(v));

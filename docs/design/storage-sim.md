@@ -48,7 +48,8 @@ Also mirrored, from `app/tauri/src/drive`: the order the worker runs a batch in
 Simulated: the clock (and each device's skew), the order devices act in, the
 boxes (three index copies that are wiped, stop listening and receive things
 late and twice), calls refused partway through a commit, answers lost after a
-call landed, crashes in the middle of a commit, files held open.
+call landed, crashes in the middle of a commit (before a call is sent, once it
+was made, or sent and never made), files held open.
 
 File content is an id and a length in the fast mode.
 
@@ -150,6 +151,15 @@ same bytes, as many as storage has. (One that storage itself lists as a conflict
 and the folder does not show was never a failure: a copy too many is a nuisance,
 not a loss.)
 Tested: `judge_a_conflict_copy_may_have_another_copys_name`.
+
+**J6. After a quit each save is there once, and what was sent is done.** The
+drive's notes of what it sent (`core/drive/src/quit.rs`) are on the simulated
+disk; none is written once the program stopped.
+Exactly: right after the restart, no content saved before the quit is stored
+under two names; a rename or deletion made again has taken the file from its old
+name; and no file this device put aside, holding what it held then, is left
+under the name it was put aside to (`(moving)`). Without the notes, 733 of 6,000 runs fail; with the files put aside not given their names, 2 of 20,000.
+Tested: `core/drive/tests/quit.rs`, on the real client.
 
 A looser judge must still see a broken drive. Six faults put into the stage by
 hand, 2,000 runs in each of two setups, failures seen before these rules and after:

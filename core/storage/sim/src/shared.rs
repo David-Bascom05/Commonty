@@ -2,11 +2,11 @@
 //! drive's space store (core/drive/src/space.rs, its save targets, moves and
 //! deletions).
 use crate::content::Content;
-use crate::remote::{Files, Trouble};
+use crate::remote::{Fate, Files, Trouble};
 use commonty_drive::space::{SharedFiles, Spaces, NO_FILE};
 use commonty_drive::store::StoreError;
 use commonty_drive::VersionId;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Read;
 
@@ -37,7 +37,7 @@ pub struct Change {
 pub struct Call<'a> {
     pub space: RefCell<&'a mut SpaceFiles>,
     pub own: RefCell<&'a mut dyn Files>,
-    pub trouble: RefCell<&'a mut Trouble>,
+    pub trouble: &'a Cell<Trouble>,
     pub lost: RefCell<&'a mut u64>,
     pub device: usize,
     pub now: u64,
@@ -85,12 +85,18 @@ impl SharedFiles for Open<'_, '_> {
 
 impl Spaces for Call<'_> {
     fn open(&self, _record: &str, _thing: &str, _writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
-        let (down, lost) = self.trouble.borrow_mut().call();
-        if down {
+        let fate = Trouble::call(self.trouble);
+        if fate == Fate::Refused {
             return Err("offline".into());
         }
+        let before = (fate == Fate::Dropped).then(|| self.space.borrow().clone());
         let r = run(&mut Open(self));
-        if lost {
+        Trouble::over(self.trouble);
+        if let Some(before) = before {
+            **self.space.borrow_mut() = before;
+            return Err("it never arrived".into());
+        }
+        if fate == Fate::Lost {
             **self.lost.borrow_mut() += 1;
             return Err("the answer was lost".into());
         }

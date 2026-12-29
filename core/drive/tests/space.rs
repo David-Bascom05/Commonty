@@ -37,7 +37,7 @@ fn threat_a_thousand_refused_saves_leave_the_service_holding_one_name() {
     let spaces = Refusing::default();
     let things = BTreeMap::new();
     let staged = |_| Ok(Box::new(std::io::empty()) as Box<dyn std::io::Read>);
-    let mut store = SpaceStore { spaces: &spaces, listing: &[], things: &things, staged: &staged };
+    let mut store = SpaceStore { spaces: &spaces, listing: &[], things: &things, staged: &staged, sending: &|_| Ok(()) };
     for _ in 0..1000 {
         // two files of one new folder
         for name in ["family/a.jpg", "family/b.jpg"] {

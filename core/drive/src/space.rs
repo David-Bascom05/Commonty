@@ -122,6 +122,9 @@ pub struct SpaceStore<'a> {
     pub listing: &'a [Space],
     pub things: &'a BTreeMap<Spot, String>,
     pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn Read>>,
+    /// told what a call is about to make, before it is sent (`quit::Log`):
+    /// where that fails nothing is sent
+    pub sending: &'a dyn Fn(&Made) -> Result<(), String>,
 }
 
 impl SpaceStore<'_> {
@@ -141,7 +144,7 @@ impl SpaceStore<'_> {
         }
     }
 
-    // `f` in an opened namespace. It notes what its commit makes just before
+    // `f` in an opened namespace. It tells what its commit makes just before
     // committing: an error after that leaves it unsure whether it landed
     fn with<T>(&self, at: &Spot, writing: bool, f: impl FnOnce(&mut dyn SharedFiles, &mut Option<Made>) -> Result<T, String>) -> Result<T, StoreError> {
         let Root::Space(record) = &at.root else { return Err(StoreError::Refused("not a space".into())) };
@@ -159,6 +162,10 @@ impl SpaceStore<'_> {
             (Err(StoreError::Later(e)), Some(made)) => Err(StoreError::Unsure(e, made)),
             (Err(e), _) => Err(e),
         }
+    }
+
+    fn told(&self, made: Made) -> Result<Made, String> {
+        (self.sending)(&made).map(|()| made)
     }
 
     // a file's bytes, at the version a call was planned on
@@ -181,7 +188,7 @@ impl SpaceStore<'_> {
             let to = save_target(&at.path, base, &|name| head_of(c, name))?;
             c.put(&to, from, now)?;
             let made = head_of(c, &to)?.ok_or("the save is not there")?;
-            *committing = Some(made.into());
+            *committing = Some(self.told(made.into())?);
             c.commit()?;
             Ok(made)
         })
@@ -208,7 +215,7 @@ impl DriveStore for SpaceStore<'_> {
                     c.put(&target, &mut std::io::Cursor::new(bytes), now)?;
                     c.remove(&from.path)?;
                     let made = head_of(c, &target)?.ok_or("the rename is not there")?;
-                    *committing = Some(made.into());
+                    *committing = Some(self.told(made.into())?);
                     c.commit()?;
                     Ok(made)
                 })
@@ -250,7 +257,7 @@ impl DriveStore for SpaceStore<'_> {
         self.with(at, true, |c, committing| {
             still(c, &at.path, base, |c| {
                 c.remove(&at.path)?;
-                *committing = Some(Made::default());
+                *committing = Some(self.told(Made::default())?);
                 c.commit()
             })
         })?

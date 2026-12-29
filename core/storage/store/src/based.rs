@@ -14,6 +14,9 @@ pub(super) enum Base {
     /// of bytes that are there already, and it has the name from the others
     /// there, also where this device's clock is behind
     Seen(Option<VersionId>),
+    /// the same, a save from before the program stopped: it may be that
+    /// version already, and is where the bytes are the same
+    Again(Option<VersionId>, VersionId),
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
     Late(u64),
@@ -42,11 +45,11 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Seen(Some(b)) => self.cat.index.versions.of_path(path.as_bytes())
+            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Seen(Some(b)) | Base::Again(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) | Base::Beside(None) | Base::Seen(None) | Base::Late(_) => None,
+            Base::On(None) | Base::Beside(None) | Base::Seen(None) | Base::Again(None, _) | Base::Late(_) => None,
         }
     }
 
@@ -56,7 +59,7 @@ impl Client {
     pub(super) fn time_for(&self, path: &str, parent: Option<VersionId>, base: Base) -> u64 {
         match base {
             Base::Late(made) => made,
-            Base::Seen(_) => self.heads_of(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time.saturating_add(1)).fold(self.now(), u64::max),
+            Base::Seen(_) | Base::Again(..) => self.heads_of(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time.saturating_add(1)).fold(self.now(), u64::max),
             _ => self.now(),
         }
     }
@@ -67,6 +70,10 @@ impl Client {
     // again after a deletion it did not hear of brings the file back: seen
     // again rather than lost
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
+        // saved, or renamed or deleted since: that version all the same
+        if let Base::Again(_, made) = base {
+            return self.version(made).filter(|v| !v.deleted && v.content == content).map(|v| v.id);
+        }
         // (in the folder two files of the same bytes are two)
         if matches!(base, Base::Head | Base::Seen(_)) {
             return None;

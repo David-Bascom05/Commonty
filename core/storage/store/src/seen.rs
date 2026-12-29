@@ -60,6 +60,33 @@ impl Client {
         self.put_reader_at(name, reader, Base::Seen(base))
     }
 
+    /// A save made before the program stopped, given again: that version if
+    /// `made` holds just these bytes, else a save as any (`put_seen`)
+    pub fn put_seen_again(&mut self, name: &str, reader: impl Read, seen: Option<VersionId>, made: VersionId) -> Result<VersionId, Error> {
+        let name = usable_name(name)?;
+        let base = self.under_its_name(&name, seen)?;
+        self.put_reader_at(name, reader, Base::Again(base, made))
+    }
+
+    /// What this device sent and had no answer to when it stopped (sent.rs)
+    pub fn sent(&self) -> Result<Vec<Vec<u8>>, Error> {
+        sent::read(&self.dir, &self.ring)
+    }
+
+    /// The version the next change on this device makes
+    pub fn next_version(&self) -> VersionId {
+        VersionId { device: self.cat.device, seq: self.cat.seq + 1 }
+    }
+
+    /// The versions made on this device from `from` on, before `to` (None: to
+    /// now), in the order they were made
+    pub fn made_since(&self, from: VersionId, to: Option<VersionId>) -> Vec<&Version> {
+        let end = to.filter(|t| t.device == from.device).map_or(u64::MAX, |t| t.seq);
+        let mut made: Vec<&Version> = self.cat.index.versions.iter().filter(|v| v.id.device == from.device && (from.seq..end).contains(&v.id.seq)).collect();
+        made.sort_by_key(|v| v.id.seq);
+        made
+    }
+
     /// The file that was seen renamed to `to`, over the version seen there
     /// (None: no file was); a newer one there is kept beside it
     pub fn rename_seen(&mut self, seen: VersionId, to: &str, over: Option<VersionId>) -> Result<Option<VersionId>, Error> {
