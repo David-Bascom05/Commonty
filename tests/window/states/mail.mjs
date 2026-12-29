@@ -106,7 +106,12 @@ const APP = `(() => {
   })(answers.mail);
   // notices pressed on the phone, each there until the page has done it
   window.__notes = [];
-  const pressed = (done) => { if (done && !window.__shut) window.__notes = window.__notes.filter((n) => n.id !== done.id || n.act !== done.act); return window.__shut ? Promise.reject("locked") : Promise.resolve(structuredClone(window.__notes[0] ?? null)); };
+  const pressed = (done) => { if (done && !window.__locked) window.__notes = window.__notes.filter((n) => n.id !== done.id || n.act !== done.act); 
+    const first = structuredClone(window.__notes[0] ?? null);
+    // the app locks as the phone gives it, and the answer comes after the lock
+    if (first && window.__lockNow) { window.__locked = true; return new Promise((r) => { window.__give = () => r(first); }); }
+    return window.__locked ? Promise.reject("locked") : Promise.resolve(first);
+  };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "opened_note") return pressed(args.done);
     if (name === "mail") {
@@ -117,8 +122,6 @@ const APP = `(() => {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer").finally(() => { if (args.action.do === "list") window.__asked = (window.__asked ?? 0) + 1; });
       if (window.__mode === "waiting") return new Promise(() => {});
     }
-    // the app locks as the phone gives it, and the answer comes after the lock
-    if (name === "opened_note" && window.__note && window.__lockNow) { const n = answers.opened_note(); window.__locked = true; return new Promise((r) => { window.__give = () => r(n); }); }
     return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
   } } };
 })();`;
@@ -1082,7 +1085,7 @@ await look({
         // the app is locked as the phone gives the notice: it opens after the unlock
         const again = () => p.run(`window.dispatchEvent(new Event("commonty-account"))`);
         const look = `import("./app.js").then((m) => m.refresh()).then(() => null)`;
-        await p.run(`window.__lockNow = true; window.__note = { id: "1", act: "open" }; ${look}`);
+        await p.run(`window.__lockNow = true; window.__notes = [{ id: "1", act: "open" }]; ${look}`);
         await see(`window.__locked === true`, "the phone is not asked for its notice");
         await p.run(look);
         await see(`Boolean(document.querySelector(".locked"))`, "a locked app does not say so");
