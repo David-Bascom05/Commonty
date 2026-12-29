@@ -1,0 +1,24 @@
+[package]
+name = "commonty-backup"
+description = "Device backups: snapshots, trees, block images, used-block maps, retention, checks and the erase permit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# the chunker and its parameters, so backups cut as Files does
+commonty-storage = { path = "../storage/store" }
+blake3 = "1"
+getrandom = "0.2"
+# LUKS2's header area is JSON
+serde_json = "1"
+zstd = { version = "0.13", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# FIEMAP, O_DIRECT, posix_fadvise
+libc = "0.2"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"

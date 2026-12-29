@@ -4831,3 +4831,77 @@ fn a_pass_with_a_round_cut_short_counts_as_whole() {
     }
     assert!(cut_short > 0, "no round was cut between records");
 }
+
+// The restore test over the boxes' real answers, with the recovery key's own
+// signature and nothing else: whole, each fault named, no byte on a disk changed
+#[test]
+fn a_restore_test_reads_the_boxes_and_changes_nothing_on_them() {
+    use commonty_storage::restore::{restore, Amount, Ask, Fault, Outcome, Places, Stop};
+    let mut w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("docs/a.txt", b"first").unwrap();
+    c.put("big.bin", &data(5_000_000, 3)).unwrap();
+    c.flush().unwrap();
+    c.put("docs/a.txt", b"second").unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let ids: Vec<u64> = w.boxes.iter().map(|b| place_id(&b.key.verifying_key().to_bytes())).collect();
+    let owner = w.keys.owner();
+    let places = |signer: &Keys| -> Places {
+        (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(signer.signer().clone()))) as Arc<dyn PieceStore>)).collect()
+    };
+    fn files(dir: &std::path::Path, out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                files(&e.path(), out);
+            } else {
+                out.insert(e.path(), std::fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let on_disks = || {
+        let mut out = Default::default();
+        for b in &w.boxes {
+            files(&b.disk.root().join(owner_prefix(&owner)), &mut out);
+        }
+        out
+    };
+    let ask = |key: &Keys, places: &Places, account| {
+        restore(&Ask { key, account, places, known: Default::default(), amount: Amount::Everything, now: now() })
+    };
+    let before = on_disks();
+    assert!(before.len() > 6);
+    let all = places(&w.keys);
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.restored, r.older_restored), (Outcome::Good, 2, 1), "{:?}", r.lines());
+    assert_eq!(on_disks(), before);
+
+    // a stranger's key is refused by the boxes themselves
+    let other = Keys::generate().unwrap();
+    assert!(matches!(ask(&other, &places(&other), Some(owner)), Err(Stop::WrongKey | Stop::NoBoxAnswered)));
+
+    // a piece gone from a disk, and one changed on it
+    let s = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let at = |i: u64| s.holders.iter().find(|h| h.piece == i).unwrap().place;
+    let path = |i: u64| {
+        let b = &w.boxes[ids.iter().position(|p| *p == at(i)).unwrap()];
+        b.disk.root().join(owner_prefix(&owner)).join(piece_name(&s.bundle, s.k, s.m, i as u32))
+    };
+    let held = std::fs::read(path(0)).unwrap();
+    std::fs::remove_file(path(0)).unwrap();
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::MissingPieces { place: at(0), pieces: 1 }]));
+    let mut bad = held.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(path(0), bad).unwrap();
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::AlteredPieces { place: at(0), pieces: 1 }]));
+    std::fs::write(path(0), held).unwrap();
+
+    // a box that is off, dialed afresh (a stopped one still answers on a
+    // connection it had)
+    w.stop(1);
+    let anew: Places = (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(w.keys.signer().clone()))) as Arc<dyn PieceStore>)).collect();
+    let r = ask(&w.keys, &anew, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::Silent { place: ids[1] }]));
+}
