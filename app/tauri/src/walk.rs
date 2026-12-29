@@ -1116,6 +1116,7 @@ fn mail(action: Value) -> Result<Value, String> {
             labelled().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
             Ok(json!({ "ok": true }))
         }
+        "sendSoon" => Ok(json!({ "ok": true })),
         "sendLater" => {
             for (_, text) in drafts().iter_mut().filter(|(id, _)| action["id"] == id.as_str()) {
                 text["sends"] = action["when"].clone();

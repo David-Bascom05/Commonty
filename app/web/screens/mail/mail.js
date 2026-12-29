@@ -1618,8 +1618,8 @@ function discarded(ref, text) {
   return it;
 }
 // A mail that Send was pressed for: it goes once its Undo has passed, or at
-// once when the person locks, closes or leaves the app. One that ends before
-// that has it under Drafts, and Mail opens on it
+// once when the person locks, closes or leaves the app. The press is kept on
+// this device: one that ends before that sends it when it is open again
 const HELD = 6000;
 // the longest that Send waits to hear whether the names are good
 const SOON = 1000;
@@ -1628,6 +1628,7 @@ let outgoing = [];
 function sendSoon(message) {
   const id = message.draft.id;
   let shown = null;
+  const kept = mailDo({ do: "sendSoon", id, confirm: message.confirm }).then(() => true, (e) => { console.error("mail: that Send was pressed is not kept", e); return false; });
   const drop = () => { clearTimeout(timer); outgoing = outgoing.filter((o) => o !== it); shown?.then((shut) => shut?.()); if (undo === it.undo) undo = null; };
   const it = {
     id,
@@ -1637,6 +1638,7 @@ function sendSoon(message) {
       return it.going ??= (async () => {
         shown?.then((shut) => shut?.());
         if (undo === it.undo) undo = null;
+        await kept; // or it would be said to have its Undo again
         try {
           const sent = await mailDo(message);
           lookOutside();
@@ -1653,8 +1655,14 @@ function sendSoon(message) {
         }
       })();
     },
-    undo() {
+    async undo() {
       if (it.going) return;
+      clearTimeout(timer);
+      shown?.then((shut) => shut?.());
+      // not taken back, it would go by itself
+      if (await kept) {
+        try { await mailDo({ do: "sendSoon", id, confirm: null }); } catch (e) { fail(e); drop(); return; }
+      }
       drop();
       go("compose", { draft: id });
     },
@@ -1664,7 +1672,8 @@ function sendSoon(message) {
   outgoing.push(it);
   shown = toast("Sending", "", it.undo);
   undo = it.undo;
-  if (!writing) mailDo({ do: "draftKeepOpen", open: { id, field: "compose-body", start: 0, end: 0, top: 0 } }).catch(() => {}); // it is under Drafts all the same
+  // not kept: an app that ends now opens on the draft
+  kept.then((is) => { if (!is && !writing && outgoing.includes(it)) mailDo({ do: "draftKeepOpen", open: { id, field: "compose-body", start: 0, end: 0, top: 0 } }).catch(() => {}); });
 }
 // What waits because the mail service gave no answer goes by itself: tried soon
 // after an unlock and once the app is online again, then ever more seldom
@@ -1704,7 +1713,7 @@ const sendNow = () => Promise.all(outgoing.map((o) => o.go()));
 window.addEventListener("commonty-finish", (e) => e.detail.push(sendNow()));
 document.addEventListener("visibilitychange", () => { if (document.hidden) sendNow(); });
 window.addEventListener("commonty-closing", sendNow);
-// locked by something else than the person's button: it stays a draft
+// locked by something else than the person's button: it goes after the unlock
 window.addEventListener("commonty-locked", () => outgoing.filter((o) => !o.going).forEach((o) => o.drop()));
 
 const discardNow = () => Promise.all(discards.map((d) => d.go()));

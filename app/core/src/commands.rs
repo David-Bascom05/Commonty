@@ -722,6 +722,11 @@ pub enum Mail {
     /// the person's devices that is open then, while it says what it says now;
     /// none: not by itself. `confirm` as in `Send`
     SendLater { id: String, when: Option<u64>, #[serde(default)] confirm: BTreeMap<String, String> },
+    /// Send was pressed for the draft as it is saved: kept at once on this
+    /// device, so that an app that ends before `Send` is asked, while its Undo
+    /// stands, sends it when it is open again. `confirm` as in `Send`; none:
+    /// taken back
+    SendSoon { id: String, confirm: Option<BTreeMap<String, String>> },
     /// mail to people outside Commonty: whether it can be sent, and how each
     /// that was sent in the last 30 days stands (`Outside`)
     Outside,

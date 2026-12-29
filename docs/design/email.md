@@ -467,8 +467,11 @@ once more, and where they cannot be had it says so, and they can be left out.
 With no answer from the services, or none from the hold, the mail waits: the
 draft stays, said to wait, and `mail-waiting/<id>` in the app's folder on this
 device holds a hash of just what Send was pressed for (names, subject, text and
-files), and whether it is held back. It is written before the first try, so an
-app that ends meanwhile goes on. Only that goes: the draft is read again right
+files), the aliases the person confirmed (hashed with the account's key), and
+whether it is held back. It is written as Send is pressed (`SendSoon`), before
+its 6 seconds of Undo and the first try, so an app that ends meanwhile sends it
+when it is open again; Undo takes the file away. Where it cannot be written and
+nothing answers, the person is told that the mail was not sent. Only that goes: the draft is read again right
 before each copy, and one that says anything else, or is gone, stops there. A
 discard holds it back at once, before its Undo has passed; Undo lets it wait
 again. A draft changed while it goes stays, with its new words. The window tries again after an unlock,

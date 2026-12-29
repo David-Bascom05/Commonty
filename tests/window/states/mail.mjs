@@ -1053,6 +1053,8 @@ await look({
       await see(`${tells("Sending")} && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");
       await p.run(`[...${tells("Sending")}?.querySelectorAll("button") ?? []].find((b) => b.textContent === "Undo")?.click()`);
       await see(`document.querySelector("#compose-body")?.value === "the whole answer" && !${tells("Sending")}`, "Undo does not bring back what was sent");
+      // kept at once, for an app that ends within its Undo, and no more after it
+      await see(`window.__mail.filter((a) => a.do === "sendSoon").slice(-2).map((a) => JSON.stringify(a.confirm)).join() === "{},null"`, "that Send was pressed is not kept, or still is after Undo");
       await p.run("new Promise((r) => setTimeout(r, 2000))");
       if (await p.run(gone)) found.push("a mail taken back is sent");
       // its time passes, and it goes; one refused then is told, with its draft
