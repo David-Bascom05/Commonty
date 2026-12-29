@@ -16,9 +16,11 @@ If the server is asleep, click **Join** to wake it.
 
 On the server's page, under **Who can join**, type their exact username and click **Invite**.
 
-## Invite a friend
+Your [friends](../../sharing/friends.md) are offered first. To let any friend join without inviting each, [show the server to friends](friends.md). You can also invite them from the [Friends page](../../sharing/friends.md), beside their name.
+
+## Invite someone without an account
 
 1. On the server's page, find **Who can join**.
 2. Click **Invite a guest** and send them the link. It works once, for 7 days.
 
-A friend pastes it into **Paste an invite link** on their Games page and clicks **Add**. Then they turn on **Join through the system** there, so their game can reach the server. **Remove** takes their access away; **Leave** is how a guest goes.
+They paste it into **Paste an invite link** on their Games page and click **Add**. Then they turn on **Use your networks in every program** there, so their game can reach the server. **Remove** takes their access away; **Leave** is how a guest goes.

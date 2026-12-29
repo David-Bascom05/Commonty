@@ -324,12 +324,21 @@ impl Server {
                     if self.open.fetch_add(1, Ordering::SeqCst) >= MOST_CONNECTIONS {
                         self.open.fetch_sub(1, Ordering::SeqCst);
                         say(&mut s, Answer::Error("too many programs are connected".into()));
+                        #[cfg(unix)]
+                        s.closer().close();
                         continue;
                     }
                     let me = self.clone();
                     std::thread::spawn(move || {
                         let m = me.clone();
+                        // ended by a word, not by the last handle closed: a
+                        // process started between a Mac's accept and its
+                        // close-on-exec holds one too, for as long as it runs
+                        #[cfg(unix)]
+                        let whole = s.closer();
                         me.handle(s, peer);
+                        #[cfg(unix)]
+                        whole.close();
                         m.open.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
