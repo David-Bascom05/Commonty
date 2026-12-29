@@ -898,6 +898,7 @@ in
         cp ${../workers/mail/away.js} mail/away.js
         cp ${../workers/mail/outside.js} mail/outside.js
         cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
+        cp ${../workers/mail/away.test.mjs} mail/away.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
@@ -915,7 +916,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs mail/away.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \

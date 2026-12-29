@@ -225,6 +225,9 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: GroupDelete { id: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: GroupSave { id: Option<String>, name: String, people: Vec<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Groups
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Holiday { ask: bool }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: HolidayEnd
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: HolidaySave { text: String, from: u64, until: u64, outside: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Label { ids: Vec<String>, label: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: LabelColour { label: String, colour: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: LabelPut { label: String, before: Option<String> }
@@ -390,6 +393,15 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGr
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup :: pub id: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup :: pub people: Vec<String>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub able: Option<bool>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub from: u64
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub on: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub outside: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub outside_able: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub text: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub told: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailHoliday :: pub until: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub addresses: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub colours: BTreeMap<String, String>

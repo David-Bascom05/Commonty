@@ -11,6 +11,7 @@ import { invoke, fail, size, status, toast, when } from "../../app.js";
 import { appSettings, block, section, toggle } from "../appsettings.js";
 import { filterRows } from "./filters.js";
 import { groupRows } from "./groups.js";
+import { holidaySection } from "./holiday.js";
 
 const ask = (action) => invoke("mail", { action });
 
@@ -176,6 +177,6 @@ async function drawn(title, rows) {
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await drawn("Filters", filterRows), await drawn("Groups", groupRows), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await drawn("Filters", filterRows), await drawn("Groups", groupRows), await signature(), holidaySection(section), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
 
 export const screens = { mailSettings };

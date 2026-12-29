@@ -32,6 +32,9 @@ const APP = `(() => {
       ruleSave: a.do === "ruleSave" && (window.__rules = [...window.__rules.filter((r) => r.id !== a.id), { id: a.id ?? "r2", ...a.rule }], { id: a.id ?? "r2" }),
       groups: a.do === "groups" && (window.__groups ??= full() ? [{ id: "g1", name: "Book club", people: ["bob", "carol", "dan"] }, { id: "g2", name: "A group whose name is as long as one may be, sixty of them", people: Array.from({ length: 50 }, (_, i) => "person" + i + "@elsewhere.example") }] : []),
       groupSave: a.do === "groupSave" && (window.__groups = [...window.__groups.filter((g) => g.id !== a.id), { id: a.id ?? "g9", name: a.name, people: a.people }], { ok: true }),
+      holiday: a.do === "holiday" && (window.__holiday ??= { on: false, text: "", from: 0, until: 0, outside: false, told: true, able: true, outsideAble: full() }),
+      holidaySave: a.do === "holidaySave" && (window.__mail.push(a), window.__holiday = { ...window.__holiday, ...a, on: true }),
+      holidayEnd: a.do === "holidayEnd" && (window.__holiday = { ...window.__holiday, on: false }),
       groupDelete: a.do === "groupDelete" && (window.__groups = window.__groups.filter((g) => g.id !== a.id), { ok: true }),
       ruleRemove: a.do === "ruleRemove" && (window.__rules = window.__rules.filter((r) => r.id !== a.id), { ok: true }),
       ruleLook: a.do === "ruleLook" && { count: a.rule.from === "bob" ? 1234 : 0, unsure: a.rule.words ? 3 : 0, entries: a.rule.from === "bob" ? all.slice(0, 5) : [] },
@@ -620,6 +623,23 @@ await look({
       await see(listed(2, "Groups"), "a group is not deleted");
       await undoes();
       await see(listed(3, "Groups"), "Undo does not bring a group back");
+      // the holiday notice: written, over the inbox while it is on, and off again
+      const away = `${rowsOf("Holiday notice")}[0]`, inAway = (name) => p.run(`[...${away}.querySelectorAll("button")].find((b) => b.textContent === "${name}").click()`);
+      await inAway("Write");
+      await see(`document.querySelector(".holiday-form textarea")`, "the holiday notice does not open");
+      await p.run(`(() => { const [from, to] = document.querySelectorAll('.holiday-form input[type="date"]'); window.__to = to.value; to.value = "2020-01-01"; document.querySelector(".holiday-form textarea").value = "Away until Monday.\\nAnn"; document.querySelector(".holiday-form").requestSubmit(); })()`);
+      await see(`document.querySelector(".holiday-form")?.textContent.includes("Before the first day") && !window.__mail.some((a) => a.do === "holidaySave")`, "a notice that ends before it begins is saved");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/holiday-${width}.png`, await p.shot());
+      await p.run(`(() => { document.querySelectorAll('.holiday-form input[type="date"]')[1].value = window.__to; document.querySelector(".holiday-form").requestSubmit(); })()`);
+      await see(`!document.querySelector(".c-popup") && ${away}.textContent.includes("On until") && ${away}.textContent.includes("Away until Monday")`, "the holiday notice is not on");
+      if (await p.run(`(() => { const a = window.__mail.findLast((a) => a.do === "holidaySave"), d = new Date(a.until * 1000); return a.from > Date.now() / 1000 || d.getHours() !== 0 || a.until - Date.now() / 1000 < 7 * 86400; })()`)) found.push("a holiday notice has other days than were picked");
+      await mail();
+      await see(`document.querySelector(".holiday-line:not([hidden])")?.textContent.includes("Holiday notice on until")`, "the inbox does not say that the notice is on");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/holiday-line-${width}.png`, await p.shot());
+      await p.run(`document.querySelector(".holiday-line button").click()`);
+      await see(`document.querySelector(".holiday-line").hidden && !window.__holiday.on`, "the notice is not turned off from the inbox");
+      await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
+      await see(`document.querySelector("c-settings c-row")`, "the settings do not open again");
       // old mail out of a file, and stopped
       const press1 = (name) => p.run(`[...document.querySelectorAll("c-settings c-row button")].find((b) => b.textContent === "${name}").click()`);
       await press1("Choose files");

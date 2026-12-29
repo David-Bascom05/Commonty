@@ -30,6 +30,18 @@ For people you often write to together:
 
 Then type the group's name in **To** and pick it. Its people are filled in, and you can still take one out.
 
+## Holiday notice
+
+While you are away, Commonty can answer for you, also when all your devices are off.
+
+1. Open the menu at the top right and choose "Mail settings".
+2. Under **Holiday notice**, click **Write**.
+3. Pick the **First day** and the **Last day**, type the message and click **Turn on**.
+
+Everyone who writes to your main address is answered once in four days. Mailing lists and automatic mail are not answered. The inbox says while it is on: click **Turn off** to end it early.
+
+The mail service has to read this message to answer with it. It cannot read your mail between members.
+
 ## Signature
 
 1. Open the menu at the top right and choose "Mail settings".

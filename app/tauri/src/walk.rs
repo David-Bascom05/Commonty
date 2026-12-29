@@ -20,6 +20,7 @@ use tauri::Manager;
 static SNOOZED: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
 static STARRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static SIGNED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static AWAY: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 static GROUPED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
 static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -1021,6 +1022,18 @@ fn mail(action: Value) -> Result<Value, String> {
         "signatureSave" => {
             *SIGNED.lock().unwrap() = action["text"].as_str().unwrap_or_default().into();
             Ok(json!({ "ok": true }))
+        }
+        "holiday" | "holidaySave" | "holidayEnd" => {
+            let mut away = AWAY.lock().unwrap();
+            let was = away.take().unwrap_or(json!({ "on": false, "text": "", "from": 0, "until": 0, "outside": false }));
+            let mut now = if action["do"] == "holidaySave" { action.clone() } else { was };
+            match action["do"].as_str() {
+                Some("holidaySave") => now["on"] = json!(true),
+                Some("holidayEnd") => now["on"] = json!(false),
+                _ => {}
+            }
+            (now["told"], now["able"], now["outsideAble"]) = (json!(true), json!(true), json!(true));
+            Ok(away.insert(now).clone())
         }
         "groups" => Ok(json!(*GROUPED.lock().unwrap())),
         "groupSave" => {
@@ -2259,6 +2272,9 @@ fn desktop() -> Vec<Step> {
         s("MailSettingsClear", "__w.click('c-settings c-row button', 'Clear')", "=[...document.querySelectorAll('c-settings c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('c-settings c-row button')].at(-1).disabled"),
         // a group of people, and its name in To
         s("MailGroup", "__w.click('c-settings c-row button', 'New group'); setTimeout(() => { document.querySelector('.group-form input').value = 'Book club'; document.querySelector('.group-form textarea').value = 'bob, carol'; __w.click('.c-popup-foot button', 'Save'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('c-settings c-row .meta')].some((m) => m.textContent === 'bob, carol')"),
+        // a holiday notice, on and off
+        s("MailHoliday", "(() => { const part = [...document.querySelectorAll('c-settings .sect')].find((s) => s.textContent.includes('Holiday notice')); part.querySelector('c-row button').click(); setTimeout(() => { document.querySelector('.holiday-form textarea').value = 'Back on Monday.'; __w.click('.c-popup-foot button', 'Turn on'); }, 500); })()", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('c-settings c-row')].some((r) => r.textContent.includes('On until') && r.textContent.includes('Back on Monday.'))"),
+        s("MailHolidayOff", "__w.click('c-settings c-row button', 'Turn off')", "=![...document.querySelectorAll('c-settings c-row')].some((r) => r.textContent.includes('On until'))"),
         // a signature, written here and under the next new email
         s("MailSignature", "__w.click('c-settings c-row button', 'Write'); setTimeout(() => { document.querySelector('.c-popup textarea').value = 'David\\nHouse 4'; __w.click('.c-popup-foot button', 'Save'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('c-settings c-row .meta')].some((m) => m.textContent === 'David, House 4')"),
         s("MailSigned", "__w.click('c-settings .to button'); setTimeout(() => __w.click('.cmdbar .new button'), 800)", "=document.querySelector('.compose textarea')?.value === '\\n\\nDavid\\nHouse 4'"),

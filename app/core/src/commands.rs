@@ -671,6 +671,12 @@ pub enum Mail {
     /// a new one, or `id` changed
     GroupSave { id: Option<String>, name: String, people: Vec<String> },
     GroupDelete { id: String },
+    /// the holiday notice (`MailHoliday`) as this device has it; with `ask`
+    /// the mail service is told of it and asked first
+    Holiday { #[serde(default)] ask: bool },
+    /// from now on: `from` and `until` in seconds, `outside`: not members alone
+    HolidaySave { text: String, from: u64, until: u64, outside: bool },
+    HolidayEnd,
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
     People,
@@ -986,6 +992,23 @@ pub struct OutsideMail {
 pub struct MailSnooze {
     pub ids: Vec<String>,
     pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHoliday {
+    /// not ended: it may begin later
+    pub on: bool,
+    pub text: String,
+    pub from: u64,
+    pub until: u64,
+    pub outside: bool,
+    /// the mail service has it as it is here
+    pub told: bool,
+    /// whether the mail service knows such notices, and may answer people
+    /// outside: null until it was asked
+    pub able: Option<bool>,
+    pub outside_able: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

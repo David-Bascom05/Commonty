@@ -143,8 +143,11 @@
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
 .text-body c-iconbutton { margin: 10px 0; }
 .text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
-.pick-time { display: flex; gap: 12px; }
-.pick-time c-field { flex: 1; min-width: 0; }
+.holiday-form { display: grid; gap: 16px; }
+.pick-time, .holiday-form .days { display: flex; gap: 12px; }
+.pick-time c-field, .holiday-form .days c-field { flex: 1; min-width: 0; }
+.holiday-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
+.holiday-line[hidden] { display: none; }
 .new-label { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .new-label c-field { width: 100%; }
 /* files held over what is written */
@@ -272,7 +275,7 @@
   .phone-tabs c-tabs { flex: 1; min-width: 0; }
   .mail.narrowed .list-head { display: flex; height: auto; min-height: 52px; background: var(--ground); order: 1; border-bottom: 0; }
   .list-head h1 { white-space: normal; overflow-wrap: anywhere; }
-  .list > c-notice, .not-opened, .pick-rest.of-one { order: 2; }
+  .list > c-notice, .not-opened, .holiday-line, .pick-rest.of-one { order: 2; }
   .items { order: 3; }
   .items { margin-top: 8px; }
   .items .day { display: none; }

@@ -20,6 +20,7 @@ import { folders, ownName } from "./folders.js";
 import { swipes } from "./swipe.js";
 import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
+import { holidayLine } from "./holiday.js";
 import { times, until, within } from "./snooze.js";
 import * as star from "./star.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
@@ -193,6 +194,7 @@ export const mail = {
       screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
       screen.pickRest = el("div", { className: "pick-rest", hidden: true }),
       screen.scoped = el("div", { className: "pick-rest of-one", hidden: true }),
+      screen.away = el("div", { className: "holiday-line", hidden: true }),
       screen.protection, screen.closed, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
@@ -485,6 +487,7 @@ async function read() {
   // (of the messages, so not over the drafts)
   screen.protection.hidden = !l.protectionWarning || view.folder === "drafts";
   screen.protection.text = l.protectionWarning || "";
+  if (view.folder === "inbox") holidayLine(screen.away); else screen.away.hidden = true;
   drawClosed(l.notOpened ?? []);
   // (what left the list is picked no more)
   screen.picked = new Set(pickedOnes().map((e) => e.id));
