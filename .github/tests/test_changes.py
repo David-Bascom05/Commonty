@@ -24,7 +24,7 @@ def run(number, sha=THEN, title="", branch="main", repo=1):
 
 
 class Case(unittest.TestCase):
-    def plan(self, workflow, files=None, runs=(), jobs=None, since=(), before=None, ref=MAIN, event="workflow_dispatch"):
+    def plan(self, workflow, files=None, runs=(), jobs=None, since=(), before=None, ref=MAIN, event="workflow_dispatch", only=""):
         """A run of NOW: a complete one, or of a change to files; runs is
         GitHub's record, jobs each run's {name: conclusion}, since what
         differs from THEN, before what THEN's own run was of"""
@@ -40,7 +40,7 @@ class Case(unittest.TestCase):
         with mock.patch.object(changes, "between", between), mock.patch.object(changes, "gh", gh), \
                 mock.patch.object(changes, "units_of", units_of), mock.patch.object(changes, "git", lambda *a: ""):
             base = BASE if files is not None else ""
-            return changes.plan(workflow, base, NOW, event, QUEUE if base and ref == MAIN and event == "workflow_dispatch" else ref)
+            return changes.plan(workflow, base, NOW, event, QUEUE if base and ref == MAIN and event == "workflow_dispatch" and not only else ref, only)
 
 
 class Desktop(unittest.TestCase):
@@ -510,6 +510,25 @@ class Passed(Case):
         self.assertEqual((asked["git-vm"], asked["mail-vm"]), (["1"], []))
         # and nothing of another workflow
         self.assertFalse(changes.Run(run(1, title="vm by hand git-vm"), "app").counts)
+
+    def test_one_system_by_hand(self):
+        nothing = {"mode": "test", "linux": "", "app_build": "false", "walk": "[]", "platforms": "[]", "lint": "", "android": "false"}
+        passed = {"runs": [run(1)], "jobs": {1: {j: "success" for j in ("linux", "walk", "platforms (windows-latest)", "platforms-lint", "android")}}}
+        all_of = self.plan("app")
+        for files in (None, ["app/device/src/device.rs"], ["docs/design/app.md"]):
+            for ref in (MAIN, "refs/heads/some-branch"):
+                for name, own in changes.ONLY.items():
+                    got = self.plan("app", files, only=name, ref=ref, **passed)
+                    self.assertEqual({k: v for k, v in got.items() if k not in own}, {k: v for k, v in nothing.items() if k not in own}, (name, files))
+                    if name != "windows" and files is None:  # whole, though it passed before
+                        self.assertEqual({k: got[k] for k in own}, {k: all_of[k] for k in own})
+                    if name == "android":
+                        self.assertEqual(got["android"], "true")
+                    if name == "windows":
+                        self.assertEqual([p["os"] for p in json.loads(got["platforms"])], ["windows-latest"])
+                        self.assertIn("commonty-app-device", got["lint"].split())
+        with self.assertRaises(KeyError):
+            self.plan("app", only="macos")
 
     def test_a_run_with_another_title_passes_nothing(self):
         for title in ("vm by hand, what it costs", "vm by hand git-vm twice", "by hand: vm", "vm once", "vm queue/base main", "app"):
