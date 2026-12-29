@@ -519,7 +519,6 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Share { names: Vec<Strin
 crate::files: #[derive(Deserialize)] pub enum Action :: Sheet { ask: Sheet }
 crate::files: #[derive(Deserialize)] pub enum Action :: Star { names: Vec<String>, on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
-crate::files: #[derive(Deserialize)] pub enum Action :: TakeBack { files: Vec<crate::given::Given>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Unbin { space: String, items: Vec<crate::given::Binned> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Uploads {}
@@ -544,14 +543,8 @@ crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Item
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Item :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Item :: pub thing: String
-crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given
-crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub name: String
-crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub size: u64
-crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub thing: String
-crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub time: u64
 crate::given: impl Device
 crate::given: impl Device :: pub fn space_who(&self, items: &[Item], record: &str) -> Result<Value, String>
-crate::given: impl Device :: pub fn take_back(&self, files: &[Given], record: &str) -> Result<Value, String>
 crate::given: pub fn an_apps(name: &str) -> bool
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str

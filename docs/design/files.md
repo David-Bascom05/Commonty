@@ -284,7 +284,8 @@ name. A second one of the same person and minute ends in `, 2`.
 
 `SPACE_WRITES` (`app/device/src/shared.rs`) is off until large spaces keep
 their lists in parts: nothing is put into a space, renamed, moved or
-deleted there, or taken back out of it, from the window, the drive or the terminal, and the window does not offer it.
+deleted there, from the window, the drive or the terminal, and the window does
+not offer it.
 Reading a space, and Who has it, are as they are. Off, each way in is refused
 and keeps nothing for later (`with_space_writes_off_nothing_goes_into_a_space`).
 The rest of this part is how it is once it is on.
@@ -305,24 +306,13 @@ goes with the space's next round, also after a restart.
 - Pages and Projects keep a space's pages and issues in the same service, under
   `.commonty/pages/` and `.commonty/projects/`. Files does not list them (nor
   `.commonty/computers/`, a computer's backups, were they in a space), say
-  who has them, take them back or put anything there (given.rs, `an_apps`;
-  `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
+  who has them, delete them or put anything there (given.rs, `an_apps`;
+  `what_was_given_to_a_shared_space_says_who_has_it`).
 - Delete is there once the device says `bins` in the space's list. It goes to
   that space's Trash, where whoever may write there puts it back
   (shared-content.md, Trash).
-- Take back is not offered: Delete does it. The page shows it once the device
-  says `takesBack`; no device does. What was asked for before still goes.
-- Take back puts in the space's Trash what this person put there, by the signed
-  author of each file, and only the very file that was shown. What others added
-  stays. What someone opened or saved before, they may keep. Cut off, it is
-  kept sealed on this device (`shared/taken`), shown as gone, and goes with a
-  later round.
-  **Open, before `SPACE_WRITES` goes on:** that author is whoever saved the file
-  last, so one who only changed another's file counts as having put it there.
-  Nothing in the entry says who added it first.
-- Nothing new is stored in a space: a file given or taken back is the same
-  edit of its list as in app 0.14. That version shows a given file and opens
-  it, and no longer shows one that was taken back. It offers neither itself.
+- Nothing new is stored in a space: a file given is the same edit of its
+  list as in app 0.14. That version shows it and opens it, and gives none itself.
 - A change saved offline whose file somebody else deleted or renamed by then
   waits, and a line in Files says so in every list, whichever space is open,
   until the person chooses. The device's queue holds it and tells the page:
