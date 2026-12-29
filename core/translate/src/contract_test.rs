@@ -7,6 +7,7 @@ use crate::standin::{Plan, Script, SCRIPT};
 use crate::{Engine, Error, Event, Lang, Talk, Tongue};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const TALK: Talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false };
@@ -384,9 +385,11 @@ fn written_text_is_translated_between_talks() {
     assert_eq!(told, translation);
     assert_eq!(engine.write(Tongue::of("es").unwrap(), "Where is the station?", &mut |_| true).as_deref(), Ok("¿Dónde está la estación?"));
     let events = engine.start(TALK, &thread).unwrap();
-    assert_eq!(engine.write(Lang::En.into(), said, &mut |_| true), Err(Error::Busy));
+    // and in one, whose own words come all the same
+    assert_eq!(engine.write(Lang::En.into(), said, &mut |_| true).as_deref(), Ok(translation));
+    engine.feed(&vec![0; SECOND * 5]);
     engine.stop();
-    drop(events);
+    assert!(events.iter().any(|e| matches!(e, Event::Translated { solid, .. } if solid == translation)));
     assert!(engine.write(Lang::En.into(), said, &mut |_| true).is_ok());
 }
 
@@ -407,4 +410,19 @@ fn a_piece_no_longer_wanted_stops_there_and_gives_the_models_back() {
     assert!(matches!(engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| false), Err(Error::Broke { .. })));
     assert!(begun.elapsed() < Duration::from_secs(30));
     assert_eq!(engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| true), Err(Error::NotLoaded));
+}
+
+#[test]
+fn a_talk_that_ends_leaves_no_written_text_waiting() {
+    let engine = Arc::new(Engine::stand_in(Plan { slow: Duration::from_millis(5), ..Plan::default() }).unwrap());
+    for _ in 0..20 {
+        let _events = engine.start(TALK, &thread).unwrap();
+        let writing = std::thread::spawn({
+            let engine = engine.clone();
+            move || engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| true)
+        });
+        engine.feed(&[0; SECOND / 2]);
+        engine.abandon();
+        assert_eq!(writing.join().unwrap().as_deref(), Ok(SCRIPT[0].1), "it is written after the talk");
+    }
 }

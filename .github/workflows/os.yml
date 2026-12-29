@@ -195,6 +195,10 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # twenty minutes of it, which only its pinned sources change, from main's cache (kept.yml)
+      - uses: ./.github/actions/nix-crates
+        with:
+          what: translate
       - run: >-
           nix build -L --no-link --keep-going
           .#checks.x86_64-linux.translate

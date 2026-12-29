@@ -239,8 +239,7 @@ fn run_issue(a: &[String]) {
     // acme, alice's organisation, with bob a member
     let acme = u.found(&a, &dev("21"), "acme").unwrap();
     let record = u.access_create(&a, &dev("21"), &acme, AccessKind::Work).unwrap();
-    let (_, next) = u.access_state(&record, &a, &dev("21")).unwrap();
-    u.access_change(&record, next, &a, &dev("21"), &json!({"do": "add", "key": hex::encode(public(&bob)), "role": "member"})).unwrap();
+    u.comes_in(&record, (&a, &dev("21")), (&public(&bob), &dev("22")), &json!({"do": "add", "key": hex::encode(public(&bob)), "role": "member"})).unwrap();
     let access = u.access_read(&record, &a, &dev("21")).unwrap().changes;
     // gus may join alice's game server: her invite link, which he takes;
     // the users Worker orders both and signs the ledger with the names key

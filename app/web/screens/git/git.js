@@ -1933,7 +1933,7 @@ function danger(p, host, repo) {
     repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
     el("div", { className: "buttons" }, gone, el("c-button", { variant: "secondary", label: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
   const ask = el("c-button", { variant: "danger", icon: "trash", label: "Delete", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } });
-  return [el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm)];
+  return [el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h3", { text: "Delete this repository" }), ask), confirm)];
 }
 
 function settings(p, host, root) {
@@ -1951,7 +1951,7 @@ function settings(p, host, root) {
     };
     main.append(
       sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
-      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
+      el("div", { className: "settings-page" }, p.section === "rules" ? null : el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
   });
 }
 

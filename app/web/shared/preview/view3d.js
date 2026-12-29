@@ -375,7 +375,7 @@ export function view3d({ gone, turned }) {
     stir();
   }
   let half = [1, 1, 1], fitted = true;
-  const seen = watchSizes(sized);
+  const seen = watchSizes(sized, { press: true });
   seen.observe(canvas);
 
   const go = (to) => {

@@ -154,6 +154,20 @@ const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
 const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(host.includes("//") ? host + path : `https://${host}${path}`); await wait(300); return p; }; // its scripts there
+// A press in the extension's own frame closes that frame, and on a busy machine the driver then
+// waits for good for the answer of a frame that is gone. The press counts as made once such a frame
+// went after it; what it did is for the test to look at, as after any other
+let unanswered = 0;
+const answered = (locator) => {
+  const { click } = locator;
+  locator.click = async function (...how) {
+    let went; const p = this.page(), gone = new Promise((r) => { went = (f) => { if (f.url().startsWith("chrome-extension:")) setTimeout(r, 1500, true); }; });
+    p.on("framedetached", went);
+    const made = click.apply(this, how);
+    made.catch(() => {}); // late, of the frame that is gone
+    try { if (await Promise.race([made, gone]) === true) unanswered++; } finally { p.off("framedetached", went); }
+  };
+};
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
 const noMenu = async (p) => { await wait(500); assert.ok(!menuOf(p), "no menu"); };
@@ -600,6 +614,7 @@ test("a menu under what went back to full screen takes no press", async () => {
   await p.click("#u");
   const box = await (await (await menuUp(p)).frameElement()).boundingBox(); await wait(400);
   await p.evaluate(() => { a.className = "through"; return a.requestFullscreen(); }); await now("a"); await wait(300);
+  assert.ok(!menuOf(p), "the menu is gone");
   for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 60, box.y + 30); await wait(120); }
   assert.deepEqual(await values(p), ["", ""]);
 });
@@ -746,6 +761,52 @@ test("opened_and_filled_only_where_it_is_saved", async () => {
   seen = [];
   const hand = await visit("/slow", "slow.test"); await wait(2000);
   assert.deepEqual([await values(hand), seen], [["", ""], []]);
+});
+
+test("a new login typed in the popup", async () => {
+  await freshCounts();
+  const p = await visit("/", "shop.test"), pop = await popupOver(p);
+  seen = [];
+  await pop.click("#login");
+  assert.equal(await pop.locator("#site").textContent(), "shop.test");
+  await pop.click("#save");
+  assert.match(await pop.locator("#why").textContent(), /^Type a password/);
+  await until(() => pop.locator("#folder").isVisible(), "the person's folders");
+  assert.deepEqual(await pop.locator("#folder option").allTextContents(), ["None", "Family", "House"]);
+  await pop.locator("#folder").selectOption({ label: "House" });
+  await pop.fill("#user", "nia"); await pop.click("#strong");
+  await until(async () => (await pop.locator("#secret").inputValue()).length === 20, "one made");
+  const strong = await pop.locator("#secret").inputValue();
+  assert.equal(await pop.locator("#why").textContent(), "", "what it said is done");
+  if (shots) await pop.screenshot({ path: join(shots, "popup-new.png"), clip: { x: 0, y: 0, width: 400, height: 400 } });
+  assert.deepEqual(kept(), [], "nothing is saved before the press");
+  await pop.click("#save");
+  await until(() => kept().length, "saved");
+  assert.equal(kept()[0], `keep https://shop.test nia ${strong} "shop.test" None`);
+  assert.ok(seen.includes('in folder "f2"'), "in the one picked");
+  await until(async () => await pop.locator("#add").isHidden() && (await pop.locator("#told").textContent()) === "Login saved", "said");
+  assert.equal(await pop.locator("#secret").inputValue(), "", "nothing left in the form");
+  // one that is there is not written over, nor twice
+  await p.goto("https://library.test/");
+  const two = await popupOver(p);
+  for (const [password, says] of [["made-up-ana", /user name already\. Look at it/], ["made-up-other", /user name already\. Change it/]]) {
+    if (await two.locator("#add").isHidden()) await two.click("#login");
+    await two.fill("#user", "ana.moreno"); await two.fill("#secret", password); await two.locator("#secret").press("Enter");
+    await until(async () => says.test(await two.locator("#why").textContent()), String(says));
+  }
+  // one that asks for the PIN: never that this password is saved, and what was typed stays
+  await p.goto("https://safe.test/");
+  const safe = await popupOver(p);
+  await safe.click("#login"); await safe.fill("#user", "sam"); await safe.fill("#secret", "made-up-changed"); await safe.click("#save");
+  await until(async () => (await safe.locator("#why").textContent()) === "There is a login for this user name already. Look at it in Commonty", "where to look");
+  assert.equal(await safe.locator("#secret").inputValue(), "made-up-changed");
+  await safe.close();
+  assert.equal(kept().length, 1);
+  // over no site there is none to save for
+  const none = await ctx.newPage(); await none.goto("about:blank");
+  const three = await popupOver(none);
+  assert.ok(await three.locator("#login").isHidden());
+  for (const x of [pop, two, three, none, p]) await x.close();
 });
 
 test("a password pasted on another site", async () => {
@@ -1216,8 +1277,13 @@ test("the right-click menu", async () => {
   assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
   // known as it is: said, and gone by itself
   await choose(p, "#p", "save");
-  await until(async () => /Already saved/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
-  await until(() => !barOf(p), "the note gone");
+  await until(async () => /for this user name already\. Look at it/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
+  await wait(1500); await until(() => !barOf(p), "the note gone"); // it stays four seconds, to be read
+  // one that asks for the PIN, with another password: the same words, and nothing of it being saved
+  const q = await visit("/", "safe.test"); await type(q, "sam", "made-up-changed");
+  await choose(q, "#p", "save");
+  await until(async () => /for this user name already\. Look at it/.test(await barOf(q)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "where to look, said");
+  await q.close(); await p.bringToFront();
   // from the user name's field too, and only after a press
   await type(p, "ria", "made-up-ria");
   seen = [];
@@ -2092,6 +2158,8 @@ test("what is stored", async () => {
   }
   // and off, nothing is left of it
   await pop.locator("#here").check(); await pop.locator("#kinds input[value=card]").check();
+  // saved before the popup goes, and what it was doing with it
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => !s.notOn && !s.notKinds)), "taken back");
   await pop.close(); await p.close();
   await setSignIn(false);
   assert.deepEqual((await kept(w)).local, {});
@@ -2105,6 +2173,7 @@ try {
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.github.io:443 127.0.0.1:${serverPort}, MAP github.io:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
+  answered(Object.getPrototypeOf(ctx.pages()[0].locator("body")));
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
   // each of the extension's own parts once: what a change to it breaks first
   const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",
@@ -2118,7 +2187,7 @@ try {
     catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 40).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
-  console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}`);
+  console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}${unanswered ? `; ${unanswered} presses closed their frame before the browser answered` : ""}`);
 } finally {
   await ctx?.close();
   child?.stdin.end("end\n");

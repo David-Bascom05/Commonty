@@ -13,6 +13,8 @@ Open **Settings**, then **Organisations**, then your group.
 4. Under **How much**, choose what they can do: **Read**, **Comment**, **Write** or **Manage**, or a role for everything.
 5. Click **Add**.
 
+If you gave them **Everything**, they are invited first and stand on the page as **Invited**. They are in after they click **Accept** and one of your devices is online. **Withdraw** takes the invitation back.
+
 Your [friends](friends.md) are offered under **Username**: click one instead of typing.
 
 ## Roles

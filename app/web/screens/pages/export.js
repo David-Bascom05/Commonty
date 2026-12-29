@@ -8,6 +8,8 @@ import { failure } from "../../kit/failure.js";
 
 const FORMATS = [{ value: "pdf", label: "PDF", line: "To read or print, the same everywhere" }, { value: "html", label: "HTML", line: "A web page, opened by any browser" },
   { value: "markdown", label: "Markdown", line: "Plain text, for another app. Pictures by their names" }];
+// a database: its table, every row and column of it
+const TABLE = [{ value: "csv", label: "CSV", line: "A table for a spreadsheet, with every row and column" }, ...FORMATS.slice(0, 2)];
 // work shorter than this shows nothing: it would only flicker
 const SOON = 500;
 // closes the last "Saved": its Open is for the file saved last, so one stands at a time
@@ -72,9 +74,9 @@ async function pictured(list, sourceOf) {
 
 // ask: the `pages` command; ready(): what is typed is with the app; `inside`:
 // how many pages stand in this one
-export function exportPage(page, { ask, ready, fail, toast, inside, pictureOf, sourceOf }) {
-  let as = "pdf", all = false;
-  const format = el("c-choice", { cols: 1, value: as, options: FORMATS, onchange: (e) => { as = e.detail; } });
+export function exportPage(page, { ask, ready, fail, toast, inside, table = false, pictureOf, sourceOf }) {
+  let as = table ? "csv" : "pdf", all = false;
+  const format = el("c-choice", { cols: 1, value: as, options: table ? TABLE : FORMATS, onchange: (e) => { as = e.detail; } });
   const wrong = el("c-notice", { tone: "warn", hidden: true });
   const open = (what) => () => ask({ do: what }).catch(fail);
   const go = el("c-button", { label: "Export", onclick: async () => {
@@ -87,7 +89,7 @@ export function exportPage(page, { ask, ready, fail, toast, inside, pictureOf, s
       const place = await ask({ do: "export_place", page, format: as });
       if (!place.ok) return;
       timer = setTimeout(() => { go.busy = true; }, SOON);
-      const want = as === "markdown" ? { signs: [], pictures: [] } : await ask({ do: "export_signs", page, format: as, inside: all });
+      const want = ["markdown", "csv"].includes(as) ? { signs: [], pictures: [] } : await ask({ do: "export_signs", page, format: as, inside: all });
       const signs = await drawn(want.signs, pictureOf), pictures = await pictured(want.pictures, sourceOf);
       const lost = want.pictures.length - pictures.length;
       const r = await ask({ do: "export", page, format: as, inside: all, at: place.at, signs, pictures });

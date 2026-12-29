@@ -4,7 +4,9 @@
 //! is david: owner of acme (work) and of a family, with grants only at studio.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
-use commonty_app_org::org::{ask_first, change, spaces, summary_view, view, Names, Read, Records};
+use commonty_accounts::access::Invited;
+use commonty_accounts_worker::invited::{Invitation, Said};
+use commonty_app_org::org::{ask_first, change, invitation_view, with_invited, spaces, summary_view, view, Names, Read, Records};
 use commonty_accounts_core::access::{act, belongs, new_access, Access, Grant, Kind, Op, Rung, Service, Where, Who};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::Role;
@@ -101,7 +103,7 @@ impl Records for Mem {
     fn read(&self, id: &Key) -> Result<Read, String> {
         with(|w| {
             let (_, a, whose) = w.records.iter().find(|(i, _, _)| i == id).ok_or("no such record")?;
-            Ok(Read { access: a.clone(), whose: *whose, next: 0 })
+            Ok(Read { access: a.clone(), whose: *whose, next: 0, unknown: vec![] })
         })
     }
     fn change(&self, id: &Key, _: u64, op: &Value) -> Result<(), String> {
@@ -113,6 +115,30 @@ impl Records for Mem {
             act(a, &DAVID, &op, now(), &[]).map_err(|r| format!("{r:?}"))
         })
     }
+    fn invites(&self) -> Result<bool, String> {
+        Ok(INVITES.load(SeqCst))
+    }
+    fn invite(&self, id: &Key, _: u64, person: &Key, op: &Value) -> Result<(), String> {
+        let i = invitation(*id, *id, *person, DAVID, op);
+        WAITS.lock().unwrap_or_else(|e| e.into_inner()).push(i);
+        Ok(())
+    }
+    fn invited(&self, id: &Key) -> Result<Vec<Invited>, String> {
+        Ok(WAITS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|i| i.record == *id && i.person != DAVID).cloned().collect())
+    }
+    fn withdraw(&self, i: &Invited) -> Result<(), String> {
+        WAITS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x != i);
+        Ok(())
+    }
+}
+
+// a users service with invitations, and those that wait
+static INVITES: AtomicBool = AtomicBool::new(false);
+static WAITS: Mutex<Vec<Invited>> = Mutex::new(Vec::new());
+
+fn invitation(record: Key, whose: Key, person: Key, account: Key, op: &Value) -> Invited {
+    let said = Said { by: String::new(), at: 0, signature: "a7".into() };
+    Invited { record, whose, kind: "work".into(), person, what: Invitation { op: op.to_string(), account: hex::encode(account), said, since: 0, at: now(), yes: None } }
 }
 
 fn name_of(k: &Key) -> Option<String> {
@@ -126,7 +152,7 @@ fn person(u: &str) -> Option<Key> {
 fn shown(id: &Key) -> Result<Value, String> {
     let r = Mem.read(id)?;
     let names = Names { name_of: &name_of, person: &person };
-    Ok(view(id, &name_of(&r.whose).unwrap_or_default(), &r.access, &DAVID, &names))
+    Ok(with_invited(view(id, &name_of(&r.whose).unwrap_or_default(), &r.access, &DAVID, &names), &Mem, id, &names))
 }
 
 static ADDED: AtomicBool = AtomicBool::new(false);
@@ -134,6 +160,12 @@ pub(crate) static ACCEPTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set(value: &Value) {
     if let Some(on) = value["orgAdded"].as_bool() { ADDED.store(on, SeqCst); }
+    if let Some(on) = value["orgInvites"].as_bool() { INVITES.store(on, SeqCst); }
+    // lingyun invites david to theirs, which is in nobody's list yet
+    if value["orgInvited"] == true {
+        let op = json!({ "do": "add", "key": hex::encode(DAVID), "role": "member" });
+        WAITS.lock().unwrap_or_else(|e| e.into_inner()).push(invitation([0xa7; 32], [0xa8; 32], DAVID, LINGYUN, &op));
+    }
     // a person in no family and no organisation yet, and back again
     if let Some(on) = value["orgNone"].as_bool() {
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -183,7 +215,21 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
             let orgs = org(json!({ "do": "list" }), needs_pin)?;
             let mut s = spaces("david", orgs.as_array().map(Vec::as_slice).unwrap_or_default(), None);
             ask_first(&mut s, &|_| ACCEPTED.load(SeqCst));
+            s["invited"] = WAITS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|i| i.person == DAVID)
+                .map(|i| invitation_view(i, "workshop", name_of(&LINGYUN))).collect();
             Ok(s)
+        }
+        Org::Answer { shown, yes, .. } => {
+            let mut all = WAITS.lock().unwrap_or_else(|e| e.into_inner());
+            if !all.iter().any(|i| i.person == DAVID && i.what.said.signature == *shown) {
+                return Err("that is not the invitation the page showed".into());
+            }
+            if *yes {
+                for i in all.iter_mut().filter(|i| i.person == DAVID) { i.what.yes = Some(i.what.said.clone()); }
+            } else {
+                all.retain(|i| i.person != DAVID);
+            }
+            Ok(Value::Null)
         }
         Org::Found { name, kind } => {
             if with(|w| w.names.iter().any(|(_, n, _)| n == name)) {
@@ -226,6 +272,17 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgAccepted", "__w.click('.org-list .sect .act', 'Accept')",
      "=document.querySelectorAll('.org-list .sect').length > 0 && ![...document.querySelectorAll('.org-list h2')].some((h) => h.textContent === 'Invitations')"),
     ("OrgAcceptedHome", "__w.click('c-header .home')", "=document.querySelector('.home-page') && !document.querySelector('.home-page').textContent.includes('You were added to')"),
+    // one lingyun invites david to: on Home, answered in Settings, and said yes
+    // to it waits to be taken in; a no ends it
+    ("OrgInvited", "__w.world({ orgInvited: true }).then(() => import('./space.js')).then((m) => m.loadSpaces())",
+     "=[...document.querySelectorAll('.home-page .home-check')].some((n) => n.textContent.includes('lingyun invites you to workshop.'))"),
+    ("OrgInvitation", "__w.click('.home-page .home-check button', 'Answer')",
+     "=(() => { const s = document.querySelector('.org-list .sect'); return s?.querySelector('h2').textContent === 'Invitations' && s.querySelector('c-row .title .text').textContent === 'workshop' && s.textContent.includes('From lingyun') && [...s.querySelectorAll('.act')].map((b) => b.textContent).join() === 'Accept,Decline' && ![...document.querySelectorAll('.org-list .sect')].slice(1).some((x) => x.textContent.includes('workshop')); })()"),
+    ("OrgInvitationAccepted", "__w.click('.org-list .sect .act', 'Accept')",
+     "=(() => { const s = document.querySelector('.org-list .sect'); return s?.textContent.includes('Accepted') && s.textContent.includes('You are in once lingyun is online') && [...s.querySelectorAll('.act')].map((b) => b.textContent).join() === 'Decline'; })()"),
+    ("OrgInvitationDeclined", "__w.click('.org-list .sect .act', 'Decline'); setTimeout(() => document.querySelector('.org-list .sect .act.danger').click(), 300)",
+     "=document.querySelectorAll('.org-list .sect').length > 0 && ![...document.querySelectorAll('.org-list h2')].some((h) => h.textContent === 'Invitations')"),
+    ("OrgInvitationHome", "__w.click('c-header .home')", "=document.querySelector('.home-page') && !document.querySelector('.home-page').textContent.includes('invites you to')"),
     ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
      "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'ourfamily,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
     ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",
@@ -244,6 +301,12 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgAddPerson", "__w.click('c-settings .to button'); setTimeout(() => __w.click('c-button button', 'Add a person'), 400)", "c-field#org-username"),
     // friends are offered before anything is typed; sam, a friend too, is in it already
     ("OrgOffers", "", "=[...document.querySelectorAll('.org-flow .people-offers .pname')].map((n) => n.textContent).join() === 'cleo'"),
+    // a users service with invitations: tom is invited, and in nothing yet
+    ("OrgPersonInvited", "__w.world({ orgInvites: true }).then(() => { __w.type('#org-username input', 'tom'); __w.click('.org-flow c-choice .opt', 'Everything'); setTimeout(() => { __w.click('.org-flow c-choice .opt', 'Member'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Add'); }, 300); })",
+     "=(() => { const r = [...document.querySelectorAll('.org-tab c-row')].find((x) => x.querySelector('.title .text')?.textContent === 'tom'); return r?.textContent.includes('Invited') && r.textContent.includes('Member') && [...r.querySelectorAll('.act')].map((b) => b.textContent).join() === 'Withdraw'; })()"),
+    ("OrgInviteWithdrawn", "(() => { const r = () => [...document.querySelectorAll('.org-tab c-row')].find((x) => x.querySelector('.title .text')?.textContent === 'tom'); r().querySelector('.act').click(); setTimeout(() => r().querySelector('.act.danger').click(), 300); })()",
+     "=document.querySelector('.org-tab c-row') && ![...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'tom')"),
+    ("OrgAddAgain", "__w.world({ orgInvites: false }).then(() => __w.click('c-button button', 'Add a person'))", "c-field#org-username"),
     ("OrgPersonAdded", "__w.type('#org-username input', 'tom'); __w.click('.org-flow c-choice .opt', 'Everything'); setTimeout(() => { __w.click('.org-flow c-choice .opt', 'Member'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Add'); }, 300)",
      "=[...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'tom')"),
     ("OrgNewTeam", "__w.click('c-button button', 'New team')", "c-field#team-name"),

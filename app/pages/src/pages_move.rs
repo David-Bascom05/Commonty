@@ -62,6 +62,7 @@ impl Pages {
                     let mut b = b.clone();
                     b.props.insert("depth".into(), deep);
                     b.props.remove("column");
+                    b.props.remove(COLWIDTH);
                     if let Some(n) = n { b.props.insert("column".into(), json!(n)); }
                     copy::write(d, &[b], None, |p| Some(p.to_string()))?;
                     let new = d.blocks().last().ok_or("no such block")?.id.clone();
@@ -119,6 +120,7 @@ impl Pages {
             let n = was - least;
             b.props.insert("depth".into(), json!(n));
             b.props.remove("column");
+            b.props.remove(COLWIDTH);
         }
         self.kept = Some(Kept { section, blocks, lent });
         Ok(())

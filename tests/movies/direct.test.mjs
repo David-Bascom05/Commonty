@@ -19,16 +19,17 @@ const soon = () => new Promise((ok) => setTimeout(ok, 0));
 // a film whose pictures begin 1000 of 15360 ticks after 0, as its edit list says
 const lagging = { edits: [{ segment_duration: 0, media_time: 1024 }], timescale: 15360, samples: [{ cts: 1024, duration: 512, timescale: 15360 }] };
 
-function world(t, { edits, timescale = 24, samples = [], closed = false } = {}) {
+function world(t, { edits, timescale = 24, samples = [], closed = false, whole = false } = {}) {
   const log = [];
   // the window's buffer. It says that an update is over (`updating`) a moment
   // before it tells of it (`updateend`): `over` and `tell` are those two steps
   class Buffer extends EventTarget {
     updating = false; cut = [];
     get buffered() { return { length: 1, start: () => 0, end: () => 100 }; }
-    appendBuffer(piece) { assert.ok(!this.updating); this.updating = true; this.piece = piece; log.push(`append ${piece}`); }
-    remove(from, to) { assert.ok(!this.updating); this.updating = true; this.piece = null; log.push(to === Infinity ? "remove all" : "remove"); }
+    appendBuffer(piece) { assert.ok(!this.updating); if (source.readyState === "ended") source.readyState = "open"; this.updating = true; this.piece = piece; log.push(`append ${piece}`); }
+    remove(from, to) { assert.ok(!this.updating); if (source.readyState === "ended") source.readyState = "open"; this.updating = true; this.piece = null; log.push(to === Infinity ? "remove all" : "remove"); }
     abort() {
+      must("abort");
       log.push("abort");
       if (!this.updating) return;
       assert.ok(this.piece, "a removal cannot be aborted");
@@ -41,24 +42,49 @@ function world(t, { edits, timescale = 24, samples = [], closed = false } = {}) 
   const sb = new Buffer();
   // (as the window's: it takes these only while it is open)
   const must = (what) => { if (source.readyState !== "open") throw new DOMException(`${what}: the source is ${source.readyState}`, "InvalidStateError"); };
-  const source = Object.assign(new EventTarget(), { readyState: closed ? "closed" : "open", addSourceBuffer: () => { must("addSourceBuffer"); return sb; } });
+  const source = Object.assign(new EventTarget(), { readyState: closed ? "closed" : "open", addSourceBuffer: () => { must("addSourceBuffer"); return sb; },
+    endOfStream() { must("endOfStream"); assert.ok(!sb.updating); log.push("the end"); this.readyState = "ended"; } });
   Object.defineProperty(source, "duration", { set: () => must("duration") });
   const video = Object.assign(new EventTarget(), { currentTime: 0, seeking: false });
   const track = { id: 1, codec: "avc1.640028", type: "video", timescale, nb_samples: 240, duration: 10 * timescale, edits };
   const info = { videoTracks: [track], duration: 240, timescale: 24 };
   const file = { appendBuffer() { log.push("read"); this.onReady(info); return 10; }, setSegmentOptions() {}, initializeSegmentation: () => [{ user: sb, buffer: "head" }], getTrackSamplesInfo: () => samples, getTrackById: (id) => id, getTrackDuration: () => 1000,
     seekTrack: (at) => { log.push(`seek ${at.toFixed(4)}`); return { offset: 0, time: at }; },
-    releaseUsedSamples() {}, start() {}, stop() {}, seek: (at) => ({ offset: 0, time: at }) };
+    releaseUsedSamples() {}, start() {}, stop() {}, flush() {}, seek: (at) => ({ offset: 0, time: at }) };
   const names = ["lagOf", "sooner", "createFile", "NEAR", "edgeAt", "endsBy", "joined", "withoutLeading", "leads", "turn", "early", "taken", "fetch", "window", "MediaSource", "release", "CHUNK", "AHEAD", "BEHIND", "MP4BoxBuffer"];
   const engine = { isTypeSupported: () => true };
   const make = new Function(...names, `${code}; return player;`);
   // (its bytes never come: the pieces are given by hand)
-  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, closed ? new Map([["film", Promise.resolve({ status: 206, range: "bytes 0-9/1000", ab: new ArrayBuffer(10) })]]) : new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, { fromArrayBuffer: (ab) => ab })(video, source, "film");
+  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, closed || whole ? new Map([["film", Promise.resolve({ status: 206, range: `bytes 0-9/${whole ? 10 : 1000}`, ab: new ArrayBuffer(10) })]]) : new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, { fromArrayBuffer: (ab) => ab })(video, source, "film");
   const stop = p.start((why) => log.push(`cannot ${why}`));
   t.after(stop);
-  if (!closed) { file.onReady(info); sb.done(); }
+  if (!closed && !whole) { file.onReady(info); sb.done(); }
   return { source, sb, video, log, piece: (name) => file.onSegment(1, sb, name, 1) };
 }
+
+// Seen in the window, 2026-12-29: an episode whose subtitles last longer than
+// its picture stood at its last picture, the wheel turning, for good
+test("once a film's last piece is taken the window is told that nothing more comes, and a jump back plays on", async (t) => {
+  const w = world(t, { whole: true });
+  await soon();
+  w.piece("the last");
+  assert.ok(!w.log.includes("the end"), "a piece still waits");
+  w.sb.done(); w.sb.done();
+  await soon();
+  assert.equal(w.log.at(-1), "the end", w.log.join(", "));
+  // what has played long ago stays: letting it go would open the film again
+  w.video.currentTime = 60;
+  w.video.dispatchEvent(new Event("timeupdate"));
+  assert.equal(w.log.at(-1), "the end");
+  // a jump to where the window holds nothing
+  w.video.currentTime = 150;
+  w.video.dispatchEvent(new Event("seeking"));
+  assert.equal(w.log.at(-1), "remove all");
+  w.piece("150 s");
+  w.sb.done();
+  assert.deepEqual(w.log.slice(-2), ["abort", "append 150 s"], w.log.join(", "));
+  assert.ok(!w.log.some((x) => x.startsWith("cannot")), w.log.join(", "));
+});
 
 // Seen in the window, 2026-12-26: an H.264 film stood for good at 67 s with
 // 66.083 to 66.125 held, the first picture of a piece of two seconds

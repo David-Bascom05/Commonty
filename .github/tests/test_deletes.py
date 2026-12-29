@@ -75,6 +75,11 @@ MAY = {
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/held.rs": {
+        "this storage had it and a box has it since, or it was deleted there; with the disk nearly full, storage alone has it": "let_stored_go",
+        "the person deletes it: the second copy storage has goes too": "held_let_go",
+        "the person let it go while it went from here into storage: its kept file is missing from a folder that reads, with the app still unlocked": "give_once",
+    },
     "app/device/src/on_tv.rs": {
         "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
         "a copy of a picture the TV's list no longer names": "keep_only",
@@ -126,6 +131,8 @@ MAY = {
     },
     "app/mail/src/mail.rs": {"the boxes hold the message and the inbox safely; not known is no": "take_in_mail"},
     # the opened messages kept on this device (a cache: each is in storage too)
+    # how far a picked file of old mail was read, on this device alone
+    "app/mail/src/old_files.rs": {SPENT: "gone"},
     "app/mail/src/opened.rs": {OWN: "drop keep remove shelf", ASKED: "clear"},
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
@@ -164,6 +171,7 @@ MAY = {
     "core/accounts/worker/src/glue.rs": {CARRIES: "store"},
     "core/accounts/worker/src/guestbook.rs": {"an invite or a grant the guest book no longer has": "guests_settle"},
     "core/accounts/worker/src/held.rs": {"the ask is no longer waiting and its link has expired": "held_prune"},
+    "core/accounts/worker/src/invited.rs": {"an invitation answered, withdrawn or past its 30 days, or of an account or a record that is gone": "invited uninvite"},
     "core/accounts/worker/src/mailside.rs": {SPENT: "mail_answered"},
     "core/accounts/worker/src/mls.rs": {"past what a group's log keeps": "evict_for", SPENT: "post"},
     "core/accounts/worker/src/orgs.rs": {SPENT: "post"},
@@ -215,6 +223,11 @@ MAY = {
         CARRIES: "remove",
         SPENT: "hints_store oidc_table",
         "a record the kept state no longer names": "gc",
+    },
+    "core/drive/src/space.rs": {"the old name in a space, at the version the person moved, once its bytes are there under the new one; changed since, both stay": "rename"},
+    "core/drive/src/stage.rs": {
+        ASKED: "record",
+        "a deletion a person made in the folder, sent for the version they saw; changed since, it stays": "call",
     },
     "core/feed/src/local.rs": {OWN: "listen"},
     "core/games/box/src/lib.rs": {OWN: "copy_pieces take_out"},
@@ -274,6 +287,9 @@ MAY = {
     "core/movies/store/src/lib.rs": {
         "its days in Trash, on a library read just now": "purge",
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
+    },
+    "core/movies/store/src/outlived.rs": {
+        "a record another device had deleted, seen in a view of storage at most a day old: out of its Trash and changed since by the app alone, or its film's file known to be deleted too; a file only not listed, or a record not read, keeps it": "settle",
     },
     "core/music/store/src/lib.rs": {
         ASKED: "clear_history",
@@ -352,6 +368,8 @@ MAY = {
         "a copy sealed for one TV: the list before named it and the new one, on this box, does not": "tidy",
         "a copy sealed for one TV, which the Worker has as removed": "clear_shelf",
     },
+    "core/storage/sim/src/remote.rs": {"the simulator's files, in memory": "delete"},
+    "core/storage/sim/src/shared.rs": {"the simulator's files, in memory": "own_delete"},
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
     "core/storage/store/src/adding/tv.rs": {SPENT: "withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
@@ -427,6 +445,7 @@ MAY = {
     "core/storage/store/src/retention_rpc.rs": {CARRIES: "dispatch", OWN: "serve"},
     "core/storage/store/src/round.rs": {CARRIES: "delete"},
     "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
+    "core/storage/store/src/sent.rs": {"the calls noted there have their answers: the folder's own rename or deletion, known by the listing read since": "clear"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
     "core/voice/src/models.rs": {ASKED: "choose"},

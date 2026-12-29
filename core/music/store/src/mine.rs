@@ -437,8 +437,7 @@ pub struct Settings {
     pub download_cap: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_cap: Option<u64>,
-    /// MusicBrainz, the Cover Art Archive and LRCLIB are asked: once the
-    /// person says so
+    /// LRCLIB is asked for lyrics, once the person says so (covers: `Covers`)
     #[serde(default)]
     pub lookups: bool,
     #[serde(default)]
@@ -456,4 +455,21 @@ impl Settings {
     /// Whether the services are asked: what nobody ever chose (an earlier
     /// default said on) is off
     pub fn looks_up(&self) -> bool { self.lookups && self.changed > 0 }
+}
+
+/// The person's answer whether MusicBrainz and the Cover Art Archive are
+/// asked for covers (`music/p/covers`). Beside the settings and not in them:
+/// an app from before the question writes those without it. No record: not
+/// answered, and nothing is asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Covers {
+    pub on: bool,
+    pub changed: i64,
+}
+
+impl Covers {
+    /// The later answer; of two in one moment, no
+    pub fn merge(&self, other: &Covers) -> Covers {
+        if (self.changed, !self.on) >= (other.changed, !other.on) { self.clone() } else { other.clone() }
+    }
 }

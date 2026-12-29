@@ -14,8 +14,14 @@ fn layers() -> usize {
     if std::env::var_os("COMMONTY_TEST_GPU").is_some() { 999 } else { 0 }
 }
 
+/// By one thread: half the work four make of it, which wait for each other after every step, and sooner done beside other tests
 fn open(ctx: usize) -> Llama {
-    Llama::open(&chat_model(), ctx, layers(), 4).unwrap()
+    by(1, ctx)
+}
+
+/// `threads` as in the app, where that is what a test is about
+fn by(threads: usize, ctx: usize) -> Llama {
+    Llama::open(&chat_model(), ctx, layers(), threads).unwrap()
 }
 
 fn say(l: &mut Llama, m: &[(&str, &str)], most: usize) -> (String, commonty_ai_engine::Answered, usize) {
@@ -27,7 +33,7 @@ fn say(l: &mut Llama, m: &[(&str, &str)], most: usize) -> (String, commonty_ai_e
 #[test]
 fn an_answer_is_told_piece_by_piece() {
     let _one = alone();
-    let (text, a, pieces) = say(&mut open(1024), &[("user", "Count from one to twenty in words.")], 40);
+    let (text, a, pieces) = say(&mut by(4, 1024), &[("user", "Count from one to twenty in words.")], 40);
     assert!(pieces > 10, "{pieces} pieces: {text:?}");
     assert!(a.output as usize >= pieces);
 }
@@ -35,20 +41,20 @@ fn an_answer_is_told_piece_by_piece() {
 #[test]
 fn the_next_message_is_read_on_from_the_last_and_answers_the_same_as_from_the_start() {
     let _one = alone();
-    let mut l = open(2048);
+    let mut l = by(4, 2048);
     let (first, a, _) = say(&mut l, &[("system", "You are brief."), ("user", "Name a colour.")], 24);
     assert_eq!(a.reused, 0);
     let next = [("system", "You are brief."), ("user", "Name a colour."), ("assistant", first.as_str()), ("user", "Another one.")];
     let (on, b, _) = say(&mut l, &next, 24);
     assert_eq!(b.reused, a.prompt + a.output, "everything read and written before, and nothing of it again");
-    let (fresh, c, _) = say(&mut open(2048), &next, 24);
+    let (fresh, c, _) = say(&mut by(4, 2048), &next, 24);
     assert_eq!(c.reused, 0);
     assert_eq!(on, fresh);
     // the question changed: not a word of the other conversation is left
     let edited = [("system", "You are brief."), ("user", "Name a fruit.")];
     let (again, d, _) = say(&mut l, &edited, 24);
     assert_eq!(d.reused, 0);
-    assert_eq!(again, say(&mut open(2048), &edited, 24).0);
+    assert_eq!(again, say(&mut by(4, 2048), &edited, 24).0);
 }
 
 #[test]
@@ -68,7 +74,7 @@ fn an_answer_cut_short_goes_on_where_it_stopped() {
 #[test]
 fn stop_is_heard_while_a_long_question_is_read_and_between_words() {
     let _one = alone();
-    let mut l = open(4096);
+    let mut l = by(4, 4096);
     let long = "The boat left the harbour early. ".repeat(200);
     let mut asked = 0;
     let a = l.answer(&[("user", &long)], 50, LIKELIEST, &mut |_| { asked += 1; asked < 3 }).unwrap();

@@ -1654,12 +1654,15 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "blake3",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
  "commonty-ai",
  "commonty-ai-device",
  "commonty-ai-runtime",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-pdf",
+ "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -2069,6 +2072,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-pages-core",
  "commonty-pages-engine",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-web",
@@ -2528,6 +2532,21 @@ dependencies = [
  "commonty-monty-api",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-drive"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-storage",
+ "commonty-storage-core",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3326,6 +3345,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-sim"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [
@@ -3425,6 +3448,19 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+]
+
+[[package]]
+name = "commonty-storage-sim"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-drive",
+ "commonty-sim",
+ "commonty-storage",
+ "commonty-storage-core",
+ "tempfile",
 ]
 
 [[package]]

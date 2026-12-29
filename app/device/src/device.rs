@@ -1035,6 +1035,7 @@ impl Device {
         let _ = self.session();
         // Photos' and Movies' (hooks.rs)
         crate::hooks::keep_keys(self);
+        crate::held::give_all(self);
         self.uploads_go_on();
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
@@ -1508,6 +1509,7 @@ impl Device {
         if !services.is_empty() {
             apps.extend(&services);
             crate::hooks::synced(self, &apps);
+            crate::held::give_all(self);
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
@@ -1969,6 +1971,41 @@ impl Device {
         done.map(|_| ())
         // for lack of room outside a step (the copy it reads ahead)
         .map_err(|e| self.write_failed(e))
+    }
+
+    /// `take_file` for one a person waits for, as far as nothing else has the
+    /// client: None once it is saved, else what was read of it, and it is for
+    /// the caller to keep that and the rest (held.rs)
+    pub(crate) fn take_file_now(&self, by: &'static str, name: &str, reader: &mut dyn std::io::Read) -> Result<Option<commonty_storage::client::SoFar>, String> {
+        use commonty_storage::client::{take_reader_so_far, SoFar, TakeStep};
+        let (sitting, began) = (self.sitting(), std::time::Instant::now());
+        let busy = std::cell::Cell::new(false);
+        let mut held = |step: &mut TakeStep<'_>| {
+            // a long one lets the others go first, and is kept while they do
+            let gives_way = began.elapsed() >= BEHIND && {
+                let inner = self.inner();
+                inner.writers + inner.syncs > 0
+            };
+            let done = if gives_way { Ok(None) } else {
+                self.change_at_once(Some(by), |c| {
+                    if sitting.is_none() || self.sitting() != sitting {
+                        return Err("locked".into());
+                    }
+                    step(c).map_err(|e| self.write_failed(e))
+                })
+            };
+            let refused = commonty_storage::Error::Refused;
+            done.map_err(refused)?.ok_or_else(|| {
+                busy.set(true);
+                refused("the storage is not free".into())
+            })
+        };
+        let mut so_far = SoFar::default();
+        match take_reader_so_far(name, reader, &mut held, &mut so_far) {
+            Ok(_) => Ok(None),
+            Err(_) if busy.get() => Ok(Some(so_far)),
+            Err(e) => Err(self.write_failed(e)),
+        }
     }
 
     // Kept beside the catalog it is about, after that one was saved: never

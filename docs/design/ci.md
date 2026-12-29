@@ -1280,7 +1280,9 @@ the Workers with buckets, Projects and the app's states; and all others, every n
 check among them. Cold, one machine took an hour, most of it our own crates, which
 each of these checks builds with features of its own. Friends whole takes its test
 program from `testPrograms` (`core/rust.nix`): our crates quickly made and once each,
-the outside ones as they ship. A derivation's name is a hash of all it is made from, so
+the outside ones as they ship; the released storage beside today's, and the box's
+image scripts, take their programs from `quick` (the same file), made the same way. The AI engine's C++ is a build of its own (`engine`,
+the same file), which each build of its crate links, the shipped one too. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
 built itself as an artifact a part. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
@@ -1440,7 +1442,9 @@ index's.
 ### One build a job
 
 A job chooses its packages once (`.github/app-build.sh`), so cargo works out
-one set of features and nothing is built twice. The app's jobs take every
+one set of features and nothing is built twice; every build of the app's
+jobs is in the tests' profile, or our crates are compiled again for the other.
+The app's jobs take every
 outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
 stable rustc). That rustc is the one `rust-toolchain.toml` names, for every job
@@ -1574,10 +1578,12 @@ hash of its machines: GitHub's record of that step is its result, whatever its
 neighbours do. A test whose cases need nothing of each other lists them
 (`parts`): each is a step of its own.
 
-No job takes anything another one built, but three slow parts that only
+No job takes anything another one built, but some slow parts: three that only
 `flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
 `tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
-it does the outside crates of the flake's checks, each a derivation of its own.
+it does the outside crates of the flake's checks, each a derivation of its own,
+the AI engine's C and C++, which few of the changes to its crates touch, and
+the ONNX Runtime of the translator's library for phones.
 All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 

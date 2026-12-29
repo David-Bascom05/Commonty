@@ -145,6 +145,33 @@ fn fifty_thousand_real_messages() {
     timed("archive a hundred", || ask(ann, json!({ "do": "markAll", "ids": (10..110).map(id).collect::<Vec<_>>(), "archived": true })));
     timed("inbox after it", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
     timed("label one", || ask(ann, json!({ "do": "label", "ids": [id(4)], "label": "bills", "on": true })));
+    // the person's folders, their filters and the Trash
+    let half: Vec<&str> = ids.iter().copied().step_by(2).collect();
+    timed("a folder made", || ask(ann, json!({ "do": "folderMake", "name": "Work", "within": null })));
+    timed("half of all moved into it", || ask(ann, json!({ "do": "move", "moves": [{ "ids": half, "to": "Work" }] })));
+    timed("one moved into it", || ask(ann, json!({ "do": "move", "moves": [{ "ids": [id(5)], "to": "Work" }] })));
+    timed("it is opened", || ask(ann, json!({ "do": "list", "filter": { "folder": "Work", "limit": 100 } })));
+    timed("it is renamed", || ask(ann, json!({ "do": "folderRename", "folder": "Work", "name": "Office" })));
+    let gone = timed("it is deleted", || ask(ann, json!({ "do": "folderRemove", "folder": "Office" })));
+    ask(ann, json!({ "do": "folderMake", "name": "Office", "within": null }));
+    timed("and back by Undo", || ask(ann, json!({ "do": "move", "moves": gone["was"] })));
+    let rule = |more: Value| {
+        let mut r = json!({ "from": null, "to": null, "subject": null, "words": null, "file": false, "folder": null, "archive": false, "label": null, "read": false, "notSpam": false, "trash": false });
+        r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        r
+    };
+    for (what, more) in [("from somebody", json!({ "from": "s7@example.net" })), ("a word in the subject", json!({ "subject": "garden" })), ("a word anywhere", json!({ "words": "harbor" })), ("another word", json!({ "words": "zyzzyvd" }))] {
+        let l = timed(&format!("a filter looked at: {what}"), || ask(ann, json!({ "do": "ruleLook", "rule": rule(more) })));
+        println!("  {} match, {} unsure", l["count"], l["unsure"]);
+    }
+    let labels = rule(json!({ "words": "garden", "label": "green" }));
+    timed("a filter saved", || ask(ann, json!({ "do": "ruleSave", "id": null, "rule": labels })));
+    timed("and done with the mail here", || ask(ann, json!({ "do": "ruleRun", "rule": labels })));
+    timed("half of all into the Trash", || ask(ann, json!({ "do": "markAll", "ids": half, "trashed": true })));
+    timed("the Trash", || ask(ann, json!({ "do": "list", "filter": { "trash": true, "limit": 100 } })));
+    timed("a search in the Trash", || ask(ann, json!({ "do": "list", "filter": { "trash": true, "text": "garden", "limit": 100 } })));
+    timed("one put back", || ask(ann, json!({ "do": "markAll", "ids": [half[0]], "trashed": false })));
+    timed("all put back", || ask(ann, json!({ "do": "markAll", "ids": half, "trashed": false })));
     timed("new mail: the first look, none there", || ask(ann, json!({ "do": "takeIn" })));
     timed("new mail: a second look, none there", || ask(ann, json!({ "do": "takeIn" })));
 

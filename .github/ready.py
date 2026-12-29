@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ spec.loader.exec_module(windows)
 
 ANDROID = "aarch64-linux-android"
 APP = changes.DIRS["commonty-app"]
+BROWSERS = ("chromium", "chromium-browser", "google-chrome", "/opt/pw-browsers/chromium")
 
 
 def android(tmp, files=()):
@@ -55,8 +57,12 @@ def checks(files, tmp="/tmp"):
     if any_of("Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock"):
         beside.append(("Cargo.nix", ["nix", "--extra-experimental-features", "nix-command flakes", "build", "-L", "--no-link",
                                      f".#checks.{platform.machine()}-linux.cargo-nix"], {}))
-    if changes.needs(files, ["app/web"]):
+    if changes.needs(files, ["app/web", "tests/window/widths.mjs"]):
         beside.append(("the pages' tests", ["bash", "-c", "cd app/web && find . -name '*.test.mjs' -print0 | xargs -0 node --test"], {}))
+        # a settings page that asks what the check's made-up app does not know
+        # turned a group red four times. Without a browser here CI alone says it
+        if browser := next((b for b in map(shutil.which, BROWSERS) if b), None):
+            beside.append(("every app's settings", ["node", "tests/window/widths.mjs", "app/web", browser, "--quick"], {}))
     cargo = []
     rust = [f for f in files if f.endswith((".rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"))]
     if names := windows.touched(files):

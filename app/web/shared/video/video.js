@@ -140,7 +140,7 @@ function player(video, source, url, sound = 0) {
   const within = (b, t) => { for (let i = 0; i < b.length; i++) if (b.start(i) <= t + NEAR && t < b.end(i)) return true; return false; };
   // each track's SourceBuffer takes its segments one after another
   const feed = (sb) => {
-    if (sb.updating || !sb.queue.length || source.readyState !== "open") return;
+    if (sb.updating || !sb.queue.length || source.readyState === "closed") return;
     // a jump just made and not told of yet (seeking): what is queued is for the
     // place left, and the window would take it for the picture it waits for
     if (video.seeking && video.currentTime !== toldOf && !within(sb.buffered, video.currentTime)) return;
@@ -154,6 +154,13 @@ function player(video, source, url, sound = 0) {
     // then cut off after its first picture, and never read again
     if (sb.resets) { sb.resets = false; sb.abort(); }
     try { sb.appendBuffer(sb.queue.shift()); } catch (e) { fail(String(e)); }
+  };
+  // The film is read and the window has all of it: it is told so, and plays to
+  // its last picture. (It waited there for good for what never came, where
+  // the file says it lasts longer than its picture does: subtitles past it)
+  const ends = () => {
+    if (!ready || stopped || next < total || source.readyState !== "open" || buffers.some((sb) => sb.updating || sb.queue.length)) return;
+    source.endOfStream();
   };
   // how far the reading has come. (What the buffers hold does not say: with
   // the sound there from an earlier jump and the picture not, the reading
@@ -211,6 +218,7 @@ function player(video, source, url, sound = 0) {
       if (end >= total && next >= total) {
         file.flush();
         for (const sb of buffers) feed(sb);
+        ends();
         // read to its end and still no movie in it
         if (!ready) { fetching = false; fail("the file does not read as a video"); return; }
       }
@@ -280,6 +288,7 @@ function player(video, source, url, sound = 0) {
           if (stopped) return;
           atFirstFrame();
           feed(sb);
+          ends();
         });
         sb.addEventListener("error", () => fail("the window refused part of the video"));
         buffers.push(sb);
@@ -343,7 +352,11 @@ function player(video, source, url, sound = 0) {
       // after a jump back, and waited there for good. While it removes, which
       // no abort may end, before the next piece (feed)
       if (sb.removing) sb.resets = true;
-      else if (source.readyState === "open") {
+      // told that the film is over, the window aborts nothing until a removal
+      // or a piece opens it again
+      else if (source.readyState === "ended") {
+        if (sb.buffered.length) { sb.remove(0, Infinity); sb.removing = sb.resets = true; }
+      } else if (source.readyState === "open") {
         sb.abort();
         // The place is read anew, and what the window still held of it goes
         // first: given over pictures it plays from, the new ones left its
@@ -374,13 +387,14 @@ function player(video, source, url, sound = 0) {
     file.stop();
     for (const sb of buffers) {
       while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true }));
-      if (stopped || source.readyState !== "open") return;
+      if (stopped || source.readyState === "closed") return;
       if (sb.buffered.length) { if (openGroups) sb.remove(0, Infinity); else sb.remove(Math.max(0, t - 1), t + 1); sb.removing = true; while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); }
     }
   };
   // what has played long ago leaves the window's memory
   const trim = () => {
     for (const sb of buffers) {
+      if (source.readyState === "ended") break; // nothing more comes that needs the room
       if (sb.updating || !sb.buffered.length) continue;
       const from = sb.buffered.start(0), to = video.currentTime - BEHIND;
       if (to > from + 1) { try { sb.remove(from, to); sb.removing = true; } catch { /* a remove is only tidying */ } }
