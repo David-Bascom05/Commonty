@@ -507,6 +507,25 @@ async function movies() {
   await o.until("document.querySelector('.lk-none')", "that it cannot be played");
   check("and still saved", await o.run("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Download')"));
   await o.close();
+
+  // a season: its episodes in order, each with its own subtitles
+  const episode = (name) => [name, film, { length: 40_000, sound: "vorbis" }];
+  const season = await link({ title: "Harbour Lights, season 2", kind: "movies", items: [episode("S02E01.webm"), episode("S02E02 A.webm"), ["S02E02 A.de.vtt", vtt, { language: "de" }],
+    episode("S02E02 A.B.webm"), ["S02E02 A.B.fr.vtt", vtt, { language: "fr" }], ["S02E02 A.B.fr (2).vtt", vtt, { language: "fr" }], episode("S02E10 Last.webm")] });
+  links.set(season.id, season);
+  const e = await open(season.hash, { width: 390, height: 780 });
+  await e.until("document.querySelectorAll('.lk-open').length === 4", "the episodes, and no subtitles among them");
+  check("in order, with how long they are", (await e.run("[...document.querySelectorAll('.lk-open')].map((r) => r.textContent).join()")) === "S02E010:40,S02E02 A.B0:40,S02E02 A0:40,S02E10 Last0:40", await e.run("[...document.querySelectorAll('.lk-open')].map((r) => r.textContent).join()"));
+  check("and how many", (await words(e)).includes("4 episodes"));
+  await shot(e, "season");
+  await press(e, "document.querySelectorAll('.lk-open')[2]");
+  await e.until("document.querySelector('.lk-stage video')?.readyState >= 1 && document.querySelector('.lk-stage track')", "an episode with its subtitles");
+  check("and only its own", (await e.run("[...document.querySelectorAll('track')].map((t) => t.srclang).join()")) === "de");
+  await press(e, "document.querySelector('[aria-label=Previous]')");
+  await e.until("document.querySelector('.lk-bar .name').textContent === 'S02E02 A.B' && document.querySelectorAll('.lk-stage track').length === 2", "the one before, with both of its own");
+  check("they are that one's", (await e.run("[...document.querySelectorAll('track')].map((t) => t.srclang).join()")) === "fr,fr");
+  check("one of four", (await words(e)).includes("2 of 4"));
+  await e.close();
 }
 
 // ---- photos

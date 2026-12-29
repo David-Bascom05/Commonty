@@ -52,7 +52,7 @@ const howAdded = (l) => {
   return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
 };
 
-const holds = (l) => (l.times ? "opens once" : l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : l.app === "movies" ? "film" : files(l.files));
+const holds = (l) => (l.times ? "opens once" : l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : l.app === "movies" ? (l.from?.[0]?.startsWith("show/") ? "season" : "film") : files(l.files));
 export const about = (l) => (l.state === "opened" ? stateOf(l) : [holds(l), l.times ? null : size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · "));
 
 export function endLink(l, ended) {

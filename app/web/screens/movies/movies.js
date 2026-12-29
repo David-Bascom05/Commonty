@@ -324,6 +324,8 @@ async function openTitle(id, at, quiet = false) {
   else if (art(t.poster)) top.append(el("img", { src: art(t.poster), alt: "", decoding: "sync", className: "blur" }));
   const length = !show && (next?.ms || p?.of) ? minutes(next?.ms ? next.ms / 1000 : p.of) : null;
   const meta = [t.year, show ? `${t.count} episode${t.count === 1 ? "" : "s"}` : length, next?.quality, t.rating ? `${"★".repeat(t.rating)} yours` : null].filter(Boolean);
+  const links = linking && !lib?.space?.shared;
+  const link = (what) => { linksWith({ invoke, fail, size, when, go }); linkPopup("movies", [what]); };
   const outline = (text, onclick) => el("button", { type: "button", className: "mv-btn outline", text, onclick });
   const primary = next ? el("button", { type: "button", className: "mv-btn white", onclick: () => play(t, next, true) },
     icon("play", 16), show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play") : null;
@@ -333,7 +335,7 @@ async function openTitle(id, at, quiet = false) {
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
-    linking && !show && next && !lib?.space?.shared ? outline("Copy link", () => { linksWith({ invoke, fail, size, when, go }); linkPopup("movies", [`film/${t.id}`]); }) : null,
+    links && !show && next ? outline("Copy link", () => link(`film/${t.id}`)) : null,
     may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),
@@ -349,7 +351,10 @@ async function openTitle(id, at, quiet = false) {
   if (show) {
     const list = el("ul", { className: "mv-eps" });
     const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
+    // of the season that is shown
+    const share = links && r.seasons.length ? outline("", () => link(`show/${t.id}/${share.dataset.n}`)) : null;
     const season = (n) => {
+      if (share) { share.dataset.n = String(n); share.textContent = `Copy link to season ${n}`; }
       for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
       list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
         const q = v.place;
@@ -368,7 +373,7 @@ async function openTitle(id, at, quiet = false) {
     };
     for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
     seasons.hidden = r.seasons.length < 2;
-    card.append(el("div", { className: "mv-t-eps" }, seasons, list));
+    card.append(el("div", { className: "mv-t-eps" }, el("div", { className: "mv-eps-top" }, seasons, share), list));
     requestAnimationFrame(() => season(next?.season ?? r.seasons[0] ?? 1));
   }
   ribbon = el("div", { className: "mv-layer mv-ribbon-wrap" }, el("div", { className: "mv-veil", onclick: closeRibbon }), card);

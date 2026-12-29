@@ -66,6 +66,7 @@ fn a_film_opens_as_it_was_added_and_tells_nothing_of_who_watched_it() {
 
     // what is no film has none
     assert!(d.links(&serde_json::from_value(json!({ "do": "make", "app": "movies", "from": ["film/none"] })).unwrap()).is_err());
+    assert!(d.links(&serde_json::from_value(json!({ "do": "make", "app": "movies", "from": [format!("show/{id}/1")] })).unwrap()).is_err(), "a film is no season");
 
     // another device that never showed Movies knows as well what it is, and
     // what is done there reaches the link
@@ -81,6 +82,61 @@ fn a_film_opens_as_it_was_added_and_tells_nothing_of_who_watched_it() {
     movies(&w.phone, json!({ "do": "trash", "id": id }));
     until("a film in Trash is shown to nobody", || {
         w.phone.links_now();
+        opened(w.site, &address, None).map_or(Some(()), |(now, _)| now.items.is_empty().then_some(()))
+    });
+    d.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn a_season_opens_in_order_and_gives_no_other_season_and_nothing_of_tmdb() {
+    crate::register();
+    let w = world();
+    let d = &w.ann;
+    let folder = w.tmp.path().join("Harbour Lights");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut files = Vec::new();
+    for (name, said) in [("S01E01 First.mp4", None), ("S02E10 Last.mp4", None), ("S02E02 Low Tide.mp4", Some("Ebbe")), ("S02E01.mp4", None)] {
+        let mut bytes = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+        bytes.extend(name.bytes().cycle().take(5000));
+        let file = folder.join(format!("Harbour Lights {name}"));
+        std::fs::write(&file, &bytes).unwrap();
+        if let Some(said) = said {
+            std::fs::write(file.with_extension("de.srt"), format!("1\n00:00:01,000 --> 00:00:02,000\n{said}\n")).unwrap();
+        }
+        files.push((name, bytes));
+    }
+    d.movies_import_picked(vec![folder], true).unwrap();
+    d.movies_import_run(&json!({ "titles": [{ "at": 0 }] })).unwrap();
+    let id = movies(d, json!({ "do": "open" }))["shows"][0].as_str().unwrap().to_string();
+    {
+        let lib = library_now(d).unwrap();
+        let store = d.movies_reader("me");
+        let store: &dyn Blobs = store.as_ref();
+        let found = serde_json::from_value(json!({ "looked": commonty_app_device::device::now(), "found": { "tmdb": 1, "title": "Harbour Lights", "year": 2024, "overview": "What TMDB says" } })).unwrap();
+        lib.write().unwrap().set_details(store, &id, found).unwrap();
+    }
+    sync(d);
+
+    let link_id = ask(d, json!({ "do": "make", "app": "movies", "from": [format!("show/{id}/2")] }))["made"].as_str().unwrap().to_string();
+    let address = ready(d, &link_id)["address"].as_str().unwrap().to_string();
+    let (shown, got) = opened(w.site, &address, None).unwrap();
+    assert_eq!((shown.kind.as_str(), shown.title.as_str()), ("movies", "Harbour Lights, season 2"));
+    assert_eq!(shown.items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["S02E01.mp4", "S02E02 Low Tide.mp4", "S02E02 Low Tide.de.vtt", "S02E10 Last.mp4"]);
+    for (name, bytes) in &files[1..] {
+        assert!(&got[*name] == bytes, "{name} is not what was added");
+    }
+    assert!(String::from_utf8_lossy(&got["S02E02 Low Tide.de.vtt"]).contains("Ebbe"));
+    assert_eq!(got.len(), 4, "{:?}", got.keys());
+    let told = serde_json::to_string(&shown.items.iter().map(|i| (&i.name, &i.about)).collect::<Vec<_>>()).unwrap();
+    assert!(![id.as_str(), "First", "TMDB"].iter().any(|s| told.contains(s)), "{told}");
+    for from in [format!("film/{id}"), format!("show/{id}"), format!("show/{id}/x")] {
+        assert!(d.links(&serde_json::from_value(json!({ "do": "make", "app": "movies", "from": [from] })).unwrap()).is_err());
+    }
+
+    movies(d, json!({ "do": "trash", "id": id }));
+    until("a show in Trash is shown to nobody", || {
+        d.links_now();
         opened(w.site, &address, None).map_or(Some(()), |(now, _)| now.items.is_empty().then_some(()))
     });
     d.lock(Why::Asked);

@@ -1,11 +1,14 @@
 ---
-title: Send a film with a link
-description: Let someone who has no Commonty watch or download a film of yours.
+title: Send a film or a season with a link
+description: Let someone who has no Commonty watch or download a film or a season of yours.
 ---
 
 1. Click a film's poster.
 2. Click **Copy link**.
 3. Paste the link into a message.
+
+For a show, choose a season first. **Copy link** beside the seasons then sends
+that one. An episode you add to that season later comes into the link too.
 
 A film takes a while to send. In the window that opens you see how far it is,
 and you can set an end date or a password. The film is stored a second time for
