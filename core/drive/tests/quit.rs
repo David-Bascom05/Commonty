@@ -245,6 +245,30 @@ fn threat_what_was_sent_and_not_made_is_made_after_the_quit() {
 }
 
 #[test]
+fn threat_of_two_changes_sent_for_one_file_only_the_last_is_made_after_the_quit() {
+    // put off, renamed to another name, and put off again as the program ends
+    let mut w = World::new(&[("a.txt", "one")]);
+    w.renames("a.txt", "b.txt");
+    let (mut log, _) = w.quits(1, false);
+    w.renames("a.txt", "c.txt");
+    let (more, keep) = w.quits(1, false);
+    log.extend(more);
+    assert_eq!(w.starts(&log, keep).again.len(), 1);
+    w.holds(&[("c.txt", "one")]);
+
+    // its last name another file's by then: it stays
+    let mut w = World::new(&[("a.txt", "one")]);
+    w.renames("a.txt", "b.txt");
+    let (mut log, _) = w.quits(1, false);
+    w.renames("a.txt", "c.txt");
+    let (more, keep) = w.quits(1, false);
+    log.extend(more);
+    w.c.put("c.txt", b"another's").unwrap();
+    assert!(w.starts(&log, keep).again.is_empty());
+    w.holds(&[("a.txt", "one"), ("c.txt", "another's")]);
+}
+
+#[test]
 fn what_was_not_sent_is_forgotten() {
     let mut w = World::new(&[("a.txt", "one"), ("c.txt", "two")]);
     w.renames("a.txt", "b.txt");

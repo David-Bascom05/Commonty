@@ -97,6 +97,15 @@ struct Sent<'a> {
 }
 
 impl Sent<'_> {
+    // the place this call takes its file or folder from, where it was sent
+    fn leaves(&self) -> Option<&Spot> {
+        match self.op {
+            Op::Rename { from, .. } | Op::RenameFolder { from, .. } => Some(from),
+            Op::Delete { at, .. } => Some(at),
+            _ => None,
+        }
+        .filter(|_| self.own || !self.makes.is_empty())
+    }
     // the version a file at `was` was renamed to by this call: its old name
     // is deleted and the new one made in one go
     fn moved(&self, was: VersionId) -> Option<VersionId> {
@@ -145,6 +154,10 @@ pub fn after(log: &[Entry], saves: Vec<Kept>, own: &dyn DriveStore, tree: &Tree)
     let mut left = Left { saves, ..Left::default() };
     for call in read(log, own) {
         let first = call.makes.first().and_then(|m| m.version);
+        // sent for the same file again since: only the last counts
+        if let Some(from) = call.leaves() {
+            left.again.retain(|a| !matches!(&a.change, Event::Renamed { from: Target::Store(s), .. } | Event::Deleted { at: Target::Store(s) } if s == from));
+        }
         match call.op {
             Op::Put { at: s, stage, .. } if call.own => {
                 // which bytes that version has, storage tells as it is given again
