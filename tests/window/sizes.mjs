@@ -88,6 +88,25 @@ await Promise.all([[1280, 800], [1000, 640], [390, 844]].map(async ([width, heig
     const wrong = await p.run("window.__errors.splice(0)");
     for (const w of new Set(wrong)) failed.push(`${width}x${height}, ${slow} times slower: ${w} (${wrong.filter((x) => x === w).length} times)`);
   }
+  // a terminal made narrower: its lines are cut to the new width in the frame
+  // after the size was told, not one later, where a person saw them run past
+  // the edge and the walk's layout check (walk_layout.js) found them there
+  await p.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  const over = await p.run(`(async () => {
+    const { Terminal } = await import("./shared/terminal/view.js"), frame = () => new Promise((r) => requestAnimationFrame(r));
+    const t = new Terminal({}), box = document.createElement("div");
+    box.style.cssText = "position: fixed; inset: 0 auto auto 0; width: 360px; height: 200px";
+    box.append(t.el); document.body.append(box);
+    for (let i = 0; i < 6; i++) await frame();
+    await t.write(new TextEncoder().encode("a line as long as the terminal is wide, and longer than that"));
+    for (let i = 0; i < 6; i++) await frame();
+    const past = () => [...box.querySelectorAll(".line")].filter((l) => [...l.children].some((s) => s.getBoundingClientRect().right > l.getBoundingClientRect().right + 1.5)).length;
+    const out = [box.querySelectorAll(".line span").length ? past() : "nothing drawn"];
+    for (const w of [220, 330, 180]) { box.style.width = w + "px"; await frame(); await frame(); out.push(past()); }
+    t.close(); box.remove();
+    return JSON.stringify(out);
+  })()`);
+  if (over !== "[0,0,0,0]") failed.push(`${width}x${height}: lines past a terminal's edge two frames after its size changed, at its first and three later sizes: ${over}`);
 }));
 for (const f of failed) console.error(`NOT SO: ${f}`);
 if (!failed.length) console.log(`${STOPS.length} pages on a quick and a slowed machine, in windows whose size changes: sizes are told without an error`);
