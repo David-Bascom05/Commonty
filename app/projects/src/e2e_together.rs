@@ -403,3 +403,18 @@ fn the_inbox_and_a_notice_say_what_came_since_the_last_sitting() {
     assert_eq!((told.title.as_str(), told.text.as_str()), ("ann assigned you HM-1", "Paint the door"));
     assert_eq!(inbox(&p.ravi), ["assigned Paint the door"]);
 }
+
+// a round behind the window begins with the first and ends after the second
+#[test]
+fn teams_made_one_after_the_other_all_reach_the_others() {
+    let p = people("member");
+    let names = ["House", "Garden", "Boat", "Shed"];
+    for (name, prefix) in names.iter().zip(["HM", "GD", "BT", "SH"]) {
+        ask(&p.ann, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": p.family }));
+    }
+    for d in [&p.ann, &p.ravi, &p.ann, &p.ravi] {
+        round(d);
+    }
+    let there: Vec<Value> = teams(&p.ravi).iter().map(|t| t["name"].clone()).collect();
+    assert!(names.iter().all(|n| there.contains(&json!(n))), "{there:?}");
+}
