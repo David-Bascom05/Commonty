@@ -250,6 +250,7 @@ fn trash_is_freed_only_after_a_week_by_both_clocks() {
     let t = w.title.clone();
     let (b, m) = &mut w.devices[0];
     m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     let out = 200 + 30 * DAY;
     assert_eq!(m.purge(b, out).unwrap(), 1);
     assert!(m.library().videos.is_empty() && m.library().titles.is_empty());
@@ -275,6 +276,7 @@ fn a_file_added_elsewhere_to_a_film_in_trash_goes_with_it() {
     let (mut w, second) = added_apart(10 * DAY);
     let t = w.title.clone();
     let (b, m) = &mut w.devices[0];
+    m.see_trash(10 * DAY).unwrap();
     assert_eq!(m.purge(b, 200 + 30 * DAY).unwrap(), 1, "the first file");
     assert_eq!(m.library().videos.keys().collect::<Vec<_>>(), [&second], "the second has days left");
     assert!(m.library().titles[&t].trashed.is_some());
@@ -317,6 +319,7 @@ fn added_apart(at: i64) -> (World, String) {
     w.look(1);
     let (b, m) = &mut w.devices[0];
     m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     let (b, m) = &mut w.devices[1];
     let parsed = parse("Charade (1963) 1080p.mp4");
     let a = Adding { name: "Charade (1963) 1080p.mp4".into(), size: 5, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year, parsed, container: "mp4".into(), tracks: vec![], duration_ms: 1, subtitles: vec![], unread: vec![] };
@@ -334,6 +337,7 @@ fn a_film_restored_on_another_device_keeps_its_files() {
     let (t, v) = (w.title.clone(), w.video.clone());
     let (b, m) = &mut w.devices[0];
     m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     w.sync();
     w.look(1);
     // one empties Trash while the other, apart, restores
@@ -357,6 +361,7 @@ fn a_record_that_cannot_be_read_is_kept_and_nothing_is_freed() {
     let (t, v) = (w.title.clone(), w.video.clone());
     let (b, m) = &mut w.devices[0];
     m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     m.purge(b, 200 + 30 * DAY).unwrap();
     b.put(&format!("movies/v/{v}"), b"half a rec").unwrap();
     m.purge(b, 200 + 40 * DAY).unwrap();
@@ -441,6 +446,7 @@ fn a_field_of_a_later_version_is_kept_by_a_change() {
     let (b, m) = &mut w.devices[1];
     m.change_title(b, &t, |x| x.name = "Another".into()).unwrap();
     m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     for name in &names {
         let r = read(&w.devices[1].0, name);
         assert_eq!((r["later"]["set"][1].as_i64(), r["trashed"].as_i64()), (Some(2), Some(200)), "{name}");
@@ -497,6 +503,7 @@ fn a_film_deleted_elsewhere_comes_back_for_a_persons_change_alone() {
             w.look(1);
             let (b, m) = &mut w.devices[0];
             m.trash(b, &t, 200).unwrap();
+            m.see_trash(200).unwrap();
             if what == "out of Trash" { w.sync(); w.look(1); }
             let (b, m) = &mut w.devices[0];
             m.purge(b, out).unwrap();
@@ -559,6 +566,7 @@ fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
     w.look(1);
     let (b, m) = &mut w.devices[0];
     m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
     m.purge(b, 200 + 30 * DAY).unwrap();
     let (b, m) = &mut w.devices[1];
     m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
@@ -579,6 +587,7 @@ fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
         w.look(1);
         let (b, m) = &mut w.devices[0];
         m.trash(b, &t, 200).unwrap();
+        m.see_trash(200).unwrap();
         m.purge(b, 200 + 30 * DAY).unwrap();
         let (b, m) = &mut w.devices[1];
         if of_the_video {
@@ -598,4 +607,60 @@ fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
         let lib = w.look(1);
         assert!(lib.titles.contains_key(&t) && lib.videos.contains_key(&v), "once all of it is read, the video changed: {of_the_video}");
     }
+}
+
+// Put in Trash on a tablet that is then away for 40 days, or whose clock is far
+// behind: for the other device it came only now, and it has all its days there.
+// Nor does the tablet itself go by the time it was away, or by its old clock
+#[test]
+fn a_film_trashed_on_a_device_that_was_away_has_all_its_days_here() {
+    for (what, pressed) in [("away for 40 days", 200), ("its clock behind", 200 - 3000 * DAY)] {
+        for looks in [0, 1] {
+            let case = format!("{what}, device {looks} cleans up");
+            let mut w = world();
+            let t = w.title.clone();
+            w.look(1);
+            let now = 200 + 40 * DAY;
+            let (b, m) = &mut w.devices[1];
+            *b.1.lock().unwrap() = None;
+            m.trash(b, &t, pressed).unwrap();
+            *b.1.lock().unwrap() = Some(0);
+            // renamed on the other meanwhile
+            let (b, m) = &mut w.devices[0];
+            m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
+            w.sync();
+            let (b, m) = &mut w.devices[looks];
+            assert_eq!(m.purge(b, now).unwrap(), 0, "{case}: seen just now");
+            assert_eq!(m.purge(b, now + 30 * DAY - 1).unwrap(), 0, "{case}");
+            assert!(m.library().titles.contains_key(&t) && m.library().videos.len() == 1, "{case}");
+            assert!(b.list("movies/marks").unwrap().is_empty(), "{case}: nothing marked to be freed");
+            assert_eq!(m.purge(b, now + 30 * DAY).unwrap(), 1, "{case}: its days are up");
+            m.purge(b, now + 36 * DAY).unwrap();
+            assert_eq!(w.originals(), 1, "{case}");
+        }
+    }
+}
+
+// Out of Trash and in again: its days begin again, though the clock that wrote
+// the second time was behind; and a clock that was ahead keeps nothing for good
+#[test]
+fn days_in_trash_begin_again_and_a_clock_set_right_counts() {
+    let mut w = world();
+    let t = w.title.clone();
+    let (b, m) = &mut w.devices[0];
+    m.trash(b, &t, 200).unwrap();
+    m.see_trash(200).unwrap();
+    m.restore(b, &t).unwrap();
+    m.trash(b, &t, 100).unwrap();
+    assert_eq!(m.purge(b, 200 + 30 * DAY).unwrap(), 0);
+    m.see_trash(9000 * DAY).unwrap();
+    assert_eq!(m.purge(b, 200 + 60 * DAY).unwrap(), 1);
+
+    let mut w = world();
+    let t = w.title.clone();
+    let (b, m) = &mut w.devices[0];
+    m.trash(b, &t, 200).unwrap();
+    m.see_trash(9000 * DAY).unwrap();
+    assert_eq!(m.purge(b, 200 + DAY).unwrap(), 0);
+    assert_eq!(m.purge(b, 200 + 31 * DAY).unwrap(), 1);
 }

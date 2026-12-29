@@ -81,6 +81,10 @@ only opaque, padded objects.
   by the same freeing pass as Photos (marks, a week's grace, references
   counted again just before). A file another device added to a title already
   in Trash goes with the title, its days counted from when it was added.
+  The days must be up by the record and since this device first saw it in
+  Trash, by its own clock and after hearing from the boxes: one put there on a
+  device that was away for weeks, or whose clock is behind, has all its days
+  for everybody else (`a_film_trashed_on_a_device_that_was_away_has_all_its_days_here`).
 
 Kept on the device, sealed under its own key as Photos does: the library's
 index, every title's details, every poster and backdrop at the sizes drawn,

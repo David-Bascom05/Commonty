@@ -88,6 +88,7 @@ crate: impl Movies :: pub fn records(&self) -> &Records
 crate: impl Movies :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String>
 crate: impl Movies :: pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String>
 crate: impl Movies :: pub fn say_gone(&mut self, names: Vec<String>) -> Result<(), String>
+crate: impl Movies :: pub fn see_trash(&mut self, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn send_unsent(&mut self, mine: &Mine) -> Result<usize, String>
 crate: impl Movies :: pub fn sent(&mut self, title: &str, r: &Record) -> Result<(), String>
 crate: impl Movies :: pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String>

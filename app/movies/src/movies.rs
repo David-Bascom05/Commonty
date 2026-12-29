@@ -472,6 +472,7 @@ impl MoviesExt for Device {
                 // a shared library nobody has added to yet has no namespace: nothing to read
                 let read = self.with_movies(&space, false, |b, mine| {
                     refresh(&o, b, mine)?;
+                    see_trash(self, &o);
                     fetch_art(&o, b);
                     // videos added before tracks were read at import
                     let found = o.lib.read().unwrap_or_else(|e| e.into_inner()).probe_unread(b, 20);
@@ -1199,6 +1200,14 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
         commonty_movies_store::Range::Here(bytes, total) => Ok((bytes, total)),
         commonty_movies_store::Range::Stored { name, at, len, total } => Ok((b.get_range(&name, at, len)?, total)),
     }
+}
+
+// What is in Trash is seen by this device from now on: only once the boxes were
+// heard from, for a clock that is wrong is put right by then
+pub(crate) fn see_trash(device: &Device, o: &Opened) {
+    if device.view_age().is_none_or(|a| a as i64 > commonty_movies_store::LAG) { return; }
+    let seen = o.lib.write().unwrap_or_else(|e| e.into_inner()).see_trash(commonty_app_device::device::now() as i64);
+    if let Err(e) = seen { eprintln!("movies: Trash is looked at again: {e}"); }
 }
 
 // The library read from storage with nothing held, then taken in; read

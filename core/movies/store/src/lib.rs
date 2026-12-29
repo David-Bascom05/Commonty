@@ -162,6 +162,10 @@ struct Local {
     // free a file is on this clock too (photos' library.rs)
     #[serde(default)]
     marked: BTreeMap<String, i64>,
+    // when this device first saw each title and file in Trash, by its own
+    // clock, with the time in the record: moved there anew, it is seen anew
+    #[serde(default)]
+    trash_seen: BTreeMap<String, (i64, i64)>,
     // records an older version kept, without what it did not know of them: each
     // is read once more, and until then stands as it is, its stamp the version
     // a change is made on. None: an older version wrote this
@@ -1292,7 +1296,36 @@ impl Movies {
         Ok(whole)
     }
 
-    /// Files whose time in Trash is up leave the library, read again from
+    /// What is in Trash now is noted as seen by this device at `now`, and its
+    /// days begin here no earlier: one moved there on a device that was away,
+    /// or whose clock is behind, came only just now for the people here. For a
+    /// caller that has heard from the boxes.
+    pub fn see_trash(&mut self, now: i64) -> Result<(), String> {
+        let lib = &self.local.lib;
+        let titles = lib.titles.values().filter_map(|t| Some((title_name(&t.id), t.trashed?)));
+        let there: BTreeMap<String, i64> = titles.chain(lib.videos.values().filter_map(|v| Some((video_name(&v.id), lib.trashed_since(v)?)))).collect();
+        let seen: BTreeMap<String, (i64, i64)> = there.into_iter().map(|(name, at)| {
+            // first seen later than now: this clock was ahead
+            let first = self.local.trash_seen.get(&name).filter(|(of, _)| *of == at).map_or(now, |(_, first)| now.min(*first));
+            (name, (at, first))
+        }).collect();
+        if seen == self.local.trash_seen { return Ok(()); }
+        self.local.trash_seen = seen;
+        self.save()
+    }
+
+    // whether its days in Trash are up, by the record and since it was seen there
+    fn days_up(&self, name: &str, at: Option<i64>, now: i64) -> bool {
+        let limit = i64::from(self.trash_days()) * 86_400;
+        let seen = self.local.trash_seen.get(name);
+        at.is_some_and(|at| now.saturating_sub(at) >= limit && seen.is_some_and(|(of, first)| *of == at && now.saturating_sub(*first) >= limit))
+    }
+    fn expired(&self, now: i64) -> Vec<&Video> {
+        let lib = &self.local.lib;
+        lib.expired(now, self.trash_days()).into_iter().filter(|v| self.days_up(&video_name(&v.id), lib.trashed_since(v), now)).collect()
+    }
+
+    /// Files whose time in Trash is up, here too (`see_trash`), leave the library, read again from
     /// storage first. Their originals and subtitles are only marked then, and
     /// freed at a later call, at least GRACE (7 days) on, if storage read
     /// again still has nothing referring to them: a restore made meanwhile on
@@ -1300,12 +1333,12 @@ impl Movies {
     pub fn purge(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
         Self::writable(b)?;
         let mut whole = self.catch_up(b)?;
-        let days = self.trash_days();
+        self.see_trash(now)?;
         // a file that goes only because its title is in Trash: storage is read
         // once more, so the title is read after the file (a restore writes the
         // title first), and it stays if any record could not be read
-        if self.local.lib.expired(now, days).iter().any(|v| v.trashed.is_none()) { whole = self.catch_up(b)? && whole; }
-        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().filter(|v| whole || v.trashed.is_some()).cloned().collect();
+        if self.expired(now).iter().any(|v| v.trashed.is_none()) { whole = self.catch_up(b)? && whole; }
+        let gone: Vec<Video> = self.expired(now).into_iter().filter(|v| whole || v.trashed.is_some()).cloned().collect();
         let mut marks = BTreeMap::new();
         for v in &gone {
             for name in std::iter::once(&v.content).chain(&v.copy).map(|c| original(c)).chain(v.subtitles.iter().map(|s| s.1.clone())) {
@@ -1323,7 +1356,7 @@ impl Movies {
             self.freed.insert(video_name(&v.id));
             self.local.lib.videos.remove(&v.id);
         }
-        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
+        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| self.days_up(&title_name(&t.id), t.trashed, now) && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
         for t in &empty { b.delete(&title_name(t))?; self.freed.insert(title_name(t)); self.local.lib.titles.remove(t); }
         self.free(b, now)?;
         self.save()?;
