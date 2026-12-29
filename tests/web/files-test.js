@@ -926,6 +926,43 @@ tests["what is deleted in a space is in that space's Trash, and comes back"] = a
   } finally { own = true; delete device.more.bin; delete device.more.unbin; await pickSpace(null); go("files"); doing.list = list; doing.trash = trashed; }
 };
 
+tests["a file moves to another space once it is asked"] = async () => {
+  const { pickSpace, loadSpaces } = await import("/space.js"), { go } = await import("/app.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, a = "7".repeat(64), t = (name) => ({ namespace: a, name, size: 5, time: now }), org = answers.org;
+  let there = [t("trip/a.txt"), t("plan.txt")], say;
+  answers.org = (x) => { const r = org(x); return x.action.do === "spaces" ? { ...r, spaces: [...r.spaces, { id: "c1", title: "garden", kind: "family", sections: ["files"], adds: true }, { id: "c2", title: "looks", kind: "family", sections: ["files"], adds: false }] } : r; };
+  doing.list = () => ({ things: there, folders: [], renames: true, bins: true });
+  device.more.acrossReaders = () => new Promise((d) => { say = d; });
+  device.more.across = ({ items }) => { there = there.filter((x) => !items.some((i) => x.name.startsWith(i.name))); return { undo: { do: "acrossBack", ids: ["f1"] } }; };
+  device.more.acrossBack = () => { there = [t("trip/a.txt"), t("plan.txt")]; return {}; };
+  const begin = async (id) => {
+    say = null; device.asked = []; click(id);
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const entry = () => all(".c-menu button").find((x) => x.textContent === "Move to garden");
+    await until("the menu", entry);
+    check("only where one may add, and not to itself", all(".c-menu button").filter((x) => x.textContent.startsWith("Move to ")).length === 1);
+    entry().click(); await until("the question", () => document.querySelector(".c-popup") && say);
+  };
+  const yes = () => document.querySelector(".c-popup .c-btn.primary"), who = () => all(".c-popup .fs-who").map((w) => w.textContent).join("|");
+  const did = (what) => device.asked.filter((x) => x.do === what);
+  try {
+    await loadSpaces(); await pickSpace("b1"); go("files"); await until("the space's files", () => names().join() === "trip,plan.txt");
+    await begin("trip"); yes().click(); await frame();
+    check("nothing goes before it is known who reads it", yes().disabled && !did("across").length);
+    say({ to: [{ name: "trip", readers: ["sam", "ann"], change: ["sam"] }] }); await until("the readers", () => !yes().disabled);
+    check("who", who() === "trip|Can open and change: sam|Can only open: ann|Here it goes to Trash, once it is there.", who());
+    yes().click(); await until("gone", () => names().join() === "plan.txt" && did("across").length === 1);
+    check("by its item, from here to there", JSON.stringify(did("across")[0]) === JSON.stringify({ do: "across", space: "b1", items: [{ thing: a, name: "trip/" }], to: "c1" }), did("across"));
+    await until("undo", () => !document.querySelector(".fs-foot").hidden); key("z", { ctrlKey: true });
+    await until("back", () => names().join() === "trip,plan.txt" && did("acrossBack")[0]?.ids.join() === "f1");
+    await begin(`${a}/plan.txt`); say({ to: [], unknown: true }); await until("no connection", () => !yes().disabled);
+    check("not known is said", who() === "Whoever can open files in garden can open it. Who that is, is not known without a connection.|Here it goes to Trash, once it is there.", who());
+    document.querySelector(".c-popup .c-btn.quiet").click(); await frame();
+    check("let be, nothing goes", !did("across").length);
+  } finally { doing.list = list; answers.org = org; for (const x of ["acrossReaders", "across", "acrossBack"]) delete device.more[x]; await loadSpaces(); await pickSpace(null); go("files"); }
+};
+
 tests["a save whose file somebody deleted or renamed is shown, and goes where the person says"] = async () => {
   const store = await import("/screens/files/store.js"), { go } = await import("/app.js");
   await fresh(["a.txt"]);

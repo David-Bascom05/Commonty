@@ -61,6 +61,12 @@ pub enum Action {
     Bin { space: String, items: Vec<crate::given::Binned> },
     /// and come back from there, by the names they have in it
     Unbin { space: String, items: Vec<crate::given::Binned> },
+    /// who could read files of a shared space once they are in another
+    AcrossReaders { space: String, items: Vec<crate::given::Binned>, to: String },
+    /// files or folders of a shared space go to another
+    Across { space: String, items: Vec<crate::given::Binned>, to: String },
+    /// and back, by what `Across` gave
+    AcrossBack { ids: Vec<String> },
     /// a save whose file in a shared space is gone, and where it goes
     Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
@@ -535,6 +541,9 @@ impl Device {
             Action::Name { space, names } => return self.space_rename(space, names),
             Action::Bin { space, items } => return self.space_bin(space, items),
             Action::Unbin { space, items } => return self.space_unbin(space, items),
+            Action::AcrossReaders { space, items, to } => return self.across_readers(space, items, to),
+            Action::Across { space, items, to } => return self.space_across(space, items, to),
+            Action::AcrossBack { ids } => return self.space_across_back(ids),
             Action::Place { id, to } => {
                 self.space_place(id, *to)?;
                 return self.uploads();

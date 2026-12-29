@@ -491,6 +491,70 @@ fn what_is_deleted_in_a_space_is_in_its_trash_and_comes_back() {
 }
 
 // Somebody else took the name, or the file, before the rename came
+// Asked for with no connection it shows at once in both, stands over a
+// restart, and is sent: the copy first, then the original to its Trash
+#[test]
+fn a_file_goes_from_one_space_to_another_and_back() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        let found: Org = serde_json::from_value(json!({ "do": "found", "name": "beta", "kind": "work" })).unwrap();
+        let to = ann.org(&found).unwrap()["id"].as_str().unwrap().to_string();
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["trip/a.txt", "trip/day/b.txt", "trip/c.txt", "top.txt"] { ann.shared_save_file(id, n, n.as_bytes()).unwrap(); }
+        ann.shared_save_file(&to, "trip/theirs.txt", b"theirs").unwrap();
+        let shown = |d: &Device, r: &str| { let mut l: Vec<_> = d.space_things(r).unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        within("both lists are here", || shown(&ann, id).len() == 5 && shown(&ann, &to).len() == 1 && ann.space_things(id).unwrap().iter().all(|t| !t.unsent));
+        let ask = |d: &Device, a: serde_json::Value| d.files(&serde_json::from_value(a).unwrap());
+        let items = |d: &Device, n: &str| json!([{ "thing": d.space_things(id).unwrap().into_iter().find(|t| t.name.starts_with(n)).unwrap().namespace, "name": n }]);
+        let readers = |d: &Device| ask(d, json!({ "do": "acrossReaders", "space": id, "items": items(d, "trip/"), "to": to }));
+        // never into the folder of that name, which others may read
+        assert_eq!(readers(&ann).unwrap()["to"], json!([{ "name": "trip (2)", "readers": ["ann"], "change": ["ann"] }]));
+
+        cut.store(true, SeqCst);
+        assert_eq!(readers(&ann).unwrap()["unknown"], true, "said, not guessed");
+        ann.shared_save_file(id, "trip/a.txt", b"changed offline").unwrap();
+        ask(&ann, json!({ "do": "across", "space": id, "items": items(&ann, "trip/"), "to": to })).unwrap();
+        let moved = ["trip (2)/a.txt", "trip (2)/c.txt", "trip (2)/day/b.txt", "trip/theirs.txt"];
+        assert_eq!((shown(&ann, id), shown(&ann, &to)), (vec!["plan.txt".to_string(), "top.txt".into()], moved.map(String::from).to_vec()));
+        assert_eq!(ann.space_things(&to).unwrap().iter().filter(|t| t.unsent).count(), 3);
+        // taken back before it went, it never left
+        let undo = ask(&ann, json!({ "do": "across", "space": id, "items": items(&ann, "top.txt"), "to": to })).unwrap()["undo"].clone();
+        ask(&ann, undo.clone()).unwrap();
+        assert!(ask(&ann, undo).is_err(), "not twice");
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!((shown(&ann, id), shown(&ann, &to)), (vec!["plan.txt".to_string(), "top.txt".into()], moved.map(String::from).to_vec()));
+
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("sent", || { let _ = ann.shared_maintenance(); there(&ann, &to) == moved && there(&ann, id) == ["plan.txt", "top.txt"] });
+        ann.set_setting("space", &json!(to)).unwrap();
+        assert_eq!(reads(&ann, &to, "trip (2)/a.txt").as_deref(), Some("changed offline"));
+        ann.set_setting("space", &json!(id)).unwrap();
+        within("its Trash has them", || ask(&ann, json!({ "do": "trash" })).unwrap().as_array().unwrap().len() == 3);
+
+        // one that went comes back, and its copy goes
+        let undo = ask(&ann, json!({ "do": "across", "space": id, "items": items(&ann, "top.txt"), "to": to })).unwrap()["undo"].clone();
+        within("went", || { let _ = ann.shared_maintenance(); there(&ann, &to).contains(&"top.txt".to_string()) && !there(&ann, id).contains(&"top.txt".to_string()) && files_under(&ann.dir.join("shared/across")).is_empty() });
+        ask(&ann, undo).unwrap();
+        within("came back", || { let _ = ann.shared_maintenance(); there(&ann, &to) == moved && there(&ann, id) == ["plan.txt", "top.txt"] });
+
+        // changed there after it was copied: it is in both, and that is said
+        let thing = ann.space_things(id).unwrap().into_iter().find(|t| t.name == "plan.txt").unwrap().namespace.unwrap();
+        ann.space_across_between(&to, &thing, "plan.txt", &|| {
+            let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
+            ann.with_shared(of, true, |c| { c.put("plan.txt", b"changed by somebody", 1)?; c.commit()?; Ok(()) }).unwrap();
+        });
+        within("in both", || { let _ = ann.shared_maintenance(); there(&ann, &to).contains(&"plan.txt".to_string()) && ann.uploads().unwrap()["stays"] == json!(["plan.txt was changed meanwhile: it is in both spaces"]) });
+        assert_eq!(reads(&ann, id, "plan.txt").as_deref(), Some("changed by somebody"));
+
+        let top = items(&ann, "top.txt");
+        for bad in [json!({ "do": "across", "space": id, "items": top, "to": id }), json!({ "do": "across", "space": to, "items": top, "to": id }),
+            json!({ "do": "across", "space": id, "items": [{ "thing": thing, "name": "gone.txt" }], "to": to }),
+            json!({ "do": "acrossBack", "ids": ["../x"] })] { assert!(ask(&ann, bad.clone()).is_err(), "{bad}"); }
+    });
+}
+
 #[test]
 fn a_rename_that_comes_second_takes_nobodys_file() {
     a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
