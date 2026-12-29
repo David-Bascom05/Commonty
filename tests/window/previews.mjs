@@ -441,6 +441,11 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, now, session, ...a }) => a))`);
   await p.until("window.asked.length", "what is kept asked for");
   hold(await p.run(`window.asked.map((a) => a.do).join() === 'kept' && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
+  // where what stays in sight ends too: the corner makes no pane wider than it is
+  if (!coarse) for (const [r, c] of [[1, "B"], [3, "A"], [1, "A"]]) {
+    await press(r, c);
+    hold(await p.run("(() => { const g = p.querySelector('.pane > .grip'), a = g.getBoundingClientRect(), b = g.parentElement.getBoundingClientRect(); return a.width > 0 && a.right <= b.right + 0.5 && a.bottom <= b.bottom + 0.5; })()"), `the corner of ${c}${r} is inside its pane ${at}`);
+  }
   await press(3, "B");
   await known();
   hold(await line() === "as it was" && await p.run("window.asked[1].do === 'open' && window.asked[1].sum") === await p.run(`(async () => { const b = Uint8Array.from(atob(window.made["budget.xlsx"]), (c) => c.charCodeAt(0)); let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; })()`), `the app is told which bytes are shown ${at}`);

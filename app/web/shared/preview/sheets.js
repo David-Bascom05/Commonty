@@ -279,11 +279,13 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         }
       }
     }
+    // the corner stands 2 px out of its cell, but not out of its pane: where what stays in sight ends, or the sheet
+    const past = (next, end) => (next === end ? 0 : 2);
     for (const [name, r, c, r2, c2] of edit?.marks() ?? []) {
       if (r2 >= shown || c2 >= columns) continue;
       for (const up of [0, 1]) for (const by of [0, 1]) {
         const [a, z] = rows[up], [m, n] = cols[by];
-        if (name === "grip") { if (r >= a && r < z && c >= m && c < n) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c + 1] - GRIP + 2, tops[r + 1] - GRIP + 2, GRIP, GRIP)); } else if (r < z && r2 >= a && c < n && c2 >= m) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c] - 1, tops[r] - 1, lefts[c2 + 1] - lefts[c] + 1, tops[r2 + 1] - tops[r] + 1));
+        if (name === "grip") { if (r >= a && r < z && c >= m && c < n) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c + 1] - GRIP + past(c + 1, by ? columns : n), tops[r + 1] - GRIP + past(r + 1, up ? shown : z), GRIP, GRIP)); } else if (r < z && r2 >= a && c < n && c2 >= m) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c] - 1, tops[r] - 1, lefts[c2 + 1] - lefts[c] + 1, tops[r2 + 1] - tops[r] + 1));
       }
     }
     for (const up of [0, 1]) for (const by of [0, 1]) panes[up][by].replaceChildren(...lines[up][by], ...out[up][by]);
