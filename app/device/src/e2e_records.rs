@@ -393,3 +393,75 @@ fn an_app_that_ends_keeps_the_record_it_was_told_of() {
     ended_at_every_step(&before, &|d| { let _sync = hold_client(d); typed(d) }, &shows);
     ended_at_every_step(&|_| {}, &|d| { let _sync = hold_client(d); d.saves("mail").put_stamped(N, b"new").map(drop) }, &shows);
 }
+
+// The page shows the laptop's version, the phone's came beside it, and
+// what both were made from is not on this device
+#[test]
+fn a_word_taken_away_stays_away() {
+    crate::example_app::register_mail();
+    let mut bad = vec![];
+    for (held, only_theirs) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, slow) = with_slow_box(one.path());
+        let m = d.saves("mail");
+        m.put_stamped(N, b"x").unwrap();
+        crate::testing::until_whole(&d);
+        let mut phone = second(&d, &two.path().join("phone"), &slow);
+        let page = change(&m, &read(&d), "y", "");
+        crate::testing::until_whole(&d);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        // offline until now
+        phone.put_on(N, b"x p", phone.heads_of(N).first().map(|v| v.id)).unwrap();
+        phone.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+        let_go(&d.storage_dir());
+        d.with_client(|c| {
+            let heads = c.heads_of(N);
+            assert_eq!(heads.len(), 2);
+            for l in c.list_under(N).iter().filter(|l| !only_theirs || Some(merged::stamp(l.version)) != page.1) { for r in c.not_here(&l.name).unwrap() { c.bring_here(&r).unwrap(); } }
+            assert!(!merged::here(c, N), "what both were made from is here");
+            Ok(())
+        }).unwrap();
+        slow.hold();
+        let sync = held.then(|| hold_client(&d));
+        assert!(!words(&change(&m, &page, "", "y").0).contains("y"));
+        drop(sync);
+        slow.release();
+        d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        let end = said(&record(&m));
+        if end != "p x" { bad.push((held, only_theirs, end)); }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+// The app noted something on an older version, which waits, and the
+// person then takes away a word of the newer one their page shows
+#[test]
+fn a_note_waits_and_a_word_is_taken_away() {
+    crate::example_app::register_mail();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (d, slow) = with_slow_box(one.path());
+    let m = d.saves("mail");
+    m.put_stamped(N, b"x").unwrap();
+    crate::testing::until_whole(&d);
+    let first = d.with_client(|c| Ok(c.heads_of(N)[0].clone())).unwrap();
+    let mut phone = second(&d, &two.path().join("phone"), &slow);
+    phone.put(N, b"x y").unwrap();
+    phone.sync().unwrap();
+    let_go(&d.storage_dir());
+    d.with_client(|c| { for r in c.not_here(N).unwrap() { c.bring_here(&r).unwrap(); } Ok(()) }).unwrap();
+    d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+    let page = read(&d);
+    assert_eq!(said(&page.0), "x y");
+    assert!(!d.with_client(|c| Ok(merged::here(c, N))).unwrap(), "it is all here");
+    assert!(d.with_client(|c| Ok(c.version_here(&first))).unwrap());
+    slow.hold();
+    let sync = hold_client(&d);
+    note(&m, "n");
+    assert!(!words(&change(&m, &page, "", "y").0).contains("y"));
+    drop(sync);
+    slow.release();
+    d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    let end = said(&record(&m));
+    assert_eq!(end, "n x");
+}

@@ -1613,10 +1613,19 @@ impl Folder {
         // joined, as what a page read is what its changes are made from
         let apart = near.is_none() && waits.is_some() && one.is_none() && !all_here();
         let (base, over, now) = match (waits.zip(mine), far) {
+            // what waits was made from an older one than the page shows: both
+            // from that older one, and on the page's
+            (Some((k, mine)), Some(n)) if n.seen != k.base && n.seen.is_some() && k.base.is_some_and(|b| n.before.is_some() && made_on(c, name, n.seen, b) && here(b)) => {
+                let from = c.versions_of(name).into_iter().find(|v| Some(v.id) == k.base).and_then(|v| (rules.decode)(&c.read_version(&v).ok()?));
+                let before = (rules.decode)(n.before.as_deref().unwrap_or_default()).ok_or("not a record this version reads")?;
+                (n.seen, vec![], Some(Arc::new((rules.merge)(from.as_ref(), &mine, &before))))
+            }
             (Some((k, mine)), Some(n)) => {
                 n.anew.set(k.base.is_none() && n.seen.is_some());
                 (k.base.or(n.seen), vec![], Some(Arc::new(mine)))
             }
+            // the very version it was made from still stands: on that one
+            (None, Some(n)) if n.seen.is_some_and(|v| heads.iter().any(|h| h.id == v)) => (n.seen, vec![], None),
             (None, Some(n)) => match merged::nearest(c, name, n.seen.is_none(), gone) {
                 Some(v) => (Some(v.id), vec![], Some(Arc::new((rules.decode)(&c.read_version(&v).map_err(text)?).ok_or("not a record this version reads")?))),
                 None => (n.seen, vec![], None),
@@ -1738,6 +1747,18 @@ struct Near {
     seen: Option<VersionId>,
     stands: bool,
     anew: std::cell::Cell<bool>,
+    before: Option<Vec<u8>>,
+}
+
+// whether `v` was made from `old`, in however many steps
+fn made_on(c: &Client, name: &str, v: Option<VersionId>, old: VersionId) -> bool {
+    let parents: BTreeMap<VersionId, Option<VersionId>> = c.versions_of(name).into_iter().map(|v| (v.id, v.parent)).collect();
+    let mut at = v;
+    for _ in 0..parents.len() {
+        at = at.and_then(|v| parents.get(&v).copied().flatten());
+        if at == Some(old) { return true; }
+    }
+    false
 }
 
 // how `overlay`, and the calls that give a stamp, mark a text that waits here
@@ -2048,7 +2069,7 @@ impl Saves {
         if let Ok(Some(Some((id, now)))) = self.if_free(name, |c| merged::here(c, name).then(|| merged::change_on(c, name, join, f.version_of(name, seen), before, mine)).transpose()) {
             return Ok((merged::stamp(id), now));
         }
-        let near = Near { seen: f.version_of(name, seen), stands: true, ..Near::default() };
+        let near = Near { seen: f.version_of(name, seen), stands: true, before: Some(before.to_vec()), ..Near::default() };
         let mut read = None;
         let now = self.made(name, &Rules::joined(join), Some(&near), &mut read, |now| match now {
             Some(now) => join((!near.anew.get()).then_some(before), now, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
