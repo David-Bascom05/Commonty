@@ -1444,7 +1444,9 @@ T12 Concurrent formatting goes wrong   Peritext-style marks
 T13 Publishing leaks other pages       a separate copy of the chosen pages
     test: a published page's copy holds no sub-page not chosen, no comment
     (`a_page_opens_for_a_stranger_with_its_files_and_without_the_pages_not_chosen`,
-    `a_page_shown_outside_says_nothing_of_a_page_that_was_not_chosen`)
+    `a_page_shown_outside_says_nothing_of_a_page_that_was_not_chosen`); of a
+    database only what its first tab shows
+    (`a_database_in_a_page_shown_outside_is_its_first_tab_no_more_and_no_less`)
 T14 An embed grants more than its      references grant the referenced
     file                               objects only
     test: a page reader reads the embedded file and is refused its neighbour

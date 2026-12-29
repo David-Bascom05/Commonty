@@ -245,8 +245,10 @@ What waits whole is never dropped for its age.
 - Pages inside it are in the link only when the person chose that, and so are
   their titles.
 - A database is given as its first tab shows it: without the columns, the rows
-  and the groups hidden there, in its order. A file made for oneself has all of
-  it. A database of another page, shown in this one, is not in the link.
+  and the groups hidden there, in its order. With a filter this version does not
+  know, the link stays as it was, and the person is told. A file made for
+  oneself has all of it. A database of another page, shown in this one, is not
+  in the link.
 - The link follows the page. A page that is deleted is shown to nobody.
 
 | Threat | Test |

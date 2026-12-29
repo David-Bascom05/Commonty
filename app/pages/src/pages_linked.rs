@@ -76,7 +76,7 @@ impl Pages {
     /// hidden are not a stranger's to see either
     pub(super) fn table_for(&mut self, page: &str, outside: bool) -> Result<Value, String> {
         if !outside { return self.handle(&json!({ "do": "db_read", "page": page })); }
-        let mut t = self.handle(&json!({ "do": "db_read", "page": page, "view": null }))?;
+        let mut t = self.handle(&json!({ "do": "db_read", "page": page, "view": null, "exact": true }))?;
         let view = t["views"][0].clone();
         let columns = t["columns"].as_array().cloned().unwrap_or_default();
         let shut: Vec<&str> = view["shut"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -181,7 +181,7 @@ mod tests {
     fn table_in(shown: &Value) -> Vec<String> {
         let t: Vec<&Value> = shown["blocks"].as_array().unwrap().iter().filter(|b| b["type"] == "table").collect();
         assert_eq!(t.len(), 1, "{shown}");
-        t[0]["table"]["rows"].as_array().unwrap().iter().map(|r| r["cells"].as_array().unwrap().iter().map(|c| c["text"].as_str().unwrap()).collect::<Vec<_>>().join("|")).collect()
+        t[0]["table"]["rows"].as_array().unwrap().iter().map(|r| r.as_array().unwrap().iter().map(|c| c["text"].as_str().unwrap()).collect::<Vec<_>>().join("|")).collect()
     }
 
     #[test]
@@ -212,7 +212,7 @@ mod tests {
         // two columns hidden, a filter, a sort and an order: the link has the same, and
         // another tab that shows everything changes nothing of it
         let view = |p: &mut Pages, view: &str, set: Value| db(p, &guests, json!([{ "do": "set_view", "view": view, "set": set }]));
-        view(&mut p, "first", json!({ "hide/k": true, "hide/d": true, "order": ["s", "n"], "filter": [{ "prop": "s", "how": "is_not", "value": "no" }], "sort": [{ "prop": "n" }] }));
+        view(&mut p, "first", json!({ "hide/k": true, "hide/d": true, "order": ["s", "n"], "filter": [{ "prop": "s", "how": "not", "value": "no" }], "sort": [{ "prop": "n" }] }));
         view(&mut p, "all", json!({ "type": "table", "name": "ALL-OF-IT", "at": 1 }));
         let want = ["Name|Answer|Seats", "Cleo|yes|1", "Ann|yes|2", "Dan|maybe|3"];
         let nothing = |said: &Value| for not in ["SECRET", "GIFT", "Ben", "Day", "ALL-OF-IT", "NOT-CHOSEN", guests.as_str(), "\"r0\""] { assert!(!said.to_string().contains(not), "{not}: {said}"); };
@@ -237,6 +237,14 @@ mod tests {
         // a group that is hidden in it is hidden there
         view(&mut p, "first", json!({ "group": "s", "shut": ["maybe"] }));
         assert_eq!(table_in(&shown(&mut p)), ["Name|Answer|Seats", "Cleo|yes|1", "Ann|yes|2"]);
+
+        // a filter of a later version: the person's own window leaves it out, a link then
+        // shows nothing new; one on a column that is gone holds nothing back in either
+        p.page_doc(&guests).unwrap().set_view("first/filter", &json!([{ "prop": "n", "how": "near", "value": 1 }])).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "db_read", "page": guests, "view": null })).unwrap()["rows"].as_array().unwrap().len(), 4);
+        assert!(p.shown_outside(&page, false).unwrap_err().contains("newer version"));
+        view(&mut p, "first", json!({ "filter": [{ "prop": "gone", "how": "is", "value": 1 }], "shut": null }));
+        assert_eq!(table_in(&shown(&mut p)).len(), 5);
 
         // a file for oneself has everything, as before
         let file = p.handle(&json!({ "do": "export", "page": page, "format": "markdown" })).unwrap()["text"].as_str().unwrap().to_string();

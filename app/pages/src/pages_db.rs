@@ -228,7 +228,12 @@ impl Pages {
             let prop = s["prop"].as_str().unwrap_or_default().to_string();
             if schema.contains_key(&prop) { v.sorts.push(Sort { prop, descending: s["descending"] == true }); }
         }
-        let mut all = match &on { Some(v) => filters(&v["filter"], &schema, true)?, None => filters(&a["filter"], &schema, false)? };
+        let mut all = match &on {
+            // (for a stranger, to whom a condition left out would show more)
+            Some(v) if a["exact"] == true => filters(&v["filter"], &schema, false).map_err(|_| "a filter in it needs a newer version of Commonty")?,
+            Some(v) => filters(&v["filter"], &schema, true)?,
+            None => filters(&a["filter"], &schema, false)?,
+        };
         if let Some(text) = a["find"].as_str().filter(|t| !t.is_empty()) {
             if text.chars().count() > 200 { return Err("that search is too long".into()); }
             all.push(Filter::Any { of: schema.keys().map(|k| Filter::Contains { prop: k.clone(), text: text.to_string() }).collect() });
