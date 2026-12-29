@@ -59,7 +59,7 @@ impl crate::storage::Storage for SharedStorage<'_, '_> {
 impl<'a, 'b> SharedStorage<'a, 'b> {
     pub fn new(content: &'a mut Content<'b>, device: Arc<dyn DeviceKey>, dir: std::path::PathBuf) -> Result<Self, String> {
         let owner = content.owner();
-        let mut signers = commonty_storage::keys::Signers { owner, root: None, devices: vec![device.public()] };
+        let mut signers = commonty_storage::keys::Signers { owner, root: None, devices: vec![device.public()], left: Default::default() };
         for entry in content.entries() {
             if entry.name.contains("/meta/") {
                 if let Some(meta) = crate::record::Meta::decode(&content.get(&entry.name)?) { signers.devices.push(meta.signer); }

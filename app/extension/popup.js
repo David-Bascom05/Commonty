@@ -1,7 +1,7 @@
 // The popup from the browser's bar: drawn by the browser, over no page. The
 // logins of the site open; words typed look through all of them
-import { draw, el, note } from "./list.js";
-const { settings, signIn, notOn } = globalThis.chosen;
+import { draw, drawMore, drawPicture, el, note } from "./list.js";
+const { settings, signIn, notOn, offer } = globalThis.chosen;
 const list = document.getElementById("list"), find = document.getElementById("find");
 const port = chrome.runtime.connect({ name: "popup" });
 const $ = (id) => document.getElementById(id), gen = $("gen");
@@ -17,7 +17,7 @@ const show = (v) => {
 let told;
 const say = (words) => { clearTimeout(told); $("told").textContent = words; told = setTimeout(() => { $("told").textContent = ""; }, 4000); };
 const FRONT = "This desktop lets only the window in front copy. Copy it in Commonty";
-const PARTS = { user: "User name", password: "Password", code: "One-time code" };
+const PARTS = { user: "User name", password: "Password", code: "One-time code", field: "Field" };
 const onto = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${PARTS[what]} copied`), () => say("It could not be copied"));
 function copy(e, m) {
   if (m.do !== "copy") return press(e, m);
@@ -26,9 +26,11 @@ function copy(e, m) {
 }
 port.onMessage.addListener((v) => {
   if (v.copy) {
-    const words = v.did ? (v.copy === "made" ? "Copied" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
+    const words = v.did ? (v.copy === "made" ? "Copied" : v.copy === "added" ? "One-time codes added" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
     return v.copy === "made" ? void ($("said").textContent = words) : say(words);
   }
+  if (v.more) return drawMore(list, v.more, v.is, press);
+  if (v.picture) return drawPicture(list, v.picture, v.is, press);
   if (v.filled || v.put) return window.close();
   if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
   if (v.made !== undefined) return made(v);
@@ -67,7 +69,21 @@ $("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); 
 
 // ---- a new password: made by the app, shown here, kept in the app once it is taken ----
 let turn = 0, soon;
-const make = () => port.postMessage({ do: "make", n: ++turn, length: Number($("length").value), digits: $("digits").checked, symbols: $("symbols").checked });
+const make = () => { const n = Number($("length").value), easy = $("words").checked;
+  port.postMessage({ do: "make", n: ++turn, length: easy ? 20 : n, digits: $("digits").checked, symbols: $("symbols").checked, words: easy ? n : null }); };
+// of characters or of words, each with its own length
+let longs = { false: 20, true: 5 };
+$("words").onchange = () => {
+  const easy = $("words").checked, l = $("length");
+  longs[!easy] = l.value;
+  [l.min, l.max] = easy ? [3, 8] : [8, 64];
+  $("long").textContent = l.value = longs[easy];
+  $("of").textContent = easy ? "Words" : "Length";
+  $("mixed").textContent = easy ? "Capital and digit" : "Digits";
+  $("others").hidden = easy;
+  $("said").textContent = "";
+  make();
+};
 function making(on) {
   if (on) setting(false);
   gen.hidden = !on;
@@ -81,6 +97,8 @@ function made(v) {
   if (gen.hidden || v.made !== turn) return; // closed, or asked for another since
   if (!v.ok) { making(false); $("foot").hidden = find.hidden = true; return draw(list, v, press); }
   $("pw").textContent = v.ok.password;
+  // an app from before makes none
+  $("easy").hidden = v.ok.words !== true;
   $("put").hidden = !v.field;
 }
 $("new").onclick = () => making(gen.hidden);
@@ -104,14 +122,18 @@ async function chosen() {
   const s = await settings(), here = first?.host;
   $("signin").checked = s.signIn;
   $("offer").hidden = !here;
-  $("offer").querySelector("span").textContent = `Offer logins on ${here}`;
+  $("offer").querySelector("span").textContent = `Offer anything on ${here}`;
   $("here").checked = !s.notOn.includes(here);
+  for (const k of $("kinds").querySelectorAll("input")) k.checked = !s.notKinds.includes(k.value);
   const others = s.notOn.filter((x) => x !== here);
   $("sites").hidden = !others.length;
   $("sites").replaceChildren(el("h2", { textContent: "Nothing offered on" }), ...others.map((x) =>
     el("div", {}, el("span", { textContent: x }), el("button", { className: "quiet", textContent: "Offer again", onclick: async (e) => { if (e.isTrusted) { await notOn(x, false); chosen(); } } }))));
 }
 $("here").onchange = (e) => { if (e.isTrusted && first?.host) notOn(first.host, !e.target.checked); };
+// one after the other: each reads what the one before has kept
+let kept = Promise.resolve();
+$("kinds").onchange = (e) => { const { value, checked } = e.target; if (e.isTrusted) kept = kept.then(() => offer(value, checked)); };
 $("settings").onclick = () => setting($("set").hidden);
 $("signin").onchange = (e) => { if (e.isTrusted) signIn(e.target.checked); };
 $("put").onclick = (e) => { if (e.isTrusted && $("pw").textContent) port.postMessage({ do: "put", password: $("pw").textContent }); };

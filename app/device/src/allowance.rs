@@ -18,7 +18,7 @@ impl commonty_accounts::Speaker for Way {
 
 impl Device {
     fn wallet(&self) -> Result<Wallet, String> {
-        Wallet::at(self.dir.join("allowance-tokens.json"))
+        Wallet::at(self.dir.join("allowance-tokens.json"), &commonty_accounts_worker::allowance::ALLOWANCE)
     }
 
     /// `n` of this month's tokens, the month asked for first when this
