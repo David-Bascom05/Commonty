@@ -34,9 +34,10 @@ export function pulls(box, { may, look }) {
       const y = e.touches[0].clientY - clientY, x = Math.abs(e.touches[0].clientX - clientX);
       // the first way it goes is what it is: down is a pull, all else the list's
       if (down === null && Math.max(Math.abs(y), x) > 8) down = y > x && box.scrollTop <= 0;
-      if (down === false || !e.cancelable) { end(false); return; }
+      if (down === false || box.scrollTop > 0) { end(false); return; }
       if (!down) return;
-      e.preventDefault();
+      // a page that was busy a moment is not let hold it: at its top the list goes nowhere all the same
+      if (e.cancelable) e.preventDefault();
       by = Math.max(0, Math.min(MOST, y / 2));
       at(by);
     }, { passive: false });
