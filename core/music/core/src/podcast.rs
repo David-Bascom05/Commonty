@@ -296,7 +296,7 @@ mod said {
             ("&lt;p&gt;Twice&lt;/p&gt;", "Twice"),
             ("Plain,  in two\n\n\nlines, 3 < 5 &amp; more", "Plain, in two\n\nlines, 3 < 5 & more"),
             ("<![CDATA[a<script>alert(1)</script>b<b", "ab"),
-            ("<![CDATA[<style>p{}", ""),
+            ("<![CDATA[<style>p{}</p", ""),
         ] { assert_eq!(words(raw), says, "{raw}"); }
         assert_eq!(words(&format!("<![CDATA[{}]]>", "<p>é</p>".repeat(20_000))).chars().count() <= MOST_FIELD, true);
     }
