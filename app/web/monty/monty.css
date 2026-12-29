@@ -185,6 +185,8 @@
 #monty .m-x:hover { background: rgba(255, 255, 255, .12); }
 #monty .m-chip { flex-shrink: 0; padding: 6px 14px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); color: var(--ink-3); font: 12.5px var(--sans); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #monty .m-chip:focus-visible { outline-offset: -2px; }
+#monty .m-with { flex-shrink: 0; padding: 4px 8px 0; background: var(--panel); }
+#monty .m-with[hidden] { display: none; }
 #monty .m-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; background: var(--panel); }
 #monty .m-line { max-width: 86%; margin: 0; padding: 8px 11px; border-radius: var(--r); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 #monty .m-monty { background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
@@ -194,8 +196,14 @@
 #monty .m-opt:hover { border-color: var(--m-bar); }
 #monty .m-card { width: 100%; padding: 10px 11px; display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); font-size: 14px; }
 #monty .m-card p { width: 100%; margin: 0; }
+#monty .m-card p, #monty .m-text { overflow-wrap: anywhere; }
+#monty .m-does b { width: 100%; }
+#monty .m-text { width: 100%; max-height: 220px; margin: 0; padding: 8px 10px; overflow-y: auto; border-radius: var(--r-sm); background: var(--panel); font: var(--t-sm)/1.45 var(--sans); white-space: pre-wrap; }
+#monty .m-pick { width: 100%; }
+#monty .m-ring { position: fixed; z-index: 37; border: 3px solid var(--amber); border-radius: var(--r); pointer-events: none; }
 #monty .m-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line-soft); }
 #monty .m-in { flex: 1; min-width: 0; height: 40px; padding: 0 11px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 14px var(--sans); }
+#monty .m-form .talk { align-self: center; }
 #monty .m-send { height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-sm); background: var(--green); color: #fff; font: 600 14px var(--sans); }
 #monty .m-send:hover { background: var(--green-dark); }
 @media (max-width: 480px) { #monty .m-panel { right: 16px; } }

@@ -55,6 +55,10 @@ pub struct Hosted {
 #[derive(Clone, Debug)]
 pub struct Org {
     pub key: Key,
+    /// the member who founded it, by the names log
+    pub founder: Key,
+    /// its access record's id
+    pub record: Key,
     pub name: String,
     pub access: Access,
 }
@@ -147,6 +151,16 @@ pub fn game_place(f: &Facts, carrier: &NodeKey, node: &str, device: &NodeKey) ->
     }) else {
         return Place::Nobody;
     };
+    device_place(f, h, device)
+}
+
+/// The same by the server's thing, as its guests' record names it.
+pub fn thing_place(f: &Facts, carrier: &NodeKey, thing: &str, device: &NodeKey) -> Place {
+    let h = f.hosted.iter().find(|h| h.kind == HostedKind::GameServer && h.carrier == *carrier && h.thing == thing);
+    h.map_or(Place::Nobody, |h| device_place(f, h, device))
+}
+
+fn device_place(f: &Facts, h: &Hosted, device: &NodeKey) -> Place {
     let Some(p) = f.people.iter().find(|p| p.devices.iter().any(|(n, k)| k == device && !label(n).is_empty())) else {
         return Place::Nobody;
     };
@@ -184,7 +198,7 @@ pub fn networks(f: &Facts) -> Vec<Network> {
         let mut nodes = vec![hosted(h, &me, Role::Hub)];
         for p in &f.people {
             if may(place_at(f, h, p), Action::Join) {
-                nodes.extend(devices(p, Role::Spoke));
+                nodes.extend(devices(p, if p.guest { Role::Guest } else { Role::Spoke }));
             }
         }
         out.push(Network::new(NetId::of("game", h.thing.as_bytes()), Kind::Game, &me, nodes));
@@ -236,6 +250,8 @@ mod tests {
         let al = game.nodes.iter().position(|n| n.carrier == NodeKey([101; 32])).unwrap();
         let srv = game.nodes.iter().position(|n| n.name == "craft").unwrap();
         assert!(may_send(game, gus, srv) && !may_send(game, gus, al));
+        // held to the open ports as a guest; the member is not
+        assert_eq!((game.nodes[gus].role, game.nodes[al].role), (Role::Guest, Role::Spoke));
         // guests have no network of their own
         assert!(!nets.iter().any(|n| n.id == NetId::of("member", &[3; 32])));
     }
@@ -290,7 +306,7 @@ mod tests {
         act(&mut a, &[1; 32], &Op::Add([5; 32], ORole::Guest), 1, &[]).unwrap();
         let mut f = facts();
         f.people.push(person(5, "olga", false));
-        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.orgs.push(Org { key: [9; 32], founder: [1; 32], record: [8; 32], name: "Acme".into(), access: a });
         let arena = commonty_accounts_guests::game_thing(&[9; 32], "arena");
         f.hosted.push(Hosted { owner: [9; 32], name: "arena".into(), kind: HostedKind::GameServer, carrier: NodeKey([53; 32]), thing: arena.clone() });
         let nets = networks(&f);
@@ -308,7 +324,7 @@ mod tests {
         act(&mut a, &[1; 32], &Op::Add([5; 32], ORole::Guest), 1, &[]).unwrap();
         let mut f = facts();
         f.people.push(person(5, "olga", false));
-        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.orgs.push(Org { key: [9; 32], founder: [1; 32], record: [8; 32], name: "Acme".into(), access: a });
         f.hosted.push(Hosted { owner: [9; 32], name: "ci".into(), kind: HostedKind::Computer, carrier: NodeKey([52; 32]), thing: String::new() });
         let nets = networks(&f);
         let org = nets.iter().find(|n| n.kind == Kind::Org).unwrap();
@@ -340,7 +356,7 @@ mod tests {
         let mut a = new_access([1; 32], AKind::Work, 0);
         act(&mut a, &[1; 32], &Op::Add([2; 32], ORole::Member), 1, &[]).unwrap();
         let mut f = facts();
-        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.orgs.push(Org { key: [9; 32], founder: [1; 32], record: [8; 32], name: "Acme".into(), access: a });
         let arena = commonty_accounts_guests::game_thing(&[9; 32], "arena");
         f.hosted.push(Hosted { owner: [9; 32], name: "arena".into(), kind: HostedKind::GameServer, carrier: box_, thing: arena });
         let at = |dev: u8| game_place(&f, &box_, "arena.acme", &NodeKey([dev; 32]));

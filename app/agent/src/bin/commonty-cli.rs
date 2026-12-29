@@ -5,7 +5,7 @@ use commonty_agent::client::Client;
 use commonty_agent::commands;
 use commonty_agent::proto::{Request, Service};
 use serde_json::{json, Value};
-use std::io::{IsTerminal, Read, Write};
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
 // One line on standard output. When whoever read it has gone (`| head -n 1`)
@@ -136,20 +136,6 @@ fn row(group: &str, args: &[String]) -> Result<&'static commands::Command, Strin
     args.first().and_then(|v| commands::find(group, v)).ok_or_else(commands::usage)
 }
 
-// the question the app's page asks, answered by --yes in a script
-fn sure(named: &std::collections::BTreeMap<String, String>, question: &str) -> Result<(), String> {
-    if named.contains_key("yes") {
-        return Ok(());
-    }
-    if !std::io::stdin().is_terminal() {
-        return Err(format!("{question}\nNothing was changed: add --yes to do it without being asked"));
-    }
-    eprint!("{question} [y/N] ");
-    let mut said = String::new();
-    std::io::stdin().read_line(&mut said).map_err(|e| e.to_string())?;
-    if matches!(said.trim().to_ascii_lowercase().as_str(), "y" | "yes") { Ok(()) } else { Err("nothing was changed".into()) }
-}
-
 fn repo_arg(plain: &[String]) -> Result<String, String> {
     let r = plain.first().ok_or("which repository?")?;
     Ok(r.rsplit('/').next().unwrap_or(r).to_string())
@@ -227,16 +213,8 @@ fn git(args: &[String]) -> Result<(), String> {
             _ => return Err("git action-add <repo> <owner/repo@ref>".into()),
         },
         "list" => Request::GitRepos,
-        "public" => {
-            let repo = repo_arg(&plain)?;
-            sure(&named, &format!("Make {repo} public? Everyone can read and copy it then, with its whole history, issues, pull requests and earlier names."))?;
-            Request::GitPublic { repo }
-        }
-        "private" => {
-            let repo = repo_arg(&plain)?;
-            sure(&named, &format!("Make {repo} private? Only you can open it then. Others can no longer clone it or read its issues, and what they wrote is hidden until it is public again. Copies they have already stay with them."))?;
-            Request::GitPrivate { repo, lose_missing: named.contains_key("lose-missing") }
-        }
+        "public" => Request::GitPublic { repo: repo_arg(&plain)? },
+        "private" => Request::GitPrivate { repo: repo_arg(&plain)?, lose_missing: named.contains_key("lose-missing") },
         "describe" => Request::GitDescribe {
             repo: repo_arg(&plain)?,
             description: named.get("description").cloned(),
@@ -377,7 +355,7 @@ fn release(plain: &[String], named: &std::collections::BTreeMap<String, String>)
         }
         let oid: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
-        let up = Request::GitLfsUpload { repo: repo.clone(), oid: oid.clone(), size };
+        let up = Request::GitLfsUpload { repo: repo.clone(), oid: oid.clone(), size, draft: named.contains_key("draft") };
         up.check()?;
         Client::connect(Service::Git)?.call_with(&up, &mut f)?;
         assets.push(commonty_agent::proto::ReleaseAsset { name, oid, size });

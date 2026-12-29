@@ -51,5 +51,5 @@ export function programsTab() {
   };
   invoke("buckets", { action: { do: "list" } }).then(draw).catch(fail);
   git({ do: "list" }).then(drawGit).catch(fail);
-  return el("div", {}, list, gitSect);
+  return el("c-sections", { className: "tab" }, list, gitSect);
 }

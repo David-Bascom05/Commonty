@@ -1,14 +1,17 @@
 //! A PDF as it was read: its bytes, its header, its revisions and a way to
 //! each object by number. The editor starts here.
+use crate::layers::Layers;
 use crate::cancel::Cancel;
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::object::{Dict, ObjId, Object, Span};
 use crate::filters;
+use crate::font::Font;
 use crate::lexer::{Lexer, Token, TokenKind};
 use crate::object::{Name, StreamData};
 use crate::parse::{find, Parser};
 use crate::xref::{self, Entry, Revision, RevisionKind};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -52,8 +55,8 @@ pub struct Warning {
 }
 
 pub struct Document {
-    data: Arc<[u8]>,
-    // what opens the strings and streams of an encrypted file (empty user password), and whose stream is where
+    data: Arc<Vec<u8>>,
+    // what opens the strings and streams of an encrypted file, and whose stream is where
     crypt: Option<crate::crypt::Crypt>,
     owners: HashMap<usize, ObjId>,
     header: Header,
@@ -71,7 +74,15 @@ pub struct Document {
     objstms: Mutex<HashMap<u32, Arc<ObjStm>>>,
     // objects of object streams, parsed when asked for
     compressed: Mutex<HashMap<u32, Arc<Object>>>,
+    // fonts, read once for all pages, and how many bytes of font programs they hold
+    fonts: Mutex<(HashMap<ObjId, Arc<Font>>, usize)>,
+    // the layers that are off since the person switched some; none: as the file says
+    switched: Mutex<Option<Layers>>,
 }
+
+// what the kept fonts may hold together; past either, they are let go and read again as pages ask for them
+const FONTS: usize = 256;
+const FONT_BYTES: usize = 32 << 20;
 
 // an object stream's decoded bytes and where each object starts in them
 struct ObjStm {
@@ -99,17 +110,53 @@ fn header_of(data: &[u8]) -> Result<Header> {
     Ok(Header { at, major, minor, span: Span::new(at, end) })
 }
 
+// what a locked file is opened with: a password, or the key a file with this very lock was opened with
+enum Key<'a> {
+    Password(&'a str),
+    Held(&'a crate::crypt::Crypt, Dict),
+}
+
 impl Document {
     /// Reads `data` as a PDF, to the limits and stopping when `cancel` says.
     /// A file with a damaged cross-reference is read by scanning it
     /// (`RevisionKind::Repaired`) and says so in `warnings`
-    pub fn open(data: Vec<u8>, limits: Limits, cancel: &Cancel) -> Result<Document> {
+    pub fn open(data: impl Into<Arc<Vec<u8>>>, limits: Limits, cancel: &Cancel) -> Result<Document> {
+        Self::open_with(data, "", limits, cancel)
+    }
+
+    /// The same of a file that wants a password (`Error::Encrypted`), the user's or the owner's. It is not kept
+    pub fn open_with(data: impl Into<Arc<Vec<u8>>>, password: &str, limits: Limits, cancel: &Cancel) -> Result<Document> {
+        Self::open_by(data.into(), Key::Password(password), limits, cancel)
+    }
+
+    /// This file as it was changed: opened with the key this one was opened with, if it has the same lock
+    pub fn changed(&self, data: impl Into<Arc<Vec<u8>>>, cancel: &Cancel) -> Result<Document> {
+        let key = match &self.crypt {
+            Some(c) => Key::Held(c, self.lock_dict().ok_or(Error::Cipher)?),
+            None => Key::Password(""),
+        };
+        let new = Self::open_by(data.into(), key, self.limits.clone(), cancel)?;
+        // after an update its layers have the numbers they had, and stay as the person has them
+        if let Some(l) = self.switched().filter(|_| new.data.starts_with(&self.data)) {
+            new.switch(Some(l));
+        }
+        Ok(new)
+    }
+
+    pub(crate) fn switched(&self) -> Option<Layers> {
+        self.switched.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub(crate) fn switch(&self, to: Option<Layers>) {
+        *self.switched.lock().unwrap_or_else(|e| e.into_inner()) = to;
+    }
+
+    // `data` as it came: a copy of a large file takes as long as reading it
+    fn open_by(data: Arc<Vec<u8>>, key: Key, limits: Limits, cancel: &Cancel) -> Result<Document> {
         cancel.check()?;
         if data.len() > limits.file_bytes {
             return Err(Error::Limit("file size"));
         }
         let header = header_of(&data)?;
-        let data: Arc<[u8]> = data.into();
         let mut warnings = vec![];
         let mut doc = match Self::by_xref(&data, &header, &limits, cancel, &mut warnings) {
             Ok(d) => d,
@@ -122,7 +169,7 @@ impl Document {
         };
         doc.warnings = warnings;
         if let Some(enc) = doc.trailer.get(&Name::new("Encrypt")).cloned() {
-            doc.unlock(&enc)?;
+            doc.unlock(&enc, key)?;
         }
         if doc.root().is_none() {
             return Err(Error::Syntax { at: 0, what: "the file has no document catalog" });
@@ -130,15 +177,15 @@ impl Document {
         Ok(doc)
     }
 
-    fn empty(data: Arc<[u8]>, header: Header, limits: Limits) -> Document {
+    fn empty(data: Arc<Vec<u8>>, header: Header, limits: Limits) -> Document {
         Document {
             data, header, revisions: vec![], index: BTreeMap::new(), parsed: HashMap::new(), trailer: Dict::new(),
-            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()),
+            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()), fonts: Mutex::default(), switched: Mutex::default(),
         }
     }
 
     // the cross-reference data as the file's end points to it, revision by revision
-    fn by_xref(data: &Arc<[u8]>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
+    fn by_xref(data: &Arc<Vec<u8>>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
         let (mut at, _) = xref::find_startxref(data).ok_or(Error::Syntax { at: data.len(), what: "no startxref" })?;
         let mut newest_first: Vec<Revision> = vec![];
         let mut seen = HashSet::new();
@@ -243,7 +290,7 @@ impl Document {
     }
 
     // a file with no cross-reference that can be read: every `n g obj` found by scanning, the last of each number standing
-    fn by_scan(data: &Arc<[u8]>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
+    fn by_scan(data: &Arc<Vec<u8>>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
         let mut doc = Document::empty(data.clone(), header.clone(), limits.clone());
         let mut entries: BTreeMap<u32, Entry> = BTreeMap::new();
         let mut trailers: Vec<Dict> = vec![];
@@ -330,13 +377,13 @@ impl Document {
         Ok(doc)
     }
 
-    // an encrypted file: the key from the empty password, every string opened where it lies, and each stream's
-    // owner noted for when its bytes are asked for. A file that wants a password stays `Encrypted`
-    fn unlock(&mut self, enc: &Object) -> Result<()> {
+    // an encrypted file: the key from the password, every string opened where it lies, and each stream's
+    // owner noted for when its bytes are asked for. A file that wants another password stays `Encrypted`
+    fn unlock(&mut self, enc: &Object, key: Key) -> Result<()> {
         let enc_id = enc.as_ref();
         let dict = match &*self.resolve(enc) {
             Object::Dict(d) => d.clone(),
-            _ => return Err(Error::Encrypted),
+            _ => return Err(Error::Cipher),
         };
         let id0 = match self.trailer.get(&Name::new("ID")).map(|o| self.resolve(o)).as_deref() {
             Some(Object::Array(a)) => match a.first() {
@@ -345,7 +392,14 @@ impl Document {
             },
             _ => vec![],
         };
-        let c = crate::crypt::Crypt::open(&dict, &id0, enc_id).ok_or(Error::Encrypted)?;
+        let c = match key {
+            Key::Password(password) => crate::crypt::Crypt::open(&dict, &id0, enc_id, password).map_err(|e| match e {
+                crate::crypt::Locked::Password => Error::Encrypted,
+                crate::crypt::Locked::Unknown => Error::Cipher,
+            })?,
+            Key::Held(c, of) if of == dict => c.clone().of(enc_id),
+            Key::Held(..) => return Err(Error::Encrypted),
+        };
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         for (num, obj) in &self.parsed {
             let id = self.index.get(num).map_or(ObjId::new(*num, 0), |l| l.id);
@@ -378,6 +432,37 @@ impl Document {
             _ => false,
         };
         !has_crypt
+    }
+
+    /// Whether the file has a lock, one that any password opens or none
+    pub fn has_lock(&self) -> bool {
+        self.crypt.is_some()
+    }
+
+    /// Whether what is added to the file can be locked as the rest is
+    pub fn may_seal(&self) -> bool {
+        self.crypt.as_ref().is_none_or(|c| c.may_seal())
+    }
+
+    /// The dictionary that says how the file is locked
+    pub fn lock_dict(&self) -> Option<Dict> {
+        self.resolve(self.trailer.get(&Name::new("Encrypt"))?).as_dict().cloned()
+    }
+
+    /// `o` as it is written into this file as object `id`: locked, if the file is. A stream's bytes are given open
+    /// in it (`Owned`), and its length is set. None: it cannot be
+    pub fn sealed<'a>(&self, id: ObjId, o: &'a Object) -> Option<Cow<'a, Object>> {
+        let Some(c) = &self.crypt else { return Some(Cow::Borrowed(o)) };
+        let mut new = c.seal_strings(id, o)?;
+        if let (Object::Stream(new), Object::Stream(was)) = (&mut new, o) {
+            let StreamData::Owned(data) = &was.data else { return None };
+            if self.stream_is_encrypted(&was.dict) {
+                let data = c.seal_stream(id, data)?;
+                new.dict.insert(Name::new("Length"), Object::Int(data.len() as i64));
+                new.data = StreamData::Owned(data);
+            }
+        }
+        Some(Cow::Owned(new))
     }
 
     fn open_objstm(&self, num: u32) -> Result<Arc<ObjStm>> {
@@ -433,6 +518,28 @@ impl Document {
         }
     }
 
+    /// The font that an entry of a page's `/Font` names
+    pub(crate) fn font(&self, entry: &Object, cancel: &Cancel) -> Option<Arc<Font>> {
+        let id = if let Object::Ref(r) = entry { Some(*r) } else { None };
+        let kept = || self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = id.and_then(|id| kept().0.get(&id).cloned()) {
+            return Some(f);
+        }
+        let f = Arc::new(Font::load(self, self.resolve(entry).as_dict()?, cancel));
+        // one read while the work was stopped may lack its letters
+        if let (Some(id), false) = (id, cancel.stopped()) {
+            let size = f.held();
+            let mut k = kept();
+            if k.0.len() >= FONTS || k.1 + size > FONT_BYTES {
+                *k = Default::default();
+            }
+            if size <= FONT_BYTES && k.0.insert(id, f.clone()).is_none() {
+                k.1 += size;
+            }
+        }
+        Some(f)
+    }
+
     /// An object, or what a reference leads to (a chain of them, bounded), or null
     pub fn resolve(&self, o: &Object) -> Arc<Object> {
         let mut cur = Arc::new(o.clone());
@@ -460,6 +567,20 @@ impl Document {
         }
     }
 
+    /// The same as the file has them behind its lock, if it has one
+    pub fn stream_opened<'a>(&'a self, o: &'a Object) -> Option<Cow<'a, [u8]>> {
+        let Object::Stream(s) = o else { return None };
+        let span = match &s.data {
+            StreamData::Owned(v) => return Some(Cow::Borrowed(v)),
+            StreamData::InFile(span) => span,
+        };
+        let raw = span.of(&self.data)?;
+        Some(match (&self.crypt, self.owners.get(&span.start)) {
+            (Some(c), Some(id)) if self.stream_is_encrypted(&s.dict) => Cow::Owned(c.stream(*id, raw)),
+            _ => Cow::Borrowed(raw),
+        })
+    }
+
     /// The data of a stream, its filters undone (up to a picture filter: see `filters::decode`)
     pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>> {
         Ok(self.stream_decoded(o, cancel)?.data)
@@ -467,21 +588,7 @@ impl Document {
 
     pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded> {
         let Object::Stream(s) = o else { return Err(Error::Syntax { at: 0, what: "not a stream" }) };
-        let raw: &[u8] = match &s.data {
-            StreamData::InFile(span) => span.of(&self.data).ok_or(Error::Syntax { at: span.start, what: "a stream past the end of the file" })?,
-            StreamData::Owned(v) => v,
-        };
-        let opened;
-        let raw = match (&self.crypt, &s.data) {
-            (Some(c), StreamData::InFile(span)) => match self.owners.get(&span.start) {
-                Some(id) if self.stream_is_encrypted(&s.dict) => {
-                    opened = c.stream(*id, raw);
-                    &opened[..]
-                }
-                _ => raw,
-            },
-            _ => raw,
-        };
+        let raw = self.stream_opened(o).ok_or(Error::Syntax { at: 0, what: "a stream past the end of the file" })?;
         // the entries of /Filter and /DecodeParms may be references
         let mut dict = Dict::new();
         for k in ["Filter", "F", "DecodeParms", "DP"] {
@@ -494,7 +601,7 @@ impl Document {
                 dict.insert(Name::new(k), v);
             }
         }
-        filters::decode(raw, &filters::chain(&dict), &self.limits, cancel)
+        filters::decode(&raw, &filters::chain(&dict), &self.limits, cancel)
     }
 
     /// The file's bytes, as they were read: every `Span` here is an offset into them

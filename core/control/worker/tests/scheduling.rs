@@ -1806,6 +1806,26 @@ fn a_state_written_now_opens_in_the_controller_before() {
     e.reconcile(100).unwrap();
     assert_eq!(mail_on(&e).len(), 2);
     submit(&mut e, &c, 33, 100);
+    // a game server on its way to another box, which the one before never heard of
+    let place = |id: u64| commonty_control_worker::compute::Candidate {
+        id,
+        key: hex::encode([id as u8; 32]),
+        name: format!("box{id}"),
+        active: true,
+        ours: true,
+        genuine: false,
+        capabilities: ["compute", "games-move", "compute-cpu:16000", "compute-memory:65536"].map(String::from).to_vec(),
+        kvm: true,
+        images: vec!["games".into()],
+        jobs: Default::default(),
+    };
+    let ssh = vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri".to_string()];
+    let ask = serde_json::from_value(serde_json::json!({ "id": "0123456789abcdef", "name": "craft", "game": "minecraft", "cpuMillis": 1000, "memory": 2u64 << 30, "disk": 16u64 << 30, "where": "any", "sshKeys": ssh })).unwrap();
+    e.compute.create_game(&[1; 32], "ann", &ask, &place(1), 100).unwrap();
+    while let Some(seq) = e.compute.boxes["1"].waiting.first().map(|w| w.seq) {
+        e.compute.outcomes(1, &[commonty_control_worker::compute::Done { seq, error: None, unknown: false }]).unwrap();
+    }
+    e.compute.move_game(&[1; 32], "ann", "0123456789abcdef", &ssh, &[place(1), place(2)], &Default::default(), 100).unwrap();
     let mut store = Memory::default();
     durable::save(&mut store, &e).unwrap();
     // a home that older state had is not carried on

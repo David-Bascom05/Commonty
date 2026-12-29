@@ -1,6 +1,6 @@
 ---
 title: Read and find mail
-description: Open messages, save attachments, follow links and search.
+description: Open messages, view and save attachments, follow links and search.
 ---
 
 ![A message](message.png)
@@ -10,10 +10,18 @@ description: Open messages, save attachments, follow links and search.
 - The list's filter shows **All**, **Unread** or **From members**.
 - Type in the search box at the top to search.
 - **Mark unread** or **Mark read** changes its mark.
+- Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.
+- On a computer, press `?` to see the keys.
 
 ## Attachments
 
-Click **Save** beside a file.
+- Click **View** to open a picture, PDF, Word or Excel file, video or other file the app can show.
+- The arrows at the top step through the message's other files. **Back** returns to the message.
+- Click **Save** to keep a copy.
+
+## Read without a connection
+
+Under the folders, press **Download** below **All mail**. On a phone, open the menu beside the tabs and choose **Keep on this device**. Every message with its attachments is then here, and new mail follows. Spam and the Trash are left out.
 
 ## Links and pictures
 

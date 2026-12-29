@@ -170,7 +170,15 @@ pub enum Request {
         size: u64,
     },
     #[serde(rename = "git.lfsUpload")]
-    GitLfsUpload { repo: String, oid: String, size: u64 },
+    GitLfsUpload {
+        repo: String,
+        oid: String,
+        size: u64,
+        /// a draft release's file: kept in the owner's storage, though the
+        /// repository is public
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        draft: bool,
+    },
     #[serde(rename = "git.lfsDownload")]
     GitLfsDownload { repo: String, oid: String, size: u64 },
     #[serde(rename = "git.public")]
@@ -711,9 +719,9 @@ impl Risk {
             ),
             Risk::DeleteRef { repo, name } => format!("delete {name} in {repo}"),
             Risk::PrivateLosing { repo } => {
-                format!("make {repo} private, losing for good any Git LFS object no box gives back")
+                format!("make {repo} private, losing for good every push, release, package, CI run, issue, pull request, comment and Git LFS object that no box gives back now")
             }
-            Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone with its history, issues and pull requests"),
+            Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::Merge { repo, number: 0 } => format!("change the merge queue of {repo}"),
             Risk::Merge { repo, number } => format!("merge pull request #{number} of {repo}, now or by the queue"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
@@ -1291,7 +1299,7 @@ impl Request {
                 }
                 Ok(())
             }
-            GitLfsUpload { repo: r, oid, size } | GitLfsDownload { repo: r, oid, size } => {
+            GitLfsUpload { repo: r, oid, size, .. } | GitLfsDownload { repo: r, oid, size } => {
                 repo(r)?;
                 if !oid_ok(oid.as_bytes()) {
                     return Err(format!("{oid}: not a Git LFS object id"));
@@ -1725,7 +1733,7 @@ mod tests {
     #[test]
     fn risky_requests_say_what_they_do() {
         let r = p(json!({ "do": "git.public", "repo": "notes" })).unwrap();
-        assert_eq!(r.risk().unwrap().words(), "make notes public, readable by anyone with its history, issues and pull requests");
+        assert_eq!(r.risk().unwrap().words(), "make notes public, readable by anyone");
         assert!(p(json!({ "do": "git.list", "repo": "notes" })).unwrap().risk().is_none());
         let f = Risk::ForcePush { repo: "notes".into(), branch: "main".into(), replaces: 3 };
         assert_eq!(f.words(), "force-push main in notes, replacing 3 commits");

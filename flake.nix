@@ -105,6 +105,8 @@
         {
           # the app for Android, unsigned (app/android.nix)
           android-apk = android.release;
+          # the same for a TV whose Android is 32-bit
+          android-tv-apk = android.tv;
           # after changing app/android's dependencies (app/android.nix)
           android-deps-update = android.depsUpdate;
         }

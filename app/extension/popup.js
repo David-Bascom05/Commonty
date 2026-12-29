@@ -1,7 +1,7 @@
 // The popup from the browser's bar: drawn by the browser, over no page. The
 // logins of the site open; words typed look through all of them
 import { draw, el, note } from "./list.js";
-const { settings, signIn, notOn } = globalThis.chosen;
+const { settings, signIn, notOn, offer } = globalThis.chosen;
 const list = document.getElementById("list"), find = document.getElementById("find");
 const port = chrome.runtime.connect({ name: "popup" });
 const $ = (id) => document.getElementById(id), gen = $("gen");
@@ -104,14 +104,18 @@ async function chosen() {
   const s = await settings(), here = first?.host;
   $("signin").checked = s.signIn;
   $("offer").hidden = !here;
-  $("offer").querySelector("span").textContent = `Offer logins on ${here}`;
+  $("offer").querySelector("span").textContent = `Offer anything on ${here}`;
   $("here").checked = !s.notOn.includes(here);
+  for (const k of $("kinds").querySelectorAll("input")) k.checked = !s.notKinds.includes(k.value);
   const others = s.notOn.filter((x) => x !== here);
   $("sites").hidden = !others.length;
   $("sites").replaceChildren(el("h2", { textContent: "Nothing offered on" }), ...others.map((x) =>
     el("div", {}, el("span", { textContent: x }), el("button", { className: "quiet", textContent: "Offer again", onclick: async (e) => { if (e.isTrusted) { await notOn(x, false); chosen(); } } }))));
 }
 $("here").onchange = (e) => { if (e.isTrusted && first?.host) notOn(first.host, !e.target.checked); };
+// one after the other: each reads what the one before has kept
+let kept = Promise.resolve();
+$("kinds").onchange = (e) => { const { value, checked } = e.target; if (e.isTrusted) kept = kept.then(() => offer(value, checked)); };
 $("settings").onclick = () => setting($("set").hidden);
 $("signin").onchange = (e) => { if (e.isTrusted) signIn(e.target.checked); };
 $("put").onclick = (e) => { if (e.isTrusted && $("pw").textContent) port.postMessage({ do: "put", password: $("pw").textContent }); };

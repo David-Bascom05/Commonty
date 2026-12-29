@@ -27,6 +27,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 
+mod here;
+pub use here::Kept;
+
 /// How stale a device's view of storage may be when it writes.
 pub const LAG: i64 = 86_400;
 /// How often the freeing pass runs on a device by itself (`weekly`).
@@ -1296,6 +1299,11 @@ impl Photos {
         let mut out: Vec<Entry> = self.visible(view, open).into_iter().filter(|e| e.month() == month).collect();
         out.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
         out
+    }
+
+    /// The timeline's photos, in no order: Hidden and Trash never show here.
+    pub fn timeline(&self) -> Vec<&Item> {
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
     }
 
     /// A view's photos in the grid's order, each with its month: `summary`

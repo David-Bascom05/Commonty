@@ -153,6 +153,8 @@ in
       "compute"
       # this room is CI jobs' too: the controller counts them against it
       "compute-shared"
+      # a game server may move from or to this box (games.md, Moving a server)
+      "games-move"
       "compute-cpu:${toString cfg.capacity.cpuMillis}"
       "compute-memory:${toString (cfg.capacity.memory / (1024 * 1024))}"
     ];

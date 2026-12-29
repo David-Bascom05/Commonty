@@ -77,6 +77,7 @@ crate::gitworld: impl World
 crate::gitworld: impl World :: pub fn agent(&self) -> Result<PathBuf, String>
 crate::gitworld: impl World :: pub fn at(root: &Path, username: &str) -> Result<World, String>
 crate::gitworld: impl World :: pub fn copies(&self)
+crate::gitworld: impl World :: pub fn earlier(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn first(&self, action: &Action, behind: impl FnOnce(Box<dyn FnOnce() + Send>)) -> Option<Result<Value, String>>
 crate::gitworld: impl World :: pub fn local(&self) -> commonty_git::app::Local
 crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String>
@@ -85,12 +86,15 @@ crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str,
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_large(&self, repo: &str, mb: usize, commits: usize, large: usize) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_part(&self, repo: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
 crate::gitworld: impl commonty_git::talk::Counter for Counter
+crate::gitworld: pub fn part(post: Option<f32>) -> String
+crate::gitworld: pub fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String
 crate::gitworld: pub static BOX_GATE: Gate
 crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub static BOX_RATE: std::sync::atomic::AtomicU64
@@ -108,6 +112,9 @@ crate::keys: impl<H: Holds> Owner for Own<H>
 crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
 crate::keys: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
 crate::keys: pub use commonty_git_keys::server::PORT
+crate::left: impl OfSitting for Look
+crate::left: pub fn answer(device: &Device, keep: Option<bool>) -> Result<Value, String>
+crate::left: pub fn look(device: &Device)
 crate::local: impl OfSitting for Handing
 crate::local: impl Pieces for InSitting
 crate::local: pub fn counted(device: &Device, local: Local) -> Local

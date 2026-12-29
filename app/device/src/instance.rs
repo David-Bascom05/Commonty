@@ -1,6 +1,7 @@
 //! One copy of the app at a time (desktop). The first holds the app's folder
 //! and listens on this machine alone; a later start finds the folder held, asks
-//! the first to bring its window up, and ends. A first one that does not answer
+//! the first to bring its window up (and hands it the link it was started
+//! with, if any), and ends. A first one that does not answer
 //! is said to the person, who may end it.
 
 use commonty_storage::folder::{hold, holder, Folder};
@@ -17,7 +18,7 @@ const RUNNING: &str = "running";
 // the whole of an exchange, for either end
 const ANSWER: Duration = Duration::from_secs(2);
 // the most either end reads of the other's line
-const LINE: usize = 64;
+const LINE: usize = 512;
 // the callers heard at once: any program on the machine can call
 const CALLERS: usize = 16;
 
@@ -34,9 +35,10 @@ pub enum Start {
     Silent(Option<Running>),
 }
 
-/// The first one of `dir`. `show` runs whenever a later start asks, and says
-/// whether the window came up. A `quiet` start (at login) asks nothing.
-pub fn first(dir: &Path, quiet: bool, show: impl Fn() -> bool + Send + Sync + 'static) -> Start {
+/// The first one of `dir`. `show` runs whenever a later start asks, with the
+/// `link` that one was given (the caller checks it), and says whether the
+/// window came up. A `quiet` start (at login) asks nothing.
+pub fn first(dir: &Path, quiet: bool, link: Option<&str>, show: impl Fn(Option<&str>) -> bool + Send + Sync + 'static) -> Start {
     if let Err(e) = std::fs::create_dir_all(dir) {
         eprintln!("the app's folder: {e}");
         return Start::First;
@@ -54,7 +56,12 @@ pub fn first(dir: &Path, quiet: bool, show: impl Fn() -> bool + Send + Sync + 's
             if quiet {
                 return Start::Shown;
             }
-            match ask(dir) {
+            // one started before an update may know no links: shown, at least
+            let asked = match link {
+                Some(l) => ask(dir, Some(l)).or_else(|_| ask(dir, None)),
+                None => ask(dir, None),
+            };
+            match asked {
                 Ok(()) => Start::Shown,
                 Err(e) => {
                     eprintln!("it did not answer: {e}");
@@ -94,7 +101,7 @@ fn line(mut c: &TcpStream, by: Instant) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&buf[..n]).trim().to_string())
 }
 
-fn listen(dir: &Path, show: impl Fn() -> bool + Send + Sync + 'static) -> std::io::Result<()> {
+fn listen(dir: &Path, show: impl Fn(Option<&str>) -> bool + Send + Sync + 'static) -> std::io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let word = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| std::io::Error::other(e.to_string()))?);
     let at = dir.join(RUNNING);
@@ -112,7 +119,9 @@ fn listen(dir: &Path, show: impl Fn() -> bool + Send + Sync + 'static) -> std::i
             }
             let (show, word, callers) = (show.clone(), word.clone(), callers.clone());
             std::thread::spawn(move || {
-                if line(&c, Instant::now() + ANSWER).is_ok_and(|said| said == *word) && show() {
+                let said = line(&c, Instant::now() + ANSWER).unwrap_or_default();
+                let (first, link) = said.split_once(' ').map_or((said.as_str(), None), |(w, l)| (w, Some(l)));
+                if first == word.as_str() && show(link) {
                     let _ = writeln!(c, "shown");
                 }
                 callers.fetch_sub(1, Ordering::SeqCst);
@@ -122,13 +131,16 @@ fn listen(dir: &Path, show: impl Fn() -> bool + Send + Sync + 'static) -> std::i
     Ok(())
 }
 
-fn ask(dir: &Path) -> std::io::Result<()> {
+fn ask(dir: &Path, link: Option<&str>) -> std::io::Result<()> {
     let by = Instant::now() + ANSWER;
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let at = std::fs::read_to_string(dir.join(RUNNING))?;
     let (port, word) = at.trim().split_once(' ').ok_or_else(bad)?;
     let mut c = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port.parse().map_err(|_| bad())?).into(), ANSWER)?;
-    writeln!(c, "{word}")?;
+    match link {
+        Some(l) => writeln!(c, "{word} {l}")?,
+        None => writeln!(c, "{word}")?,
+    }
     if line(&c, by)? == "shown" { Ok(()) } else { Err(bad()) }
 }
 
@@ -258,11 +270,12 @@ mod tests {
         match std::env::var(PART).unwrap().as_str() {
             // a window that does not come up: it listens and never says shown
             "hung" => {
-                assert!(matches!(first(dir, false, || false), Start::First));
+                assert!(matches!(first(dir, false, None, |_| false), Start::First));
                 println!("\nholding");
                 let _ = std::io::stdin().read_to_end(&mut Vec::new());
             }
-            part => assert!(matches!(first(dir, part == "quiet", || true), Start::Shown), "the first did not answer"),
+            "link" => assert!(matches!(first(dir, false, Some("commonty://guest#abc"), |_| true), Start::Shown), "the first did not answer"),
+            part => assert!(matches!(first(dir, part == "quiet", None, |_| true), Start::Shown), "the first did not answer"),
         }
     }
 
@@ -289,10 +302,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (tell, told) = std::sync::mpsc::channel();
         let tell = Mutex::new(tell);
-        assert!(matches!(first(tmp.path(), false, move || tell.lock().unwrap().send(()).is_ok()), Start::First));
+        assert!(matches!(first(tmp.path(), false, None, move |l| tell.lock().unwrap().send(l.map(String::from)).is_ok()), Start::First));
         second(tmp.path(), "second");
         // the second ended only once it was answered
-        assert!(told.try_recv().is_ok(), "the first was not asked to show itself");
+        assert_eq!(told.try_recv(), Ok(None), "the first was not asked to show itself");
+        // started with a link: the first is given it
+        second(tmp.path(), "link");
+        assert_eq!(told.try_recv(), Ok(Some("commonty://guest#abc".to_string())));
         second(tmp.path(), "quiet");
         assert!(told.try_recv().is_err(), "a start at login brought the window up");
 
@@ -320,7 +336,7 @@ mod tests {
     fn a_first_that_does_not_answer_can_be_ended() {
         let tmp = tempfile::tempdir().unwrap();
         let mut child = hung(tmp.path());
-        let Start::Silent(Some(running)) = first(tmp.path(), false, || true) else { panic!("not told apart as silent and ours") };
+        let Start::Silent(Some(running)) = first(tmp.path(), false, None, |_| true) else { panic!("not told apart as silent and ours") };
         assert!(running.end());
         assert!(!child.wait().unwrap().success());
         assert!(hold(tmp.path()).is_ok(), "the folder is still held");

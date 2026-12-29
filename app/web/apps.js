@@ -26,6 +26,8 @@ export const catalog = [
     about: "Code, repositories and pull requests" },
   { key: "projects", name: "Projects", icon: "issue", tile: "projects", screen: "projects", service: "Projects",
     about: "Issues, boards and plans for any team" },
+  { key: "dictation", name: "Dictation", icon: "mic", tile: "dictation", screen: "dictation", service: "Dictation",
+    about: "Speak instead of typing, record meetings, keep your notes" },
   { key: "ai", name: "AI", icon: "spark", tile: "ai", screen: "ai", service: "AI",
     // always on Home: turned on, and off, in the app itself
     always: true, about: "Chat with a model on this device or your own keys" },
@@ -37,6 +39,8 @@ export const catalog = [
     about: "Websites served from your boxes" },
   { key: "passwords", name: "Passwords", icon: "padlock", tile: "passwords", screen: "passwords", service: "Passwords",
     about: "Your passwords, filled in by the Bitwarden apps" },
+  { key: "translate", name: "Translate", icon: "translate", tile: "translate", screen: "translate", service: "Translate",
+    about: "Two people, two languages, on this phone" },
 ];
 
 export const byKey = (key) => catalog.find((a) => a.key === key);
@@ -112,13 +116,18 @@ export async function setMine(key, on) {
 }
 
 
+// On Home beside the apps, and no app to turn off: Friends, once it works
+// (docs/design/people.md). After Games until the person puts it elsewhere
+export const friendsTile = { key: "friends", name: "Friends", icon: "team", tile: "friends-tile", screen: "friends" };
+const place = (a) => (a === friendsTile ? catalog.findIndex((x) => x.key === "games") + 0.5 : catalog.indexOf(a));
+
 // Home's order, the person's (dragged on Home, kept on every device): the
 // apps they arranged first, then the rest in the catalog's order
 let arranging = null;
 
 export function inHomeOrder(apps) {
   const keys = arranging ?? status?.settings?.homeOrder?.keys ?? [];
-  const at = (a) => { const i = keys.indexOf(a.key); return i < 0 ? keys.length + catalog.indexOf(a) : i; };
+  const at = (a) => { const i = keys.indexOf(a.key); return i < 0 ? keys.length + place(a) : i; };
   return [...apps].sort((a, b) => at(a) - at(b));
 }
 
