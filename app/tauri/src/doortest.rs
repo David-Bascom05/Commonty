@@ -317,6 +317,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "bringFrom", "address": "a@example.invalid", "password": "x", "server": null }),
         json!({ "do": "oldState" }),
         json!({ "do": "stopOld" }),
+        json!({ "do": "labelColour", "label": "x", "colour": null }),
+        json!({ "do": "labelPut", "label": "x", "before": null }),
     ];
     all.extend(mail.into_iter().map(|a| ("mail", json!({ "action": a }))));
     let admin = [
