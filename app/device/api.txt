@@ -136,6 +136,7 @@ crate::android: pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String
 crate::android: pub fn media_look() -> bool
 crate::android: pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String>
 crate::android: pub fn memory() -> Option<u64>
+crate::android: pub fn memory_short() -> bool
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
