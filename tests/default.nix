@@ -399,17 +399,15 @@ in
   # over runs run again and a count still going (tests/ui/front.js), and a pull
   # request's files with comments on their lines (tests/ui/pull.js), and each tab
   # of a repository pressed for the first time (tests/ui/tabs.js)
+  # A part that is red lets the others run; every red one is named at the end
   ui-crawl = inBrowser "ui-crawl" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" crawl ${../app/site} > log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" settings ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" front ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" pull ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" tabs ${../app/site} >> log || { cat log; exit 1; }
+    red=""
+    for part in crawl settings front pull tabs; do
+      rm -rf served home
+      bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" $part ${../app/site} >> log || red="$red $part"
+    done
     cat log
+    [ -z "$red" ] || { echo "ui-crawl: red:$red"; exit 1; }
     mv log $out
   '';
 
