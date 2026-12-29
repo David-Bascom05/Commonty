@@ -1,8 +1,9 @@
-import { Kit, el, icon, prop } from "./dom.js";
+import { Kit, el, icon, link, prop } from "./dom.js";
 
 // A file's text with line numbers, as text only: never markup. `text`;
 // `language` (a name, for which lines are comments); `raw`: the file's raw
-// address, or none for a plain view in place. Comment lines are green and
+// address, or none for a plain view in place; `lineHref`: a line's address, by
+// its number, for the numbers to lead to; `line`: the one shown and marked. Comment lines are green and
 // lines that open with a keyword blue, as the design has it
 const HASH = new Set(["Nix", "Shell", "Python", "YAML", "TOML", "Ruby", "Perl", "Makefile", "Dockerfile", "R"]);
 const DASH = new Set(["Lean", "Haskell", "SQL", "Lua"]);
@@ -13,7 +14,7 @@ class Code extends Kit {
     const text = this.opt("text", "");
     const lines = text.split("\n");
     if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-    const lang = this.opt("language", "");
+    const lang = this.opt("language", ""), href = this.opt("lineHref"), at = this.opt("line");
     const comment = HASH.has(lang) ? /^(#|\/\/)/ : DASH.has(lang) ? /^(--|\/\/)/ : /^(\/\/|\/\*|\*|#!)/;
     const raw = this.opt("raw");
     const copyLabel = el("span", { className: "sr", text: "Copy file" });
@@ -31,11 +32,13 @@ class Code extends Kit {
       body = el("div", { className: "lines" }, lines.map((t, i) => {
         const s = t.trimStart();
         const cls = comment.test(s) ? "t c" : KEYWORD.test(s) ? "t k" : "t";
-        return el("div", { className: "line" }, el("span", { className: "n", text: String(i + 1) }), el("span", { className: cls, text: t || " " }));
+        const n = { className: "n", text: String(i + 1) };
+        return el("div", { className: i + 1 === at ? "line on" : "line" }, href ? link(href(i + 1), n) : el("span", n), el("span", { className: cls, text: t || " " }));
       }));
     }
     this.append(head, body);
+    if (!this.plain && at) requestAnimationFrame(() => body.querySelector(".line.on")?.scrollIntoView({ block: "center" }));
   }
 }
-prop(Code, "text", "language", "raw");
+prop(Code, "text", "language", "raw", "lineHref", "line");
 customElements.define("c-code", Code);

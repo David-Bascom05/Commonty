@@ -48,7 +48,7 @@ export const to = {
   profile: (o) => `/${enc(o)}`,
   repo: (o, r) => `/${enc(o)}/${enc(r)}`,
   tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
-  blob: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/blob/${encPath(path)}${qs({ ref })}`,
+  blob: (o, r, ref, path, line) => `/${enc(o)}/${enc(r)}/blob/${encPath(path)}${qs({ ref, line })}`,
   commits: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/commits${qs({ ref, path })}`,
   commit: (o, r, id) => `/${enc(o)}/${enc(r)}/commit/${enc(id)}`,
   blame: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/blame/${encPath(path)}${qs({ ref })}`,
@@ -58,8 +58,9 @@ export const to = {
   activity: (o, r) => `/${enc(o)}/${enc(r)}/activity`,
   settings: (o, r, section) => `/${enc(o)}/${enc(r)}/settings${section && section !== "general" ? `/${section}` : ""}`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
-  // one workflow's run for a commit, with one of its jobs open
-  run: (o, r, commit, workflow, job) => `/${enc(o)}/${enc(r)}/actions/${enc(commit)}/${String(workflow).split("/").map(enc).join("/")}${qs({ job })}`,
+  // one workflow's run for a commit, with one of its jobs open, at a line
+  // ("2.140": the second step's) of one attempt's log
+  run: (o, r, commit, workflow, job, attempt, line) => `/${enc(o)}/${enc(r)}/actions/${enc(commit)}/${String(workflow).split("/").map(enc).join("/")}${qs({ job, attempt, line })}`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
   images: (o, r, ref) => `/${enc(o)}/${enc(r)}/images${qs({ ref })}`,
@@ -72,6 +73,11 @@ export const to = {
   newPull: (o, r, head) => `/${enc(o)}/${enc(r)}/pulls/new${qs({ head })}`,
 };
 
+const LINE = /^[1-9]\d{0,6}$/;
+// an address of these pages as others open it
+const SITE = "https://git.commonty.org";
+// the page an address on the site is of, or none
+export const onSite = (text) => (text.startsWith(`${SITE}/`) && !/\s/.test(text) ? text.slice(SITE.length) : null);
 // an issue's or pull request's number, as an address has it
 const NUMBER = /^[1-9][0-9]{0,12}$/;
 
@@ -98,7 +104,7 @@ export function parse(href) {
   switch (segs[2]) {
     case undefined: return { view: "code", ...base, path: "" };
     case "tree": return { view: "code", ...base, path: rest };
-    case "blob": return rest ? { view: "file", ...base, path: rest } : { view: "missing" };
+    case "blob": return rest ? { view: "file", ...base, path: rest, line: LINE.test(q.get("line") ?? "") ? Number(q.get("line")) : 0 } : { view: "missing" };
     case "blame": return rest ? { view: "blame", ...base, path: rest } : { view: "missing" };
     case "tags": case "contributors": return segs.length === 3 ? { view: segs[2], ...base } : { view: "missing" };
     case "commits": return { view: "commits", ...base, path: q.get("path") ?? "" };
@@ -111,7 +117,7 @@ export function parse(href) {
     case "activity": return segs.length === 3 ? { view: "activity", ...base } : { view: "missing" };
     case "actions":
       if (segs.length === 3) return { view: "actions", ...base };
-      return segs.length > 4 && /^[0-9a-f]{40}$/.test(segs[3]) ? { view: "run", ...base, id: segs[3], workflow: segs.slice(4).join("/"), job: q.get("job") ?? "" } : { view: "missing" };
+      return segs.length > 4 && /^[0-9a-f]{40}$/.test(segs[3]) ? { view: "run", ...base, id: segs[3], workflow: segs.slice(4).join("/"), job: q.get("job") ?? "", attempt: q.get("attempt") ?? "", line: /^[1-9]\d{0,3}\.[1-9]\d{0,6}$/.test(q.get("line") ?? "") ? q.get("line").split(".").map(Number) : null } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
     case "images": return segs.length === 3 ? { view: "images", ...base } : { view: "missing" };
@@ -1186,7 +1192,8 @@ function file(p, host, root) {
       branchPicker(p, host, repo, ref, (b) => to.blob(p.owner, p.repo, b, path)),
       crumbs(p, ref, path, true),
       host.screens?.blame ? linkBtn(to.blame(p.owner, p.repo, p.ref, path), "Blame", "person") : null,
-      linkBtn(to.commits(p.owner, p.repo, p.ref, path), "History", "clock"));
+      linkBtn(to.commits(p.owner, p.repo, p.ref, path), "History", "clock"),
+      p.line ? copyButton(`${SITE}${to.blob(p.owner, p.repo, p.ref, path, p.line)}`, `Copy the link to line ${p.line}`) : null);
     const bar = el("div", { className: "card last-card" }, el("div", { className: "last-bar" }, el("span", { className: "cmsg", text: "Loading…" })));
     const body = el("div", { className: "card" }, loading());
     const col = el("div", { className: "file-col" }, tools, bar, body);
@@ -1201,7 +1208,8 @@ function file(p, host, root) {
             host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null);
         }
         const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-        const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
+        const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined,
+          lineHref: (n) => to.blob(p.owner, p.repo, p.ref, path, n), line: p.line });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
       // a file with a viewer of its own (app/web/shared/preview), in a
@@ -1448,7 +1456,7 @@ const ownRuns = (p, host) => !host.web && p.owner === host.me();
 
 function run(p, host, root) {
   if (!ownRuns(p, host)) { problem("Not found", root); return; }
-  repoPage(p, host, root, "actions", (main) => runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, approvals: host.readOnly ? () => el("div") : approvals }));
+  repoPage(p, host, root, "actions", (main) => runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, copyLink: (at, label) => copyButton(`${SITE}${at}`, label), approvals: host.readOnly ? () => el("div") : approvals }));
 }
 
 // CI runs, newest first: one's own each lead to their page, of another's

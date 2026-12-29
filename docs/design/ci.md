@@ -131,6 +131,9 @@ One page for a workflow's run on a commit, in the app
   is listed over its log, errors first, at most 50: each leads to its file at
   the commit and to its place in the log. Of a step whose start is left out,
   only what is told in the part shown.
+- A line of a log has an address (`?job=…&attempt=…&line=<step>.<line>`), and a
+  file's line too (`?line=12`): a press on its number marks it, and a button
+  copies the address. In the app, one put into the search opens its page.
 - The search goes over the whole log shown and opens the steps it finds
   something in.
 - Stop ends the run: jobs on a box are stopped, jobs not sent yet are recorded

@@ -266,7 +266,7 @@ function toldList(all, steps, fileOf, show) {
     const [word, tone, name] = LEVELS[a.level], path = inside(a.file), where = `${path || a.file}${a.line ? `:${a.line}` : ""}`;
     return el("li", {}, el("span", { className: `run-mark ${tone}`, role: "img", ariaLabel: word }, icon(name, 14)),
       el("div", { className: "words" }, a.title ? el("b", { text: a.title }) : null, el("p", { text: a.message || word }),
-        a.file ? path ? link(fileOf(path), { className: "mono", text: where }) : el("span", { className: "mono", text: where }) : null),
+        a.file ? path ? link(fileOf(path, a.line), { className: "mono", text: where }) : el("span", { className: "mono", text: where }) : null),
       el("c-button", { variant: "quiet", size: "tiny", label: "Show in log", title: steps[a.step].name, onclick: () => show(a) }));
   };
   return [el("ul", { className: "log-told", ariaLabel: "Errors and warnings" }, ...all.slice(0, MOST_SAID).map(row)),
@@ -274,8 +274,9 @@ function toldList(all, steps, fileOf, show) {
 }
 
 // a step's text in pieces, so only what is near the window is laid out; `hits`
-// are the places found in it, `now` the one stood at
-function lined(text, hits, length, current) {
+// are the places found in it, `current` the one stood at. A press on a line's
+// number is `went`'s: its number, its place and its length
+function lined(text, hits, length, current, went) {
   const body = el("div", { className: "log-lines mono" });
   const all = text.replace(/\n$/, "").split("\n");
   let offset = 0, next = 0;
@@ -290,7 +291,12 @@ function lined(text, hits, length, current) {
       next++;
     }
     code.append(whole.slice(at));
-    const piece = el("div", { className: "piece" }, el("pre", { className: "n", ariaHidden: "true", text: part.map((_, i) => from + i + 1).join("\n") }), code);
+    const start = offset;
+    const numbers = el("pre", { className: "n", ariaHidden: "true", title: "Mark this line", text: part.map((_, i) => from + i + 1).join("\n"), onclick: (e) => {
+      const r = numbers.getBoundingClientRect(), i = Math.max(0, Math.min(part.length - 1, Math.floor((e.clientY - r.top) / (r.height / part.length))));
+      went(from + i + 1, start + part.slice(0, i).reduce((n, l) => n + l.length + 1, 0), part[i].length);
+    } });
+    const piece = el("div", { className: "piece" }, numbers, code);
     piece.style.containIntrinsicSize = `auto ${part.length * 21}px`;
     // WebKit does not scroll to a place in a piece it has not laid out
     if (code.querySelector(".current")) piece.style.contentVisibility = "visible";
@@ -301,8 +307,9 @@ function lined(text, hits, length, current) {
 }
 
 // The steps of a log with a search over them. `kept`: what is open and looked
-// for, kept through a page drawn again
-export function logView(steps, kept) {
+// for, kept through a page drawn again. `linked`: a button that copies the
+// address of a step's line, for the one marked
+export function logView(steps, kept, linked) {
   const failed = steps.findIndex((s) => s.conclusion === "failure");
   if (!kept.open) kept.open = new Set(failed >= 0 ? [failed] : steps.length === 1 ? [0] : []);
   const list = el("div", { className: "log-steps" });
@@ -321,10 +328,12 @@ export function logView(steps, kept) {
     head.ariaExpanded = String(open);
     body.hidden = !open;
     body.replaceChildren(...(open ? [s.cut ? el("p", { className: "note", text: "The start is left out. The whole log can be saved." }) : null,
-      s.text.trim() ? lined(s.text, hits.filter((h) => h.step === i), kept.query.length, hits[at]) : el("p", { className: "note", text: "No output" })].filter(Boolean) : []));
+      s.text.trim() ? lined(s.text, hits.filter((h) => h.step === i), kept.query.length, hits[at], (row, from, length) => place({ step: i, at: from, length, row })) : el("p", { className: "note", text: "No output" })].filter(Boolean) : []));
   };
   const show = (was) => {
     tools.classList.toggle("searching", Boolean(kept.query));
+    const now = hits[at];
+    copy.replaceChildren(...(now && linked ? [linked(now.step + 1, now.row ?? steps[now.step].text.slice(0, now.at).split("\n").length)] : []));
     count.textContent = !kept.query ? "" : hits.length ? `${at + 1} of ${hits.length}${hits.length === 1000 ? "+" : ""}` : "None";
     const hit = hits[at];
     if (!hit) return;
@@ -338,7 +347,8 @@ export function logView(steps, kept) {
   const search = el("c-search", { label: "Search the log", size: "small", wait: 150, value: kept.query,
     oninput: (e) => { if (typeof e.detail !== "string") return; kept.query = e.detail; look(); } });
   search.addEventListener("enter", (e) => { if (e.detail !== kept.query) { kept.query = e.detail; look(); } else go(1); });
-  const tools = el("div", { className: "log-find" }, search, count,
+  const copy = el("span", { className: "log-copy" });
+  const tools = el("div", { className: "log-find" }, search, count, copy,
     el("c-iconbutton", { className: "before", icon: "down", label: "Previous match", size: "small", onclick: () => go(-1) }), el("c-iconbutton", { icon: "down", label: "Next match", size: "small", onclick: () => go(1) }));
   look();
   // one place by itself, not one searched for
@@ -349,7 +359,12 @@ export function logView(steps, kept) {
     rows.forEach((_, i) => draw(i));
     show();
   };
-  return { tools, list, place, toFailed: () => failed >= 0 && rows[failed].head.scrollIntoView({ block: "nearest" }) };
+  // a step's line by its number, as an address has it
+  const toLine = (step, line) => {
+    const all = steps[step - 1]?.text.split("\n") ?? [];
+    if (line <= all.length) place({ step: step - 1, at: all.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0), length: all[line - 1].length, row: line });
+  };
+  return { tools, list, place, toLine, toFailed: () => failed >= 0 && rows[failed].head.scrollIntoView({ block: "nearest" }) };
 }
 
 // ---- the page
@@ -373,11 +388,13 @@ export const forgetLogs = () => { logs.clear(); last = { at: "", page: null, kep
 const WHY = { queued: "Waiting for a box", running: "Its log is here once it ends", skipped: "Skipped: its condition was not met, or a job it needs did not pass", notRun: "It did not run",
   cancelled: "Stopped before it started", stopped: "Stopped before it started: another job failed", success: "It had already passed on this commit" };
 
-export function runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, approvals }) {
+export function runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, approvals, copyLink }) {
   const address = `${p.owner}/${p.repo}/${p.id}/${p.workflow}`;
   if (last.at !== address) last = { at: address, page: null, kept: new Map() };
   const mine = last;
   let picked = p.job || "", timer = 0, first = true;
+  // an address that names an attempt opens at it
+  if (p.job && p.attempt && !mine.kept.has(p.job)) mine.kept.set(p.job, { run: p.attempt });
   const head = el("div", { className: "run-head" }), drawing = el("div"), job = el("section", { className: "card run-job" });
   main.append(head, approvals(p, host), drawing, job);
   if (!mine.page) drawing.append(loading());
@@ -454,9 +471,10 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     try {
       const { steps, all } = told(await readLog(host, p, shown.run));
       if (job.dataset.key !== key || !place.isConnected) return;
-      const view = logView(steps, kept);
-      place.replaceChildren(...(all.length ? toldList(all, steps, (path) => to.blob(p.owner, p.repo, p.id, path), view.place) : []), view.tools, view.list);
-      if (first && p.job) view.toFailed();
+      const view = logView(steps, kept, (step, line) => copyLink(to.run(p.owner, p.repo, p.id, p.workflow, picked, shown.run, `${step}.${line}`), `Copy the link to line ${line}`));
+      place.replaceChildren(...(all.length ? toldList(all, steps, (path, line) => to.blob(p.owner, p.repo, p.id, path, line), view.place) : []), view.tools, view.list);
+      if (first && p.line && shown.run === (p.attempt || shown.run)) view.toLine(...p.line);
+      else if (first && p.job) view.toFailed();
       first = false;
     } catch (e) { if (place.isConnected) { delete job.dataset.key; place.replaceChildren(says(el("p", { className: "note" }), e)); } }
   };
