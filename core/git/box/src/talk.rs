@@ -15,6 +15,7 @@ use commonty_git_core::collab::{self, Access, Body, Rung};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::keys::Signers;
 use commonty_storage_net::service::signers_in;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -23,6 +24,9 @@ use std::sync::Arc;
 pub const MOST_PER_PASS: usize = 50;
 // names collected from one writer's space in one pass, over all repositories
 pub const MOST_NAMES: usize = 25_000;
+
+// an account's signers, and the lines about its devices that left
+type Stood = (Signers, Vec<Vec<u8>>);
 // notes kept of one writer's batches that did not check out, per repository;
 // past it nothing more is noted, and the pass's share alone bounds the work
 pub const MOST_MARKS: usize = 1_000;
@@ -39,6 +43,8 @@ pub struct Talk {
     pub stars: Arc<Vec<(String, Key)>>,
     // their writers' account chains, by key (hex): readers check against them
     pub accounts: Arc<BTreeMap<String, Vec<u8>>>,
+    // the other writers' lines of what stays of devices that left them
+    pub left: Arc<BTreeMap<String, Vec<Vec<u8>>>>,
     // their records, for branch protection (openings without tickets checked)
     pub recs: Arc<Vec<collab::Rec>>,
     // the issues and pull requests as the site shows them: only those opened
@@ -60,7 +66,8 @@ impl Talk {
         let (mut out, mut at, mut size) = (Vec::new(), 1, 0);
         for s in self.stars.iter() {
             let Some(a) = self.accounts.get(&hex(&s.1)) else { continue };
-            let one = 2 * (MOST_STAR + s.1.len() + a.len()) + 16;
+            let left: usize = self.left.get(&hex(&s.1)).into_iter().flatten().map(|l| l.len() + 2).sum();
+            let one = 2 * (MOST_STAR + 2 * s.1.len() + a.len() + left) + 32;
             if one > MOST_STARS_ANSWER {
                 continue;
             }
@@ -112,6 +119,8 @@ pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), V
     let mut out: BTreeMap<(Key, String), Vec<(Key, String)>> = BTreeMap::new();
     for (writer, space) in spaces {
         let mut names = space.list("git/talk/").unwrap_or_default();
+        // lines about a device that left lie beside them and are none
+        names.retain(|n| n.rsplit('/').nth(1) == Some("talk"));
         names.sort();
         names.truncate(MOST_NAMES);
         for n in names {
@@ -170,7 +179,7 @@ type Held = (String, Key, Vec<u8>, talk::Opened);
 // `kept` is the owner's scope of the box's own store.
 #[allow(clippy::too_many_arguments)]
 pub fn intake(
-    owner: &Key,
+    owner_signers: &Signers,
     repo: &str,
     rid: &[u8; 16],
     own: &Arc<dyn PieceStore>,
@@ -179,11 +188,22 @@ pub fn intake(
     kept: &Arc<dyn PieceStore>,
     names_key: Option<&Key>,
 ) -> Talk {
+    let owner = &owner_signers.owner;
     let base = format!("git/pub/{repo}/talk/");
+    // each writer's, once a pass, with what stays of their devices that left
+    let theirs = talk::theirs(owner, repo);
+    let read: RefCell<BTreeMap<Key, Stood>> = RefCell::default();
     let signers_of = |k: &Key| -> Signers {
+        if k == owner {
+            return owner_signers.clone();
+        }
         match spaces.get(k) {
-            Some(s) => signers_in(s.as_ref(), k),
-            None => Signers { owner: [0; 32], root: None, devices: vec![] },
+            Some(s) => read.borrow_mut().entry(*k).or_insert_with(|| {
+                let now = signers_in(s.as_ref(), k);
+                let lines = commonty_git::left_public::lines(s.as_ref(), &theirs, &now);
+                (commonty_git::left_public::with(&now, lines.values()), lines.into_values().collect())
+            }).0.clone(),
+            None => Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() },
         }
     };
     // what was kept before, opened again (a revoked device's go)
@@ -198,7 +218,9 @@ pub fn intake(
     // batches passed over, by writer and id: noted below
     let bad = format!("git/pub/{repo}/talk-bad/");
     let mut listed: BTreeSet<(Key, String)> = others.iter().cloned().collect();
-    let owner_hash = hex(blake3::hash(&own.get(ACCOUNT).unwrap_or_default()).as_bytes());
+    let mut account = own.get(ACCOUNT).unwrap_or_default();
+    account.extend(commonty_git::left_public::names(own.as_ref(), &format!("git/pub/{repo}/")).into_iter().flat_map(String::into_bytes));
+    let owner_hash = hex(blake3::hash(&account).as_bytes());
     let owned: BTreeSet<String> = held.iter().map(|h| h.0.clone()).collect();
     // the owner's own: their space says who wrote them
     for n in own.list(&base).unwrap_or_default() {
@@ -257,7 +279,8 @@ pub fn intake(
         hashes
             .entry(*w)
             .or_insert_with(|| {
-                let b = spaces.get(w).and_then(|s| s.get(ACCOUNT).ok()).unwrap_or_default();
+                let mut b = spaces.get(w).and_then(|s| s.get(ACCOUNT).ok()).unwrap_or_default();
+                b.extend(spaces.get(w).into_iter().flat_map(|s| commonty_git::left_public::names(s.as_ref(), &theirs)).flat_map(String::into_bytes));
                 hex(blake3::hash(&b).as_bytes())
             })
             .clone()
@@ -364,5 +387,6 @@ pub fn intake(
     ids.sort();
     let mut stars: Vec<(String, Key)> = stars.into_iter().map(|h| (h.0, h.1)).collect();
     stars.sort();
-    Talk { batches: Arc::new(ids), stars: Arc::new(stars), accounts: Arc::new(accounts), recs: Arc::new(recs), shown: Arc::new(shown) }
+    let left = read.into_inner().into_iter().filter(|(k, (_, l))| !l.is_empty() && accounts.contains_key(&hex(k))).map(|(k, (_, l))| (hex(&k), l)).collect();
+    Talk { left: Arc::new(left), batches: Arc::new(ids), stars: Arc::new(stars), accounts: Arc::new(accounts), recs: Arc::new(recs), shown: Arc::new(shown) }
 }

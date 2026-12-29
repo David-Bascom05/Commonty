@@ -40,7 +40,7 @@ pub fn only(records: &[Body]) -> Option<bool> {
     }
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     (s.len() % 2 == 0 && s.is_ascii()).then(|| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()).flatten()
 }
 
@@ -71,7 +71,7 @@ fn served(site: &str, username: &str, repo: &str, owner: &Key) -> Result<(Vec<Ba
         for (k, a) in v["accounts"].as_object().into_iter().flatten() {
             let (Some(k), Some(raw)) = (unhex32(k), a.as_str().and_then(unhex)) else { continue };
             if let Some(a) = commonty_storage::account::Account::decode(&raw).ok().filter(|a| a.owner == k && a.valid()) {
-                accounts.insert(k, a.signers());
+                accounts.insert(k, crate::left_public::read(&a, &v["left"][crate::record::hex(&k)]));
             }
         }
         let batches = v["batches"].as_array().cloned().unwrap_or_default();
@@ -102,7 +102,7 @@ struct Counted {
 fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool, writes: bool) -> Result<Option<Counted>, String> {
     let Some(mut h) = collabapp::held(c, local, owner, repo, create)? else { return Ok(None) };
     let me = c.owner();
-    let none = Signers { owner: [0; 32], root: None, devices: vec![] };
+    let none = Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() };
     let mut whole = true;
     let mut add = Vec::new();
     if let (Some(site), true) = (&local.site, h.public) {

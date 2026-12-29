@@ -124,6 +124,12 @@ pub enum Action {
     /// the days with commits in every repository of the account, as far as this
     /// device has them
     Activity,
+    /// What a device that left had signed and only the person can say of;
+    /// `keep`: the answer. The app's own (it is asked before the repositories)
+    Left {
+        #[serde(default)]
+        keep: Option<bool>,
+    },
     /// its code by language, and who wrote it
     About {
         repo: String,
@@ -694,7 +700,8 @@ fn signed_tips(site: &str, owner: &str, repo: &str, owner_key: &crate::record::K
     let account = v["account"].as_str().and_then(unhex).and_then(|b| commonty_storage::account::Account::decode(&b).ok())
         .filter(|a| a.owner == *owner_key && a.valid())
         .ok_or("the original's owner's account did not check out")?;
-    let signers = account.signers();
+    let lines = if v["left"] == true { crate::left_public::fetch(site, owner, repo, &crate::record::hex(owner_key))? } else { Value::Null };
+    let signers = crate::left_public::read(&account, &lines);
     let mut out = BTreeMap::new();
     for t in v["tips"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).filter_map(unhex) {
         if let Some(r) = crate::record::TipRecord::decode(&t).filter(|r| r.valid(owner_key, repo, &signers)) {
@@ -2112,6 +2119,7 @@ impl Local {
                 found["entries"] = Value::Array(mine);
                 found
             }),
+            Action::Left { .. } => Err("only the app answers this".into()),
             Action::Library => {
                 let all = crate::images::usable(c, &self.username);
                 Ok(serde_json::json!({ "images": all.iter().map(crate::images::shown).collect::<Vec<_>>() }))
@@ -2338,6 +2346,9 @@ impl Local {
         if public {
             if let Err(e) = crate::talk::ensure_rid(c, repo, &fresh) {
                 eprintln!("git: {repo}: no id for issues and stars yet: {e}");
+            }
+            if let Err(e) = repo::say_again(c, repo, &fresh) {
+                eprintln!("git: {repo}: what a device that left had signed is not signed again yet: {e}");
             }
             match repo::repair_public(c, repo, &fresh, &self.bare(repo)) {
                 Ok(0) => {}

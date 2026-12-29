@@ -51,6 +51,9 @@ pub struct Entry {
     // the owner's signed tip records of the branches served, as stored: a
     // reader (a device forking) checks what it fetched against them
     pub tips: Arc<Vec<Vec<u8>>>,
+    // the lines of what stays of devices that left, by whose they are (hex):
+    // the owner's, and each writer's
+    pub left: Arc<BTreeMap<String, Vec<Vec<u8>>>>,
     pub talk: crate::talk::Talk,
     // the usernames of the people in it, and the CI checks of each pull
     // request's newest commit, both as this box checked them
@@ -374,6 +377,9 @@ impl Scanner {
         signers: &commonty_storage::keys::Signers,
         repo: &str,
     ) -> Result<Option<(String, String)>, String> {
+        // with what stays of the owner's devices that left
+        let lines = commonty_git::left_public::lines(space.as_ref(), &format!("git/pub/{repo}/"), signers);
+        let signers = &commonty_git::left_public::with(signers, lines.values());
         let mut live = Public::new(vec![space.clone()], repo);
         // an organisation's or sharing person's repository: who may push
         // comes from its access record, each tip judged on its ref
@@ -475,7 +481,7 @@ impl Scanner {
         let talk = match meta.rid {
             Some(rid) => {
                 let others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
-                crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept, self.names.names_key().as_ref())
+                crate::talk::intake(signers, repo, &rid, space, &others, &self.spaces, kept, self.names.names_key().as_ref())
             }
             None => crate::talk::Talk::default(),
         };
@@ -630,6 +636,10 @@ impl Scanner {
             let held = commonty_git::checks::Held::from_area(&mut live, signers, format!("{}/{repo}", meta.username));
             heads.into_iter().map(|h| (h.clone(), commonty_git::collabapp::checks_json(&held.checks, &h))).collect()
         };
+        let mut left = BTreeMap::clone(&talk.left);
+        if !lines.is_empty() {
+            left.insert(hex(owner), lines.into_values().collect());
+        }
         let key = (meta.username.clone(), commonty_git_core::name::repo_key(repo));
         // the search index, again when the default branch or the card moved;
         // it adds the card's language and commit count
@@ -680,6 +690,7 @@ impl Scanner {
                 rid: meta.rid,
                 meta: Arc::new(meta.encode()),
                 tips: Arc::new(want.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.encode()).collect()),
+                left: Arc::new(left),
                 talk,
                 people: Arc::new(people),
                 checks: Arc::new(checks),

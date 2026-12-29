@@ -104,6 +104,7 @@ crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub checks: Arc<BTreeMa
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub conflicts: BTreeMap<String, String>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub dir: PathBuf
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub kept: Space
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub left: Arc<BTreeMap<String, Vec<Vec<u8>>>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub lfs: Arc<BTreeMap<String, LfsObject>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub meta: Arc<Vec<u8>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub owner: Key
@@ -146,6 +147,7 @@ crate::scan: pub struct Shared :: pub state: PathBuf
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub accounts: Arc<BTreeMap<String, Vec<u8>>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub batches: Arc<Vec<String>>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub left: Arc<BTreeMap<String, Vec<Vec<u8>>>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub recs: Arc<Vec<collab::Rec>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub shown: Arc<collab::Fold>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub stars: Arc<Vec<(String, Key)>>
@@ -159,6 +161,6 @@ crate::talk: pub const MOST_PER_PASS: usize
 crate::talk: pub const MOST_STAR: usize
 crate::talk: pub const MOST_STARS_ANSWER: usize
 crate::talk: pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>>
-crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>, names_key: Option<&Key>) -> Talk
+crate::talk: pub fn intake(owner_signers: &Signers, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>, names_key: Option<&Key>) -> Talk
 crate::talk: pub fn people(f: &collab::Fold) -> BTreeSet<Key>
 crate::talk: pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Option<&'static str>

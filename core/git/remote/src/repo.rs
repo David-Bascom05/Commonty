@@ -644,6 +644,42 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
     Ok(written)
 }
 
+// The newest record of a public repository and of each of its branches and
+// tags, where a device that has left the account signed it, once more, signed
+// by this device (storage.md, An older app or box): boxes and apps that do not
+// know its line read what they read before. The same commit at the same time,
+// following the record it repeats, so no branch moves. Only on a view of
+// every box, so nothing pushed meanwhile is passed over. How many
+pub fn say_again(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<usize, String> {
+    let (owner, signers, key) = (c.owner(), c.signers(), c.device_key());
+    // nobody has left with anything that stays
+    if signers.left.devices().next().is_none() || !reached_all(c) {
+        return Ok(0);
+    }
+    let l = Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers);
+    let Some((_, m)) = l.meta.as_ref().filter(|(_, m)| m.public) else { return Ok(0) };
+    let mut said = 0;
+    let m = if signers.accepts(&m.signer) {
+        m.clone()
+    } else {
+        said += 1;
+        describe(c, repo, None, None, None, fresh)?
+    };
+    let mut records = Vec::new();
+    for (id, t) in l.refs.keys().filter_map(|r| l.head(r)).filter(|(_, t)| t.target.is_some() && !signers.accepts(&t.signer)) {
+        let again = TipRecord { seq: l.next_seq(&t.refname), prev: Some(*id), settles: Vec::new(), force: false, ..t.clone() };
+        let b = again.sign(key.as_ref()).encode();
+        records.push((format!("tips/{}", hex(&id_of(&b))), b));
+    }
+    if !records.is_empty() {
+        fresh.may_publish(c, Some(&m))?;
+        let mut a = Public::of(c, repo);
+        a.put_all(None, &records)?;
+        a.done()?;
+    }
+    Ok(said + records.len())
+}
+
 // every object the signed tips reach, in the device's own copy
 fn reachable(bare: &Path, l: &Loaded) -> Result<BTreeSet<String>, String> {
     let git = Git::at(bare);
@@ -1299,7 +1335,7 @@ fn finish_move(
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
     let mut p = Public::of(c, repo);
-    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages", crate::left_public::DIR]
         .iter()
         .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
         .collect();
@@ -1802,6 +1838,9 @@ fn create_from(
     // one name in any case: `myapp` cannot be made beside `MyApp`
     if let (Some((_, m)), _) = locate(c, repo) {
         return Err(format!("{} is there already", m.repo));
+    }
+    if crate::left_out::made_by_one_that_left(c, repo) {
+        return Err(crate::left_out::waits(&format!("a repository {repo}")));
     }
     fresh.none_unseen(c, repo)?;
     let owner = c.owner();

@@ -118,6 +118,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Paths { .. }
         | Action::About { .. }
         | Action::Activity
+        | Action::Left { .. }
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
@@ -382,6 +383,9 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
+        if let Action::Left { keep } = &action {
+            return crate::left::answer(self, *keep);
+        }
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;
@@ -434,6 +438,9 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        if matches!(action, Action::Visibility { .. } | Action::Rename { .. }) {
+            crate::left::again(self);
+        }
         if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
             let me = me.clone();
             self.behind("git", move |sitting| stars_follow(sitting.device(), &me));

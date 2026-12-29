@@ -37,6 +37,8 @@ pub fn bundle(data: &Path, owner: &Key, repo: &str, commit: &str, work: &Path, o
     if signers.root.is_none() {
         return Err("no account of this space is here".into());
     }
+    let lines = commonty_git::left_public::lines(space.as_ref(), &format!("git/pub/{}/", commonty_git_core::name::repo_key(repo)), &signers);
+    let signers = commonty_git::left_public::with(&signers, lines.values());
     let mut area = Public::new(vec![space], repo);
     let l = Loaded::load(&mut area, owner, repo, &signers);
     match &l.meta {

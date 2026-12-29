@@ -176,6 +176,7 @@ pub async fn stars(State(app): State<App>, headers: HeaderMap, Path((o, r)): Pat
     let answer = tokio::task::spawn_blocking(move || {
         let mut batches = Vec::new();
         let mut accounts = BTreeMap::new();
+        let mut left = BTreeMap::new();
         let _work = work;
         let (page, more) = e.talk.stars_page(a.page.max(1));
         for (id, who) in page {
@@ -183,10 +184,13 @@ pub async fn stars(State(app): State<App>, headers: HeaderMap, Path((o, r)): Pat
             let star = e.kept.0.get(&format!("{base}{id}")).ok().filter(|b| b.len() <= crate::talk::MOST_STAR);
             if let (Some(b), Some(acc)) = (star, e.talk.accounts.get(&who)) {
                 batches.push(hex(&b));
+                if let Some(l) = e.left.get(&who) {
+                    left.insert(who.clone(), l.iter().map(|l| hex(l)).collect::<Vec<_>>());
+                }
                 accounts.insert(who, hex(acc));
             }
         }
-        json!({ "total": e.card.stars, "batches": batches, "accounts": accounts, "more": more })
+        json!({ "total": e.card.stars, "batches": batches, "accounts": accounts, "left": left, "more": more })
     })
     .await;
     match answer {

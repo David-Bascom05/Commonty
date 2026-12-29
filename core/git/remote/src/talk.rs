@@ -15,12 +15,12 @@
 use crate::area::Area;
 use crate::record::{hex, id_of, unhex32, Key, Meta};
 use commonty_git_core::collab::{
-    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
+    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header,
     Header, Open, Rec, Ref, MOST_PAYLOAD,
 };
 use commonty_git_core::wire::Out;
 // what the number counter signs, for a counter of the app's own tests
-pub use commonty_git_core::collab::number_message;
+pub use commonty_git_core::collab::{number_message, Body, Field, Set};
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -138,9 +138,10 @@ pub fn open(bytes: &[u8], rid: &[u8; 16], space: &Key, author_signers: &dyn Fn(&
             candidates.push(r);
         }
     }
+    candidates.extend(signers.left.devices().filter(|d| d[..4] == header.device));
     candidates
         .into_iter()
-        .find(|d| signers.accepts(d) && verify(d, &msg, &sig))
+        .find(|d| signers.counts(d, || id_of(bytes)) && verify(d, &msg, &sig))
         .ok_or("not signed by a device of its author")?;
     let plain = if header.compressed { decompress(stored).ok_or("its records do not decompress")? } else { stored.to_vec() };
     // compressed only when that is smaller, so one batch has one form
@@ -353,7 +354,7 @@ pub fn load(
     names_key: Option<&Key>,
 ) -> Vec<Rec> {
     let mut recs = Vec::new();
-    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     for (_, b) in batches(area) {
         if let Ok(o) = open(&b, rid, owner, &own) {
             if o.author == *owner {
@@ -372,7 +373,7 @@ pub fn load(
 
 // whether a batch is the owner's own, for this repository
 pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool {
-    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     open(b, rid, owner, &own).is_ok_and(|o| o.author == *owner)
 }
 
@@ -423,7 +424,11 @@ fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> R
         if !accounts.contains_key(&w) {
             let Ok(raw) = get(&format!("account/{w}")) else { continue };
             let Some(a) = commonty_storage::account::Account::decode(&raw).ok().filter(|a| a.owner == writer && a.valid()) else { continue };
-            accounts.insert(w.clone(), a.signers());
+            let lines = match list["left"].as_array().is_some_and(|l| l.iter().any(|k| *k == w.as_str())) {
+                true => crate::left_public::fetch(site, username, repo, &w)?,
+                false => serde_json::Value::Null,
+            };
+            accounts.insert(w.clone(), crate::left_public::read(&a, &lines));
         }
         if let Some(s) = accounts.get(&w) {
             out.push((b, s.clone()));
