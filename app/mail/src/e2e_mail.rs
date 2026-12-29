@@ -485,7 +485,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let (name, packed, files) = bob.zipped_attachments(&bid).unwrap();
     assert_eq!((name.as_str(), files), ("Der Bericht für dich.zip", 2));
     let mut packed = zip::ZipArchive::new(std::io::Cursor::new(packed)).unwrap();
-    assert_eq!(packed.file_names().collect::<Vec<_>>(), ["report.pdf", "notes é.txt"]);
+    assert_eq!(packed.file_names().map(|n| n.unwrap().into_owned()).collect::<Vec<_>>(), ["report.pdf", "notes é.txt"]);
     let mut first = Vec::new();
     std::io::Read::read_to_end(&mut packed.by_index(0).unwrap(), &mut first).unwrap();
     assert_eq!(first, report);
