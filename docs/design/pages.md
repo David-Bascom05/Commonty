@@ -1125,16 +1125,22 @@ A video, a map or another website shown in the page itself, as Notion's Embed
   popups, downloads or moving of the window. Its origin is what players and maps
   need to work at all; with it the site can keep cookies on this device, as in a
   browser. The camera, the microphone, the place, the clipboard, the full screen
-  and the rest are refused by name. It is sent no referrer. https alone, a
+  and the rest are refused by name in `live.rs`'s page. It is sent no referrer. https alone, a
   public name, no port, no sign-in in the address.
 - **No command.** The website is on the other side of an origin from the
   window, the isolation frame and the commands' door, which also asks for a key
   that only the window's page has. The framework would hand on a message that
-  looks like one of its own frame's, whoever sent it; `shared/live.js` stops
-  every message that isn't the window's own or its two built-in frames' before
-  any other listener. `commonty-app --frame-test` holds a page to this that
+  looks like one of its own frame's, whoever sent it; `shared/embed-frame.js`
+  stops every message of a shown site, and of any frame in it, before any other
+  listener. `commonty-app --frame-test` holds a page to this that
   tries them all, in the real engine.
-- `shared/live.js` alone makes a frame; the audit pins it by its bytes.
+- `shared/embed-frame.js` alone makes a frame, and only its own button's press
+  does. The audit (`smoke.rs`, `audit.rs`) names that one file, pins it by its
+  bytes and reads in it: one frame, the fixed sandbox, an address of `live.rs`'s
+  and so never the window's origin, no `allow`, no referrer, https alone, a press,
+  not Android. `allow-same-origin` is there because the frame's page would
+  otherwise take the website's own origin from it too. In every other file all
+  the words of a frame stay forbidden, also in Pages' tests beside its code.
 - Some sites have an address of their own for this (YouTube, Vimeo, Loom,
   Spotify, CodePen, Figma, Google Maps, OpenStreetMap): the card leads there,
   with no key and no account of ours. Others are loaded as they are, and many
@@ -1153,7 +1159,7 @@ A video, a map or another website shown in the page itself, as Notion's Embed
   and what a command is given is sealed with a key that never leaves the
   isolation frame, which answers to the window's origin alone.
 
-For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
+For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_src` and
 `LIVE` in `audit.rs`, and the tries in `frametest.rs`.
 
 ## Links to pages
@@ -1292,6 +1298,8 @@ thread, as in Notion, or only its writer and the page's writers?
   - A database opened by itself goes out as CSV, or as its table in a PDF or HTML
     file: every row and column, in the first view's order, with the words its
     cells show. Brought in again, numbers and checkboxes are those once more.
+    Words that begin with =, +, -, @ or a tab get a ' before them, so that no
+    spreadsheet works them out as a formula; it goes again when they come in.
   - The system's own dialog asks where to save, each time, in the folder of
     the last one or the person's documents; closed, the choice is still
     there. Then the file is made and written whole or not at all, with a

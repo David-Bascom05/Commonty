@@ -186,7 +186,8 @@ impl Pages {
         let mut lines = csv(text).into_iter();
         let head = lines.next().ok_or("it is empty")?;
         if head.len() > db::MAX_COLUMNS { return Err(format!("it has more than {} columns", db::MAX_COLUMNS)); }
-        let mut rows: Vec<Vec<String>> = lines.collect();
+        let head: Vec<String> = head.into_iter().map(unkept).collect();
+        let mut rows: Vec<Vec<String>> = lines.map(|r| r.into_iter().map(unkept).collect()).collect();
         let mut notes = vec![];
         if rows.len() > db::MAX_ROWS {
             notes.push(format!("{} rows after the first {} did not come in", rows.len() - db::MAX_ROWS, db::MAX_ROWS));
@@ -240,13 +241,20 @@ fn kind_of<'a>(cells: impl Iterator<Item = &'a String>) -> &'static str {
     "text"
 }
 
+// Words a spreadsheet would work out as a formula of its own, whoever wrote them, maybe
+// behind marks that already keep others from it. A number is no formula
+fn works_out(t: &str) -> bool { t.trim_start_matches('\'').starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) && t.trim().parse::<f64>().is_err() }
+// a mark before them keeps them words there, and is taken off when they come back
+fn kept(t: &str) -> String { if works_out(t) { format!("'{t}") } else { t.to_string() } }
+fn unkept(t: String) -> String { match t.strip_prefix('\'') { Some(rest) if works_out(rest) => rest.to_string(), _ => t } }
+
 /// A table as a CSV text, its first row the columns' names. (The mark at its start says to a
 /// spreadsheet that it is UTF-8)
 pub(super) fn written(table: &Value) -> String {
     let mut out = String::from("\u{feff}");
     for r in table["table"]["rows"].as_array().into_iter().flatten() {
         let cells: Vec<String> = r["cells"].as_array().into_iter().flatten().map(|c| {
-            let t = c["text"].as_str().unwrap_or_default();
+            let t = &kept(c["text"].as_str().unwrap_or_default());
             if t.contains([',', ';', '\t', '"', '\n', '\r']) || t.trim() != t { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.to_string() }
         }).collect();
         out.push_str(&cells.join(","));
@@ -311,6 +319,30 @@ pub(super) mod tests {
         let rows = act(&mut p, json!({ "do": "export", "page": table, "format": "csv" }))["text"].as_str().unwrap().to_string();
         assert_eq!(csv(&rows), [["Name", "Cost"], ["Tiles", "350"], ["Paint", "40"]]);
         assert!(p.handle(&json!({ "do": "import", "section": "private", "name": "none.csv", "markdown": "" })).is_err());
+    }
+
+    #[test]
+    fn words_go_out_as_words_and_never_as_a_formula() {
+        let mut p = Pages::new([7; 32]);
+        let db = act(&mut p, json!({ "do": "add_page", "section": "private", "kind": "database" }))["id"].as_str().unwrap().to_string();
+        let words = ["=1+1", "=HYPERLINK(\"https://example.org\";\"x\")", "+49 30 1234", "-", "- milk", "@ravi", "\t=1", "'=1", "''@x", "'tis", "a=b", "-5", "it's"];
+        let mut edits = vec![json!({ "do": "add_column", "column": "n", "def": { "name": "=Cost", "type": "number" } })];
+        for (i, w) in words.iter().enumerate() {
+            edits.push(json!({ "do": "add_row", "row": format!("r{i:02}") }));
+            edits.push(json!({ "do": "set_cell", "row": format!("r{i:02}"), "prop": "name", "value": w }));
+            edits.push(json!({ "do": "set_cell", "row": format!("r{i:02}"), "prop": "n", "value": -2.5 }));
+        }
+        act(&mut p, json!({ "do": "db_edit", "page": db, "edits": edits }));
+        let out = act(&mut p, json!({ "do": "export", "page": db, "format": "csv" }))["text"].as_str().unwrap().to_string();
+        let got = csv(&out);
+        assert_eq!(got[0], ["Name", "'=Cost"]);
+        assert!(got.iter().flatten().all(|c| c.parse::<f64>().is_ok() || !c.starts_with(['=', '+', '-', '@', '\t', '\r'])), "{out}");
+        assert!(got[1..].iter().all(|r| r[1] == "-2.5"), "a number stays one");
+        // and back they are what was written
+        let id = act(&mut p, json!({ "do": "import", "section": "private", "name": "Costs.csv", "markdown": out }))["id"].clone();
+        let t = act(&mut p, json!({ "do": "db_read", "page": id }));
+        assert_eq!(t["rows"].as_array().unwrap().iter().map(|r| r["cells"]["name"].as_str().unwrap()).collect::<Vec<_>>(), words);
+        assert_eq!((&t["columns"][1]["name"], &t["columns"][1]["type"]), (&json!("=Cost"), &json!("number")));
     }
 
     #[test]

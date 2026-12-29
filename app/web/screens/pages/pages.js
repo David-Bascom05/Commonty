@@ -50,7 +50,7 @@ import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { address } from "../../shared/editor/marks.js";
 import { shapeOf, showing, showsHere } from "./live.js";
-import { liveFrame } from "../../shared/live.js";
+import { showButton } from "../../shared/embed-frame.js";
 import { picker } from "./move.js";
 import { writers } from "./writers.js";
 import { sideEdge } from "./edge.js";
@@ -2087,13 +2087,13 @@ async function askLive(b, mirror) {
 // the website in the card's place, from the person's press until they leave the page or
 // put it away. It goes along when the lines are drawn again, as a table does; with
 // another address in the line it is a card again
-function liveCard(b, mirror, src, to) {
+function liveCard(b, mirror, frame, to) {
   const { insets } = mirror.v, key = `live ${b.id}`, url = b.spans[0].link, had = insets.get(key);
   if (had && had.url === url) { had.says(b, mirror); return had.row; }
   insets.delete(key);
-  if (!src) return null;
+  if (!frame) return null;
   let now = b, on = mirror;
-  const away = () => { insets.delete(key); on.v.ed.redraw(on); }, frame = liveFrame(src, `${b.text} (${siteOf(url)})`);
+  const away = () => { insets.delete(key); on.v.ed.redraw(on); };
   // (its address was good once: where the line was moved the frame begins anew, with nothing)
   let begun = false;
   frame.addEventListener("load", () => { if (begun) away(); begun = true; });
@@ -2115,7 +2115,9 @@ function previewCard(b, mirror, beside) {
     el("button", { type: "button", className: "pwcard", title: url, onclick: open }, // the whole card opens it
       el("span", { className: "pwsays" }, el("b", { text: b.text }), b.preview ? el("span", { className: "pwabout", text: b.preview }) : null, el("span", { className: "pwsite", text: siteOf(url) }))),
     !showsHere() ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", icon: "globe", label: "Open in the browser", onclick: open })
-    : to ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", label: "Show here", title: `Loads ${siteOf(url)} in this page`, onclick: () => ask({ do: "live", url: to }).then(({ src }) => { liveCard(mirror.blocks.find((x) => x.id === b.id) ?? b, mirror, src, to); mirror.v.ed.redraw(mirror); }).catch(fail) }) : null,
+    : to ? showButton({ url: to, title: `${b.text} (${siteOf(url)})`, ask: (url) => ask({ do: "live", url }).then((r) => r.src), fail,
+        put: (frame) => { liveCard(mirror.blocks.find((x) => x.id === b.id) ?? b, mirror, frame, to); mirror.v.ed.redraw(mirror); },
+        className: "pwshow", variant: "quiet", size: "small", label: "Show here" }) : null,
     el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   if (isOwn(b.name)) mirror.v.own.src(b.name).then((src) => { if (src) row.firstChild.append(el("img", { alt: "", decoding: "async", src })); });
   return row;
