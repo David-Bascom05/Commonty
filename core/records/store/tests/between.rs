@@ -29,6 +29,8 @@ const SHARED: Table = Table::new("shared", 1);
 const TAGS: Set = Set::new("tags");
 const CODE: Kept = Kept::new("code");
 const WHERE: Latest = Latest::new("where");
+/// one that all rename, delete and bring back
+const HALL: [u8; 16] = [9; 16];
 const SONG: [u8; 16] = [7; 16];
 const NOW: u64 = 1_800_000_000_000;
 
@@ -295,6 +297,10 @@ struct World<'a> {
     unsure: RefCell<BTreeSet<Named>>,
     put_back: RefCell<BTreeSet<usize>>,
     last: RefCell<String>,
+    /// titles written over by one who saw them, and whether it was ever brought
+    /// back: that writes again what it said
+    old: RefCell<BTreeSet<String>>,
+    back: Cell<bool>,
     /// syncs find the first box away and the second there, one in four
     away: bool,
     /// the clock of all; in some histories weeks go by between syncs, and who
@@ -326,7 +332,7 @@ impl World<'_> {
         let mut d = self.devices[i].borrow_mut();
         let step = self.step.replace(self.step.get() + 1);
         if self.kinds && (id >> 40) % 4 == 0 {
-            return self.share(deep, i, &mut d, step, rng.below(10));
+            return self.share(deep, i, &mut d, step, rng.below(14));
         }
         match rng.below(100) {
             0..=11 => {
@@ -518,6 +524,9 @@ impl World<'_> {
         d.db().refresh().unwrap();
         let there = shared(d.db());
         let name = format!("{i}:{step}");
+        if what >= 10 {
+            return self.share_hall(deep, i, d, name, what);
+        }
         let tag = there.iter().filter(|n| n.0).nth(step as usize % there.iter().filter(|n| n.0).count().max(1)).cloned();
         let mut kinds = d.kinds.clone();
         let done = match (what, tag) {
@@ -552,6 +561,37 @@ impl World<'_> {
         assert!(lacks.is_empty() || d.gone || d.guest, "own gone after sharing: {lacks:?}");
     }
 
+    fn share_hall(&self, deep: usize, i: usize, d: &mut Device, name: String, what: u64) {
+        let title = |db: &Db| (db.list(&SHARED, 9).contains(&HALL), db.text(&SHARED, HALL, TEXT));
+        let (listed, was) = title(d.db());
+        let (done, now) = match (what, listed) {
+            (10..=11, _) => {
+                self.tell(deep, format!("{i} names it {name}, seeing {was:?}"));
+                self.old.borrow_mut().extend(was);
+                (d.db().edit(&SHARED, |e| e.put(HALL, TEXT, &name)), (listed, Some(name)))
+            }
+            (_, true) => {
+                self.tell(deep, format!("{i} deletes it, seeing {was:?}"));
+                (d.db().edit(&SHARED, |e| e.delete(HALL)), (false, None))
+            }
+            _ => {
+                self.back.set(true);
+                self.tell(deep, format!("{i} brings it back, seeing {was:?}"));
+                (d.db().edit(&SHARED, |e| e.restore(HALL)), (false, None))
+            }
+        };
+        assert!(done.is_ok() || d.gone || d.guest, "device {i} may not share: {done:?}");
+        let there = title(d.db());
+        // one that was not there may be by being named, or it is deleted; one
+        // brought back is there, if it ever was
+        let may = match (what, listed) {
+            (10..=11, false) => there.1 == now.1 && there.0 || there == (false, None),
+            (12.., false) => there.0 || there.1.is_none(),
+            _ => false,
+        };
+        assert!(there == now || may || d.gone || d.guest, "after its own change it shows {there:?}, not {now:?}");
+    }
+
     /// The shared record in the end: the same for all, with what was put there
     /// and nobody took out
     fn check_shared(&self, stay: &[usize], said: &[String]) {
@@ -571,7 +611,7 @@ impl World<'_> {
                 asked.extend(u.value.and_then(|v| String::from_utf8(v).ok()).map(|v| (false, v)));
             }
         }
-        let shows: Vec<(BTreeSet<Named>, Option<String>)> = stay.iter().map(|i| { let mut d = self.devices[*i].borrow_mut(); (shared(d.db()), d.db().text(&SHARED, SONG, WHERE)) }).collect();
+        let shows: Vec<(BTreeSet<Named>, Option<String>, Option<Option<String>>)> = stay.iter().map(|i| { let mut d = self.devices[*i].borrow_mut(); let db = d.db(); (shared(db), db.text(&SHARED, SONG, WHERE), db.list(&SHARED, 9).contains(&HALL).then(|| db.text(&SHARED, HALL, TEXT))) }).collect();
         assert!(shows.iter().all(|s| *s == shows[0]), "in the end the shared record differs: {shows:?}; {said:?}");
         let there = &shows[0].0;
         let lacks: Vec<&Named> = must.iter().filter(|n| !there.contains(n) && !out.contains(n) && !unsure.contains(n) && !asked.contains(n)).collect();
@@ -582,6 +622,9 @@ impl World<'_> {
         let again = |n: &Named| self.put_back.borrow().iter().any(|i| n.1.starts_with(&format!("{i}:")));
         let back: Vec<&Named> = out.iter().filter(|n| there.contains(n) && !again(n)).collect();
         assert!(back.is_empty() || asks, "in the end the shared record has again {back:?}; {said:?}");
+        let title = shows[0].2.clone().flatten();
+        let old = title.as_ref().is_some_and(|t| self.old.borrow().contains(t));
+        assert!(!old || self.back.get() || asks || !self.put_back.borrow().is_empty() || self.guest.is_some() || stay.len() < self.devices.len(), "in the end it has an old name {title:?}; {said:?}");
         let last = self.last.borrow().clone();
         let plain = !asks && self.put_back.borrow().is_empty() && self.guest.is_none() && stay.len() == self.devices.len();
         assert!(!plain || last.is_empty() || shows[0].1.as_ref() == Some(&last), "in the end it is at {:?}, not {last}; {said:?}", shows[0].1);
@@ -611,7 +654,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let two = env("BETWEEN_COPIES", 1 + u64::from(seed % 3 == 0)) == 2;
     let copies = rng.below(3) == 0 || two;
     let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, kinds: env("BETWEEN_KINDS", 0) == 1, unsure: RefCell::default(), put_back: RefCell::default(), last: RefCell::default(), reads: Cell::new(false), now: Cell::new(NOW), days: env("BETWEEN_DAYS", 0) == 1, away: second.is_some() && env("BETWEEN_AWAY", u64::from(seed % 4 == 3)) == 1, changes, keys: Cell::new(0) };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, kinds: env("BETWEEN_KINDS", 0) == 1, unsure: RefCell::default(), put_back: RefCell::default(), last: RefCell::default(), old: RefCell::default(), back: Cell::new(false), reads: Cell::new(false), now: Cell::new(NOW), days: env("BETWEEN_DAYS", 0) == 1, away: second.is_some() && env("BETWEEN_AWAY", u64::from(seed % 4 == 3)) == 1, changes, keys: Cell::new(0) };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));

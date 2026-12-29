@@ -4934,3 +4934,39 @@ fn a_password_written_after_a_folder_is_put_back_shows_at_once() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A record is deleted and one device has cleaned it up already. It is written
+/// there again, as from a window still open: after some syncs every device
+/// shows the same
+#[test]
+fn what_is_written_where_a_record_was_cleaned_up_shows_the_same_everywhere() {
+    let mut wrong = Vec::new();
+    for (way, writer) in (0..4).flat_map(|w| (0..3).map(move |d| (w, d))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
+        let round = |all: &mut Vec<Db>| all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
+        let id = add(&mut all[0], "one");
+        round(&mut all);
+        round(&mut all);
+        all[0].edit(&T, |e| e.delete(id)).unwrap();
+        round(&mut all);
+        round(&mut all);
+        // the clean-up is offered, and one or all go on
+        for i in 0..=way {
+            all[i % 3].checkpoint(&boxes).unwrap();
+            all[i % 3].refresh().unwrap();
+        }
+        all[writer].edit(&T, |e| e.put(id, A, "written on")).unwrap();
+        for _ in 0..6 {
+            round(&mut all);
+        }
+        let shows: Vec<Option<String>> = all.iter().map(|db| db.text(&T, id, A).filter(|_| db.list(&T, 9).contains(&id))).collect();
+        let settled: Vec<bool> = all.iter().map(|db| db.store().unwrap().replica.settled().is_some_and(|c| !c.floor.is_empty())).collect();
+        if shows.iter().any(|s| *s != shows[0]) {
+            wrong.push(format!("way {way}, writer {writer}: {shows:?}, cleaned up {settled:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
