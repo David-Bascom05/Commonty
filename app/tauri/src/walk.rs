@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
 
+static SIGNED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
 static LOADED: AtomicBool = AtomicBool::new(false);
@@ -908,6 +909,11 @@ fn mail(action: Value) -> Result<Value, String> {
                 _ => (list, None),
             };
             Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "colours": if LABEL_RED.load(std::sync::atomic::Ordering::Relaxed) { json!({ "boxes": "red" }) } else { json!({}) }, "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
+        }
+        "signature" => Ok(json!({ "text": SIGNED.lock().unwrap().clone(), "copies": [] })),
+        "signatureSave" => {
+            *SIGNED.lock().unwrap() = action["text"].as_str().unwrap_or_default().into();
+            Ok(json!({ "ok": true }))
         }
         "labelColour" => {
             LABEL_RED.store(action["colour"] == "red", std::sync::atomic::Ordering::Relaxed);
@@ -1943,6 +1949,9 @@ fn desktop() -> Vec<Step> {
         s("MailOld", "__w.click('.aset c-row button', 'Choose files')", "=[...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'Done: 1,200 added')"),
         s("MailOldMailbox", "__w.click('.aset c-row button', 'Connect'); setTimeout(() => { const f = document.querySelectorAll('.mailbox-form input'); f[0].value = 'ann@old.example'; f[1].value = 'abcd efgh'; __w.click('.c-popup-foot button', 'Bring in'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'ann@old.example: Done: 1,200 added')"),
         s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=[...document.querySelectorAll('.aset c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('.aset c-row button')].at(-1).disabled"),
+        // a signature, written here and under the next new email
+        s("MailSignature", "__w.click('.aset c-row button', 'Write'); setTimeout(() => { document.querySelector('.c-popup textarea').value = 'David\\nHouse 4'; __w.click('.c-popup-foot button', 'Save'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'David, House 4')"),
+        s("MailSigned", "__w.click('.aset-head button'); setTimeout(() => __w.click('.cmdbar .new button'), 800)", "=document.querySelector('.compose textarea')?.value === '\\n\\nDavid\\nHouse 4'"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),

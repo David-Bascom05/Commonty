@@ -168,6 +168,13 @@ file alone. Two devices that change it apart are joined label by label, a
 colour apart from a place; of two colours for one label the later stands. A
 label in no message keeps both for when it is used again.
 
+**Signature.** One plain text, at most 2,000 characters, in
+`mail/signature.json`, sealed and synced. The window puts it under a new mail,
+a reply and a forwarded one as ordinary text, which can be changed and cut; a
+mail with nothing but that is not kept as a draft. Of two written on two
+devices at once the later stands, and the other is a copy in Mail's settings
+until the person uses or deletes it. An older app leaves the file alone.
+
 **Filters.** What a person has done with mail as it comes in: for mail from
 somebody, to one of their addresses, with words in it or with a file, into a
 folder, the archive or the Trash, a label, marked read, never in Spam. A filter

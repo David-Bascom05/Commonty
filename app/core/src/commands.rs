@@ -598,6 +598,11 @@ pub enum Mail {
     LabelColour { label: String, colour: Option<String> },
     /// a label put before another in the column, or last
     LabelPut { label: String, before: Option<String> },
+    /// what stands under a new mail (`MailSignature`)
+    Signature,
+    SignatureSave { text: String },
+    /// one of its copies let go
+    SignatureDrop { text: String },
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
     People,
@@ -849,6 +854,19 @@ pub struct OutsideMail {
     pub why: Option<String>,
     /// when one that waits is expected to go, in seconds
     pub when: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailSignature {
+    pub text: String,
+    /// others written on two devices at once, the latest first
+    pub copies: Vec<SignatureCopy>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SignatureCopy {
+    pub at: u64,
+    pub text: String,
 }
 
 /// Another message of the conversation an open one is in

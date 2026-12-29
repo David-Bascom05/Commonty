@@ -753,6 +753,7 @@ crate::reads: pub const MAIL_FOLDERS: &str
 crate::reads: pub const MAIL_INDEX: &str
 crate::reads: pub const MAIL_LABELS: &str
 crate::reads: pub const MAIL_RULES: &str
+crate::reads: pub const MAIL_SIGNATURE: &str
 crate::reads: pub const MAIL_WORDS: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize

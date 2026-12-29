@@ -84,6 +84,9 @@ crate::server: impl Read for Heard
 crate::server: impl Work<'_, '_>
 crate::server: impl Write for Heard
 crate::server: impl<T: Read + Write> Line for T
+crate::signature: impl Mergeable for Signature
+crate::signature: impl Signature
+crate::signature: pub const SIGNATURE: &str
 crate::texts: impl OfSitting for Last
 crate::texts: impl Search
 crate::texts: impl Shelved for Mail

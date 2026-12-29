@@ -71,6 +71,9 @@ const APP = `(() => {
       e.labels = [...e.labels.filter((l) => l !== " archived" && !folders.includes(l)), ...(m.to ? [" archived"] : []), ...(folders.includes(m.to) ? [m.to] : [])];
       return { ids: [e.id], to: from };
     })) };
+    if (a.do === "signature") return window.__signed ?? { text: full() ? "Ann Bell\\nGarden 4" : "", copies: full() ? [{ at: now - 3600, text: "A. Bell, who has a long signature that goes on for longer than a narrow window is wide" }] : [] };
+    if (a.do === "signatureSave") { const s = answers.mail({ do: "signature" }); window.__mail.push(a); window.__signed = { text: a.text, copies: s.copies.flatMap((c) => (c.text !== a.text ? [c] : s.text ? [{ at: now, text: s.text }] : [])) }; return { ok: true }; }
+    if (a.do === "signatureDrop") { const s = answers.mail({ do: "signature" }); window.__signed = { ...s, copies: s.copies.filter((c) => c.text !== a.text) }; return { ok: true }; }
     if (a.do === "labelColour") { window.__mail.push(a); window.__colours = { ...window.__colours, [a.label]: a.colour ?? undefined }; return { ok: true }; }
     if (a.do === "labelPut") { window.__mail.push(a); const o = window.__labels.filter((l) => l !== a.label); o.splice(a.before ? o.indexOf(a.before) : o.length, 0, a.label); window.__labels = o; return { ok: true }; }
     if (a.do === "folderMake") { const folder = a.within ? a.within + "/" + a.name : a.name; folders = [...folders, folder].sort(); return { folder }; }
@@ -312,6 +315,30 @@ await look({
         if (width > 720 && await p.run(`[...document.querySelectorAll(".folders .folder")].some((f) => f.offsetHeight < 34)`)) found.push("the folders are squeezed in a low window");
         await p.run("window.__labels = null");
       }
+      // the signature: in a new mail, which is no draft until something is written; written anew, and of two the other taken
+      {
+        const body = `document.querySelector("#compose-body")`, saves = "window.__mail.filter((a) => a.do === 'draftSave').length", opens = () => p.run(`import("./app.js").then((m) => { m.go("compose"); })`);
+        const before = await p.run(saves);
+        await opens();
+        await see(`${body}?.value === "\\n\\nAnn Bell\\nGarden 4" && ${body}.selectionStart === 0`, "a new email has no signature under it");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/signed-${width}.png`, await p.shot());
+        await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Close").click()`);
+        await see(`document.querySelector(".mail .msg")`, "a new email does not close");
+        if (await p.run(saves) !== before) found.push("a new email with a signature alone is kept as a draft");
+        await p.run(`import("./app.js").then((m) => { m.go("mailSettings"); })`);
+        const act = (name) => p.run(`[...document.querySelectorAll(".aset .sect:nth-child(2) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector(".aset .sect:nth-child(2)")?.innerText`;
+        await see(`${says}?.includes("Ann Bell, Garden 4") && ${says}.includes("From another device")`, "the settings do not show the signature and the other");
+        await act("Use");
+        await see(`${says}?.includes("From another device") && window.__signed.text.startsWith("A. Bell") && window.__signed.copies[0].text.startsWith("Ann Bell")`, "the other signature is not taken");
+        await act("Delete");
+        await see(`!${says}?.includes("From another device")`, "a copy is not deleted");
+        await act("Edit");
+        await see(`document.querySelector(".c-popup textarea")?.value.startsWith("A. Bell")`, "the signature does not open");
+        await p.run(`(() => { document.querySelector(".c-popup textarea").value = "Ann Bell\\nGarden 4"; [...document.querySelectorAll(".c-popup-foot button")].find((b) => b.textContent.trim() === "Save").click(); })()`);
+        await see(`!document.querySelector(".c-popup") && ${says}?.includes("Ann Bell, Garden 4")`, "a signature is not saved");
+        await mail();
+        await see(`document.querySelector('.msg[data-id="1"]')`, "Mail does not come back from its settings");
+      }
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
       const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const here = `[...document.querySelectorAll(".items .msg")].map((m) => m.dataset.id).join()`;
@@ -372,7 +399,7 @@ await look({
       await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
       const listed = (n) => `[...document.querySelectorAll(".aset c-row")].filter((r) => r.textContent.includes("Change")).length === ${n}`;
       await see(listed(2), "the filters are not listed");
-      await p.run(`[...document.querySelectorAll(".aset c-row button")].findLast((b) => b.textContent === "Delete").click()`);
+      await p.run(`[...document.querySelectorAll(".aset .sect:first-child c-row button")].findLast((b) => b.textContent === "Delete").click()`);
       await see(listed(1), "a filter is not deleted");
       await undoes();
       await see(listed(2), "Undo does not bring a filter back");
@@ -940,7 +967,7 @@ await look({
       if (await p.run(`[...document.querySelectorAll(".cmdbar button")].some((b) => b.textContent.trim() === "Reply all" && b.checkVisibility())`)) found.push("Reply all is offered where one person is answered");
       await clicksIn(".cmdbar", "Forward");
       await see(`document.activeElement?.id === "compose-to" && document.querySelector("#compose-subject").value.startsWith("Fwd: A subject") && document.querySelectorAll(".compose .attached .chip").length === 3`, "Forward does not open with its subject and files");
-      if (!await p.run(`/^\\n\\nForwarded message\\nFrom: Your bank[^\\n]*<somebody[^\\n]*>\\nDate: [^\\n]+\\nSubject: A subject[^\\n]+\\nTo: ann\\n\\nHello Ann, and more\\.\\n\\nBob$/.test(document.querySelector("#compose-body").value)`)) found.push("Forward does not hold the words");
+      if (!await p.run(`/^\\n\\nAnn Bell\\nGarden 4\\n\\nForwarded message\\nFrom: Your bank[^\\n]*<somebody[^\\n]*>\\nDate: [^\\n]+\\nSubject: A subject[^\\n]+\\nTo: ann\\n\\nHello Ann, and more\\.\\n\\nBob$/.test(document.querySelector("#compose-body").value)`)) found.push("Forward does not hold the words");
       // some have it: its words stand, and the rest can have a new one
       await p.run(`window.__mail.push({ do: "draftSave", id: "b1", text: { to: "bob, carol", cc: "jacob", bcc: "", subject: "Half gone", body: "these words", files: [], several: true, begun: { words: "00", had: [{ name: "bob", role: "to", account: "b", copied: true }] } } }); import("./app.js").then((m) => m.go("compose", { draft: "b1" }))`);
       await see(`document.querySelector(".went")?.textContent.includes("bob has this mail. Send goes to carol, jacob.") && document.querySelector("#compose-body").readOnly && !document.querySelector("#compose-to").readOnly`, "a mail that some have does not say so");

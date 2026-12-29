@@ -1347,7 +1347,7 @@ async function forward() {
   if (!m) return;
   const mine = screen, id = newId(), subject = m.entry.subject;
   try {
-    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: forwarded(m), files: [], filesOf: m.attachments.length ? m.entry.id : null }, on: null, now: true });
+    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: `${signature ? `\n\n${signature}` : ""}${forwarded(m)}`, files: [], filesOf: m.attachments.length ? m.entry.id : null }, on: null, now: true });
     // its files come while it is written: until then the draft says whose they are
     if (screen === mine && screen.message === m) go("compose", { draft: id, title: "Forward", at: { id, field: "compose-to", start: 0, end: 0, top: 0 } });
     else toast("The mail is under Drafts");
@@ -1522,6 +1522,15 @@ window.addEventListener("commonty-closing", () => { flush(); discardNow(); });
 let person = {};
 window.addEventListener("commonty-locked", () => { if (!status.setUp) person = {}; });
 
+// what stands under a new mail, read ahead so that it is there at once
+let signature = "";
+const readSignature = async () => {
+  if (!isOpen()) return;
+  try { signature = (await mailDo({ do: "signature" }))?.text ?? ""; } catch (e) { console.error("mail: the signature is not read", e); }
+};
+window.addEventListener("commonty-opened", readSignature);
+window.addEventListener("commonty-locked", () => { signature = ""; });
+
 // What a mail is written in: a screen of its own, or a part below
 // `under`, the message it answers. `over`: what follows once it is sent, closed or
 // discarded
@@ -1562,7 +1571,16 @@ function writer(p, over, under = null) {
     let answers = p.answers ?? null;
 
     const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers });
-    const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
+    // the signature it was given: with nothing but that, nothing is written yet
+    let signed = "";
+    const bare = (words) => !words.trim() || words === signed;
+    const sign = () => {
+      if (p.draft || stamp || mine.closed || !signature || body.value) return;
+      signed = body.value = `\n\n${signature}`;
+      body.setSelectionRange(0, 0);
+      drawOwn();
+    };
+    const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && bare(t.body) && !t.files.length;
     // where the person is in it, to come back to
     const place = () => {
       const a = [to, cc, bcc, subject, body].includes(document.activeElement) ? document.activeElement : body;
@@ -1867,11 +1885,13 @@ function writer(p, over, under = null) {
       people: (whose) => {
         for (const [f, name] of [[to, "to"], [cc, "cc"], [bcc, "bcc"]]) f.value = whose[name];
         drawCopies(false);
-        if (body.value.trim()) changed();
+        if (!bare(body.value)) changed();
       },
-      untouched: () => !stamp && !body.value.trim(),
+      untouched: () => !stamp && bare(body.value),
       drop: () => { if (!attach.disabled) addFiles("attachDropped"); } };
     writing = mine;
+    sign();
+    if (!p.draft && !signature) readSignature().then(sign);
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
         if (mine.closed || writing !== mine) return;

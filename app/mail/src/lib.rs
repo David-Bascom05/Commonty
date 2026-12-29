@@ -18,6 +18,7 @@ mod rules;
 mod server;
 mod records;
 mod send;
+mod signature;
 mod texts;
 mod words;
 

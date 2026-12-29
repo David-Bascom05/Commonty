@@ -234,6 +234,9 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Save { id: String, index: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Send { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendWaiting { but: Vec<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Signature
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SignatureDrop { text: String }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SignatureSave { text: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: StopOld
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SwitchAlias { name: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: TakeIn
@@ -373,6 +376,9 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMe
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub people: People
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub text: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub token: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature :: pub copies: Vec<SignatureCopy>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature :: pub text: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn :: pub entry: MailEntry
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn :: pub start: String
@@ -410,6 +416,9 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RuleLo
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RuleLook :: pub count: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RuleLook :: pub entries: Vec<MailEntry>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RuleLook :: pub unsure: usize
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct SignatureCopy
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct SignatureCopy :: pub at: u64
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct SignatureCopy :: pub text: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub account: Option<AccountView>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub apps: Vec<String>

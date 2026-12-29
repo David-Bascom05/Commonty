@@ -30,6 +30,7 @@ use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
 use crate::labels::{self, Labels, LABELS};
+use crate::signature::{self, Signature, SIGNATURE};
 use crate::{old, opened, records};
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
@@ -851,7 +852,8 @@ impl MailExt for Device {
                     false
                 });
                 let looks = records::settled::<Labels>(self, LABELS);
-                let changed = filed || looks || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                let signed = records::settled::<Signature>(self, SIGNATURE);
+                let changed = filed || looks || signed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
@@ -940,6 +942,15 @@ impl MailExt for Device {
                     }
                     any.then_some(()).ok_or_else(|| "no such message".into())
                 })?;
+                json!({ "ok": true })
+            }
+            Mail::Signature => json!(signature::shown(self)),
+            Mail::SignatureSave { text } => {
+                signature::save(self, text)?;
+                json!({ "ok": true })
+            }
+            Mail::SignatureDrop { text } => {
+                signature::drop_copy(self, text)?;
                 json!({ "ok": true })
             }
             Mail::LabelColour { label, colour } => {
