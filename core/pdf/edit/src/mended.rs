@@ -6,7 +6,7 @@ use crate::lock::same;
 use crate::marks::{key, name};
 use crate::rewrite::{deflated, file, Lock, Rewrite};
 use crate::Refused;
-use commonty_pdf::{Cancel, Dict, Document, Error, ObjId, Object, Stream, StreamData};
+use commonty_pdf::{Cancel, Dict, Document, Error, Lexer, ObjId, Object, Stream, StreamData, TokenKind};
 use std::collections::{HashMap, HashSet};
 
 /// What of a damaged PDF is not in its mended copy
@@ -112,13 +112,18 @@ pub fn mended(doc: &Document, cancel: &Cancel) -> Result<(Document, Lost), Refus
 
     let mut plan = r.collect(tree.pages.iter().map(|p| p.id.num).collect())?;
     let mut torn = Torn { doc, cancel, clean: Clean::new(doc, cancel), known: HashMap::new() };
+    let drawn: HashSet<u32> = tree.pages.iter().filter_map(|p| p.dict.get(&key("Contents"))).flat_map(|c| match &*doc.resolve(c) {
+        Object::Array(a) => a.iter().filter_map(Object::as_ref).map(|r| r.num).collect(),
+        _ => c.as_ref().map(|r| r.num).into_iter().collect::<Vec<_>>(),
+    }).collect();
     for (was, o) in &mut plan.objects {
         cancel.check()?;
         let Object::Stream(new) = o else { continue };
         let Ok(held) = doc.get(ObjId::new(*was, 0)) else { continue };
         // one that breaks off is written with what there is of it, so that it ends
         if let Some(there) = torn.rest(&held)? {
-            let data = deflated(&there)?;
+            let form = new.dict.get(&key("Subtype")).and_then(Object::as_name).is_some_and(|n| n == "Form");
+            let data = deflated(if form || drawn.contains(was) { steps(&there) } else { &there })?;
             for k in ["DecodeParms", "DP", "F"] {
                 new.dict.remove(&key(k));
             }
@@ -184,6 +189,18 @@ pub fn mended(doc: &Document, cancel: &Cancel) -> Result<(Document, Lost), Refus
 
     let bytes = file(doc, &plan, Lock::Same, cancel)?;
     Ok((same(&plan, doc, doc.changed(bytes, cancel)?, cancel)?, lost))
+}
+
+// content that breaks off, up to the end of its last whole step: what follows draws nothing, and other programs
+// find fault with half a word
+fn steps(content: &[u8]) -> &[u8] {
+    let (mut lex, mut end) = (Lexer::new(content, 0), 0);
+    while let Some(t) = lex.next_token() {
+        if matches!(t.kind, TokenKind::Keyword(_)) && t.span.end < content.len() {
+            end = t.span.end;
+        }
+    }
+    &content[..end]
 }
 
 struct Torn<'a> {
