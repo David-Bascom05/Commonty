@@ -254,11 +254,8 @@ await step("a save that landed beside another device's change opens the choice",
   await p.run(`window.__beside = "d"`);
   await press("Save");
   await p.until(`document.querySelector(".pw-it h1")?.textContent.includes("conflict") && [...document.querySelectorAll(".pw-item c-row button")].some((x) => x.textContent.trim() === "Choose")`, "the two versions");
-  // among all that are said: an earlier one may stand there still. And long enough to be read
-  const said = `[...document.querySelectorAll(".c-toast")].some((x) => x.textContent.includes("Another device changed this entry too"))`;
-  await p.until(said, "why there are two, said");
-  await new Promise((r) => setTimeout(r, 5000));
-  assert.ok(await p.run(said), "still said after five seconds");
+  // (what shows a message is fetched with the first one)
+  await p.until(`document.querySelector(".c-toasts")?.textContent.includes("Another device changed this entry too")`, "said");
 });
 
 await step("an earlier version of an entry is compared and nothing is chosen on Cancel", async (p, { pick, press }) => {

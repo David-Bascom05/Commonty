@@ -89,7 +89,10 @@ await test("open without what is kept: only as chosen, and said", false, async (
   await ask(p, press, "window.__uncounted = true");
   await p.until(`${over}?.textContent.includes("to keep your unfinished entries and the passwords you made lately")`, "asked, where they cannot be counted");
   await press(second("Open without them"), "Open without them");
-  await p.until(`[...document.querySelectorAll(".c-toast")].some((x) => x.textContent.includes("2 unfinished entries and the passwords you made lately on this device are gone."))`, "what is gone, said");
+  const said = `!!document.querySelector(".c-toasts")?.textContent.includes("2 unfinished entries and the passwords you made lately on this device are gone.")`;
+  await p.until(said, "what is gone, said");
+  await new Promise((r) => setTimeout(r, 5000));
+  assert.ok(await p.run(said), "long enough to be read");
   assert.equal(await p.run(`!!${over}`), false);
 }, true);
 await test("what nothing opens is said before it goes, and Cancel leaves it", false, async (p, press) => {
