@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beside, moved, drawn, whole100, widths } from "./nest.js";
 import { test } from "node:test";
-import { along, behind, depths, folded, numbers, over, shifted, under, border, columnAt, columns } from "./nest.js";
+import { along, behind, boxes, depths, folded, numbers, over, shifted, under, border, columnAt, columns } from "./nest.js";
 
 const page = (t) => t.slice(1).split("\n").map((l, i) => { const [, sp, type, name] = /^(\s*)(\S+)\s*(.*)$/.exec(l.replace(/^ {2}/, "")); return { id: name || String(i), type, depth: sp.length / 2 }; });
 const doc = page(`
@@ -134,4 +134,15 @@ test("how wide columns are", () => {
   assert.deepEqual(of(), [45, 29, 26]);
   assert.deepEqual(whole100([1, 1, 98]), [10, 10, 80]);
   assert.deepEqual([drawn([50, 50], 0, 20), drawn([50, 30, 20], 1, 40), drawn([50, 50], 0, -90)], [[70, 30], [50, 40, 10], [10, 90]]);
+});
+
+test("lines inside a callout stand in its box, up to its last one in sight", () => {
+  const l = [{ type: "callout", tone: "blue" }, { type: "text", depth: 1 }, { type: "toggle", depth: 1 }, { type: "text", depth: 2 }, { type: "text" }, { type: "callout" }];
+  const of = (gone) => [...boxes(l, gone)].sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(of(), [[0, { opens: true }], [1, { tone: "blue", steps: 1, last: false }], [2, { tone: "blue", steps: 1, last: false }], [3, { tone: "blue", steps: 2, last: true }]]);
+  assert.equal(boxes(l, new Set([3])).get(2).last, true);
+  // one in another: the inner one's lines are its own
+  const two = [{ type: "callout" }, { type: "callout", tone: "red", depth: 1 }, { type: "text", depth: 2 }];
+  assert.deepEqual(boxes(two).get(2), { tone: "red", steps: 1, last: true });
+  assert.equal(boxes(two).get(1).opens, true);
 });

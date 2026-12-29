@@ -58,7 +58,7 @@ import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
 import { daysFor, say } from "../../shared/editor/dates.js";
-import { depths, over } from "../../shared/editor/nest.js";
+import { boxed, boxes, depths, over } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -1479,7 +1479,8 @@ async function pastEl(page, lines, now = false) {
     return row;
   });
   const deep = depths(lines.map((x) => x.b));
-  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
+  const box = boxes(lines.map((x) => x.b));
+  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); boxed(r, lines[i].b, box.get(i)); });
   const n = tree.find((x) => x.id === page);
   const body = el("div", { className: "blocks", ariaLabel: now ? "The page" : "The page then" }, ...view.ed.aside(lines.map((x) => x.b), rows));
   for (const x of [body, ...body.querySelectorAll("*")]) {
