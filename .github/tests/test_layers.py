@@ -220,7 +220,7 @@ WRITES = {
     "app/photos/src/photos.rs": (0, 10, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
-    "app/passwords/src/passwords.rs": (1, 3, "no: an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),
+    "app/passwords/src/passwords.rs": (1, 4, "no: one entry made of two devices' versions: both stay where storage does not take it; an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),
     "app/people/src/faces.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
     "app/people/src/kept.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
     "app/people/src/lib.rs": (1, 0, "no: the same record, through kept.rs"),
@@ -245,7 +245,7 @@ WRITES = {
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),
     "app/games/src/games.rs": (1, 1, "no: the controller's list, and backups the game's box has"),
-    "app/games/src/games_worlds.rs": (4, 0, "no: a backup on its way, a world packed from the file the person picked, also from another host's, and one saved where they picked"),
+    "app/games/src/games_worlds.rs": (4, 0, "no: a backup on its way, one fetched to see where its world lies, a world packed from the file the person picked, and one saved where they picked"),
     "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
     "app/mail/src/fetchers.rs": (1, 0, "no: what the mail service was told"),
     "app/games/src/games_covers.rs": (2, 0, "no: pictures"),
@@ -265,9 +265,15 @@ WRITES = {
     "core/git/remote/src/ci.rs": (1, 0, "no: a log with its secrets taken out, on its way"),
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
-    "app/tauri/src/commands.rs": (3, 0, "no: an original, a PDF's copy, or a page's file, saved where the person picked"),
+    "app/tauri/src/commands.rs": (3, 1, "no: an original, a PDF's copy, or a page's file, saved where the person picked; a talk translated, saved as a file, is still on the screen if that fails"),
     "app/tauri/src/files_pictures.rs": (1, 0, "no: small pictures, sealed, made again"),
-    "app/tauri/src/pdf.rs": (0, 5, "no: the open PDF has the changes, and says when they were not saved; the copies made beside it (redacted, some pages, smaller, locked): made from it again"),
+    "app/tauri/src/pdf.rs": (0, 9, "no: the open PDF has the changes, and says when they were not saved; new files beside it (a copy, a page as a picture, an attached file, an album): what they are made from stays"),
+    "app/files/src/sheets.rs": (0, 1, "yes: what was typed in an open Excel file since it was last saved, if the app ends; saving gives it to storage, and the window asks before the file is left"),
+    "app/translate/src/lib.rs": (2, 0, "yes: how Translate reads and speaks, on this device alone; and a mark that its model is being fetched"),
+    "app/translate/src/mic.rs": (1, 0, "no: a stand-in's model, in a test build"),
+    "app/translate/src/models.rs": (3, 0, "no: its models, fetched again"),
+    "app/dictation/src/lib.rs": (0, 1, "no: a recording's words as a file beside it, made from the recording again"),
+    "core/voice/src/models.rs": (1, 0, "no: which of the two small models is wanted, picked again"),
     "app/tauri/src/page_export.rs": (1, 0, "no: a page saved where the person picked"),
     "app/tauri/src/save.rs": (1, 0, "no: a file saved where the person picked"),
     "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
@@ -277,7 +283,7 @@ WRITES = {
 
 class Writes(unittest.TestCase):
     def test_an_app_saves_through_core(self):
-        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
+        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/kept_tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
         named = {f: n[:2] for f, n in WRITES.items()}
         more = {f: n for f, n in found.items() if any(a > b for a, b in zip(n, named.get(f, (0, 0))))}
         self.assertEqual(more, {}, "save it with the device's `saves` (app/device/src/saves.rs, docs/design/layers-saving.md)")
