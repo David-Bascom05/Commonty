@@ -43,6 +43,7 @@ pub struct HttpHold {
     base: String,
     key: Box<dyn KeySigner>,
     agent: ureq::Agent,
+    unheard: std::sync::atomic::AtomicBool,
 }
 
 fn now() -> u64 {
@@ -57,13 +58,21 @@ impl HttpHold {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
+            .timeout_connect(Some(Duration::from_secs(10)))
             .build()
             .into();
         HttpHold {
             base: base.trim_end_matches('/').to_string(),
             key,
             agent,
+            unheard: Default::default(),
         }
+    }
+
+    /// Whether the last call got no answer, or none but that the service is
+    /// in trouble itself: asked again later it may
+    pub fn unheard(&self) -> bool {
+        self.unheard.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -79,8 +88,9 @@ pub fn signed(key: &dyn KeySigner, op: &str, mut fields: Value) -> Result<String
     Ok(json!({ "key": hex(&key.public()), "message": message, "sig": hex(&sig) }).to_string())
 }
 
-impl Hold for HttpHold {
-    fn call(&self, op: &str, fields: Value, most: u64) -> Result<Answer, String> {
+impl HttpHold {
+    // one request and its whole answer: the status, whether it is bytes, and it
+    fn ask(&self, op: &str, fields: Value, most: u64) -> Result<(u16, bool, Vec<u8>), String> {
         let body = signed(self.key.as_ref(), op, fields)?;
         let mut resp = self
             .agent
@@ -100,6 +110,32 @@ impl Hold for HttpHold {
             .limit(most)
             .read_to_vec()
             .map_err(|e| e.to_string())?;
+        Ok((status, binary, bytes))
+    }
+}
+
+/// What the service says of a request signed before the last it took of this
+/// key (workers/mail/worker.js, checkSigned)
+const OVERTAKEN: &str = "repeated or older than the last";
+
+impl Hold for HttpHold {
+    fn call(&self, op: &str, fields: Value, most: u64) -> Result<Answer, String> {
+        let unheard = |is| self.unheard.store(is, std::sync::atomic::Ordering::SeqCst);
+        unheard(true);
+        let mut answer = self.ask(op, fields.clone(), most)?;
+        // Two of one device's requests can cross on their way, and the service
+        // takes none signed in an earlier second than the last. It did nothing
+        // for the one it refused: that is signed again as of now; and once more
+        // a second later, for when this second is full
+        for wait in [0, 1] {
+            if answer.0 != 403 || answer.2 != OVERTAKEN.as_bytes() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(wait));
+            answer = self.ask(op, fields.clone(), most)?;
+        }
+        let (status, binary, bytes) = answer;
+        unheard(status >= 500);
         if status != 200 {
             return Err(format!(
                 "{op}: HTTP {status}: {}",

@@ -314,6 +314,34 @@ pub fn delete(c: &mut dyn Storage, local: &Local, repo: &str, name: &str) -> Res
     list(c, local, repo)
 }
 
+/// Said where `needs_others` keeps a repository's name
+pub const NAME_STAYS: &str = "This repository has a rule that needs checks, approvals or a pull request, or commits that came in under one. It keeps its name for now.";
+
+/// Whether something of the repository counts by what a new name does not
+/// take along (checks, and what other people wrote): an active rule set that
+/// asks for it, or a branch whose record was judged by one
+pub(crate) fn needs_others(c: &mut dyn Storage, repo: &str) -> bool {
+    let (meta, public) = crate::repo::locate(c, repo);
+    let Some((_, m)) = meta else { return false };
+    let Some(rid) = m.rid else { return false };
+    let (owner, signers) = (c.owner(), c.signers());
+    let mut area = crate::repo::area(c, repo, public);
+    let recs = crate::talk::load(area.as_mut(), &owner, &rid, &signers, &[], None);
+    let acc = crate::talk::access(&owner, public);
+    let rules = crate::protect::rules_of(&acc, &recs, &commonty_git_core::collab::fold(&acc, &recs));
+    let asks = |s: &Ruleset| {
+        s.enforcement == Enforcement::Active
+            && s.rules.iter().any(|r| match r {
+                Rule::PullRequest { .. } | Rule::Checks { .. } | Rule::Deployments { .. } | Rule::MergeQueue { .. } | Rule::Workflows { .. } => true,
+                Rule::Folder { approvals, code_owners, .. } => *approvals > 0 || *code_owners,
+                _ => false,
+            })
+    };
+    let write = |w: &commonty_git_core::collab::Ref| rules.writes.get(w).and_then(|(_, s, _)| s.as_ref()).is_some_and(asks);
+    rules.current.values().any(write)
+        || crate::repo::Loaded::load(area.as_mut(), &owner, repo, &signers).refs.values().flatten().any(|(_, t)| t.protection.rules.iter().any(write))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

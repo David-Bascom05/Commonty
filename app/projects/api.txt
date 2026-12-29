@@ -7,14 +7,39 @@ crate: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
 crate: pub fn import_api(device: &Device, a: &Value) -> Result<Value, String>
 crate: pub fn now() -> i64
 crate: pub fn register()
+crate: pub use beside::
+crate::beside: #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)] pub struct RepositoryHolds
+crate::beside: #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)] pub struct RepositoryHolds :: pub branches: Vec<String>
+crate::beside: #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)] pub struct RepositoryHolds :: pub issues: Vec<GitIssue>
+crate::beside: #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)] pub struct RepositoryHolds :: pub pulls: Vec<Pull>
+crate::beside: #[derive(Debug, Clone, PartialEq, serde::Deserialize)] pub struct Repository
+crate::beside: #[derive(Debug, Clone, PartialEq, serde::Deserialize)] pub struct Repository :: pub default_branch: String
+crate::beside: #[derive(Debug, Clone, PartialEq, serde::Deserialize)] pub struct Repository :: pub held: Option<RepositoryHolds>
+crate::beside: #[derive(Debug, Clone, PartialEq, serde::Deserialize)] pub struct Repository :: pub id: Option<String>
+crate::beside: #[derive(Debug, Clone, PartialEq, serde::Deserialize)] pub struct Repository :: pub name: String
+crate::beside: impl GitView for Records
+crate::beside: impl Library for Titles
+crate::beside: pub fn beside(b: Box<dyn Beside>)
+crate::beside: pub fn git_changed(device: &Device)
+crate::beside: pub trait Beside: Send + Sync
+crate::beside: pub trait Beside: Send + Sync :: fn identify(&self, device: &Device, name: &str) -> Result<String, String>
+crate::beside: pub trait Beside: Send + Sync :: fn lasting(&self, device: &Device, of: &Thing) -> Result<String, String>
+crate::beside: pub trait Beside: Send + Sync :: fn offer(&self, device: &Device, text: &str) -> Result<Vec<(Thing, String)>, String>
+crate::beside: pub trait Beside: Send + Sync :: fn repositories(&self, device: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String>
+crate::beside: pub trait Beside: Send + Sync :: fn titles(&self, device: &Device, of: &BTreeSet<Thing>) -> Result<BTreeMap<Thing, String>, String>
+crate::beside: pub type Thing = (&'static str, String)
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub given: Option<String>
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub money: bool
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub n: u64
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub peer: u64
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub shared: bool
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub team: String
 crate::log: #[derive(Serialize, Deserialize)] pub struct Part
 crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub changes: Vec<Change>
 crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub space: String
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub team: String
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub v: u32
 crate::log: impl Log for SavedLog
 crate::log: impl Name
 crate::log: impl Name :: pub fn parse(name: &str) -> Option<Name>
@@ -22,11 +47,54 @@ crate::log: impl Part
 crate::log: impl Part :: pub fn read(name: &Name, bytes: &[u8]) -> Result<Part, String>
 crate::log: impl SavedLog
 crate::log: impl SavedLog :: pub fn new(saves: Saves, space: &str, at: Name) -> SavedLog
+crate::log: impl SavedLog :: pub fn size_of(c: &Change) -> usize
 crate::log: impl SavedLog :: pub fn take(&mut self, name: &Name, part: Part, on: Option<SaveStamp>)
 crate::log: impl std::fmt::Display for Name
+crate::log: pub const FULL: usize
+crate::log: pub const MOST: usize
+crate::log: pub const MOST_BYTES: usize
 crate::log: pub struct SavedLog
 crate::pictures: pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String>
 crate::pictures: pub fn show(device: &Device, a: &Value) -> Result<Value, String>
+crate::tell: pub fn news(sitting: &Sitting)
+crate::tell: pub fn shared(sitting: &Sitting, who: &str) -> Result<(), String>
+crate::together: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Known(BTreeMap<String, Shared>)
+crate::together: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Theirs
+crate::together: impl Access for Seats
+crate::together: impl Known
+crate::together: impl Known :: pub fn any(&self) -> bool
+crate::together: impl Known :: pub fn judged(&self, name: &Name, changes: Vec<Change>) -> Vec<Change>
+crate::together: impl Known :: pub fn read(device: &Device) -> Known
+crate::together: impl Known :: pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)>
+crate::together: impl Known :: pub fn theirs(&self) -> impl Iterator<Item = (Name, &Theirs)>
+crate::together: impl Known :: pub fn untold(&self) -> Vec<Untold>
+crate::together: impl Seat
+crate::together: impl Seats
+crate::together: impl Seats :: pub fn put(&self, known: &Known, team: &str)
+crate::together: impl Shared
+crate::together: pub fn begin(device: &Device, who: &str, space: &str) -> Result<(String, Arc<Seats>), String>
+crate::together: pub fn carry(s: &Sitting) -> Result<bool, String>
+crate::together: pub fn is_space(space: &str) -> bool
+crate::together: pub fn made(device: &Device, team: &str, seats: &Seats) -> Result<(), String>
+crate::together: pub fn ours(ns: &Namespace) -> bool
+crate::together: pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, String>
+crate::together: pub fn team_of(ns: &Namespace) -> Option<String>
+crate::together: pub fn told(device: &Device, all: &[&Untold]) -> Result<(), String>
+crate::together: pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String>
+crate::together: pub mod given
+crate::together: pub mod pictures
+crate::together: pub struct Seats(Mutex<Shared>)
+crate::together: pub struct Untold
+crate::together: pub struct Untold :: pub by: Option<String>
+crate::together: pub struct Untold :: pub me: String
+crate::together: pub struct Untold :: pub project: Option<String>
+crate::together: pub struct Untold :: pub team: String
+crate::together::given: impl Given
+crate::together::given: impl Seat
+crate::together::given: impl Shared
+crate::together::given: pub fn guests(s: &Sitting, project: &str, make: bool) -> Result<serde_json::Value, String>
+crate::together::given: pub fn project_of(ns: &Namespace) -> Option<String>
+crate::together::pictures: pub fn read(device: &Device, name: &str) -> Result<Vec<u8>, String>
 crate::you: impl PersonalFile for You
 crate::you: impl You
 crate::you: impl You :: pub fn read(saves: Saves) -> You

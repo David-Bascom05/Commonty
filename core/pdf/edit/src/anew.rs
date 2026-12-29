@@ -88,7 +88,7 @@ impl<'a> Anew<'a> {
                     return o;
                 }
                 let mut dict = self.copy_dict(&s.dict);
-                dict.insert(key("Length"), int(self.doc.stream_raw(o).map_or(0, <[u8]>::len)));
+                dict.insert(key("Length"), int(self.doc.stream_opened(o).map_or(0, |b| b.len())));
                 Object::Stream(Stream { dict, data: s.data.clone() })
             }
             o => o.clone(),
@@ -199,7 +199,7 @@ impl<'a> Anew<'a> {
             objects.push((num, moved(&o, &mut to, &mut order)));
         }
         let pages = pages.iter().filter_map(|p| to.get(&p.as_ref()?.num).copied()).collect();
-        Plan { objects, trailer, pages }
+        Plan { objects, trailer, pages, tight: false }
     }
 
     pub fn get(&self, d: &Dict, long: &str, short: &str) -> Option<Object> {

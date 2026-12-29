@@ -13,6 +13,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { adopt } from "../../kit/style.js";
 import { menu } from "../../kit/menu.js";
 import { toast } from "../../kit/toast.js";
@@ -87,7 +88,7 @@ export class Terminal {
     for (const name of ["pointerup", "pointercancel"]) this.view.addEventListener(name, (e) => this.up(e));
     this.view.addEventListener("wheel", (e) => this.wheeled(e), { passive: false });
     this.view.addEventListener("contextmenu", (e) => this.asked(e));
-    this.watch = new ResizeObserver(() => this.fit());
+    this.watch = watchSizes(() => this.fit());
     this.watch.observe(this.el);
     // a letter's size changes too, as when the font has come
     this.watch.observe(this.size);

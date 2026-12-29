@@ -34,7 +34,45 @@ const run = (job, conclusion, started, more = {}) => ({ run: `${job}-${started}`
 const live = (conclusion) => ({ commit: id, workflow: ".commonty/workflows/test.yml", job: "", conclusion, live: true });
 const checks = () => box.querySelector("a[aria-label^='Checks']")?.ariaLabel.replace("Checks: ", "");
 
+// what the calendar says with the mouse on the day so many days ago
+const dayTip = (ago) => {
+  const grid = box.querySelector("c-year .grid"), at = grid.getBoundingClientRect(), day = Math.floor(Date.now() / 86400000) - ago;
+  const first = Math.floor(Date.now() / 86400000), saturday = first + 6 - ((first + 4) % 7), week = 52 - Math.floor((saturday - day) / 7);
+  grid.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: at.left + 7 + week * 13, clientY: at.top + 25 + ((day + 4) % 7) * 13 }));
+  return grid.querySelector("i").dataset.tip;
+};
+
 const TESTS = {
+  async "what a removed device signed and one home has is asked about, once"() {
+    const mine = [{ owner: "ann", name: "garden", public: false, updated: 1 }];
+    let asks = ["garden: branch beans", "garden: release v2"];
+    const left = (keep) => { if (keep !== undefined) asks = []; return { asks }; };
+    const p = await page({ mine, left, recent: { hits: [] } }, to.home());
+    const card = box.querySelector(".left-behind");
+    must(card?.textContent.includes("garden: branch beans") && card.textContent.includes("garden: release v2"), `not asked: ${box.textContent}`);
+    [...card.querySelectorAll("c-button")].find((b) => b.textContent.trim() === "Keep").querySelector("button").click();
+    await settle();
+    must(p.asked("left").at(-1)[1] === true && !box.querySelector(".left-behind"), "not kept");
+    await page({ mine, left, recent: { hits: [] } }, to.home());
+    must(!box.querySelector(".left-behind"), "asked again");
+  },
+  async "an earlier repository whose name was given again is said to be there"() {
+    const mine = () => [{ owner: "ann", name: "garden", public: false }];
+    await page({ mine, left: () => ({ asks: [], earlier: ["garden"] }), recent: { hits: [] } }, to.home());
+    const card = box.querySelector(".left-behind");
+    must(card?.textContent.includes("still stored") && card.textContent.includes("garden") && !card.querySelector("button"), card?.textContent);
+  },
+  async "an earlier repository on a box that was away can be deleted too"() {
+    const p = await page({ mine: [], left: () => ({ asks: [], earlier: ["garden"], deleted: ["garden"] }), removeEarlier: {}, recent: { hits: [] } }, to.home());
+    const cards = [...box.querySelectorAll(".left-behind")];
+    must(cards.length === 1 && cards[0].textContent.includes("a box that was away"), box.textContent);
+    cards[0].querySelector("button").click();
+    await settle();
+    must(!p.asked("removeEarlier").length, "deleted without asking");
+    [...document.querySelectorAll(".c-popup button")].find((b) => b.textContent.trim() === "Delete").click();
+    await settle();
+    must(p.asked("removeEarlier")[0][1] === "garden" && !p.asked("remove").length && !box.querySelector(".left-behind"), "not deleted after yes");
+  },
   async "a job that failed and passed when run again says Passed"() {
     await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] });
     must(checks() === "Passed", `says ${checks()}`);
@@ -84,15 +122,18 @@ const TESTS = {
       issues: (o, r, kind, state) => ({ open: 1, closed: 1, items: [thread(state === "open" ? now : now - 500 * 86400)] }) }, to.activity("ann", "garden"));
     const said = box.querySelector(".year-top").textContent;
     must(said === "6 commits in the last year3 in the last 30 days", said);
-    const days = [...box.querySelectorAll("c-year .grid i")];
-    must(days.length > 364 && days.length <= 371, `${days.length} days`);
-    must(days.at(-1).dataset.tip.startsWith("1 commit, ") && days.at(-3).dataset.tip.startsWith("2 commits, "), days.at(-3).dataset.tip);
+    const squares = (which) => [...box.querySelectorAll(`c-year .grid .days${which}`)].reduce((n, d) => n + getComputedStyle(d).clipPath.split("M").length - 1, 0);
+    must(squares("") > 364 && squares("") <= 371, `${squares("")} days`);
+    must(dayTip(0).startsWith("1 commit, ") && dayTip(2).startsWith("2 commits, ") && dayTip(1).startsWith("No commits, "), dayTip(2));
+    must(box.querySelectorAll("c-year .grid i").length === 1, "more than the day under the mouse has an element");
+    box.querySelector("c-year .grid").dispatchEvent(new PointerEvent("pointerleave"));
+    must(!box.querySelector("c-year .grid i"), "a day stays when the mouse has gone");
     for (const b of box.querySelectorAll("c-year .grid b")) {
       const text = document.createRange();
       text.selectNodeContents(b);
       must(text.getBoundingClientRect().right <= b.getBoundingClientRect().right, `${b.textContent} is wider than its place`);
     }
-    must(days.filter((d) => d.className).length === 3, "the days with commits do not stand out");
+    must(squares(":not(.l0)") === 3, "the days with commits do not stand out");
     must(box.querySelector(".rows-of").textContent.includes("1 opened in the last year · 1 open · 1 closed"), box.querySelector(".rows-of").textContent);
     must(box.textContent.includes("56 commits"), "no contributors");
     must(p.asked("activity").length === 1, "asked again though it is counted");
@@ -103,7 +144,7 @@ const TESTS = {
     await page({ userRepos: [], accountActivity: all }, to.profile("ann"));
     const card = box.querySelector(".year-card");
     must(card.querySelector("b").textContent === "6 commits in the last year", card.textContent);
-    must(card.querySelector("c-year .grid i:last-child").dataset.tip.startsWith("5 commits"), "a day is not the sum");
+    must(dayTip(0).startsWith("5 commits"), "a day is not the sum");
     must([...card.querySelectorAll("a")].map((a) => a.getAttribute("href")).join() === "/ann/shed/activity,/ann/garden/activity", "not the most first");
     must(card.textContent.includes("1 repository not on this device yet is not counted"), card.textContent);
     const p = await page({ userRepos: [], accountActivity: (o) => (o === "ann" ? all : { repos: [], elsewhere: 0 }) }, to.profile("bo"));

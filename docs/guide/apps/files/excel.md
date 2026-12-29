@@ -1,0 +1,87 @@
+---
+title: Change an Excel file
+description: Type values and formulas into an Excel file in Files, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, and save it as a new version.
+---
+
+You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
+
+## Change a cell
+
+1. Open the file in Files.
+2. Click a cell and type. To change what is in it, double-click it, or use the line above the sheet. On a phone, tap the cell and type in that line.
+3. Press Enter to go down or Tab to go right. Escape leaves the cell as it was.
+4. Choose **Save**.
+
+Type numbers, dates, money and percent as you would in Excel: `1,200`, `12/24/2026`, `$15`, `12%`. To keep something as words, put `'` before it, as in `'007`.
+
+**Undo** takes back one step at a time, and **Redo** does it again.
+
+## Change several cells
+
+Drag over the cells, or hold Shift and click the last one. Then copy, cut or paste as anywhere else, or press Delete to empty them. You can paste from and to Excel and other programs.
+
+To repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. A formula you copy looks at the cells next to its new place. When you cut cells and paste them elsewhere, the formulas that use them follow.
+
+## Type a formula
+
+Start with `=`, as in `=SUM(B2:B9)` or `=IF(C2>100,"high","low")`. Write functions in English and put commas between their parts. The result appears at once, and changes when the cells it uses change.
+
+To use cells without typing their names, click them or drag over them while you type the formula, right after `=`, `(`, a comma or a sign such as `+`. On a keyboard the arrow keys do the same. Press F4 to put the `$` signs in, so the cells stay the same when you copy the formula. For cells on another sheet, type the sheet's name, as in `=Sheet2!B4`.
+
+If Commonty can't take a formula, it says why, and what you typed stays in the cell so you can correct it.
+
+## Change how cells look
+
+Choose the cells, then use the tools above the sheet: bold, italic, underline, the color of the words, the color behind them, and the side they stand to. To take a color off, choose **Automatic** or **No fill**.
+
+**Format** sets how numbers are written: as money, percent, a date or a time, and with one decimal more or fewer. The number itself stays the same.
+
+## Insert or delete rows and columns
+
+1. Choose a cell in the row or column, or several to add as many. Click a row's number or a column's letter to choose all of it.
+2. Choose **Rows and columns** above the sheet, or right-click.
+3. Pick where the new ones go, or delete those you chose.
+
+Formulas, charts, notes and pictures move along. A formula that used only deleted cells shows `#REF!`. If something in the sheet can't move along, Commonty says why and changes nothing.
+
+## Sort rows
+
+1. Choose a cell in the column to sort by. To sort only some rows, choose those.
+2. Choose **Sort** above the sheet, then **A to Z, smallest first** or **Z to A, largest first**.
+
+The rows around the cell are sorted, up to the next empty row and column. Each row stays whole, and headings stay on top. Hidden rows stay where they are. A total right under the rows is sorted with them, so choose only the rows above it.
+
+A formula moves with its row. A formula somewhere else that uses a sorted cell keeps the address, so it now uses whatever stands there. Rows with joined cells can't be sorted here.
+
+## Show only some rows
+
+1. Choose a cell in the column to filter by, and choose **Filter** above the sheet.
+2. Tick the values to keep. **All** ticks or unticks every one.
+3. Choose **Apply**. The other rows are hidden, not deleted.
+
+Filter by another column to narrow it down further. To see everything again, choose **Filter**, then **Show all rows**. The filter is saved with the file, and Excel shows it too. After you change a cell, choose **Filter** and **Apply** again to bring the rows up to date.
+
+## Change widths and heights, or hide rows and columns
+
+Pull the right side of a column's letter, or the bottom of a row's number. Press it twice to fit what is in it. To change several at once, choose them by their letters or numbers first.
+
+**Width and height** above the sheet does the same without a mouse: type a size, fit the column or row to its contents, or hide it. To see hidden ones again, choose a cell beside them, then **Width and height**, then **Show hidden columns** or **Show hidden rows**. Rows a filter hides come back with **Show all rows** in **Filter**.
+
+## When a cell shows ?
+
+Commonty can't work out that result. Excel works it out when it opens the file.
+
+If a formula uses a function Commonty doesn't know, the cell keeps the result that was last saved, in gray. It may be out of date until you open the file in Excel.
+
+## What can't be changed here
+
+Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Borders, fonts and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
+
+## Go back to an earlier version
+
+Each save is a new version, and the one before stays. Click the file in its folder and open **Details**, the round i at the top right: **Put back** makes an earlier one the newest.
+
+## Related
+
+- [Find and open a file](find-and-open.md)
+- [Save files on this computer](download.md)

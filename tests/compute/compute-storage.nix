@@ -156,6 +156,6 @@ in
         # two 1 GiB computers and their QEMUs
         capacity = { cpuMillis = 2000; memory = 2818572288; };
       };
-      environment.systemPackages = [ sign guest privnet pkgs.openssh pkgs.jq pkgs.socat ];
+      environment.systemPackages = [ sign guest privnet pkgs.openssh pkgs.jq ];
     };
 }

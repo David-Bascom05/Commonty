@@ -14,7 +14,7 @@
 .games-page .gsearch { width: min(360px, 70vw); }
 
 /* the library: a cover per game */
-.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, (100% - 18px) / 2), 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
 .ggrid .tile { display: block; width: 100%; padding: 0; border: 0; text-align: left; cursor: pointer; border-radius: var(--r-md);
   overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
 /* no lift and no soft shadow: without compositing both are painted again as
@@ -53,6 +53,17 @@
 .state-word.working { color: var(--wait-ink); }
 .state-word.broken { color: var(--danger); }
 .state-word.off { color: var(--ink-5); }
+
+/* Friends' servers, there before any is shown: the way to add a friend */
+.games-page .fhead { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
+.games-page .fhead h2 { margin: 0; }
+.games-page .friends-servers .none { margin: 0; padding: 18px 20px; background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); color: var(--ink-3); font-size: var(--t); }
+
+/* a friend's: not opened, only joined */
+.games-page div.server { cursor: default; }
+.games-page div.server:hover { box-shadow: var(--shadow-card); }
+.games-page div.server c-button, .games-page div.server .state-word { margin-top: auto; align-self: flex-start; }
+.games-page .show-friends { margin: 8px 0; max-width: 640px; }
 
 /* a game opened over the library: the ribbon, and behind it the library as
    it was scrolled, blurred and dimmed, below the header, which stays sharp.
@@ -100,7 +111,9 @@
 }
 
 /* the settings form */
-.games-page .fields c-field, .games-page .fields c-select, .games-page .secrets .copy { display: block; margin-top: 12px; }
+.games-page .fields c-field, .games-page .fields c-select { display: block; margin-top: 12px; }
+.games-page .secrets { margin-bottom: 16px; }
+.games-page .secrets .copy { margin-top: 12px; }
 .games-page details { margin-top: 16px; }
 .games-page summary { cursor: pointer; font-size: 13.5px; color: var(--ink-4); }
 .games-page .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
@@ -130,8 +143,7 @@
 .games-page .spanel .copy input { font-size: var(--t-sm); letter-spacing: 0; }
 .server-page c-tabs { margin-bottom: var(--s4); }
 .gsection { background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 20px 24px; }
-.gsection .fields { max-width: 640px; }
-.games-page .gsection .spec { max-width: none; }
+.games-page .gsection .spec { max-width: none; overflow-wrap: anywhere; }
 .games-page .plist { list-style: none; margin: 0; padding: 0; }
 .games-page .plist li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .games-page .plist li > span:first-child { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
@@ -140,11 +152,13 @@
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
-.games-page .unheard { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+.games-page .unheard { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
 .games-page .unheard[hidden] { display: none; }
 .games-page .unheard p { margin: 0; max-width: none; flex: 1; }
-.games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
-.games-page .addmember c-field { flex: 1; min-width: 0; }
+.games-page .from-backup { flex: 1 0 100%; min-width: 0; }
+.games-page .from-backup p { margin: 0 0 8px; }
+.games-page .addmember { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; margin: 8px 0; max-width: 420px; }
+.games-page .addmember .people-picker { width: 100%; }
 .games-page .mod-id { max-width: 480px; }
 .games-page .row.known { margin-top: 0; }
 /* a terminal (shared/terminal), for reading: the command line is below it */
@@ -152,6 +166,7 @@
 .games-page .term .screen { height: clamp(200px, 45vh, 420px); }
 .games-page .term-note { margin: 0; padding: 4px 10px; color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
+.games-page .cmdline[hidden] { display: none; }
 .games-page .cmdline c-field { flex: 1; min-width: 0; }
 .games-page .term .c-term { border-radius: 0; outline: 0; } /* the whole screen shows the focus */
 .games-page .term .cmdline { margin: 0; padding: 4px 10px 10px; font: inherit; font-weight: 500; }
@@ -159,10 +174,18 @@
 .games-page .term:focus-within { border-color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } .games-page .spanel .copy input { font-size: var(--t-xs); padding-inline: 8px; } }
 .games-page .check .mins { width: 84px; flex: none; }
+.games-page .schedule .row { flex-wrap: wrap; align-items: center; font-size: 14px; }
+.games-page .schedule .mins { width: 84px; flex: none; }
+.games-page .schedule .why { flex: 1 1 200px; }
+.games-page .schedule > c-select { max-width: 360px; }
 .games-page .secrets .copy c-field { width: 260px; }
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }
 .games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }
+.games-page .spanel .uses { margin-bottom: 12px; }
+.games-page .spanel .copy + .copy { margin-top: 12px; }
+.games-page .spanel .net { max-width: 460px; margin-top: 12px; }
+.games-page .spanel .net[hidden] { display: none; }
 .games-page .mod-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; padding: 16px 18px; border: 2px dashed var(--edge); border-radius: var(--r-md); background: var(--panel); }
 .games-page .mod-drop .grow { flex: 1; min-width: 160px; color: var(--ink-2); }
 .games-page .mod-drop.over { border-color: var(--green); }

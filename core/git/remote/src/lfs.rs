@@ -90,14 +90,14 @@ pub fn install() {
 
 // The app's side: one object from a program, in a file of the app's, stored
 // where the repository is. A public repository is written only on a view
-// known current (repo::Fresh)
-pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String> {
+// known current (repo::Fresh); a draft release's file is not written there
+pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path, draft: bool) -> Result<(), String> {
     let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
     let (meta, public) = repo::locate(c, repo);
     if let Some((_, m)) = &meta {
         let _ = Settings::remember(&local.dir, repo, m.seq);
     }
-    if public {
+    if public && !draft {
         fresh.may_publish(c, meta.as_ref().map(|(_, m)| m))?;
         let m = meta.map(|(_, m)| m).ok_or("no such repository")?;
         return store_public(c, repo, oid, file, &|| fresh.still_public(&m));
@@ -219,7 +219,7 @@ impl Transfer {
         }
         let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let size = f.metadata().map_err(|e| e.to_string())?.len();
-        let req = Request::GitLfsUpload { repo: self.repo.clone(), oid: oid.to_string(), size }.in_owner(self.owner.as_deref());
+        let req = Request::GitLfsUpload { repo: self.repo.clone(), oid: oid.to_string(), size, draft: false }.in_owner(self.owner.as_deref());
         self.agent.call_with(&req, &mut f).map(|_| ())
     }
 
