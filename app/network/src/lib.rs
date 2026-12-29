@@ -617,6 +617,12 @@ mod system {
     /// who asked (PKEXEC_UID), only with the network's own addresses
     pub fn helper(args: &[String]) -> Result<(), String> {
         let uid: u32 = std::env::var("PKEXEC_UID").map_err(|_| "run through pkexec")?.parse().map_err(|_| "PKEXEC_UID")?;
+        // an AppImage's start puts folders and libraries of its own first,
+        // which are not for what an administrator runs
+        for (k, _) in std::env::vars_os() {
+            std::env::remove_var(k);
+        }
+        std::env::set_var("PATH", commonty_network::out::closed::TOOLS);
         let out = std::process::Command::new("id").args(["-nu", &uid.to_string()]).output().map_err(|e| e.to_string())?;
         let user = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !out.status.success() || user.is_empty() || !user.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {

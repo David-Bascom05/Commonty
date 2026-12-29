@@ -40,7 +40,7 @@ function boxRow(b, redraw) {
 function hereRow(b, s, redraw) {
   const now = s.now?.box === b.key ? s.now : null;
   const label = `This device's internet through ${b.name}`;
-  const meta = now ? goes(now) : s.up ? undefined : "Needs your private network to stay on while locked";
+  const meta = now ? goes(now) : s.up ? "A virtual machine that is on this network by itself does not go this way" : "Needs your private network to stay on while locked";
   return el("c-row", { icon: now && now.is !== "through" ? "warn" : "globe", title: label, meta, dataset: { wayHere: b.key },
     end: toggle(label, Boolean(now), (on) => ask({ do: "wayOut", box: on ? b.key : null }), redraw, { disabled: !now && !s.up }) });
 }

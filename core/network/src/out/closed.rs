@@ -26,6 +26,9 @@ pub const SLICE: &str = "commonty.slice";
 /// What goes out directly keeps to this UDP port where it can: its route is
 /// then right from the start, its packets as large as the network takes
 pub const PORT: u16 = 7482;
+/// Where the system's tools are, NixOS's first: an administrator's folders
+/// alone. What this step's own environment names may be an AppImage's
+pub const TOOLS: &str = "/run/current-system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const UNIT: &str = "commonty-internet-through-home";
 // the routing table and the mark, and the first of the rules' places
 const TABLE: u32 = 7481;
@@ -99,7 +102,9 @@ table inet commonty-out {{
 }
 
 /// What systemd runs: closes, says so, and holds it until the interface is
-/// gone. Stopped or killed before that, it leaves everything closed
+/// gone. Stopped or killed before that, it leaves everything closed, and
+/// systemd starts it again. The interface may have gone meanwhile, so it looks
+/// for that first, or nobody would take the rules away any more
 fn script(uid: u32) -> String {
     let (own4, networks) = (NAMES[0], "100.64.0.0/10");
     let v6 = "[ -e /proc/net/if_inet6 ]";
@@ -120,7 +125,15 @@ fn script(uid: u32) -> String {
         r#"# the person's, for as long as they are signed in: then others use this computer
 there() {{
   [ -e /sys/class/net/{IFACE} ] || return 1
-  [ -e /run/systemd/users/{uid} ] || ! ip link del {IFACE}
+  here || ! ip link del {IFACE}
+}}
+# a login that lingers is one of a person who has left, as limits.rs has it
+here() {{
+  [ -e /run/systemd/users/{uid} ] && ! grep -qx -e STATE=lingering -e STATE=closing /run/systemd/users/{uid}
+}}
+away() {{
+  for f in -4 -6; do for n in {all}; do while ip $f rule del pref $n 2>/dev/null; do :; done; done; done
+  ! nft list table inet commonty-out >/dev/null 2>&1 || nft delete table inet commonty-out
 }}
 group() {{ stat -c %i /sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/{SLICE} 2>/dev/null || echo none; }}
 rules() {{
@@ -138,6 +151,7 @@ rule() {{
 ways() {{
 {four}  {v6} || return 0
 {six}}}
+if ! there; then away && systemd-notify --ready; exit; fi
 had=$(group)
 rules "$had" && ways || exit 1
 resolvectl dns {IFACE} {own4} && resolvectl domain {IFACE} '~.' && resolvectl default-route {IFACE} yes
@@ -153,9 +167,7 @@ while there; do
     ways
   fi
 done
-for f in -4 -6; do for n in {all}; do while ip $f rule del pref $n 2>/dev/null; do :; done; done; done
-nft delete table inet commonty-out
-exit 0
+away
 "#,
         closed = rules(uid, false),
         open = rules(uid, true),
@@ -171,6 +183,12 @@ fn said(c: &mut Command) -> io::Result<()> {
         return Ok(());
     }
     Err(io::Error::other(format!("{}: {}", c.get_program().to_string_lossy(), String::from_utf8_lossy(&o.stderr).trim())))
+}
+
+fn tool(name: &str) -> Command {
+    let mut c = Command::new(name);
+    c.env_clear().env("PATH", TOOLS);
+    c
 }
 
 fn alias(uid: u32) -> String {
@@ -189,9 +207,9 @@ pub fn close(uid: u32) -> io::Result<()> {
     if there && !made(uid) {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "another person of this computer has it on"));
     }
-    let ip = |a: &str| said(Command::new("ip").args(a.split(' ')));
+    let ip = |a: &str| said(tool("ip").args(a.split(' ')));
     // what it is made with, before anything is changed
-    said(Command::new("nft").arg("--version")).map_err(|e| io::Error::new(e.kind(), format!("nftables is not there: {e}")))?;
+    said(tool("nft").arg("--version")).map_err(|e| io::Error::new(e.kind(), format!("nftables is not there: {e}")))?;
     if !there {
         ip(&format!("tuntap add dev {IFACE} mode tun user {uid}"))?;
     }
@@ -207,24 +225,24 @@ pub fn close(uid: u32) -> io::Result<()> {
         // checks from where a packet may come
         std::fs::write("/proc/sys/net/ipv4/conf/all/src_valid_mark", "1")?;
         // one left from before stays closed while it is replaced
-        let _ = said(Command::new("systemctl").args(["stop", UNIT]));
-        let _ = said(Command::new("systemctl").args(["reset-failed", UNIT]));
-        let path = format!("PATH={}", std::env::var("PATH").unwrap_or_else(|_| "/usr/sbin:/usr/bin:/sbin:/bin".into()));
-        let how = ["Type=notify", "NotifyAccess=all", "Restart=on-failure", "RestartSec=1", "StartLimitIntervalSec=0", "NoNewPrivileges=yes", "ProtectHome=yes", "ProtectSystem=strict", "PrivateTmp=yes"];
-        let mut c = Command::new("systemd-run");
+        let _ = said(tool("systemctl").args(["stop", UNIT]));
+        let _ = said(tool("systemctl").args(["reset-failed", UNIT]));
+        let path = format!("PATH={TOOLS}");
+        let how = ["Type=notify", "NotifyAccess=all", "Restart=on-failure", "RestartForceExitStatus=SIGHUP SIGINT SIGPIPE SIGTERM", "RestartSec=1", "StartLimitIntervalSec=0", "NoNewPrivileges=yes", "ProtectHome=yes", "ProtectSystem=strict", "PrivateTmp=yes"];
+        let mut c = tool("systemd-run");
         c.args(["--collect", "--quiet", "--unit", UNIT, "--description", "Internet through home: nothing leaves another way", "-E", &path]);
         c.args(how.iter().flat_map(|h| ["-p", *h])).args(["sh", "-c", &script(uid)]);
         said(&mut c)
     })();
     if done.is_err() && !there {
-        let _ = said(Command::new("systemctl").args(["stop", UNIT]));
+        let _ = said(tool("systemctl").args(["stop", UNIT]));
         let _ = ip(&format!("link del {IFACE}"));
         for f in ["-4", "-6"] {
             for n in TABLE..TABLE + 4 {
                 while ip(&format!("{f} rule del pref {n}")).is_ok() {}
             }
         }
-        let _ = said(Command::new("nft").args(["delete", "table", "inet", "commonty-out"]));
+        let _ = said(tool("nft").args(["delete", "table", "inet", "commonty-out"]));
     }
     done
 }

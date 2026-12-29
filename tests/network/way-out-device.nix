@@ -21,6 +21,9 @@ in
       isNormalUser = true;
       uid = 1001;
     };
+    # she is at the computer, and may leave it with her programs running on
+    services.getty.autologinUser = "ann";
+    services.getty.autologinOnce = true;
     networking.firewall.enable = false;
     networking.dhcpcd.enable = false;
     # the name server the Wi-Fi gives

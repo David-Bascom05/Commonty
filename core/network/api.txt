@@ -364,6 +364,7 @@ crate::out: pub mod way
 crate::out::closed: pub const IFACE: &str
 crate::out::closed: pub const PORT: u16
 crate::out::closed: pub const SLICE: &str
+crate::out::closed: pub const TOOLS: &str
 crate::out::closed: pub fn close(uid: u32) -> io::Result<()>
 crate::out::closed: pub fn made(uid: u32) -> bool
 crate::out::closed: pub fn open(uid: u32) -> io::Result<OwnedFd>

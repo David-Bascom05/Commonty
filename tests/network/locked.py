@@ -125,10 +125,13 @@ try:
         opens("ann")
 
     with subtest("internet through home: turned on it goes, locked and closed too"):
+        # an AppImage names folders of its own first: no tool is taken from there
+        machine.succeed("mkdir /tmp/first; for t in id ip nft sh systemctl systemd-run; do printf '#!/bin/sh\\ntouch /tmp/used\\n' > /tmp/first/$t; done; chmod +x /tmp/first/*")
         told("ann", "unlock")
         machine.fail(SITE)
         s = told("ann", "out")
         assert s["said"] == "Ok(())", s
+        machine.fail("test -e /tmp/used")
         goes()
         # the network that carries it is not turned off beside it
         s = told("ann", "off")

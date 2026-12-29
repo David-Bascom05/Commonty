@@ -22,7 +22,7 @@ let
   session = pkgs.writeShellScript "session" ''
     part=$1; shift
     [ "$part" != network-service ] || part=service
-    [ "$part" != network-helper ] || part=helper PATH=/run/current-system/sw/bin
+    [ "$part" != network-helper ] || part=helper PATH=/tmp/first:/run/current-system/sw/bin
     COMMONTY_TRY_SESSION=$(printf '%s\n' "$@") APPDIR=${programs} APPIMAGE=$0 \
       exec ${programs}/tests/session "the_$part" --exact --nocapture
   '';

@@ -2,6 +2,7 @@ import json
 
 machine.wait_for_unit("multi-user.target")
 machine.wait_for_unit("user@1000.service")
+machine.wait_until_succeeds("grep -qx STATE=active /run/systemd/users/1000")
 machine.succeed(f"{nix['cafe']} world")
 ANN = "sudo -u ann XDG_RUNTIME_DIR=/run/user/1000"
 WAY = "/home/ann/way"
@@ -62,6 +63,16 @@ def begins():
 
 def is_(what, seconds=60):
     machine.wait_until_succeeds(f"tail -n1 {WAY}.is | grep -qx {what}", timeout=seconds)
+
+
+def as_it_was(dev="wifi1"):
+    machine.wait_until_fails("systemctl is-active commonty-internet-through-home")
+    machine.wait_until_fails("nft list table inet commonty-out", timeout=30)
+    machine.fail("ip rule | grep -E '748[1-4]'")
+    machine.fail("ip -6 rule | grep -E '748[1-4]'")
+    got = asks(dev)
+    assert got["site"] == "site", got
+    assert sent(), "it goes out by itself again"
 
 
 with subtest("before, the café sees it all"):
@@ -145,10 +156,31 @@ with subtest("a restart of her own services keeps it"):
 with subtest("she turns it off herself: everything as it was"):
     machine.succeed(f"echo off > {WAY}.in")
     is_("off")
-    machine.wait_until_fails("systemctl is-active commonty-internet-through-home")
-    machine.fail("nft list table inet commonty-out")
-    machine.fail("ip rule | grep -E '748[1-4]'")
-    machine.fail("ip -6 rule | grep -E '748[1-4]'")
-    got = asks("wifi1")
-    assert got["site"] == "site", got
-    assert sent(), "it goes out by itself again"
+    as_it_was()
+
+with subtest("the tools are the system's, whatever the environment names first"):
+    machine.succeed("mkdir /tmp/first; for t in ip nft sh systemctl systemd-run systemd-notify resolvectl stat sleep; do printf '#!/bin/sh\ntouch /tmp/used\n' > /tmp/first/$t; done; chmod +x /tmp/first/*")
+    machine.succeed(f"PATH=/tmp/first:$PATH {nix['privnet']} way close 1000")
+    machine.succeed("sleep 2")
+    machine.fail("test -e /tmp/used")
+    stopped("wifi1")
+
+for sig in ("KILL", "TERM"):
+    with subtest(f"what holds it shut gets a {sig}, and she turns it off before it is there again"):
+        begins()
+        is_("Through")
+        machine.succeed(f"systemctl kill -s {sig} commonty-internet-through-home; echo off > {WAY}.in")
+        is_("off")
+        machine.fail("ip link show cmtyout")
+        as_it_was()
+        machine.succeed(f"{nix['privnet']} way close 1000")
+
+with subtest("she signs out with Commonty dead and her other programs running on: others have the internet again"):
+    begins()
+    is_("Through")
+    machine.succeed(f"{ANN} systemctl --user kill -s KILL way")
+    stopped("wifi1")
+    machine.succeed("loginctl terminate-session $(loginctl list-sessions --no-legend | grep -w ann | grep -w tty1 | awk '{print $1}')")
+    machine.succeed("systemctl is-active user@1000.service")
+    machine.wait_until_fails("ip link show cmtyout", timeout=30)
+    as_it_was()
