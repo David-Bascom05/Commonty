@@ -360,7 +360,9 @@ pub type Readers = (String, Vec<(String, bool)>);
 
 /// Whether a person may put files into a shared space, or take them out again:
 /// the window offers it only then, and every way in asks `space_writes`, the
-/// drive and the terminal too. On once large spaces keep their lists in parts
+/// drive and the terminal too. On once large spaces keep their lists in parts,
+/// and once a space's file says who first added it: until then a person who
+/// only changed another's file could take it back (`Device::take_back`)
 pub(crate) const SPACE_WRITES: bool = false;
 
 impl Device {

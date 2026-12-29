@@ -47,6 +47,10 @@
   .flow { padding: 20px 16px; }
   .flow .card-in { padding: 24px 20px; }
 }
+/* Test my recovery: what the last one found */
+.flow .tested { display: flex; flex-direction: column; gap: 18px; }
+.flow .tested h2 { font-size: var(--t); font-weight: 700; }
+.flow .tested ul { margin: 6px 0 0; padding-left: 20px; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .flow .two { display: flex; gap: 10px; }
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }

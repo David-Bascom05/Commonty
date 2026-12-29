@@ -9,7 +9,8 @@ import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, moment, status, settingsWrite } from "../../app.js";
-import { kindOf, iconOf, isDrawn } from "./kinds.js";
+import { lineOf, together } from "../../shared/file/found.js";
+import { inOrder, kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as here from "../../here.js";
@@ -37,7 +38,7 @@ const noRoom = (f) => {
   if (!f.need) return disk ? "Paused: this computer is full" : "Paused: your storage is full";
   return `Paused: ${base(f.name)} is ${size(f.need)}, ${disk ? "this computer" : "your storage"} has ${size(f.free)} left`;
 };
-const order = new Intl.Collator(undefined, { numeric: true });
+const order = inOrder();
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
   const pre = folder ? `${folder}/` : "";
@@ -67,10 +68,30 @@ function inside(things, folders, folder) {
 }
 
 const COLUMNS = { name: "Name", time: "Changed", size: "Size" };
-function sorted(list) {
+function inTurn() {
   const by = { name: (a, b) => order.compare(base(a.name), base(b.name)), time: (a, b) => a.time - b.time, size: (a, b) => a.size - b.size }[look.by];
   // folders first, whichever way it is sorted
-  return list.sort((a, b) => Number(b.folder ?? false) - Number(a.folder ?? false) || (look.down ? -by(a, b) : by(a, b)) || order.compare(a.name, b.name));
+  return (a, b) => Number(b.folder ?? false) - Number(a.folder ?? false) || (look.down ? -by(a, b) : by(a, b)) || order.compare(a.name, b.name);
+}
+const sorted = (list) => list.sort(inTurn());
+// a long list put in its order before it is asked for, a few milliseconds of
+// the page at a time: `done` gets it, unless `on` says no by then
+function sortAhead(all, on, done) {
+  const compare = inTurn();
+  let runs = [], at = 0;
+  const turn = () => {
+    if (!on()) return;
+    for (const until = performance.now() + 5; performance.now() < until;) {
+      if (at < all.length) { runs.push(all.slice(at, at += 500).sort(compare)); continue; }
+      if (runs.length < 2) { done(runs[0] ?? []); return; }
+      // the two shortest into one
+      const [a, b] = runs.splice(0, 2), both = [];
+      for (let i = 0, j = 0; i < a.length || j < b.length;) both.push(j >= b.length || (i < a.length && compare(a[i], b[j]) <= 0) ? a[i++] : b[j++]);
+      runs.push(both);
+    }
+    setTimeout(turn, 0);
+  };
+  turn();
 }
 
 export const files = {
@@ -109,6 +130,30 @@ export const files = {
     let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
     let busy = false; // the pointer holds something: nothing is drawn under it
     let shown = [];
+    // what the files say inside, of the person's own (docs/design/search.md)
+    let inFiles = null, waits = false, asks = 0, again = 0;
+    const lookInside = (soon) => {
+      clearTimeout(again);
+      const mine = ++asks;
+      waits = view === "search" && !key;
+      if (!waits) { inFiles = null; return; }
+      // until the answer is there, of the last one only what holds for this too
+      const said = (p.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      if (inFiles) inFiles = { ...inFiles, hits: said.length ? inFiles.hits.filter((h) => said.every((w) => `${h.name} ${h.line}`.toLowerCase().includes(w))) : [] };
+      again = setTimeout(async () => {
+        let next = null;
+        try { next = await store.inside(p.query ?? ""); } catch (e) { if (mine === asks) fail(e); }
+        if (mine !== asks) return;
+        // another search took its place on the device: asked again
+        if (next?.old) { lookInside(120); return; }
+        waits = false;
+        const same = JSON.stringify(next) === JSON.stringify(inFiles);
+        inFiles = next;
+        if (!same || !shown.length) draw();
+        // files are still being read behind the window
+        if (next?.left) again = setTimeout(() => lookInside(0), 3000);
+      }, soon);
+    };
 
     const bar = el("c-sidebar", { label: "Files", phone: "strip" });
     const top = el("div", { className: "fs-top" });
@@ -126,6 +171,17 @@ export const files = {
       status.settings = s;
       if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readNamed(); }
     }, (x) => { fail(x); drawPane(); });
+    // all of the space's files in their order, for a search: at each letter it
+    // has only to pick from them
+    let ahead = null; // { of, how, done }
+    const howSorted = () => `${look.by} ${look.down}`;
+    const getReady = () => {
+      const of = store.list()?.things, how = howSorted();
+      if (!of || of.length < 1000 || (ahead?.of === of && ahead.how === how)) return;
+      const mine = ahead = { of, how, done: null };
+      // a list that changes again and again is sorted once it is still
+      setTimeout(() => sortAhead(of, () => ahead === mine && page.isConnected && howSorted() === how, (done) => { mine.done = done; }), 300);
+    };
     const listing = () => {
       const l = store.list();
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
@@ -140,8 +196,10 @@ export const files = {
         }).filter(Boolean));
       }
       if (view === "search") {
-        const q = (p.query ?? "").toLowerCase();
-        return sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter((t) => (t.label ?? t.name).toLowerCase().includes(q)));
+        // by name as they are sorted, then those that say it inside, the newest first
+        const q = p.query ?? "", low = q.toLowerCase(), has = (t) => (t.label ?? t.name).toLowerCase().includes(low);
+        const named = ahead?.done && ahead.of === l.things && ahead.how === howSorted() && !(appsOn() && !key) ? ahead.done.filter(has) : sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter(has));
+        return together(inFiles ? [...named, ...l.things.filter((t) => !has(t))] : named, inFiles, q);
       }
       const all = view === "apps" ? inside(store.apps(), [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
@@ -170,7 +228,7 @@ export const files = {
       if (t.app === "music" && t.id) { go("music", { view: t.album ? { kind: "album", id: t.album } : { kind: "songs" } }); return; }
       if (t.folder) go("files", { ...(view === "apps" ? { view } : {}), folder: t.name });
       else if (t.app) { if (view !== "apps") go("files", { view: "apps", folder: parent(t.name), sel: t.name }); }
-      else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace, size }) => ({ name, namespace, size })) });
+      else go("file", { name: t.name, namespace: t.namespace, found: t.found, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace, size, found }) => ({ name, namespace, size, found })) });
     };
     const pickedThings = () => shown.filter((t) => picked.has(idOf(t)) && !t.fresh);
     const pick = (t, e) => {
@@ -365,9 +423,10 @@ export const files = {
     const row = (t) => {
       const where = ["recent", "starred", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name), title: parent(t.name) }) : null;
       const end = view === "trash" ? !adds ? el("span") : small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
-      return el("div", attrs(t, "fs-row"),
+      return el("div", attrs(t, t.found ? "fs-row said" : "fs-row"),
         el("span", { className: "face" }, face(t, false)),
         nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
+        t.found ? lineOf(t.found) : null,
         t.up ? said(t.up) : el("span", { className: "when", text: t.unsent ? "Not sent yet" : t.time ? when(t.time) : "" }),
         el("span", { className: "sz", text: t.folder && !t.count ? "" : size(t.size) }), end);
     };
@@ -375,13 +434,14 @@ export const files = {
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
         nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), markOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+      t.found ? lineOf(t.found) : null,
       t.up ? said(t.up) : t.unsent ? el("span", { className: "when", text: "Not sent yet" }) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k))]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k)), t.found]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));
@@ -450,6 +510,8 @@ export const files = {
         body.replaceChildren(...(e === undefined ? [] : [el("c-empty", { className: "fs-none", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: again }) })]));
         return;
       }
+      // what the files say inside is still being looked for
+      if (!shown.length && view === "search" && waits) { body.replaceChildren(); return; }
       if (!shown.length) {
         const none = { trash: "Trash is empty", search: "Nothing found", starred: "Nothing starred" }[view] ?? (folder ? "Empty folder" : "No files yet");
         // what an app keeps, a photo of Photos, is found once the apps' folders are shown
@@ -497,8 +559,9 @@ export const files = {
     };
     // the last delete or move, and its Undo
     const drawFoot = () => {
-      const u = mine || names() ? store.undoable() : null;
-      foot.hidden = !u;
+      const u = mine || names() ? store.undoable() : null, unread = view === "search" && !u ? inFiles?.left ?? 0 : 0;
+      foot.hidden = !u && !unread;
+      if (unread) { foot.replaceChildren(icon("search", 16), el("span", { className: "t", text: `${unread} ${unread === 1 ? "file" : "files"} not read yet` })); return; }
       foot.replaceChildren(...(u ? [icon(u.did === "moved" ? "folder" : "trash", 16), el("span", { className: "t", text: `${u.count === 1 ? u.name : u.count} ${u.did}` }), small("Undo", store.undo)] : []));
     };
     // all that is on its way, in and out, wherever it goes: its lines stay
@@ -509,10 +572,18 @@ export const files = {
       return el("div", { className: "fs-line" }, icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: why }), copyDetails(keep(failure(why))),
         small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" })));
     };
+    // what an upload does not bring in, by name
+    const leftOut = (o) => {
+      const says = { link: "link", empty: "empty folder", other: "not a file" };
+      const more = o.count > o.names.length ? [`and ${o.count - o.names.length} more`] : [];
+      const all = (name) => o.names.map((n) => `${name(n.name)} (${says[n.what]})`).concat(more);
+      return el("div", { className: "fs-line" }, icon("info", 16), el("b", { text: `${o.count} not uploaded` }), el("span", { className: "t grow", text: all(base).join(", "), title: all((n) => n).join("\n") }),
+        act("Close", "x", () => store.upload({ do: "seen" })));
+    };
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
-      const u = store.uploads(), d = u?.down, cut = key ? null : store.cutOff();
-      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
+      const u = store.uploads(), d = u?.down, out = u?.out;
+      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -535,7 +606,8 @@ export const files = {
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
           : u?.giving ? line(icon("upload", 16), el("b", { text: "Sending" }))
-          : u && cut ? line(said(cut.whole ? `${cut.done} of ${cut.count} came in before Commonty locked` : `${cut.done} came in before Commonty locked, not all`), act("Close", "x", store.cutSeen)) : null,
+          : null,
+        out ? leftOut(out) : null,
         d?.active ? going("out", "download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
           : d?.missing ? notSaved(d) : null,
       ].filter(Boolean);
@@ -632,7 +704,7 @@ export const files = {
       if ((as !== sentAs || behind) && !(filling() && store.uploads()?.active)) { sentAs = as; behind = false; drawBody(); return; }
       for (const u of items) { const m = made.get(u.name); if (m) far(m.e, u); }
     };
-    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); };
+    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); getReady(); };
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
@@ -748,8 +820,8 @@ export const files = {
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { this.first = null; unwatch(); unkept(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
-    this.changed = (services) => { if (services.includes("files")) { store.read(); store.look(); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
+    this.leave = () => { this.first = null; clearTimeout(again); asks++; unwatch(); unkept(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
+    this.changed = (services) => { if (services.includes("files")) { store.read(); store.look(); lookInside(0); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
       else if (view !== "mine") go("files");
@@ -767,6 +839,7 @@ export const files = {
       view = q ? "search" : was;
       Object.assign(p, { view, query: q });
       page.classList.toggle("trash", view === "trash");
+      lookInside(120);
       draw();
       body.scrollTop = 0;
     }, { signal: letGo.signal });
@@ -787,6 +860,7 @@ export const files = {
       else go("files", { view: k });
     });
     parts().catch(fail);
+    lookInside(0);
     draw();
     store.read();
     readNamed();

@@ -7,7 +7,8 @@ description: Browse files, branches and commits in the app.
 
 1. Open a repository. The **Code** tab shows its files.
 2. Click a folder or file. Use **Go to file** to find one by name.
-3. The branch button at the top changes which branch you see.
+3. PDFs, Word and Excel files, pictures and videos open in the page. The download button above one saves it.
+4. The branch button at the top changes which branch you see.
 
 ## History
 

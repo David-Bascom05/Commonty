@@ -22,24 +22,31 @@ let reads = 0, locks = 0;
 // where a file's bytes are, for this sitting (files_open.rs)
 const scheme = (() => { try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; } })();
 let token = null;
-const address = (kind, t) => (token && !spaceKey() && !t.app && !t.fresh && !t.version ? `${scheme}${token}/${kind}/${t.time}-${t.size}/${hex(t.name)}` : null);
+const address = (kind, t) => {
+  if (!token) return null;
+  const at = (state) => `${scheme}${token}/${kind}/${state}/${hex(t.name)}`;
+  // a page's file never changes under its name; only its bytes are had, not a picture of it
+  if (t.page) return ["fv", "fs"].includes(kind) ? at("page") : null;
+  return spaceKey() || t.app || t.fresh || t.version ? null : at(`${t.time}-${t.size}`);
+};
 const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
 // a file opened by its name alone (from Home, Monty): as the list has it
 export async function known(t) {
   if (!token) await read();
-  return t.time === undefined ? list()?.things.find((x) => x.name === t.name) ?? t : t;
+  return t.time === undefined && !t.page ? list()?.things.find((x) => x.name === t.name) ?? t : t;
 }
 // a photo of the library has its small picture in Photos
 export const tileOf = (t) => (t.app === "photos" ? photosAt && t.id && `${photosAt}g/${t.id}` : address("ft", t));
 export const pictureOf = (t) => address("fp", t);
 export const bytesOf = (t) => address("fv", t);
+// what the app makes of a 3D file or a DWG (app/tauri/src/opened.rs)
+export const shapesOf = (t) => address("fs", t);
 let sending = null; // files on their way in, read last
 let looking = false;
-let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); labels = new Map(); unread.clear(); asked.clear(); gone = photosAt = undone = sending = token = cut = null; readable = {}; mixed = {}; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); labels = new Map(); unread.clear(); asked.clear(); gone = photosAt = undone = sending = token = null; readable = {}; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -70,13 +77,13 @@ export function apps() {
 }
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
 export const uploads = () => sending;
-export const cutOff = () => cut;
-export function cutSeen() { cut = null; tell("sent"); }
 // one of a space is offered while that space is open
 export const undoable = () => (undone?.back.space && undone.back.space !== spaceKey() ? null : undone);
 export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
 const tell = (sent) => { for (const f of watchers) f(sent); };
 const ask = (action) => invoke("files", { action });
+/** The files that say every word of `query` inside, each with its line */
+export const inside = (query) => ask({ do: "search", query });
 
 // where a file goes by `pairs`, [from, to] with a folder's slash after it and
 // no `to` for what goes away: itself if it stays, null if it is gone. A map by
@@ -240,7 +247,6 @@ function sent(u) {
   const active = u.active || u.giving || u.down?.active;
   const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active) || (sending?.giving && !u.giving);
   sending = u;
-  cut = u.cut ?? (u.active ? null : cut);
   held();
   if (came && (performance.now() - readAt > 1000 || !(u.active || u.giving))) { readAt = performance.now(); read(true); }
   tell("sent");

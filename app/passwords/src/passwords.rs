@@ -630,6 +630,28 @@ mod tests {
     use commonty_app_keystore::{FileStore, KeyStore};
     use commonty_app_device::devkey::DEVICE_KEY;
 
+    // the device keeps them under the PIN with its own key, by this name
+    #[test]
+    fn the_device_knows_these_keys_by_name() {
+        assert_eq!(commonty_passwords::KEY_NAME, commonty_app_device::devkey::PASSWORDS_KEYS);
+    }
+
+    // and what is sealed with them, which keeps them on the device
+    #[test]
+    fn the_device_knows_what_is_sealed_with_these_keys() {
+        use commonty_app_device::devkey::sealed_with_passwords_keys as sealed;
+        let (d, key) = (tempfile::tempdir().unwrap(), commonty_passwords::crypto::SymKey::new());
+        assert!(!sealed(d.path()));
+        commonty_passwords::draft::keep(d.path(), &key, "new-1", &serde_json::json!({ "name": "Bank" })).unwrap();
+        assert!(sealed(d.path()), "an unfinished entry");
+        commonty_passwords::draft::drop_one(d.path(), &key, "new-1");
+        assert!(!sealed(d.path()), "the folder alone holds nothing");
+        commonty_passwords::recent::keep(d.path(), &key, "a password").unwrap();
+        assert!(sealed(d.path()), "a password made lately");
+        commonty_passwords::recent::drop_all(d.path());
+        assert!(!sealed(d.path()));
+    }
+
     // security review, 2026-12-20: on first use (no Passwords keys yet) a
     // wrong PIN is refused, checked on the device's own key; the right one
     // passes, and finds no Passwords keys yet

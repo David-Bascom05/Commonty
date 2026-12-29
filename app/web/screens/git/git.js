@@ -1197,9 +1197,9 @@ function file(p, host, root) {
         const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
-      // a file with a viewer of its own (app/web/shared/preview), in a
+      // a file with a viewer of its own (app/web/shared/file), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.opened : null)?.(body, { id: b.id, repo: p.repo, at: b.commit ?? ref, name: path, size: b.size, plain: text ? plain : undefined, link: (at) => to.blob(p.owner, p.repo, ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -1820,12 +1820,12 @@ function setting(title, control, refused) {
 
 const TOPIC = /^[a-z0-9-]+$/;
 
-// A move that stopped as some comments cannot be read now (talk.rs, WITHOUT):
+// A move that stopped as something cannot be read now (talk.rs, WITHOUT):
 // whether to go on without them is the owner's to say. True when asked
 const askWithout = (e, yes, onyes) => {
   if (!String(e?.message ?? e).includes("or go on without what is missing")) return false;
-  confirmPopup({ title: "Some comments cannot be read now", yes, onyes,
-    text: "A box does not answer, or a comment it lists is on none of them. Try again when every box is back, and nothing is lost. If you go on now, comments that are missing are gone for good." });
+  confirmPopup({ title: "Some of this repository cannot be read now", yes, onyes,
+    text: "A box does not answer, or what it lists is on none of them. Try again when every box is back, and nothing is lost. If you go on now, what is missing is gone for good: pushes, releases, packages, CI runs, issues, pull requests, comments and large files." });
   return true;
 };
 

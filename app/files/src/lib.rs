@@ -1,13 +1,15 @@
 //! Files in the system's file manager (docs/design/files-drive.md): on Linux
 //! the person's own files as a folder, ~/Commonty, to open, play and copy
 //! from. It is mounted read-only, so the system itself refuses every change.
-//! Off until it is turned on in Files' own settings
+//! Off until it is turned on in Files' own settings. And the search inside
+//! them (docs/design/search.md)
 #[cfg(target_os = "linux")]
 mod fs;
 #[cfg(target_os = "linux")]
 mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
+mod search;
 #[cfg(all(test, target_os = "linux"))]
 mod folder_test;
 #[cfg(target_os = "linux")]
@@ -16,6 +18,8 @@ mod tree;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use serde_json::Value;
+
+pub use search::search;
 
 pub(crate) const APP: &str = "files";
 
@@ -31,6 +35,21 @@ impl Service for Files {
 
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         commonty_app_device::files::stored(device, id)
+    }
+
+    // what the search reads follows the files: behind the window, never here
+    fn after_unlock(&self, device: &Device) {
+        search::look(device);
+    }
+
+    fn after_sync(&self, device: &Device) {
+        search::look(device);
+    }
+
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains(APP) {
+            search::look(device);
+        }
     }
 }
 

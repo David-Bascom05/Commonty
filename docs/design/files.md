@@ -127,7 +127,17 @@ file. A new viewer is one line in `kinds.js`.
 behind the window, each step by step (storage.md, Taking in a large file).
 
 - The paths come from the system's own dialog or a drop. The page names none.
-- A folder goes in whole, its empty ones too (with `ARRANGES`). A link inside it is left out.
+- The queue is also a sealed list on this device's disk
+  (`uploads_list.rs`): paths, names, answers and how far it is, never the
+  bytes. After a crash, a power cut, a lock or a restart it goes on by itself
+  at the next unlock. One that is no longer on the computer says so in its row,
+  and can be tried again when it is back.
+- The list may be behind what is in, by the quarter of a second between two
+  writes, or by what a power cut took off its end. So a file taken up again is
+  first compared with the one in storage of its name: the same bytes are in.
+- A folder goes in whole. A link inside it is never followed; an empty folder
+  is made with `ARRANGES`, and stays out without. What stays out is named at
+  the end, until the person closes the line.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
 - One that fails says why in its row, and can be tried again. So does one
@@ -137,13 +147,13 @@ behind the window, each step by step (storage.md, Taking in a large file).
   person may go on with it all the same, as some of it may be here already.
 - A sync holds nothing up: what is dropped shows at once, and goes in when the
   storage is free.
-- A lock ends the queue and forgets its names. What was in stays, and Files
-  says after the unlock how many came in: numbers, no names. Before a
-  person locks, closes or quits with files still to come in, they are asked;
-  the app locks by itself all the same.
+- A lock ends the queue in memory. Before a person locks, closes or quits
+  with files still to come in, they are asked; the app locks by itself all the
+  same.
 - The page looks at the queue by itself, and that counts as nobody's doing.
   A look changes the uploads' own rows and the line below, no other.
-- A phone's picker gives whole files in memory: 500 MB at once.
+- A phone's picker gives whole files in memory: 500 MB at once. After a lock
+  or a crash those not in yet are named, to be picked again.
 
 | What could go wrong | What holds it | Test (`uploads.rs`) |
 |---|---|---|
@@ -158,7 +168,14 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
 | a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
+| a folder is renamed or moved while files are still to come into it, here or on another device | the queue knows the folder by one stored version in it (`uploads_folder.rs`) and follows where that went, before each file and after it; what is still to come is renamed in the list | `an_upload_goes_on_in_its_folder_wherever_that_is_called_to`, `a_file_half_in_when_its_folder_is_renamed_goes_with_it`, `a_folder_another_device_renames_takes_the_rest_of_the_upload_with_it`, `an_upload_into_a_folder_renamed_before_any_of_it_is_in_goes_there` |
+| one file moved out of the folder takes the upload with it | only a whole folder is followed | `an_upload_does_not_follow_a_file_out_of_its_folder` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
+| the app is killed in the middle of a folder: part of it is there and nothing says so | the list on the disk | `a_folder_goes_on_after_the_app_was_killed_in_the_middle`, `a_folder_not_looked_through_yet_comes_whole_after_a_crash` |
+| after a crash a file is in twice, or asked about though it is the same | it is compared with the one there | `a_list_cut_off_anywhere_puts_nothing_in_twice` |
+| what was answered or stopped is forgotten | on the disk before the page has its answer | `answers_and_a_stop_stand_after_a_crash` |
+| names of the computer's files are read off the disk | each record is sealed to the device's key | `what_a_picker_gave_is_named_after_a_crash_and_the_list_is_sealed` |
+| a link or an empty folder is left out and nobody knows | they are named at the end | `links_are_named_at_the_end_and_empty_folders_kept_or_named` |
 
 ## Opening
 
@@ -168,14 +185,17 @@ and the file's time and size, so a changed file has a new one.
 
 - **Pictures** are drawn on the device at the size they are shown
   (`app/tauri/src/files_pictures.rs`, with Photos' renderer): the grid's and
-  the list's small ones, and the screen's. JPEG, PNG, GIF, WebP and camera raw.
+  the list's small ones. JPEG, PNG, GIF, WebP and camera raw. An open picture
+  is drawn by the page (previews.md, A file open), and one too large for it
+  by the device.
   The page asks for small ones four at a time, near the view only
   (`small.js`). They stay on this disk, 256 MB of them, so a file is read
   whole for one once.
 - **Video** plays as Photos plays it, by parts: MP4 and MOV. **Sound** is read
   whole, then played, up to 300 MB.
+- 3D models, drawings, circuit boards and tables open as in Git and Mail.
 - What no viewer takes shows its name and kind.
-- In a shared space only text, code and Markdown open.
+- In a shared space only text, code and Markdown open, and a table as its text.
 
 | What could go wrong | What holds it | Test |
 |---|---|---|
@@ -193,8 +213,8 @@ system's dialog, several or a folder into the folder chosen.
 
 - Each is written beside its place and put there whole, with its date.
 - Nothing there is written over but the one file the dialog asked about.
-- A file that cannot be shown has the button where it is opened, and says there
-  how far it is and why it is not saved.
+- An open file has Save in its bar, and says under it how far it is and why it
+  is not saved.
 - One that is not saved is told with why, and can be tried again; the rest go on.
 - A lock or Stop ends it; what is saved stays.
 - On a phone: one file at a time, 500 MB at most.
@@ -297,6 +317,9 @@ goes with the space's next round, also after a restart.
   stays. What someone opened or saved before, they may keep. Cut off, it is
   kept sealed on this device (`shared/taken`), shown as gone, and goes with a
   later round.
+  **Open, before `SPACE_WRITES` goes on:** that author is whoever saved the file
+  last, so one who only changed another's file counts as having put it there.
+  Nothing in the entry says who added it first.
 - Nothing new is stored in a space: a file given or taken back is the same
   edit of its list as in app 0.14. That version shows a given file and opens
   it, and no longer shows one that was taken back. It offers neither itself.
