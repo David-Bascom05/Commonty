@@ -1,14 +1,14 @@
 {
   "colour": {
-    "app/web/screens/computers/computers.css": 7
+    "app/web/screens/computers/computers.css": 5
   },
   "dropped": {
     "app/web/screens/computers/computers.js": 1
   },
   "made": {
-    "app/web/screens/computers/computers.js": 10
+    "app/web/screens/computers/computers.js": 3
   },
   "size": {
-    "app/web/screens/computers/computers.css": 26
+    "app/web/screens/computers/computers.css": 25
   }
 }

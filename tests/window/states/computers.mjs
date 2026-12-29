@@ -40,7 +40,7 @@ await look({
     if (mode !== "waiting") return [];
     await p.run("window.__mode = 'full'; import('./app.js').then((m) => { m.go('computers'); document.querySelector('.cp-new-btn').click(); })");
     await p.settled();
-    const now = await p.run("[document.querySelector('.cp-limit').textContent, document.querySelector('.cp-pop .c-popup-foot .primary').disabled].join()");
+    const now = await p.run("[document.querySelector('.cp-limit').textContent, document.querySelector('.cp-pop .c-popup-foot c-button:last-child button').disabled].join()");
     return now === "up to 8 cores · 24 GB on cellar,false" ? [] : [`the open form was not told what there is room for: ${now}`];
   },
 });
