@@ -41,7 +41,8 @@ def flake(root=None, sha=None):
 
 
 def evaluated(ref, check):
-    ask = "c: { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; }"
+    # a check with no driver (an Android emulator's) is run by building it
+    ask = "c: if c ? driver then { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; } else { test = c.drvPath; drv = c.drvPath; driver = c.outPath; whole = true; }"
     return json.loads(sh("nix", "eval", "--json", "--no-write-lock-file", f"{ref}#checks.x86_64-linux.{check}", "--apply", ask))
 
 
@@ -143,12 +144,18 @@ def shared(tests, folders, times):
     return sorted((m for m in machines if m), key=lambda m: -cost(m, folders, times))
 
 
+def folders_of(asked):
+    """Every VM test's folder; a check that is none, asked for by hand, stands alone"""
+    return {**{t["check"]: t["check"] for t in asked}, **changes.tests()}
+
+
 def share(asked):
-    folders, at = changes.tests(), time.time()
+    folders, at = folders_of(asked), time.time()
     need = {t["check"]: size(folders[t["check"]]) for t in asked}
     here = sh("git", "rev-parse", "--show-toplevel").strip()
     alone = f"{os.environ['RUNNER_TEMP']}/read"
-    now = side_by_side(need, functools.partial(evaluated, read_alone(here, alone)))
+    alone, vm_tests = read_alone(here, alone), changes.tests()
+    now = side_by_side(need, lambda check: evaluated(alone if check in vm_tests else flake(), check))
     print(f"{len(need)} evaluated in {time.time() - at:.0f} s", flush=True)
     left = [t for t in asked if machines_of(now[t["check"]]) not in t["passed"]]
     # those that a change has only to leave as they were
@@ -173,20 +180,29 @@ def machines_of(t):
     return re.match(r"/nix/store/([a-z0-9]{32})-", t["driver"])[1]
 
 
+def needed(drv):
+    """What a derivation is built from"""
+    shown = json.loads(sh("nix", "derivation", "show", drv))
+    (d,) = shown.get("derivations", shown).values()
+    needs = d["inputs"]["drvs"] if "inputs" in d else d["inputDrvs"]
+    return {f"/nix/store/{os.path.basename(n)}^{','.join(sorted(o['outputs']))}" for n, o in needs.items()}
+
+
 def make(tests):
-    at, folders = time.time(), changes.tests()
+    at, folders = time.time(), folders_of(tests)
     now = side_by_side({t["check"]: size(folders[t["check"]]) for t in tests}, functools.partial(evaluated, flake()))
     print(f"evaluated in {time.time() - at:.0f} s", flush=True)
     for t in tests:
         got = now[t["check"]]
-        if not only_runs_its_driver(got["test"], got["driver"]):
+        if not got.get("whole") and not only_runs_its_driver(got["test"], got["driver"]):
             raise SystemExit(f"::error::{t['check']}: the derivation does more than run its driver")
         if not t["step"].endswith(" " + machines_of(got)):
             raise SystemExit(f"::error::{t['check']}: a file that changes.py (unread) takes for unread changes its machines")
     at, here = time.time(), os.environ["RUNNER_TEMP"]
     more = ["--option", "extra-substituters", f"file://{here}/kept?trusted=true"] if os.path.isdir(f"{here}/kept") else []
     # one that does not build fails at its own step, and the others run
-    subprocess.run(["nix", "build", "-L", "--no-link", "--keep-going", *more, *sorted({f"{t['drv']}^*" for t in now.values()})])
+    parts = {p for t in now.values() for p in (needed(t["test"]) if t.get("whole") else [f"{t['drv']}^*"])}
+    subprocess.run(["nix", "build", "-L", "--no-link", "--keep-going", *more, *sorted(parts)])
     print(f"built in {time.time() - at:.0f} s", flush=True)
     os.makedirs(f"{here}/tests")
     for n, t in enumerate(tests):
@@ -209,6 +225,9 @@ def run(number):
     here = os.environ["RUNNER_TEMP"]
     with open(f"{here}/tests/{number}.json") as f:
         t = json.load(f)
+    if t.get("whole"):
+        # Nix's sandbox gives it KVM and no network
+        return os.execvp("nix", ["nix", "build", "-L", "--no-link", f"{t['test']}^*"])
     if not os.path.exists(t["driver"]):
         raise SystemExit(f"::error::{t['check']} did not build: the step before says why")
     clear(here)
