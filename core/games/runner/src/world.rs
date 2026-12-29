@@ -5,7 +5,7 @@
 //! box reads a save out as one zip archive, and puts one back as a new save,
 //! a piece at a time (control.rs, backup-read and backup-write).
 use crate::confined::Folder;
-use crate::{mods, packs, shipped};
+use crate::{exchange, mods, packs, shipped};
 use commonty_games_core::catalogue::{Game, Lies};
 use commonty_games_core::settings::Env;
 use commonty_games_core::spec::named_worlds;
@@ -167,8 +167,27 @@ pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static st
     Ok(out)
 }
 
+// Don't Starve Together's admins, bans and rules lie beside its worlds, and
+// its recipe names none of them
+const STARVE: &[&str] = &[
+    "DoNotStarveTogether/config/server/adminlist.txt",
+    "DoNotStarveTogether/config/server/blocklist.txt",
+    "DoNotStarveTogether/config/server/whitelist.txt",
+    "DoNotStarveTogether/config/server/Master/modoverrides.lua",
+    "DoNotStarveTogether/config/server/Master/worldgenoverride.lua",
+    "DoNotStarveTogether/config/server/Master/leveldataoverride.lua",
+    "DoNotStarveTogether/config/server/Caves/modoverrides.lua",
+    "DoNotStarveTogether/config/server/Caves/worldgenoverride.lua",
+    "DoNotStarveTogether/config/server/Caves/leveldataoverride.lua",
+];
+
 /// The game's own settings files, as its recipe names them
 fn settings(game: &Game) -> impl Iterator<Item = &str> {
+    let more = if game.id == "don-t-starve-together" { STARVE } else { &[] };
+    more.iter().copied().chain(of_recipe(game))
+}
+
+fn of_recipe(game: &Game) -> impl Iterator<Item = &str> {
     game.recipe.files.as_object().into_iter().flat_map(|o| o.keys()).map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
 }
 
@@ -298,29 +317,34 @@ fn blocks<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> u64 {
     sum + folders.len() as u64 * 4096
 }
 
-// how much more of the disk the server takes with save n put back
-fn growth(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<u64> {
-    let mut gone = Vec::new();
-    // without a world yet its own folders are kept beside
-    if holds_world(game, server, &world_files(game, server)?)? {
-        for w in &game.world {
-            gone.extend(server.files_under(w)?);
-        }
-    }
-    let of_world = |p: &str| game.world.iter().any(|w| within(p, w));
-    let (mut comes, mut largest) = (Vec::new(), 0);
+// the files of save n that take their place in the server's folder, and its
+// mods' that are not here any more
+type Coming = (Vec<(String, u64)>, Vec<(String, u64)>);
+
+fn coming(game: &Game, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<Coming> {
+    let saved = saves.sub(&dir_of(n))?;
+    let of_mods: BTreeSet<String> = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default().into_iter().collect();
+    let (mut world, mut back) = (Vec::new(), Vec::new());
     for (path, size) in files_of(saves, n)? {
-        if !of_world(&path) && server.exists(&path) {
-            // written anew beside the one it replaces
-            largest = largest.max(size);
-            let more = size.saturating_sub(server.size(&path)?);
-            comes.push((path, more));
-        } else {
-            comes.push((path, size));
+        let inside = game.world.iter().any(|w| within(&path, w));
+        if path == LEFT_OUT {
+            continue;
+        } else if of_mods.contains(&path) && !inside {
+            if !server.exists(&path) {
+                back.push((path, size));
+            }
+        } else if inside || anew || game.world.is_empty() || !settings(game).any(|s| s == path) || !server.exists(&path) {
+            world.push((path, size));
         }
     }
-    let of = |files: &[(String, u64)]| blocks(files.iter().map(|f| (f.0.as_str(), f.1)));
-    Ok((of(&comes) + largest.div_ceil(4096) * 4096).saturating_sub(of(&gone)))
+    Ok((world, back))
+}
+
+// how much more of the disk the server takes with save n put back: what it
+// has stays until the game has started with the other
+fn growth(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<u64> {
+    let (world, back) = coming(game, server, saves, n, false)?;
+    Ok(blocks(world.iter().chain(&back).map(|f| (f.0.as_str(), f.1))))
 }
 
 /// Whether save n can be put back in full: it reads to its end, and the disk
@@ -640,71 +664,95 @@ pub struct Restored {
     pub aside: Vec<String>,
 }
 
-/// Put save n back: the world folders emptied first, so nothing of the newer
-/// world stays mixed in. Of a server with no world yet nothing was copied
-/// out, so its own folders (its rules) are kept beside. Mods and settings
-/// files come back only where they are missing now: a roll back takes none
-/// away and changes none. The server must be stopped.
+/// Save n put back and settled at once, for a server that no game is started
+/// on to prove it
 pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Restored> {
-    put_in(game, env, server, saves, n, false).map(|(r, _)| r)
+    let r = put_in(game, env, server, saves, n, false)?;
+    exchange::settle(server)?;
+    Ok(r)
 }
 
 /// `restore` on a server made anew on another box: the save's settings files
-/// take the place of the install's own, what the install laid in the world's
-/// folders goes, and every file put in is read back from the disk. An error
-/// unless each is what the save holds
+/// take the place of the install's own, and what the install laid in the
+/// world's folders goes
 pub fn restore_whole(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
-    let (_, files) = put_in(game, env, server, saves, n, true)?;
-    // the runner writes that one anew
-    let mark = named_worlds(game).map(|n| n.mark);
-    for rel in files.iter().filter(|f| Some(f.as_str()) != mark) {
-        if server.settled(rel)? != saves.settled(&format!("{}/{rel}", dir_of(n)))? {
-            return Err(invalid(&format!("{rel} is not on the disk as it came")));
-        }
-    }
-    Ok(files.len())
+    let r = put_in(game, env, server, saves, n, true)?;
+    exchange::settle(server)?;
+    Ok(r.files)
 }
 
-// the files put in, too, by their paths in the server's folder
-fn put_in(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<(Restored, Vec<String>)> {
-    // before anything goes
+/// Save n put in the place of the world here, which is moved aside until the
+/// game has started with it (`exchange::settle`): every file is read back
+/// from the disk, and an error leaves the server as it was. Of a server with
+/// no world yet nothing was copied out, so its own folders (its rules) are
+/// kept beside for good. Mods and settings files come back only where they
+/// are missing now: a roll back takes none away and changes none. The server
+/// must be stopped.
+pub fn put_in(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<Restored> {
+    exchange::undo(server)?;
+    // before anything is moved
     can_restore(game, env, saves, n)?;
     fits(game, server, saves, n)?;
-    let dir = dir_of(n);
-    let saved = saves.sub(&dir)?;
-    let files = files_of(saves, n)?;
-    let of_mods = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default();
-    let plays = played_in(game, env, saves, &dir, &files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>())?;
     shipped::end(server)?;
+    let dir = dir_of(n);
+    let (files, back) = coming(game, server, saves, n, anew)?;
+    let all = files_of(saves, n)?;
+    let plays = played_in(game, env, saves, &dir, &all.iter().map(|f| f.0.as_str()).collect::<Vec<_>>())?;
     let had = holds_world(game, server, &world_files(game, server)?)?;
-    let mut aside = Vec::new();
+    let mut beside = Vec::new();
     for w in &game.world {
         let own = |f: &(String, u64)| named_worlds(game).is_none_or(|n| f.0 != n.mark);
         if !anew && !had && server.files_under(w)?.iter().any(own) {
             let free = (1..).map(|i| format!("{w}.before-{i}")).find(|p| !server.exists(p)).expect("a free name");
-            server.rename(w, &free)?;
-            aside.push(free);
-        } else {
-            server.remove(w)?;
+            beside.push((w.clone(), free));
         }
     }
-    let mut put = Vec::new();
-    for (path, _) in &files {
-        let world = game.world.iter().any(|w| within(path, w));
-        let beside = of_mods.contains(path) || (!anew && !game.world.is_empty() && settings(game).any(|s| s == path) && server.exists(path));
-        if (beside && !world) || path == LEFT_OUT {
-            continue;
+    let outside: Vec<String> = files.iter().map(|f| f.0.clone()).filter(|p| !game.world.iter().any(|w| within(p, w))).collect();
+    let of_mods: Vec<String> = back.into_iter().map(|f| f.0).collect();
+    let list = game.mods.as_ref().and_then(|m| m.list.as_ref()).map(|l| l.file.as_str());
+    let plan = exchange::Plan { save: n, folders: &game.world, beside: &beside, files: &outside, of_mods: &of_mods, list };
+    let put = exchange::begin(server, plan).and_then(|mut open| {
+        for (path, _) in &files {
+            saves.copy_to(&format!("{dir}/{path}"), server, path)?;
         }
-        saves.copy_to(&format!("{dir}/{path}"), server, path)?;
-        put.push(path.clone());
+        for (path, _) in &files {
+            if server.settled(path)? != saves.settled(&format!("{dir}/{path}"))? {
+                return Err(invalid(&format!("{path} is not on the disk as it came")));
+            }
+        }
+        if let Some(m) = &game.mods {
+            mods::put_back(server, m, &saves.sub(&dir)?)?;
+        }
+        if let (Some(named), Some(name)) = (named_worlds(game), plays) {
+            server.write(named.mark, name.as_bytes())?;
+        }
+        exchange::whole(server, &mut open)
+    });
+    if let Err(e) = put {
+        exchange::undo(server).map_err(|u| std::io::Error::new(u.kind(), format!("{e}; and what was here is not back yet: {u}")))?;
+        return Err(e);
     }
-    if let Some(m) = &game.mods {
-        mods::put_back(server, m, &saved)?;
+    Ok(Restored { files: files.len(), aside: beside.into_iter().map(|b| b.1).collect() })
+}
+
+/// The present world kept as a save and read to its end against it, before
+/// another takes its place; None where there is no world to keep
+pub fn keep_present(game: &Game, server: &Folder, saves: &Folder, n: u64, next: u64) -> std::io::Result<Option<u64>> {
+    let kept = match make_room(game, server, saves, Some(n)) {
+        // the same already, compared to its last byte
+        Ok(Some((same, _))) => return Ok(Some(same)),
+        Ok(None) => save(game, server, saves, next),
+        Err(e) => Err(e),
+    };
+    match kept {
+        Ok((b, _)) if holds(server, saves, b, &all_files(game, server)?)? => Ok(Some(b)),
+        Ok((b, _)) => {
+            let_go(saves, b)?;
+            Err(invalid("the world as it is now could not be kept, so it was left as it is"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
-    if let (Some(named), Some(name)) = (named_worlds(game), plays) {
-        server.write(named.mark, name.as_bytes())?;
-    }
-    Ok((Restored { files: put.len(), aside }, put))
 }
 
 #[cfg(test)]
@@ -1771,9 +1819,10 @@ mod tests {
         assert_eq!(server.read("world/level.dat").unwrap(), b"old");
     }
 
-    // what counts: the world that goes makes room, one kept beside does not
+    // what is here stays until the game has started with the other: a world put
+    // back needs all its room, whatever is here
     #[test]
-    fn a_larger_world_needs_only_what_it_is_larger() {
+    fn a_world_put_back_needs_room_beside_the_one_here() {
         const K: u64 = 1 << 10;
         let tmp = tempfile::tempdir().unwrap();
         let server = Folder::open(&tmp.path().join("server")).unwrap();
@@ -1783,9 +1832,9 @@ mod tests {
         world(400);
         save(&game, &server, &saves, 1).unwrap();
         world(100);
-        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 300 * K);
+        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 404 * K);
         world(500);
-        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 0);
+        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 404 * K);
         server.remove("world").unwrap();
         // the folder counts too
         assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 404 * K);

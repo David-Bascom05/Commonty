@@ -8,7 +8,7 @@ use crate::confined::Folder;
 use crate::game::Server;
 use crate::rcon::Rcon;
 use crate::query::{self, Online};
-use crate::{mods, players, world};
+use crate::{exchange, mods, players, world};
 use commonty_games_core::idle::{AutoStop, Decision, Watch};
 use commonty_games_core::spec::Purpose;
 use commonty_games_core::state::Status;
@@ -79,6 +79,9 @@ pub const PIECE: u64 = 4 << 20;
 const OUT: &str = "out.zip";
 const IN: &str = "in.zip";
 const MOD: &str = "mod.part";
+// how long a game must be up with a world put back before the one it had goes:
+// some say they are ready before they have read their world
+const HOLDS: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
 
 pub struct Control {
     pub server: Arc<Server>,
@@ -98,6 +101,8 @@ pub struct Control {
     outbox: Mutex<Option<u64>>,
     // why the last backup failed; none since one was made
     failed: Mutex<Option<String>>,
+    // why the last roll back did not last; none since one was begun
+    moved_back: Mutex<Option<String>>,
     // what the owner was told that backups leave out
     left_out: Mutex<Vec<&'static str>>,
     // one mod comes in at a time
@@ -156,6 +161,7 @@ impl Control {
             transfer,
             outbox: Mutex::new(None),
             failed: Mutex::new(None),
+            moved_back: Mutex::new(None),
             left_out: Mutex::new(vec![]),
             incoming: Mutex::new(()),
             arrival: Mutex::new(Arrival::default()),
@@ -225,6 +231,18 @@ impl Control {
 
     fn saved(&self, running: bool) -> Result<Value, String> {
         let _one = self.lock.lock().unwrap();
+        if let Some(open) = exchange::open(&self.server.folder).map_err(|e| e.to_string())? {
+            if running {
+                self.settle().map_err(|e| e.to_string())?;
+            } else if open.whole {
+                // no game has run with it: the server's world is that save,
+                // and no save goes before the world aside does
+                let files = world::backups(&self.server.spec.game, &self.saves).map_err(|e| e.to_string())?.iter().find(|b| b.save == open.save).map_or(0, |b| b.files);
+                return Ok(json!({"save": open.save, "files": files}));
+            } else {
+                return Err("the world from before a roll back is not back yet".into());
+            }
+        }
         if running {
             let c = &self.server.spec.game.commands;
             if let Some(cmd) = &c.save {
@@ -257,42 +275,67 @@ impl Control {
         Ok(json!({"save": n, "files": files}))
     }
 
-    /// The world copied out as it is, the game stopped, save n put back and
-    /// the game started again. The copy made first keeps save n here.
+    /// The game stopped, its world kept as a save, save n put in its place
+    /// and the game started again. The world it had lies aside until the game
+    /// has started with the other (`run`)
     fn rollback(&self, n: u64) -> Result<Value, String> {
-        let game = &self.server.spec.game;
-        world::can_restore(game, &self.server.spec.env, &self.saves, n).map_err(|e| e.to_string())?;
+        world::can_restore(&self.server.spec.game, &self.server.spec.env, &self.saves, n).map_err(|e| e.to_string())?;
         *self.want.lock().unwrap() = false;
-        let before = {
-            let _one = self.lock.lock().unwrap();
-            self.server.stop();
-            let b = self.next_save.fetch_add(1, Ordering::SeqCst);
-            let kept = world::make_room(game, &self.server.folder, &self.saves, Some(n)).and_then(|same| same.map_or_else(|| world::save(game, &self.server.folder, &self.saves, b), Ok));
-            let kept = match kept {
-                Ok((b, _)) => Ok(Some(b)),
-                // a server with no world yet has none to keep
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e),
-            };
-            let kept = match kept.and_then(|b| world::fits(game, &self.server.folder, &self.saves, n).map(|()| b)) {
-                Ok(b) => b,
-                // nothing of the server has changed: it plays on
-                Err(e) => {
-                    self.asleep.store(false, Ordering::SeqCst);
-                    *self.want.lock().unwrap() = true;
-                    return Err(e.to_string());
-                }
-            };
-            let r = world::restore(game, &self.server.spec.env, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
-            if !r.aside.is_empty() {
-                self.server.console.push(&format!("== what this server had of its own is kept in {}", r.aside.join(", ")));
-            }
-            world::prune(game, &self.saves, Some(n)).map_err(|e| e.to_string())?;
-            json!({"before": kept, "files": r.files})
-        };
+        let r = self.put_in(n);
+        // one that failed left the world it had: it plays on
         self.asleep.store(false, Ordering::SeqCst);
         *self.want.lock().unwrap() = true;
-        Ok(before)
+        r
+    }
+
+    fn put_in(&self, n: u64) -> Result<Value, String> {
+        let (game, folder) = (&self.server.spec.game, &self.server.folder);
+        let io = |e: std::io::Error| e.to_string();
+        let _one = self.lock.lock().unwrap();
+        self.server.stop();
+        *self.moved_back.lock().unwrap() = None;
+        // one that no game has started with yet gives way to the world before it
+        exchange::undo(folder).map_err(io)?;
+        let next = self.next_save.fetch_add(1, Ordering::SeqCst);
+        let before = world::keep_present(game, folder, &self.saves, n, next).map_err(io)?;
+        let r = world::put_in(game, &self.server.spec.env, folder, &self.saves, n, false).map_err(io)?;
+        if !r.aside.is_empty() {
+            self.server.console.push(&format!("== what this server had of its own is kept in {}", r.aside.join(", ")));
+        }
+        Ok(json!({"before": before, "files": r.files}))
+    }
+
+    /// The game has started with the world put back: the one before it goes,
+    /// which a save holds
+    fn settle(&self) -> std::io::Result<()> {
+        let Some(open) = exchange::open(&self.server.folder)? else { return Ok(()) };
+        exchange::settle(&self.server.folder)?;
+        world::prune(&self.server.spec.game, &self.saves, Some(open.save))
+    }
+
+    /// The game did not start with the world put back: the one before it is
+    /// moved back, to be started. False if there is none
+    fn move_back(&self, why: &str) -> bool {
+        let _one = self.lock.lock().unwrap();
+        // the owner stopped it, or rolls back once more
+        if !*self.want.lock().unwrap() {
+            return false;
+        }
+        match exchange::undo(&self.server.folder) {
+            Ok(false) => false,
+            Ok(true) => {
+                self.server.console.push(&format!("== {why}"));
+                let said = format!("the game did not start with that world ({why}), so the one before it is back");
+                self.server.console.push(&format!("== {said}"));
+                *self.moved_back.lock().unwrap() = Some(said);
+                self.server.mark(Status::Stopped);
+                true
+            }
+            Err(e) => {
+                self.server.console.push(&format!("== the world from before the roll back is not back: {e}"));
+                false
+            }
+        }
     }
 
     /// A piece of save n's archive from `offset`; the archive is made when
@@ -475,7 +518,7 @@ impl Control {
             }
             Request::Save => self.save()?,
             Request::Saves => json!({"saves": self.saves.top().map_err(io)?}),
-            Request::Backups => json!({"backups": world::handed_out(game, &self.saves).map_err(io)?, "failed": *self.failed.lock().unwrap()}),
+            Request::Backups => json!({"backups": world::handed_out(game, &self.saves).map_err(io)?, "failed": *self.failed.lock().unwrap(), "moved_back": *self.moved_back.lock().unwrap()}),
             Request::BackupRead { save, offset } => self.backup_read(save, offset)?,
             Request::BackupWrite { offset, bytes_b64, end, sha256 } => self.backup_write(offset, &bytes_b64, end, &sha256)?,
             Request::Rollback { save } => self.rollback(save)?,
@@ -483,7 +526,7 @@ impl Control {
                 if s.status() != Status::Stopped {
                     return Err("stop the server before putting a save back".into());
                 }
-                json!({"files": world::restore(game, &s.spec.env, &s.folder, &self.saves, save).map_err(io)?.files})
+                json!({"files": self.put_in(save)?["files"]})
             }
             Request::Stop => {
                 *self.want.lock().unwrap() = false;
@@ -560,6 +603,7 @@ impl Control {
             Purpose::Leave => return,
         }
         let mut last_save = std::time::Instant::now();
+        let mut started = std::time::Instant::now();
         loop {
             if !*self.want.lock().unwrap() || matches!(self.server.status(), Status::Failed { .. }) {
                 std::thread::sleep(Duration::from_secs(1));
@@ -569,16 +613,33 @@ impl Control {
             // in progress changes the status, not the game
             if !self.server.up() {
                 let up = self.server.install().and_then(|_| {
-                    self.server.configure();
-                    self.server.start(Duration::from_secs(30 * 60))
+                    let ready = {
+                        // never while a world is being put in
+                        let _one = self.lock.lock().unwrap();
+                        if !*self.want.lock().unwrap() {
+                            return Ok(false);
+                        }
+                        self.server.configure();
+                        self.server.launch()?
+                    };
+                    self.server.wait_ready(&ready, Duration::from_secs(30 * 60)).map(|()| true)
                 });
                 match up {
-                    Ok(()) => {
+                    // stopped while it installed
+                    Ok(false) => {
+                        self.server.mark(Status::Stopped);
+                        continue;
+                    }
+                    Ok(true) => {
+                        started = std::time::Instant::now();
                         self.counts.store(false, Ordering::SeqCst);
                         *self.watch.lock().unwrap() = Watch::started(now());
                     }
                     Err(why) => {
                         self.server.stop();
+                        if self.move_back(&why) {
+                            continue;
+                        }
                         if self.server.failed_try(&why) {
                             std::thread::sleep(Duration::from_secs(15));
                         }
@@ -589,10 +650,22 @@ impl Control {
             std::thread::sleep(Duration::from_secs(5));
             if let Some(code) = self.server.exited() {
                 if !self.server.stopping() {
+                    if self.move_back(&format!("the game exited ({code})")) {
+                        continue;
+                    }
                     self.server.failed_try(&format!("the game exited ({code})"));
                     self.server.mark(Status::Stopped);
                 }
                 continue;
+            }
+            if started.elapsed() >= HOLDS {
+                let _one = self.lock.lock().unwrap();
+                // stopped or rolled back meanwhile, it proves nothing
+                if self.server.up() && *self.want.lock().unwrap() {
+                    if let Err(e) = self.settle() {
+                        self.server.console.push(&format!("== the world from before the roll back stays aside: {e}"));
+                    }
+                }
             }
             if last_save.elapsed() >= save_every {
                 last_save = std::time::Instant::now();
@@ -839,7 +912,8 @@ mod tests {
         let bytes = z.finish().unwrap().into_inner();
         let put = c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(&bytes), end: true, sha256: String::new() }).unwrap();
         assert!(c.handle(Request::Rollback { save: put["save"].as_u64().unwrap() }).is_err());
-        assert_eq!(c.handle(Request::Status).unwrap()["want_running"], false, "not started on half a world");
+        assert_eq!(std::fs::read_to_string(&level).unwrap(), "v1", "the world it had is back by itself");
+        assert_eq!(c.handle(Request::Status).unwrap()["want_running"], true, "and played on");
         let before = c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().iter().map(|b| b["save"].as_u64().unwrap()).max().unwrap();
         assert!(before > put["save"].as_u64().unwrap());
         c.handle(Request::Restore { save: before }).unwrap();
@@ -890,6 +964,71 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(c.handle(Request::Rollback { save: 999 }).is_err());
+    }
+
+    fn soon(what: &str, is: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(40);
+        while !is() {
+            assert!(std::time::Instant::now() < deadline, "not in time: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    // the world it had goes only once the game has held with the old one; a
+    // game that does not start with it, or falls soon after, gets its own back
+    #[test]
+    fn the_world_a_roll_back_replaces_goes_only_once_the_game_has_started() {
+        for bad in ["", "exit 1", "echo Done; sleep 1; exit 1"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let c = control_of(tmp.path(), None, "", |g| {
+                g.recipe.startup = format!("if grep -q old world/level.dat; then true; {bad}\nfi; {}", g.recipe.startup);
+            });
+            let level = tmp.path().join("server/world/level.dat");
+            std::fs::create_dir_all(level.parent().unwrap()).unwrap();
+            std::fs::write(&level, "old").unwrap();
+            let old = world::save(&c.server.spec.game, &c.server.folder, &c.saves, 1).unwrap().0;
+            c.next_save.store(2, Ordering::SeqCst);
+            let runner = c.clone();
+            std::fs::write(&level, "now").unwrap();
+            c.server.folder.write(".commonty-installed", b"").unwrap();
+            std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+            soon("the game runs", || c.server.status() == Status::Running);
+            let r = c.handle(Request::Rollback { save: old }).unwrap();
+            assert_eq!(std::fs::read_to_string(&level).unwrap(), "old");
+            let aside = tmp.path().join("server/.commonty/world-before");
+            if bad.is_empty() {
+                assert_eq!(std::fs::read_to_string(aside.join("world/level.dat")).unwrap(), "now");
+                soon("what lay aside goes", || !aside.exists());
+                assert_eq!(std::fs::read_to_string(&level).unwrap(), "old");
+                assert!(c.handle(Request::Backups).unwrap()["moved_back"].is_null());
+            } else {
+                soon("it is moved back", || c.handle(Request::Backups).unwrap()["moved_back"].is_string());
+                soon("the game runs again", || c.server.status() == Status::Running);
+                assert_eq!(std::fs::read_to_string(&level).unwrap(), "now");
+                assert!(!aside.exists());
+            }
+            let kept = format!("{:012}/world/level.dat", r["before"].as_u64().unwrap());
+            assert_eq!(c.saves.read(&kept).unwrap(), b"now", "and it is a save too");
+            c.handle(Request::Stop).unwrap();
+        }
+    }
+
+    // stopped before its game ran with the old world: a save asked for then is
+    // that world, nothing goes, and a second roll back starts from the first's
+    #[test]
+    fn a_roll_back_no_game_has_run_with_stays_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        c.server.folder.write("world/level.dat", b"old").unwrap();
+        let old = c.handle(Request::Save).unwrap()["save"].as_u64().unwrap();
+        c.server.folder.write("world/level.dat", b"now").unwrap();
+        c.handle(Request::Rollback { save: old }).unwrap();
+        c.handle(Request::Stop).unwrap();
+        assert_eq!(c.handle(Request::Save).unwrap(), json!({"save": old, "files": 1}));
+        assert!(exchange::open(&c.server.folder).unwrap().is_some_and(|o| o.whole));
+        let r = c.handle(Request::Rollback { save: old }).unwrap();
+        assert_eq!(c.saves.read(&format!("{:012}/world/level.dat", r["before"].as_u64().unwrap())).unwrap(), b"now");
+        assert_eq!(c.server.folder.read("world/level.dat").unwrap(), b"old");
     }
 
     // a running game whose world is not found: the save fails, on a period,

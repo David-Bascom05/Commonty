@@ -3585,7 +3585,11 @@
     "app": 343050,
     "game": 322330
    },
-   "wine": false
+   "wine": false,
+   "world": [
+    "DoNotStarveTogether/config/server/Master/save",
+    "DoNotStarveTogether/config/server/Caves/save"
+   ]
   },
   {
    "auto_stop": {

@@ -44,6 +44,21 @@ fn note(what: &'static str, rel: &str) {
     DONE.with(|d| d.borrow_mut().push((what, rel.to_string())));
 }
 
+// a power cut for the tests: after so many changes of the disk none is made
+#[cfg(test)]
+thread_local!(pub(crate) static CUT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) });
+
+fn change() -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(left) = CUT.get() {
+        if left == 0 {
+            return Err(std::io::Error::other("the power is off"));
+        }
+        CUT.set(Some(left - 1));
+    }
+    Ok(())
+}
+
 impl Folder {
     pub fn open(path: &Path) -> std::io::Result<Folder> {
         std::fs::create_dir_all(path)?;
@@ -78,6 +93,7 @@ impl Folder {
     /// Write a file whole: a new random name beside it, then renamed over;
     /// a link at the name is refused, not followed or replaced.
     pub fn write(&self, rel: &str, bytes: &[u8]) -> std::io::Result<()> {
+        change()?;
         let p = check(rel)?;
         if let Ok(m) = self.dir.symlink_metadata(p) {
             if !m.is_file() {
@@ -105,6 +121,7 @@ impl Folder {
     /// A new file to write as it comes, replacing a plain file of that name;
     /// a link at the name is refused.
     pub fn create(&self, rel: &str) -> std::io::Result<cap_std::fs::File> {
+        change()?;
         let p = check(rel)?;
         match self.dir.symlink_metadata(p) {
             Ok(m) if !m.is_file() => return Err(refused("not a plain file")),
@@ -182,6 +199,16 @@ impl Folder {
         folders.iter().rev().try_for_each(|d| sync(d))
     }
 
+    /// Everything written to the folder's disk so far is on it, names too
+    pub fn sync(&self) -> std::io::Result<()> {
+        // the folder's own handle is one to look names up by only
+        let here = self.dir.open_with(".", OpenOptions::new().read(true))?;
+        if unsafe { libc::syncfs(here.as_raw_fd()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// What a plain file holds once it is on the disk, as its hash
     pub fn settled(&self, rel: &str) -> std::io::Result<[u8; 32]> {
         use sha2::Digest;
@@ -193,6 +220,7 @@ impl Folder {
     }
 
     pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        change()?;
         #[cfg(test)]
         note("renamed", from);
         let (f, t) = (check(from)?, check(to)?);
@@ -204,11 +232,13 @@ impl Folder {
 
     /// A plain file or a link goes; a folder only when asked for, with all in it.
     pub fn remove(&self, rel: &str) -> std::io::Result<()> {
+        change()?;
         let p = check(rel)?;
         match self.dir.symlink_metadata(p) {
             Ok(m) if m.is_dir() => self.dir.remove_dir_all(p),
             Ok(_) => self.dir.remove_file(p),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            // nor under a name that is a file
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(()),
             Err(e) => Err(e),
         }
     }

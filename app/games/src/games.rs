@@ -966,7 +966,7 @@ impl Games {
         // how many are on, where the game counts more than it names
         p["on"] = heard.players["on"].clone();
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
-        p["rollFailed"] = json!(rolling.flatten());
+        p["rollFailed"] = json!(rolling.flatten().or_else(|| heard.backups["moved_back"].as_str().map(str::to_string)));
         // not taken into storage, or not made on the box at all
         p["backupFailed"] = json!(took.or_else(|| heard.backups["failed"].as_str().map(str::to_string)));
         // a page for its owner on a move, and where its box is gone
@@ -3058,7 +3058,7 @@ mod tests {
         g.at(&*src, |st| {
             st.asked = Some(1_000);
             st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
-            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }], "failed": "no world found" }), ..Heard::default() });
+            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }], "failed": "no world found", "moved_back": "the game did not start with that world" }), ..Heard::default() });
         }).unwrap();
         f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
         f.now.store(2_000, std::sync::atomic::Ordering::SeqCst);
@@ -3069,6 +3069,7 @@ mod tests {
         assert_eq!(p["mods"], json!([{ "name": "lithium" }]));
         assert_eq!(p["backups"], json!([{ "save": 3 }]));
         assert_eq!(p["backupFailed"], "no world found", "its box made none");
+        assert_eq!(p["rollFailed"], "the game did not start with that world");
         assert_eq!(p["autoStopMins"], 7);
         let asks = || f.waited.lock().unwrap().iter().filter(|(what, _)| what == "status").count();
         let before = asks();

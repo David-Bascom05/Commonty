@@ -521,7 +521,12 @@ fn with_worlds(list: &Value) -> Value {
         Some(b) if empty(b) => json!("no world found"),
         _ => list["failed"].clone(),
     };
-    json!({"backups": all.into_iter().filter(|b| !empty(b)).collect::<Vec<_>>(), "failed": failed})
+    let mut out = json!({"backups": all.into_iter().filter(|b| !empty(b)).collect::<Vec<_>>(), "failed": failed});
+    // why a roll back did not last
+    if list["moved_back"].is_string() {
+        out["moved_back"] = list["moved_back"].clone();
+    }
+    out
 }
 
 /// Whether save `n` is one of the empty ones: put back, it would only take
@@ -1377,6 +1382,8 @@ mod tests {
         assert!(is_empty_save(&list, &json!(2)) && !is_empty_save(&list, &json!(1)));
         let list = json!({"backups": [{"save": 2, "files": 0}, {"save": 3, "files": 4}], "failed": null});
         assert_eq!(with_worlds(&list), json!({"backups": [{"save": 3, "files": 4}], "failed": null}));
+        let back = json!({"backups": [{"save": 1, "files": 3}], "failed": null, "moved_back": "it did not start"});
+        assert_eq!(with_worlds(&back), back);
         let said = json!({"backups": [{"save": 1, "files": 3}], "failed": "no world found in x"});
         assert_eq!(with_worlds(&said), said);
     }

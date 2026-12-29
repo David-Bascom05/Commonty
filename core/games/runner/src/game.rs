@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, ids, players, shipped, world};
+use crate::{exchange, files, ids, players, shipped, world};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -59,6 +59,11 @@ impl Server {
             Ok(true) => console.push("== mods a change of a mod was cut off: the one before is back, so add the new one again"),
             Ok(false) => {}
             Err(e) => console.push(&format!("== mods a change of a mod was cut off and is not undone: {e}")),
+        }
+        match exchange::half_undone(&folder) {
+            Ok(true) => console.push("== a roll back was cut off: the world from before it is back"),
+            Ok(false) => {}
+            Err(e) => console.push(&format!("== a roll back was cut off and is not undone: {e}")),
         }
         Ok(Server {
             spec,
@@ -229,10 +234,18 @@ impl Server {
 
     /// Start the game and wait until it is ready, or exits, or `timeout`.
     pub fn start(&self, timeout: Duration) -> Result<(), String> {
+        let ready = self.launch()?;
+        self.wait_ready(&ready, timeout)
+    }
+
+    /// The game's process, up; what comes back turns true at its ready line
+    pub fn launch(&self) -> Result<Arc<Mutex<bool>>, String> {
         // never a second copy beside one that runs
         if self.up() && self.exited().is_none() {
-            return Ok(());
+            return Ok(Arc::new(Mutex::new(true)));
         }
+        // nor on half a world
+        exchange::half_undone(&self.folder).map_err(|e| format!("the world from before a roll back is not back: {e}"))?;
         *self.stopping.lock().unwrap() = false;
         self.say(Status::Starting);
         world::mark_played(&self.spec.game, &self.spec.env, &self.folder).map_err(|e| format!("which world is played: {e}"))?;
@@ -256,6 +269,11 @@ impl Server {
         self.pipe_output(&mut child, Some(ready.clone()), self.spec.game.recipe.ready.clone());
         let stdin = child.stdin.take();
         *self.running.lock().unwrap() = Some(Running { child, stdin, xvfb });
+        Ok(ready)
+    }
+
+    pub fn wait_ready(&self, ready: &Mutex<bool>, timeout: Duration) -> Result<(), String> {
+        let env = self.environment();
         let port: u16 = env.get("SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(0);
         let deadline = Instant::now() + timeout;
         loop {

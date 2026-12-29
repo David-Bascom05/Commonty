@@ -511,7 +511,24 @@ its config like any other setting.
   a world are no backup. What a server without a world had of its own is kept
   beside what is put back, in a folder ending in `.before-` and a number.
 - Roll back: pick any backup of the world; the server stops, the world is
-  put back, and it starts again.
+  put back, and it starts again. A roll back brings back exactly the old
+  world, and no folder is emptied for it (`core/games/runner/src/exchange.rs`):
+  1. the world as it is now becomes a backup, read to its end against the
+     world; no backup goes until step 5 is done;
+  2. what the old world takes the place of is moved aside, under
+     `.commonty/world-before` on the same disk;
+  3. the old world is put in, and every file of it read back from the disk;
+  4. the game starts with it;
+  5. once it has been up for a minute, or is stopped or saved while running,
+     what was moved aside goes.
+  Anything that fails before step 5 moves the world from before back, and the
+  server plays that one: a file that does not read, a game that does not start
+  or ends within that minute (the Worlds section says so), and a power cut
+  before every file was in. One after that starts the game with the old world
+  again. So the disk needs room for the backup and for both worlds; without it
+  nothing is touched, and the page says how much larger the disk must be.
+  For a game whose world folders the catalogue does not name, the backup's
+  files take their places and files made since stay beside them.
 - Keep old worlds: a new world, or deleting the server, keeps the old world
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.

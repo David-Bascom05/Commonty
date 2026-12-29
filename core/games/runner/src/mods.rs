@@ -16,7 +16,7 @@ pub(crate) const OLD: &str = ".commonty/mods-old";
 /// how it was before a change: there while the change is under way
 const BEFORE: &str = ".commonty/mods-old/before.json";
 // what was put in as files, in the order it loads
-const RECORD: &str = ".commonty/mods.json";
+pub(crate) const RECORD: &str = ".commonty/mods.json";
 const MAX_ENTRIES: usize = 10_000;
 pub(crate) const MAX_UNPACKED: u64 = 1 << 30;
 // what a mod says of itself, read whole
