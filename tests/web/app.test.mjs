@@ -212,26 +212,22 @@ function hear(screen, services, focus = null) {
   return { ...did, at: view.scrollTop };
 }
 
-// Android's WebView knows popovers from 114 on: before, the cover lay over the
-// whole app and took every tap, and each status threw
-test("the cover for a lock lies over the app only while it is on, with popovers and without", () => {
+// Android's WebView knows popovers from 114 on: before, a cover made of one lay
+// over the whole app and took every tap. It is a class of the page's, no box
+test("nothing shows while the cover for a lock is on, all of it once it is off, on any web view", () => {
   const css = readFileSync(new URL("../../app/web/app.css", import.meta.url), "utf8");
-  assert.match(css, /^#cover:not\(\.on\) \{ display: none; \}$/m);
-  const code = text.slice(text.indexOf("const covered = "), text.indexOf('window.addEventListener("commonty-locked"'));
-  for (const popovers of [true, false]) {
-    const on = new Set(), top = [];
-    const c = { classList: { contains: (n) => on.has(n), toggle: (n, is) => (is ? on.add(n) : on.delete(n)) },
-      matches: () => { throw new SyntaxError("':popover-open' is not a valid selector"); } };
-    if (popovers) c.togglePopover = (is) => top.push(is);
-    const { cover, covered } = new Function("$", `${code}; return { cover, covered };`)(() => c);
-    cover(false);
-    assert.equal(covered(), false);
-    cover(true); cover(true);
-    assert.equal(covered(), true);
-    cover(false);
-    assert.equal(covered(), false);
-    assert.deepEqual(top, popovers ? [true, false] : []);
-  }
+  assert.match(css, /^body\.covered \* \{ visibility: hidden !important; \}$/m);
+  assert.doesNotMatch(css, /#cover/);
+  const code = text.slice(text.indexOf("const cover = "), text.indexOf('window.addEventListener("commonty-locked"'));
+  const on = new Set();
+  const document = { body: { classList: { toggle: (n, is) => (is ? on.add(n) : on.delete(n)) } } };
+  const cover = new Function("document", `${code}; return cover;`)(document);
+  cover(false);
+  assert.deepEqual([...on], []);
+  cover(true); cover(true);
+  assert.deepEqual([...on], ["covered"]);
+  cover(false);
+  assert.deepEqual([...on], []);
 });
 
 test("another device's change redraws the screen that shows it, where it was, and no other", () => {

@@ -188,7 +188,8 @@ export const photo = {
           invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
             if (list[at] !== e) return;
             const more = [row("Lens", lens(s)), row("Exposure", exposure(s))].filter(Boolean);
-            (camera ?? taken).after(...more);
+            const last = camera ?? taken;
+            if (last) last.after(...more); else facts.prepend(...more);
           }, () => { /* the original is out of reach: the rest of the details stand */ });
         });
         looked.observe(facts);
