@@ -49,8 +49,8 @@ export function memoryRows() {
 }
 
 // Beside the composer: the lines that go with the next question. Those never
-// sent before are shown whole; the others behind a press. `ids()`: those
-// shown, or null when they are left out of this chat
+// sent before are shown whole; the others behind a press. `lines()`: those,
+// in the words they have here, or null when they are left out of this chat
 export function remembered(out, changed) {
   const node = el("div", { className: "ai-remembered", hidden: true });
   let provider = false, open = false;
@@ -69,5 +69,5 @@ export function remembered(out, changed) {
       el("c-button", { label: "Edit", variant: "quiet", size: "tiny", onclick: () => go("aiSettings") }),
       ...(shown.length ? [el("ul", {}, ...shown.map((l) => el("li", { text: l.text })))] : []));
   };
-  return { el: node, ids: () => (out ? null : goes().map((l) => l.id)), draw(to = provider) { provider = to; draw(); } };
+  return { el: node, lines: () => (out ? null : goes().map(({ id, text }) => ({ id, text }))), draw(to = provider) { provider = to; draw(); } };
 }

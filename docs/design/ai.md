@@ -575,8 +575,8 @@ asked to have remembered, for every chat.
   providers and ChatGPT too (`memory` among the services in `ai/settings`).
 - **Shown before it is sent.** Beside a question stand the lines that would go
   with it, whole, until each has gone once; then how many, and all of them at
-  a press. The app holds to it: a line the page did not name as shown stays
-  here. New words of a line are shown anew. A chat can leave them out.
+  a press. The app holds to it: a line goes only if the page named it in the
+  very words it has here, which another device may have just changed. New words of a line are shown anew. A chat can leave them out.
 - They go after a project's instructions, in the system message, told as what
   the person asked to have remembered. A model on the person's own hardware is
   given the newest 2,000 characters.
