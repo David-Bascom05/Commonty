@@ -57,7 +57,7 @@ const shapes = new Map();
 // how the person lays it out, and stays)
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
-  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
+  place = { kind: "mine" }; resumed = null; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
   forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
