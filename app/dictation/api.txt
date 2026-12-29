@@ -61,7 +61,7 @@ crate::gnome: pub trait Settings :: fn run(&self, args: &[&str]) -> Result<Strin
 crate::gnome: pub type Layout = fn(&[char]) -> Option<Vec<Vec<Sym>>>
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
-crate::mac: impl Platform for Mac
+crate::mac: impl Platform for Mac<'_>
 crate::mic: impl Capture for Open
 crate::mic: impl Drop for Open
 crate::mic: impl Microphone
@@ -78,6 +78,6 @@ crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String
 crate::wayland: pub fn start_hotkey(device: &Device)
 crate::wayland: pub fn trigger(chord: &str) -> String
 crate::wayland: pub fn typing_refused(e: &PortalError) -> String
-crate::windows: impl Platform for Win
-crate::x11: impl Platform for X
+crate::windows: impl Platform for Win<'_>
+crate::x11: impl Platform for X<'_>
 crate::x11: pub fn start_hotkey(device: &Device)
