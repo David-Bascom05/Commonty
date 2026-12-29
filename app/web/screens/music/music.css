@@ -377,20 +377,10 @@ section.mu-chapters:not(.mu-hubpart) h2 { margin: 0 16px 8px; font-size: var(--t
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
 
-/* the watched folders on Music's settings page (shared/take/watched.js) */
-.mu-watched { display: grid; gap: var(--s3); padding: 6px 16px 16px; }
-.mu-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
-.mu-watched-line .link-back, .mu-watched-tools .link-back { margin: 0; }
-.mu-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.mu-watched-status { margin: 0; color: var(--ink-4); }
-.mu-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }
 .mu-fade { padding: 12px 16px; }
 .mu-fade small { color: var(--ink-3); }
 .mu-bands { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 32px; padding: 16px; }
 /* its settings: other music apps (settings.js) */
-.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
-.link-back:is(c-sections > *) { margin-bottom: var(--s4); }
-.link-back:hover { text-decoration: underline; }
 .sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
 .sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
 .sub-pin c-pin { max-width: 100%; }

@@ -276,7 +276,7 @@ function toggle(label, on, change) {
 function sections() {
   const s = ai.state;
   const ask1 = (title, text, yes, onyes) => confirmPopup({ title, text, yes, onyes: () => onyes().then(reload) });
-  const keys = s.keys.map((k) => rowOf({ icon: "key", title: k.name, meta: `${k.providerName} · …${k.last4}`,
+  const keys = s.keys.map((k) => rowOf({ icon: "recovery", title: k.name, meta: `${k.providerName} · …${k.last4}`,
     action: "Remove", onaction: () => ask1(`Remove ${k.name}?`, "Chats that use it wait until another model is picked.", "Remove", () => ask({ do: "removeKey", id: k.id })) }));
   const programs = s.apps.map((a) => rowOf({ icon: "code", title: a.name, meta: a.lastUsed ? `Used ${when(a.lastUsed)}` : "Not used yet",
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
@@ -308,7 +308,7 @@ export const aiSettings = (sidebar) => ({
       if (what === "download") { for (const r of rows) r.progress(); return; }
       const all = sections();
       const at = page.querySelector(".ai-scroll")?.scrollTop ?? 0;
-      page.replaceChildren(sidebar("settings", null), el("main", { className: "ai-main" }, el("div", { className: "ai-scroll" }, el("div", { className: "ai-column" }, ...all))));
+      page.replaceChildren(sidebar("settings", null), el("main", { className: "ai-main ai-set" }, el("div", { className: "ai-scroll" }, el("c-sections", {}, ...all))));
       page.querySelector(".ai-scroll").scrollTop = at;
       rows = [...page.querySelectorAll(".ai-model")];
     };

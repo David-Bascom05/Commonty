@@ -1,28 +1,31 @@
 // The folders of this computer an app watches for new files (app/shared/take,
-// watched.rs): the list, how the pass is going, and the buttons. It knows no
-// app: `ask(what)` asks the app's own device part ("view", "add", "now", or
-// "remove" with `at`) and gives back what it said; `look` is what the app's
-// classes start with; `button(text, press, more)` makes one of the app's
-// buttons; `stopping(name)` names a folder's Stop for a reader; `words` are
-// the app's own for what is done with a file; `which`: those that did not
+// watched.rs), as one section of the app's settings: the list, how the pass is
+// going, and the buttons. It knows no app: `ask(what)` asks the app's own
+// device part ("view", "add", "now", or "remove" with `at`) and gives back
+// what it said; `stopping(name)` names a folder's Stop for a reader; `words`
+// are the app's own for what is done with a file; `note` is a row under the
+// folders, its title and what is said with it; `which`: those that did not
 // come in are named, each with why
 "use strict";
 
 import { el } from "../../kit/dom.js";
 
-export function watched({ ask, look, button, when, fail, stopping, words = { going: "Backing up", missed: "not sent", now: "Back up now" }, which = false }) {
-  const c = (name) => `${look}-${name}`;
-  const folders = el("div", { className: c("folders") });
-  const state = el("p", { className: c("status") });
-  const missed = which ? el("div", { className: c("missed") }) : null;
+// one that did not come in, told as "its name: why"
+const missed = (f) => { const at = f.indexOf(": "); return el("c-row", { icon: "warn", title: at < 0 ? f : f.slice(0, at), meta: at < 0 ? "" : f.slice(at + 2) }); };
+
+export function watched({ title, ask, when, fail, stopping, words = { going: "Backing up", missed: "not sent", now: "Back up now", act: "Back up" }, note, which = false }) {
+  const button = (label, onclick, more) => el("c-button", { label, variant: "secondary", size: "small", onclick, ...more });
+  const folders = el("div", { className: "card rows" });
   let again = 0, left = false;
   const show = (b) => {
-    folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: c("line") }, el("span", { text: f.name }),
-      button("Stop", () => get("remove", { at: f.at }), { ariaLabel: stopping(f.name) })))
-      : [el("p", { className: c("status"), text: "No folders yet" })]));
-    state.textContent = b.running ? `${words.going}: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
+    const state = b.running ? `${words.going}: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
       : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} ${words.missed}` : ""}` : "";
-    missed?.replaceChildren(...b.failed.map((f) => el("p", { className: c("status"), text: f })));
+    folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("c-row", { icon: "folder", title: f.name,
+      end: button("Stop", () => get("remove", { at: f.at }), { says: stopping(f.name) }) }))
+      : [el("c-row", { icon: "folder", title: "No folders yet" })]),
+    ...(note ? [el("c-row", { icon: "info", title: note[0], meta: note[1] })] : []),
+    el("c-row", { icon: "again", title: words.now, meta: state, end: button(words.act, () => get("now"), {}) }),
+    ...(which ? b.failed.map(missed) : []));
     clearTimeout(again);
     if (b.running && !left) again = setTimeout(() => get("view"), 1000);
   };
@@ -37,8 +40,8 @@ export function watched({ ask, look, button, when, fail, stopping, words = { goi
     } catch (e) { fail(e); }
   };
   return {
-    parts: [folders, state, ...(missed ? [missed] : []), el("div", { className: c("tools") },
-      button("Add a folder", () => get("add"), { primary: true }), button(words.now, () => get("now"), {}))],
+    section: el("section", { className: "sect" }, el("div", { className: "sect-head" }, el("h2", { text: title }),
+      button("Add a folder", () => get("add"), { icon: "plus" })), folders),
     start: () => get("view"),
     leave() { left = true; clearTimeout(again); },
   };

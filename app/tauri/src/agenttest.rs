@@ -479,15 +479,15 @@ fn from_a_folder(t: &T) {
     saved("42");
     t.click(".fs-act button[aria-label=\"Files settings\"]", "");
     t.click(".fs-pane c-button button", "On this computer");
-    t.click(".fs-watched c-button button", "Add a folder");
-    t.shows("the folder, by its name", "[...document.querySelectorAll('.fs-watched-line span')].map((s) => s.textContent).join() === 'Trip'");
+    t.click("[data-part=folders] c-button button", "Add a folder");
+    t.shows("the folder, by its name", "!!document.querySelector('[data-part=folders] button[aria-label=\"Stop taking new files from Trip\"]')");
     t.wait("what is in it is in Files", 60, || is("42", 1));
-    t.shows("it says so", "document.querySelector('.fs-watched').textContent.includes('Last looked')");
+    t.shows("it says so", "document.querySelector('[data-part=folders]').textContent.includes('Last looked')");
     saved("42, paid");
-    t.click(".fs-watched c-button button", "Look now");
+    t.click("[data-part=folders] c-button button", "Look");
     t.wait("changed there: the next version", 60, || is("42, paid", 2));
-    t.click(".fs-watched-stop", "Stop");
-    t.shows("no longer looked through", "!document.querySelector('.fs-watched-line') && document.querySelector('.fs-watched').textContent.includes('No folders yet')");
+    t.click("[data-part=folders] button[aria-label^=Stop]", "Stop");
+    t.shows("no longer looked through", "!document.querySelector('[data-part=folders] button[aria-label^=Stop]') && document.querySelector('[data-part=folders]').textContent.includes('No folders yet')");
     if !is("42, paid", 2) || !commonty_storage::kept::read(&at).is_ok_and(|b| b.as_deref() == Some(&b"42, paid"[..])) { fail("stopping the folder changed a file".into()); }
     t.click("c-settings .to button", "Files");
     t.shows("the list", "document.querySelector('.fs-list .fs-row')");
