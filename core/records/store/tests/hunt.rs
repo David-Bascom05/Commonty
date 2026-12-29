@@ -7498,3 +7498,63 @@ fn what_an_earlier_self_left_on_a_box_does_not_tell_what_counted() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A line is written, the folder copied, and the line written anew: both go up
+/// as one batch. Put back from that copy, and then from a later one, the folder
+/// shows the newer line, and so do the others
+#[test]
+fn a_line_written_anew_outlasts_two_copies_put_back() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let open = |who: &str, id: u8| open_with_keys(&home(who), id, 0);
+        let line = |db: &mut Db, text: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            db.edit(&T, |e| e.put([7; 16], A, text)).unwrap()
+        };
+        let put_back = |copy: &str| {
+            std::fs::remove_dir_all(home("a")).unwrap();
+            copy_dir(&home(copy), &home("a"));
+            open("a", 11)
+        };
+        let (mut a, mut b, mut c) = (open("a", 11), open("b", 12), open("c", 13));
+        sync(&mut a, &boxes, days(0));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(0));
+        if on(0) {
+            add(&mut a, "of a");
+        }
+        sync(&mut c, &boxes, days(0));
+        line(&mut a, "older");
+        drop(a);
+        copy_dir(&home("a"), &home("early"));
+        let mut a = open("a", 11);
+        line(&mut a, "newer");
+        if on(1) { a.checkpoint(&boxes).unwrap() } else { sync(&mut a, &boxes, days(0)) }
+        drop(a);
+        copy_dir(&home("a"), &home("late"));
+        sync(&mut b, &boxes, days(0));
+        let mut a = put_back("early");
+        if on(2) { a.checkpoint(&boxes).unwrap() } else { sync(&mut a, &boxes, days(0)) }
+        sync(&mut c, &boxes, days(0));
+        if on(3) {
+            sync(&mut b, &boxes, days(0));
+        }
+        drop(a);
+        let mut a = put_back("late");
+        for _ in 0..4 {
+            for db in if on(4) { [&mut a, &mut b, &mut c] } else { [&mut b, &mut a, &mut c] } {
+                sync(db, &boxes, days(0));
+            }
+        }
+        let shown = [&a, &b, &c].map(|db| db.text(&T, [7; 16], A));
+        if shown.iter().any(|x| x.as_deref() != Some("newer")) {
+            wrong.push(format!("way {way:05b}: shows {shown:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

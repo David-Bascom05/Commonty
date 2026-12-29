@@ -739,6 +739,14 @@ impl Store {
         let (versions, others): (Vec<Op>, Vec<Op>) = unsure.into_iter().partition(|o| o.table == crate::app::TABLES);
         unsure = others;
         let versions: Vec<Op> = versions.into_iter().filter(|o| self.replica.cells().record(&o.table, &o.record).iter().flat_map(|(_, v)| v.iter()).all(|v| v.bytes.as_slice().try_into().is_ok_and(|there| u64::from_le_bytes(there) < version(o)))).collect();
+        // a line this device has written anew since, in whichever log, is not
+        // replaced by the older one: one clock wrote both times
+        let me = self.keys.device.public();
+        let anew = |o: &Op| {
+            let key = commonty_records::Key { table: o.table.as_str().into(), record: o.record, field: o.field.as_str().into(), member: o.member.clone(), kind: o.kind };
+            o.kind == Kind::Latest && self.replica.cells().get(&key).and_then(|v| v.last().map(|v| v.time > o.time && self.chain.signers.get(&v.at.log) == Some(&me))) == Some(true)
+        };
+        let safe: Vec<Op> = safe.into_iter().filter(|o| !anew(o)).collect();
         // with the count before unknown, adding again could count twice: the
         // person says
         let (safe, doubtful): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| counted || o.kind != Kind::Counter);
