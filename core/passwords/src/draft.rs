@@ -210,7 +210,7 @@ mod tests {
     fn made_up() -> Value {
         json!({ "id": "7f3a9c1e-entry-id", "type": 1, "name": "Bank", "folderId": "folder-9b2d", "favorite": true,
             "creationDate": "2026-12-20T10:00:00Z", "revisionDate": "2026-12-21T10:00:00Z",
-            "login": { "username": "ann", "password": "hunter2hunter2", "uris": [{ "uri": "https://bank.example", "match": 3 }] },
+            "login": { "username": "ann.sunfield", "password": "hunter2hunter2", "uris": [{ "uri": "https://bank.example", "match": 3 }] },
             "notes": "pin is 4711", "someFutureField": "zz-unknown-value-77", "fields": [{ "name": "q", "value": "answer-x" }] })
     }
 
@@ -219,7 +219,7 @@ mod tests {
         let d = dir();
         keep(&d, &key(1), "7f3a9c1e-entry-id", &made_up()).unwrap();
         let all = everything(&d);
-        for word in ["hunter2", "Bank", "ann", "4711", "7f3a9c1e", "entry-id", "folder-9b2d", "folderId", "zz-unknown-value-77", "someFutureField",
+        for word in ["hunter2", "Bank", "sunfield", "4711", "7f3a9c1e", "entry-id", "folder-9b2d", "folderId", "zz-unknown-value-77", "someFutureField",
             "type", "favorite", "2026-12", "creationDate", "revisionDate", "bank.example", "uris", "match", "answer-x", "name", "login", "item"] {
             assert!(!all.windows(word.len()).any(|w| w == word.as_bytes()), "{word} is readable on disk");
         }
