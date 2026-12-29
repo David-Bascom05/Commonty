@@ -21,20 +21,27 @@ $adb shell run-as $pkg touch files/test-run
 # What the app's Rust prints (stdout and stderr go to the log under this tag)
 $adb logcat -c
 log() { $adb logcat -d -v raw -s RustStdoutStderr:I 2>/dev/null; }
-seen() { log | grep -qF -- "$1"; }
+# Whether a text is there or not, always of the whole of it, read first: under
+# walk.sh's pipefail a `grep -q` that stops early fails the pipe that feeds it,
+# and what is there reads as not there
+seen() { local d; d=$(log); grep -qF -- "$1" <<<"$d"; }
+# `$1`, a pattern, in what `dumpsys` says of the rest, or not in it; neither
+# where nothing was said
+dumped() { local what=$1 d; shift; d=$($adb shell dumpsys "$@" 2>/dev/null) && [ -n "$d" ] && grep -qE -- "$what" <<<"$d"; }
+not_dumped() { local what=$1 d; shift; d=$($adb shell dumpsys "$@" 2>/dev/null) && [ -n "$d" ] && ! grep -qE -- "$what" <<<"$d"; }
 
 # A PIN as the screen lock, and the phone unlocked with it: what the device
 # key needs. Each key once the screen it is for is up: a key sent while the
 # phone is still waking is lost, and the PIN then goes nowhere
-awake_power() { $adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
-awake() { awake_power && $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+awake_power() { dumped "mWakefulness=Awake" power; }
+awake() { awake_power && dumped "mDreamingLockscreen=false" window && not_dumped "isKeyguardShowing=true" window; }
 set_pin() {
   $adb shell locksettings set-pin 1111 >&2
   $adb shell input keyevent KEYCODE_SLEEP
-  asleep() { ! awake_power; }
+  asleep() { not_dumped "mWakefulness=Awake" power; }
   most=30 until_ok "the emulator asleep" asleep
   $adb shell input keyevent KEYCODE_WAKEUP
-  lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+  lock_screen() { awake_power && dumped "isKeyguardShowing=true" window; }
   most=30 until_ok "the lock screen" lock_screen
   $adb shell input keyevent KEYCODE_MENU
   most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"

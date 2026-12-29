@@ -29,7 +29,8 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke({ publicSave: "git_save", releaseAdd: "git_add" }[action.do] ?? "git", { action }), me, redraw);
+// each command by its own name, so the check of the screens' commands sees them all
+const own = appData((action) => action.do === "publicSave" ? invoke("git_save", { action }) : action.do === "releaseAdd" ? invoke("git_add", { action }) : invoke("git", { action }), me, redraw);
 // this device's keys for programs (Keys, a repository's deploy keys)
 own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
