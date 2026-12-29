@@ -729,6 +729,18 @@ fn own_notes_outlast_long_histories_with_new_keys() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The same: in the first a device no longer shows its own notes, in the second
+/// one never gets a note of another
+#[test]
+fn notes_reach_all_and_stay_over_long_histories_with_new_keys() {
+    let set = [("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_KINDS", 0)];
+    let wrong: Vec<String> = [7600084, 7200216].iter().filter_map(|seed| {
+        let said = std::panic::catch_unwind(|| found(*seed, &set)).err()?;
+        Some(format!("{seed}: {}", said.downcast_ref::<String>().cloned().unwrap_or_default()))
+    }).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Plays, over weeks and with new keys, are not counted twice
 #[test]
 fn plays_are_counted_once_over_a_long_history_with_new_keys() {
