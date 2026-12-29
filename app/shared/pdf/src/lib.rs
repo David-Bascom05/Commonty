@@ -653,6 +653,28 @@ impl Viewer {
         Viewer::of(new, cancel)
     }
 
+    /// Whether its pages can be numbered, told before any of several PDFs is: how many it has
+    pub fn numberable(&self, cancel: &Cancel) -> Result<usize, Failure> {
+        if self.damaged(cancel).1 {
+            return Err(Refused::Damaged("").into());
+        }
+        if self.may_delete(cancel)? {
+            return Err(Failure::Fixed("This PDF is signed. A line on its pages would break the signature."));
+        }
+        Ok(self.pages.len())
+    }
+
+    /// It with numbers on every page (`{ "text", "top", "side", "size", "first" }`, see `run`), and the number after its last
+    pub fn numbered(&self, to: &Value, cancel: &Cancel) -> Result<(Vec<u8>, u64), Failure> {
+        let mut to = to.clone();
+        to["from"] = json!(0);
+        if !to["text"].as_str().is_some_and(|t| t.contains("{n}") || t.contains("{n:6}")) {
+            return Err(Refused::TooMuch.into());
+        }
+        let new = self.run(Runs::Numbers, &to, cancel)?;
+        Ok((new.document().data().to_vec(), to["first"].as_u64().unwrap_or(0) + self.pages.len() as u64))
+    }
+
     /// The lines and paragraphs of page `n` that can be changed: `[{ "box", "text", "lines" }]`
     pub fn typed(&self, n: usize) -> Result<Value, Failure> {
         let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;

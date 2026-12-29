@@ -1,4 +1,4 @@
-# Each test of app/people/src/e2e/whole.rs on its own made-up clock, three at a time:
+# Each test of app/people/src/e2e/whole.rs on its own made-up clock, all at once: they mostly wait
 #   run.sh <the crate's test program>
 # from the environment: WHOLE (this folder, with worker.mjs, clock.js and main.js), WORKER (the users Worker's build), WORKERD,
 # CLOCK (libfaketime's library for threads)
@@ -20,4 +20,4 @@ one() {
   fi
 }
 export -f one
-printf '%s\n' "${tests[@]}" | xargs -P 3 -I{} bash -c 'one "$@"' _ "$program" {} "$work"
+printf '%s\n' "${tests[@]}" | xargs -P 8 -I{} bash -c 'one "$@"' _ "$program" {} "$work"

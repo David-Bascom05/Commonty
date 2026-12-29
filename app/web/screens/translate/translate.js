@@ -182,6 +182,7 @@ function talk() {
       try { const s = await call({ do: "save", when: when() }); toast(`Saved to Files: ${s.saved}`, "long"); } catch (e) { fail(e); }
     }, { variant: "secondary", size: "small" }) : null,
     seen.voice.can ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
+    seen.running && seen.voice.can && c.speak ? button("Faster", () => act({ do: "set", faster: !c.faster }), { variant: c.faster ? "primary" : "secondary", size: "small", className: "tr-faster" }) : null,
     seen.running ? null : button("Close", () => act({ do: "clear" }), { variant: "quiet", size: "small" }));
   return [
     c.listenOnly ? null : pane("theirs", theirs),

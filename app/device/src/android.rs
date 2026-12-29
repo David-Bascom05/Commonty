@@ -413,6 +413,11 @@ pub fn voice_say(utterance: &Value) -> Result<(), String> {
     call("voiceSay", &utterance.to_string()).map(|_| ())
 }
 
+/// Utterance `id`, being said now, goes on at `speed`, in hundredths
+pub fn voice_pace(id: u64, speed: u32) {
+    let _ = call("voicePace", &serde_json::json!({ "id": id, "speed": speed }).to_string());
+}
+
 pub fn voice_hush() {
     let _ = call("voiceHush", "");
 }
