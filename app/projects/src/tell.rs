@@ -63,14 +63,14 @@ pub(crate) fn wait(device: &Device) {
         return;
     }
     let looked = now();
-    let began = std::thread::Builder::new().name("projects reminders".into()).spawn(move || {
+    let began = device.behind(APP, move |s| {
         let mut looked = looked;
         loop {
             std::thread::sleep(LOOK);
             let from = std::mem::replace(&mut looked, now());
             let Some(come) = s.memory(|o: &mut Open| o.ws.as_ref().and_then(|w| w.next_reminder(from)).is_some_and(|t| t <= now())) else { return };
             if come {
-                news(&s);
+                news(s);
                 s.device().tell_page(APP);
             }
             if s.memory(|o: &mut Open| { o.waiting = next(o).is_some(); o.waiting }) != Some(true) {
@@ -78,11 +78,9 @@ pub(crate) fn wait(device: &Device) {
             }
         }
     });
-    if let Err(e) = began {
-        eprintln!("projects: reminders are told at the next look: {e}");
-        if let Some(s) = device.this_sitting() {
-            let _ = s.memory(|o: &mut Open| o.waiting = false);
-        }
+    // else told at the next look
+    if !began {
+        let _ = s.memory(|o: &mut Open| o.waiting = false);
     }
 }
 
