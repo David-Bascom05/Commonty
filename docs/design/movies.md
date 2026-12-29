@@ -395,22 +395,24 @@ The Import screen (M4):
 The pointer resting on the bar, or a finger on it, shows the scene there above
 its time. Where there is no picture yet, only the time shows.
 
-- What: one JPEG for each 10 s, 160 pixels wide: the last key picture at or
-  before that second. All of a film's are one sealed file in the recent cache
+- What: one JPEG for each 10 s, past 1080p for each 30 s, 160 pixels wide: the
+  last key picture at or before that second. All of a film's are one sealed file in the recent cache
   (`movies/b/<video>`), least recently used out first as the rest of it. They
   are never synced and never in the library: made again where they are wanted.
-- What it costs, for a film of two hours (720 pictures), one ffmpeg thread
+- What it costs, for a film of two hours (720 pictures, or 240), one ffmpeg thread
   (measured 2026-12-29):
 
   | Film | Time of one core | Read | Kept |
   |---|---|---|---|
   | 1080p H.264, 5 Mbit/s, a key picture each 5 s | 28 s | 4.6 GB | 0.9 MB |
-  | 4K HEVC 10 bit, 20 Mbit/s, a key picture each 2 s | 12.6 min | 18 GB | the same |
+  | 4K HEVC 10 bit, 20 Mbit/s, a jump each 30 s | 2.6 min | 1 GB | 0.3 MB |
   | the worst there is: noise | | | 5.9 MB |
 
-  Only key pictures are decoded. Jumping to each picture instead took 46 to 77 s
-  and saves little of the reading: storage hands out parts of 4 MB. Past 10 MB
-  no more are kept.
+  Only key pictures are decoded, up to 1080p all of them in one pass: jumping to
+  each picture took 46 to 77 s and saves little of the reading, as storage hands
+  out parts of 4 MB. A 4K film's pass took 7.5 min with a key picture each 2 s and
+  more with more of them, so there each picture is jumped to (0.65 s), and there
+  are fewer. Past 10 MB no more are kept.
 - Which films: those wholly on this device, for reading a film from a box twice
   would double what the box sends. Of them the 40 a person is most likely to
   play: those part-way through, the next episodes, the newest.

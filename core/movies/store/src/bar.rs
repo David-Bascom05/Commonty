@@ -14,17 +14,20 @@ const MARK: &[u8; 4] = b"bar1";
 pub struct Bar {
     /// nothing more comes: the film was read to its end, or to the most kept
     pub done: bool,
+    /// seconds of film from one to the next
+    pub every: u32,
     pub pictures: Vec<Vec<u8>>,
 }
 
 impl Bar {
     pub fn bytes(&self) -> usize { self.pictures.iter().map(Vec::len).sum() }
 
-    // MARK, done, how many, each one's length, then all of them
+    // MARK, done, the seconds, how many, each one's length, then all of them
     fn write(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(9 + 4 * self.pictures.len() + self.bytes());
+        let mut out = Vec::with_capacity(13 + 4 * self.pictures.len() + self.bytes());
         out.extend(MARK);
         out.push(self.done.into());
+        out.extend(self.every.to_le_bytes());
         out.extend((self.pictures.len() as u32).to_le_bytes());
         for p in &self.pictures { out.extend((p.len() as u32).to_le_bytes()); }
         for p in &self.pictures { out.extend(p); }
@@ -32,26 +35,26 @@ impl Bar {
     }
 
     fn read(b: &[u8]) -> Option<Bar> {
-        let (done, n) = head(b)?;
-        Some(Bar { done, pictures: (0..n).map(|i| picture(b, i).map(<[u8]>::to_vec)).collect::<Option<_>>()? })
+        let (done, every, n) = head(b)?;
+        Some(Bar { done, every, pictures: (0..n).map(|i| picture(b, i).map(<[u8]>::to_vec)).collect::<Option<_>>()? })
     }
 }
 
 fn four(b: &[u8], at: usize) -> Option<usize> { Some(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize) }
 
-// whether it is done, and how many it has
-fn head(b: &[u8]) -> Option<(bool, usize)> {
+// whether it is done, the seconds between two, and how many it has
+fn head(b: &[u8]) -> Option<(bool, u32, usize)> {
     if b.get(..4)? != MARK { return None; }
-    let n = four(b, 5)?;
-    (9usize.checked_add(n.checked_mul(4)?)? <= b.len()).then_some((b[4] == 1, n))
+    let (every, n) = (four(b, 5)? as u32, four(b, 9)?);
+    (13usize.checked_add(n.checked_mul(4)?)? <= b.len()).then_some((b[4] == 1, every, n))
 }
 
 fn picture(b: &[u8], i: usize) -> Option<&[u8]> {
-    let (_, n) = head(b)?;
+    let (_, _, n) = head(b)?;
     if i >= n { return None; }
-    let mut at = 9 + 4 * n;
-    for k in 0..i { at = at.checked_add(four(b, 9 + 4 * k)?)?; }
-    b.get(at..at.checked_add(four(b, 9 + 4 * i)?)?)
+    let mut at = 13 + 4 * n;
+    for k in 0..i { at = at.checked_add(four(b, 13 + 4 * k)?)?; }
+    b.get(at..at.checked_add(four(b, 13 + 4 * i)?)?)
 }
 
 fn name(video: &str) -> String { format!("movies/b/{video}") }
@@ -66,8 +69,8 @@ impl Movies {
         Some(b)
     }
 
-    /// Whether `video`'s pictures are all here, and how many are
-    pub fn bar_state(&self, video: &str) -> (bool, usize) { self.bar_bytes(video).and_then(|b| head(&b)).unwrap_or_default() }
+    /// Whether `video`'s pictures are all here, the seconds between two, and how many are
+    pub fn bar_state(&self, video: &str) -> (bool, u32, usize) { self.bar_bytes(video).and_then(|b| head(&b)).unwrap_or_default() }
     /// Its picture `n`
     pub fn bar_picture(&self, video: &str, n: usize) -> Option<Vec<u8>> { picture(&*self.bar_bytes(video)?, n).map(<[u8]>::to_vec) }
     /// All of them, to go on from
@@ -110,13 +113,13 @@ mod tests {
 
     #[test]
     fn what_was_written_is_read_and_damage_is_not() {
-        let bar = Bar { done: true, pictures: vec![vec![1, 2, 3], vec![], vec![4]] };
+        let bar = Bar { done: true, every: 10, pictures: vec![vec![1, 2, 3], vec![], vec![4]] };
         let b = bar.write();
         assert_eq!(Bar::read(&b), Some(bar));
         assert_eq!((picture(&b, 2), picture(&b, 3)), (Some(&[4u8][..]), None));
         for n in 0..b.len() { assert_eq!(Bar::read(&b[..n]), None, "cut at {n}"); }
         let mut many = b;
-        many[5..9].copy_from_slice(&u32::MAX.to_le_bytes());
+        many[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(Bar::read(&many), None);
     }
 }

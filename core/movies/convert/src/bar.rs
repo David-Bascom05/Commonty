@@ -1,6 +1,6 @@
 //! The small pictures shown over the player's bar (docs/design/movies.md,
-//! Pictures on the bar): one pass of ffmpeg over a film's key pictures alone,
-//! contained as a conversion, each picture handed over as it comes.
+//! Pictures on the bar): ffmpeg over a film's key pictures alone, contained as
+//! a conversion, each picture handed over as it comes.
 use crate::{sandbox, serve};
 use std::io::Read;
 use std::process::{Child, Stdio};
@@ -8,8 +8,13 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// Seconds of film from one picture to the next
+/// Seconds of film from one picture to the next: up to 1080p in one pass over
+/// every key picture; past it, where each takes six times as long to decode, by
+/// a jump to each one shown, and fewer of them (0.65 s a jump, 2026-12-29)
 pub const EVERY: u32 = 10;
+pub const EVERY_BIG: u32 = 30;
+/// Whether a film of this size is read by jumps
+pub fn big(wide: u32, high: u32) -> bool { u64::from(wide) * u64::from(high) > 1920 * 1200 }
 /// A film's pictures together, at most (and one of them, below)
 pub const MOST: usize = 10_000_000;
 const ONE: usize = 256 << 10;
@@ -38,23 +43,42 @@ impl Drop for Reaped {
 }
 
 /// A film to read: ffmpeg's name for its container, its length in bytes, its
-/// ranges, and from which picture on (`n` times EVERY seconds in).
+/// ranges, its length in time, whether it is `big`, and from which picture on.
 pub struct Film<'a> {
     pub demux: &'a str,
     pub total: u64,
     pub read: serve::Ranges,
+    pub duration_ms: u64,
+    pub big: bool,
     pub from: u32,
 }
 
-/// Picture `n` is the last key picture at or before `n` times EVERY seconds.
-/// `go_on` is asked five times a second; `got` takes each JPEG in order.
+/// Picture `n` is the last key picture at or before `n` times EVERY (EVERY_BIG)
+/// seconds. `go_on` is asked five times a second; `got` takes each JPEG in order.
 pub fn pictures(film: Film, go_on: &dyn Fn() -> bool, got: &mut dyn FnMut(Vec<u8>)) -> End {
+    if !film.big {
+        return run(&film, film.from * EVERY, &["-skip_frame", "nokey"], &[], &format!("fps=1/{EVERY}:round=up:start_time=0,"), go_on, got);
+    }
+    for n in film.from.. {
+        let at = n.saturating_mul(EVERY_BIG);
+        if n > 0 && u64::from(at) * 1000 >= film.duration_ms { break; }
+        let mut one = false;
+        match run(&film, at, &["-skip_frame", "nokey", "-noaccurate_seek"], &["-frames:v", "1"], "", go_on, &mut |j| { one = true; got(j); }) {
+            End::Whole if one => {}
+            // no key picture there: past the last one
+            end => return end,
+        }
+    }
+    End::Whole
+}
+
+fn run(film: &Film, from: u32, decode: &[&str], only: &[&str], first: &str, go_on: &dyn Fn() -> bool, got: &mut dyn FnMut(Vec<u8>)) -> End {
     let pid = Arc::new(OnceLock::new());
-    let Ok(session) = serve::start([127, 0, 0, 1].into(), film.total, "application/octet-stream", film.read, serve::Peer::Process(pid.clone())) else { return End::Failed };
-    let from = (film.from * EVERY).to_string();
-    let filter = format!("fps=1/{EVERY}:round=up:start_time=0,scale=w=160:h='min(284,max(2,trunc(80/dar)*2))',setsar=1");
-    let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-threads", "1", "-skip_frame", "nokey", "-f", film.demux, "-ss", &from, "-i", &session.url,
-        "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1", "-vf", &filter, "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "pipe:1"].map(String::from).to_vec();
+    let Ok(session) = serve::start([127, 0, 0, 1].into(), film.total, "application/octet-stream", film.read.clone(), serve::Peer::Process(pid.clone())) else { return End::Failed };
+    let from = from.to_string();
+    let filter = format!("{first}scale=w=160:h='min(284,max(2,trunc(80/dar)*2))',setsar=1");
+    let args: Vec<String> = [&["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-threads", "1"][..], decode, &["-f", film.demux, "-ss", &from, "-i", &session.url,
+        "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1", "-vf", &filter], only, &["-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "pipe:1"]].concat().into_iter().map(String::from).collect();
     let Ok(mut cmd) = sandbox::command("ffmpeg", &args) else { return End::Failed };
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let Ok(mut child) = sandbox::spawn(cmd) else { return End::Failed };

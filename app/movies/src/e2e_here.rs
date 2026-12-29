@@ -186,3 +186,54 @@ fn a_library_not_read_yet_lets_go_of_nothing() {
     assert!(crate::movies_here::kept_files(&d, "f/0123456789abcdef0123456789abcdef").is_err());
     assert_eq!(crate::movies_here::kept_files(&d, "nothing").unwrap(), None);
 }
+
+// the pictures over the player's bar: of a film wholly here, which nothing is
+// asked of a box for, and ended by a film that plays
+#[test]
+fn the_bars_pictures_are_made_of_what_is_here_and_only_while_nothing_plays() {
+    use crate::movies_bar::{self, MoviesBarExt};
+    use commonty_movies_convert::bar::End;
+    let clip = std::env::temp_dir().join(format!("movies-bar-{}.mp4", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=5:d=65", "-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-pix_fmt", "yuv420p"]).arg(&clip).status();
+    if !made.is_ok_and(|s| s.success()) || !crate::movies_convert::available() { eprintln!("no contained ffmpeg here: skipped"); return; }
+    let bytes = Arc::new(std::fs::read(&clip).unwrap());
+    std::fs::remove_file(&clip).unwrap();
+    let (tmp, d, slow) = home();
+    d.set_setting("cacheMb", &json!(200)).unwrap();
+    let parsed = commonty_movies_core::name::parse("Alien (1979).mp4");
+    let a = Adding { name: "Alien (1979).mp4".into(), size: bytes.len() as u64, kind: commonty_movies_core::library::Kind::Film, title: "Alien".into(), year: Some(1979), parsed, container: "mp4".into(), tracks: vec![], duration_ms: 65_000, subtitles: vec![], unread: vec![] };
+    let b2 = bytes.clone();
+    let (title, video) = with(&d, |m, b| {
+        let t = m.title_for(b, a.kind, &a.title, a.year, 100).unwrap();
+        let v = m.add_file(b, &|| -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b2.to_vec()))) }, a, &t, 100).unwrap();
+        (t, v)
+    });
+    until_whole(&d);
+    let id = format!("f/{title}");
+    here(&d, "keep", &id);
+    until("all of it here", || { let t = thing(&d, &id); t["files"] == 1 && t["have"] == t["bytes"] });
+    away(&d, &slow);
+    let read = |b: Arc<Vec<u8>>| -> commonty_movies_convert::serve::Ranges { Arc::new(move |at, len| Ok(b[at as usize..((at + len) as usize).min(b.len())].to_vec())) };
+    let state = |d: &Device| d.movie_bar(&json!({ "video": video })).unwrap();
+    assert_eq!(state(&d)["count"], 0, "only the time shows");
+    // stopped after a while, then gone on with
+    let asked = std::cell::Cell::new(0);
+    let end = d.movie_bar_make(&video, read(bytes.clone()), &|| { asked.set(asked.get() + 1); asked.get() < 3 }).unwrap();
+    assert!(end == End::Stopped && state(&d)["done"] == false, "{}", state(&d));
+    assert_eq!(d.movie_bar_make(&video, read(bytes.clone()), &|| true).unwrap(), End::Whole);
+    let s = state(&d);
+    assert!(s["done"] == true && s["every"] == 10 && (7..=8).contains(&s["count"].as_u64().unwrap()), "{s}");
+    let token = d.movies(&json!({ "do": "open" })).unwrap()["token"].as_str().unwrap().to_string();
+    let jpeg = d.movie_bar_picture(&format!("/{token}/mb/{video}/6")).unwrap();
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.len() < 20_000, "{}", jpeg.len());
+    for no in [format!("/{token}/mb/{video}/99"), format!("/{token}/mb/{video}"), format!("/{token}/mb/../6"), format!("/other/mb/{video}/6")] { assert!(d.movie_bar_picture(&no).is_err(), "{no}"); }
+    // a film's bytes asked for say that it plays: nothing begins
+    d.movie_bytes(&format!("/{token}/mv/{video}"), 0, 10).unwrap();
+    assert!(movies_bar::playing());
+    d.movies_bars(&|_| panic!("made while a film plays"));
+    // in no box and no list of storage
+    assert!(Store(&d).list("movies/b/").unwrap().is_empty());
+    d.lock(Why::Asked);
+    assert!(d.movie_bar_picture(&format!("/{token}/mb/{video}/6")).is_err() && d.movie_bar(&json!({ "video": video })).is_err());
+    drop(tmp);
+}

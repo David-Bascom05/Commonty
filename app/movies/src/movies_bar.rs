@@ -5,7 +5,7 @@
 use crate::movies::{by_token, opened, recent_cap, MoviesExt, ME};
 use crate::movies_convert::available;
 use commonty_app_device::device::Device;
-use commonty_movies_convert::bar::{self, End, Film, EVERY, MOST};
+use commonty_movies_convert::bar::{self, End, Film, EVERY, EVERY_BIG, MOST};
 use commonty_movies_convert::{plan, serve};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -23,7 +23,7 @@ static AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Something of Movies plays or is about to: what is being made ends
 pub(crate) fn plays() { *AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now()); }
-fn playing() -> bool { AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < PLAYED) }
+pub(crate) fn playing() -> bool { AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < PLAYED) }
 
 // the machine's load of the last minute, as Linux says it
 fn load() -> f64 { std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| s.split(' ').next()?.parse().ok()).unwrap_or(0.0) }
@@ -68,7 +68,7 @@ impl MoviesBarExt for Device {
         self.unlocked_here()?;
         let o = opened(self, &self.movies_space())?;
         let b = o.lib.read().unwrap_or_else(|e| e.into_inner()).bar_state(action["video"].as_str().ok_or("which video")?);
-        Ok(json!({ "every": EVERY, "count": b.1, "done": b.0 }))
+        Ok(json!({ "every": b.1, "count": b.2, "done": b.0 }))
     }
 
     /// Picture `n` of a video, for the `photo:` scheme ("/<token>/mb/<video>/<n>")
@@ -112,16 +112,19 @@ impl MoviesBarExt for Device {
     /// however it ends
     fn movie_bar_make(&self, video: &str, read: serve::Ranges, go_on: &dyn Fn() -> bool) -> Result<End, String> {
         let o = opened(self, ME)?;
-        let (total, demux, mut bar) = {
+        let (film, demux, mut bar) = {
             let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
             let v = m.library().videos.get(video).ok_or("no such video")?;
-            (v.size, plan::demuxer(&v.container).ok_or("no such container")?, m.bar(video))
+            (v.clone(), plan::demuxer(&v.container).ok_or("no such container")?, m.bar(video))
         };
         if bar.done { return Ok(End::Whole); }
+        // (a file added before tracks were read has none: read in one pass)
+        let big = film.tracks.iter().find(|t| t.kind == "video").is_some_and(|t| bar::big(t.width, t.height));
+        bar.every = if big { EVERY_BIG } else { EVERY };
         let full = std::cell::Cell::new(false);
         let mut bytes = bar.bytes();
         let from = bar.pictures.len() as u32;
-        let end = bar::pictures(Film { demux, total, read, from }, &|| !full.get() && go_on(), &mut |p| {
+        let end = bar::pictures(Film { demux, total: film.size, read, duration_ms: film.duration_ms, big, from }, &|| !full.get() && go_on(), &mut |p| {
             if bytes + p.len() > MOST { full.set(true); }
             if full.get() { return; }
             bytes += p.len();
