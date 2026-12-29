@@ -12,7 +12,7 @@ const APP = `(() => {
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, archiveMonths: full() ? 4 : 3, cycleStart: full() ? day(-30) : null, guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
     projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15) }, { id: "c2", number: 2, start: day(-14), end: day(0) }]), views: [], templates: [], projectTemplates: some([{ id: "pt", name: "A move", icon: "", issues: 12, milestones: 1, target: 60 }]), issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {}, ...(window.__shared ?? {}) });
-  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, drafts: window.__drafts ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
+  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, drafts: window.__drafts ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }, ...(window.__garden ? [{ id: "G", name: "Garden", prefix: "GD", triage: 0, open: 0, cycle: null, views: [], version: 1 }] : [])] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
   const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
@@ -39,7 +39,7 @@ const APP = `(() => {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: (a) => window.__org?.(a) ?? window.__spaces ?? [],
     here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "projects", id: "all", title: "Projects", files: 2, bytes: 1300, have: 1300 }]), busy: false }),
-    projects: (a) => ({ home, team, moveTeam: () => ({ id: "T" }),
+    projects: (a) => ({ home, team: () => (a.team === "G" ? { ...team(), id: "G", name: "Garden", prefix: "GD", rung: window.__garden } : team()), moveTeam: () => ({ id: "T" }),
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
       pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
@@ -50,7 +50,9 @@ const APP = `(() => {
       shape: () => ({ at: 7 }),
       draft: () => { const at = ((window.__drafts ??= {})[a.of]?.[0] ?? 100) + 1; window.__drafts[a.of] = [at, a.words]; return { at }; },
       setTeam: () => team(),
-      issue: () => ({ issue: issues[1], description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      // (__went: what an issue is called in the team it moved to)
+      moveIssue: () => { (window.__went ??= {})[a.id] = "g9"; return { id: "g9", key: "GD-9", team: a.team }; }, undo: () => { window.__went = {}; return { keys: [] }; },
+      issue: () => ({ issue: { ...issues[1], id: window.__went?.[a.id] ?? a.id }, ...(window.__went?.[a.id] || a.id === "g9" ? { came: { key: "HM-2", name: "Bo", at: now - 9e6 } } : {}), description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], comments: a.id === "g9" || window.__went?.[a.id] ? [...said, { id: "c3", text: "The blue one", by: "ann", name: "Ann", at: now - 30, mine: true, to: null, copied: "Bo", reactions: [] }] : said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: some([{ repo: "ann/a-repository-of-the-house", number: 14, title: "Paint the door in the colour of the wall beside it, twice", state: "open" }]), rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
@@ -1107,10 +1109,37 @@ async function begun(p) {
     window.__drafts = {}; await lock();
     return found; })()`);
 }
+// An issue goes to another team from its menu, by its key and from its page,
+// which is then the new one's; another's words on it are named as theirs
+async function moved(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push("moved: " + what); };
+    const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); }, list = { kind: "list", team: "T", scope: "" }, issue = { kind: "issue", id: "i2" };
+    const key = (k, more = {}, on = document.body) => on.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more })), chord = () => key("M", { ctrlKey: true, shiftKey: true });
+    const open = async () => { $(".pj-issue-more button").click(); await wait(); const e = all(".c-menu button").find((b) => b.textContent.includes("Move to team")); return e; };
+    window.__garden = null; await go(issue); no("offered with no other team", !(await open())); key("Escape", {}, $(".c-menu button")); await wait();
+    window.__garden = "read"; await go(issue); no("offered where the person may only read", !(await open())); key("Escape", {}, $(".c-menu button")); await wait();
+    window.__garden = "write"; await go(list);
+    $('.pj-row[data-id="i2"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); await wait();
+    const from = all(".c-menu button").find((b) => b.textContent.includes("Move to team")); no("not in a row's menu", from); from?.click(); await wait();
+    no("the teams are not offered: " + all(".c-picker [role=option]").map((o) => o.textContent), all(".c-picker [role=option]").length === 1 && $(".c-picker [role=option]").textContent.includes("Garden"));
+    $(".c-picker [role=option]")?.click(); await wait();
+    no("it is not sent", window.__sent.some((a) => a.do === "moveIssue" && a.id === "i2" && a.team === "G")); no("not said: " + all(".c-toast").at(-1)?.textContent, all(".c-toast").at(-1)?.textContent.startsWith("HM-2 is now GD-9"));
+    // an old address leads on, and Back does not come to it again
+    await go(issue); no("the old address does not lead on", window.__sent.findLast((a) => a.do === "issueLinks")?.id === "g9");
+    no("nothing says where it came from", all(".pj-act-line").some((l) => l.textContent.includes("moved it here from HM-2")) && $(".pj-props").textContent.includes("Bo,"));
+    { const c = $('.pj-comment[data-id="c3"]'); no("another's words are not named as theirs: " + c?.querySelector(".who").textContent, c?.querySelector(".who strong").textContent === "Bo" && c.querySelector(".copied")?.textContent === "copied by Ann"); no("another's words can be changed", c && !c.querySelector(".pj-edit") && c.querySelector(".pj-drop-it")); }
+    // from its page, and undone there
+    window.__went = {}; window.__drafts = { "say i2": [5, "And the frame"] }; await go(issue); chord(); await wait(); $(".c-picker [role=option]")?.click(); await wait();
+    no("the page does not go with it", window.__sent.findLast((a) => a.do === "issue")?.id === "g9"); no("a comment begun does not go with it", $(".pj-thread > .pj-comment-box .etext")?.text.me.value === "And the frame");
+    all(".c-toast").at(-1)?.querySelectorAll("button").forEach((b) => b.textContent === "Undo" && b.click()); await wait(); no("undone, the page is not the old one's", window.__sent.findLast((a) => a.do === "issue")?.id === "i2");
+    window.__garden = null; window.__went = {}; window.__drafts = {}; await go(list);
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

@@ -548,6 +548,9 @@ struct Was {
 /// the person what they were given and where they were mentioned
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
+    /// issues that moved to a team that is here: what is said of one is told
+    /// where it is now
+    pub(crate) away: HashSet<String>,
     ready: bool,
     pub(crate) given: bool,
     version: u64,
@@ -620,7 +623,9 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         if mentions.iter().any(means_me) {
             p.auto_sub(&i.id, i.updated);
         }
-        if !first || given && !closed {
+        // one that moved was told of before, here or where it came from
+        let quiet = seen.away.contains(&i.id) || was.is_none() && team.val(Entity::Issue, &i.id, "created").is_some_and(|v| v.get("from").is_some());
+        if !quiet && (!first || given && !closed) {
             let (a_by, a_at) = stamp_of(team, Entity::Issue, &i.id, "assignee");
             let before = was.and_then(|w| w.assignee.as_deref());
             if i.assignee.as_deref() == Some(me) && before != Some(me) && a_by != me && !(was.is_none() && i.creator == me) {
@@ -687,6 +692,13 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         for c in team.comments(&i.id) {
             comments_now.insert(c.id.clone());
             if seen.comments.contains(&c.id) || c.deleted {
+                continue;
+            }
+            if seen.away.contains(&i.id) {
+                continue;
+            }
+            // said before its issue came here
+            if c.at <= i.created && team.val(Entity::Comment, &c.id, "created").is_some_and(|v| v.get("from").is_some()) {
                 continue;
             }
             let mentioned = words::mentions(&c.text).iter().any(means_me);
@@ -798,7 +810,9 @@ pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&c
         let Some(i) = team.issue(issue_id) else { return };
         out.push(Preview { who: who.clone(), what: what.into(), team: team.id.clone(), project: i.project.clone(), issue: i.id.clone(), label: label(&i), by: writer.into() });
     };
-    for c in changes.iter().filter(|c| c.author == writer && team.allowed(c)) {
+    // what came with an issue moved here was told where it was
+    let carried: HashSet<&str> = changes.iter().filter(|c| c.key.field == "created" && c.value.get("from").is_some()).map(|c| c.key.id.as_str()).collect();
+    for c in changes.iter().filter(|c| c.author == writer && !carried.contains(c.key.id.as_str()) && team.allowed(c)) {
         match (c.key.entity, c.key.field.as_str()) {
             (Entity::Issue, "assignee") => {
                 if let Some(a) = c.value.as_str().filter(|a| !a.is_empty()) {

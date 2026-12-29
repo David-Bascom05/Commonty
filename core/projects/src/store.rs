@@ -606,7 +606,7 @@ impl Team {
         out
     }
 
-    fn val(&self, entity: Entity, id: &str, field: &str) -> Option<&Value> {
+    pub(crate) fn val(&self, entity: Entity, id: &str, field: &str) -> Option<&Value> {
         self.regs.get(&Key::new(entity, id, field)).map(|r| &r.value).filter(|v| !v.is_null())
     }
 
@@ -968,6 +968,7 @@ impl Team {
             snoozed: None,
             archived: None,
             deleted: false,
+            moved: None,
             decline_reason: None,
             template: None,
             updated: created.at,
@@ -1012,6 +1013,7 @@ impl Team {
                     archived_at = r.at;
                 }
                 "deleted" => i.deleted = v.as_bool().unwrap_or(false),
+                "moved" => i.moved = v.get("team").and_then(s).zip(v.get("issue").and_then(s)),
                 "declineReason" => i.decline_reason = s(v),
                 "number" => i.number = self.number_of(v, &r.device),
                 _ => {
@@ -1067,6 +1069,36 @@ impl Team {
         let n = v.get("n")?.as_u64()?;
         let block: crate::numbers::Block = serde_json::from_value(v.get("block")?.clone()).ok()?;
         (block.team == self.id && block.device == device && block.first <= n && n <= block.last && self.blocks.valid(&block)).then_some(n)
+    }
+
+    /// The comments that came with a moved issue: (the issue, what the comment
+    /// was) -> what it is
+    pub(crate) fn carried(&self) -> HashMap<(String, String), String> {
+        let of = |id: &String| {
+            let v = self.val(Entity::Comment, id, "created")?;
+            Some((v.get("issue")?.as_str()?.to_string(), v.get("from")?.as_str()?.to_string()))
+        };
+        self.ids(Entity::Comment).into_iter().filter_map(|id| Some((of(&id)?, id))).collect()
+    }
+
+    /// The team whose others' words a change holds, that whoever moved an
+    /// issue signed again
+    pub fn others_of(&self, k: &Key) -> Option<&str> {
+        let of = |issue: &str| self.val(Entity::Issue, issue, "created")?.get("from")?.get("words")?.as_str();
+        match k.entity {
+            Entity::Issue => of(&k.id),
+            Entity::Link => match serde_json::from_value(self.val(Entity::Link, &k.id, "link")?.get("from")?.clone()).ok()? {
+                crate::links::From::Issue(i) => of(&i),
+                _ => None,
+            },
+            Entity::Comment => self.val(Entity::Comment, &k.id, "created")?.get("copied")?.get("team")?.as_str(),
+            _ => None,
+        }
+    }
+
+    /// The issues that moved to another team
+    pub fn moved(&self) -> impl Iterator<Item = &str> {
+        self.issues.values().filter(|i| i.moved.is_some() && !i.deleted).map(|i| i.id.as_str())
     }
 
     /// Every issue the team holds that is not deleted, archived ones
@@ -1382,7 +1414,12 @@ impl Team {
                     updates.contains(id) || field == "deleted" && given.contains(id)
                 }
                 Entity::Issue if here.contains(id) => match field {
-                    "cycle" => false,
+                    // where it was, or went, is not of the project
+                    "created" => {
+                        c.value.as_object_mut().map(|v| v.remove("from"));
+                        true
+                    }
+                    "cycle" | "moved" => false,
                     "parent" => c.value.as_str().is_none_or(|p| p.is_empty() || here.contains(p)),
                     f => !f.starts_with("custom:") && !f.starts_with("dismiss:"),
                 },
@@ -1426,9 +1463,14 @@ impl Team {
                     return None;
                 }
                 let text = self.reg(&Key::new(Entity::Comment, &id, "text"));
+                let words = text.and_then(|t| t.value.as_str()).or_else(|| created.value.get("text").and_then(|t| t.as_str())).unwrap_or("");
+                // one changed since is the copier's own, and says what it says
+                let copied = created.value.get("copied").and_then(|c| serde_json::from_value::<crate::model::Copied>(c.clone()).ok());
+                let whose = copied.filter(|c| text.is_none() && c.words(words).is_some());
                 Some(Comment {
                     issue: about.into(),
-                    text: text.and_then(|t| t.value.as_str()).or_else(|| created.value.get("text").and_then(|t| t.as_str())).unwrap_or("").into(),
+                    text: whose.as_ref().and_then(|c| c.words(words)).unwrap_or(words).into(),
+                    copied: whose,
                     by: created.author.clone(),
                     at: created.at,
                     edited: text.is_some(),

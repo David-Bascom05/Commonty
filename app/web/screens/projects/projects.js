@@ -174,7 +174,19 @@ async function refresh() {
       place = { kind: "mine" };
       return refresh();
     }
-    if (p.kind === "issue") issues.set(p.id, await ask({ do: "issue", id: p.id }));
+    if (p.kind === "issue") {
+      const v = await ask({ do: "issue", id: p.id }), to = v.issue.id;
+      issues.set(to, v);
+      // it moved to another team: read on where it is now
+      if (to !== p.id) {
+        issues.delete(p.id);
+        trail = trail.map((x) => (x === p.id ? to : x));
+        if (place !== p) return;
+        place = { ...p, id: to };
+        if (resumed === p) resumed = place;
+        return refresh();
+      }
+    }
     else if (["roadmap", "initiatives"].includes(p.kind)) roadmapAns = await ask({ do: "roadmap" });
     else if (p.kind === "projects") await Promise.all((home?.teams ?? []).filter((t) => !p.team || t.id === p.team).map((t) => ask({ do: "team", team: t.id }).then((m) => metas.set(t.id, m))));
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
@@ -506,6 +518,7 @@ function issueMenu(e) {
   return [...(one ? [{ label: "Open", icon: "issue", hint: "Enter", onpick: () => openIssue(id) }] : []),
     ...issueActions(ids).map(([label, onpick, hint]) => ({ label, icon: PROPERTY_ICON[label], onpick, hint })), "-",
     ...(one ? copies(id) : [{ label: "Copy as a list", icon: "list", hint: "Ctrl .", onpick: () => copyKeys(ids) }]),
+    ...(one ? goes(id) : []),
     { label: selected.has(id) ? "Do not pick" : "Pick", icon: "check", hint: "X", onpick: () => toggle(id, false) },
     { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues(ids) }];
 }
@@ -514,10 +527,34 @@ function issueMenu(e) {
 const copies = (id) => [{ label: "Make a copy", icon: "copy", onpick: () => copyIssue(id) }, { label: "Copy key", icon: "text", hint: "Ctrl .", onpick: () => copyKeys([id]) },
   { label: "Copy branch name", icon: "branch", hint: "Ctrl B", onpick: () => copyBranch(id) }];
 
+// the other teams an issue can go to: those the person may write in
+const elsewhere = (id) => { const r = shownRow(id); return r && !r.deleted ? home.teams.filter((t) => t.id !== r.team && ["write", "manage", "owner"].includes(meta(t.id)?.rung)) : []; };
+const goes = (id) => (elsewhere(id).length ? [{ label: "Move to team", icon: "team", hint: "Ctrl Shift M", onpick: () => toTeam(id) }] : []);
+function toTeam(id) {
+  const teams = id ? elsewhere(id) : [], r = shownRow(id);
+  if (!teams.length) return;
+  openList(() => root.querySelector(".pj-issue-more") ?? root.querySelector(`.pj-row[data-id="${id}"], .pj-card[data-id="${id}"]`) ?? root, { label: "Move to team", items: teams.map((t) => ({ value: t.id, label: t.name, icon: "team" })),
+    onpick: async (team) => {
+      const open = place.kind === "issue" && place.id === id;
+      if (!open) paintGone([id]);
+      selected = new Set();
+      draw();
+      try {
+        const now = await ask({ do: "moveIssue", id, team }), half = draftOf(`say ${id}`);
+        if (half) { draft(`say ${now.id}`, half); draft(`say ${id}`, null); }
+        trail = trail.map((x) => (x === id ? now.id : x));
+        const at = (from, to) => { if (place.kind === "issue" && place.id === from) moveTo({ ...place, id: to }); };
+        at(id, now.id);
+        toast(`${r.key} is now ${now.key}`, "", [["Open", () => { if (place.id !== now.id) openIssue(now.id); }], ["Undo", async () => { await undoLast(); at(now.id, id); }]]);
+      } catch (e) { fail(e); }
+      refresh();
+    } });
+}
+
 // what an open issue's page has no symbol of its own for
 function pageMenu(button, r) {
   import("../../kit/menu.js").then(({ menu }) => menu(button, [...copies(r.id), "-",
-    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, "-",
+    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, ...goes(r.id), "-",
     { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues([r.id]) }], { label: r.key, align: "end" }), fail);
 }
 
@@ -1400,6 +1437,7 @@ function onKey(e) {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && shownRows.length) { e.preventDefault(); selected = new Set(shownRows); draw(); return; }
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ".") { e.preventDefault(); copyKeys(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") { e.preventDefault(); const ids = targets(); if (ids.length === 1) toTeam(ids[0]); return; }
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // Caps Lock turns no key into another: with it on, Shift alone makes a capital
@@ -1567,7 +1605,7 @@ function peek() {
 const KEYS = [
   ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["1 2 3 4", "In triage: accept, decline, duplicate, snooze"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Space", "Look at it from the list"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
-  ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
+  ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Shift M", "Move to team"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -2166,7 +2204,9 @@ function drawIssue() {
     line("Cycle", r.carried ? sign("redo", "Carried over") : null),
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
     ...ex.issueProps(v, prop, ids),
-    el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
+    el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: v.came ? `${v.came.name}, ${when(v.came.at)}` : `${v.creatorName}, ${when(r.created)}` })),
+    // (where the person cannot follow it)
+    v.went ? el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Moved" }), el("span", { className: "plain", text: "To a team you are not in" })) : null);
   const list = trailNow(), at = list.indexOf(place.id);
   const to = (d, label, key) => el("c-iconbutton", { icon: "down", className: d < 0 ? "before" : "", label: `${label} (${key})`, size: "small", disabled: !beside(d), onclick: () => onward(d) });
   const head = el("div", { className: "pj-issue-head" },
@@ -2344,6 +2384,7 @@ const reactions = (v, c, of) => (c.reactions?.length ? el("div", { className: "p
 function drawThread(v) {
   const m = v.team;
   const items = [
+    ...(v.came ? [{ at: v.issue.created, el: el("li", { className: "pj-act-line" }, el("span", { className: "mark", ariaHidden: "true" }, icon("arrow", 14)), el("span", {}, el("strong", { text: v.creatorName }), ` moved it here from ${v.came.key} `, el("time", { text: when(v.issue.created) }))) }] : []),
     ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("span", { className: "mark", ariaHidden: "true" }, activityMark(a, m)), el("span", {}, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) }))) })),
     ...v.comments.filter((c) => !c.to).map((c) => ({ at: c.at, el: one(c, v.comments.filter((a) => a.to === c.id)) })),
   ].sort((a, b) => a.at - b.at);
@@ -2352,11 +2393,12 @@ function drawThread(v) {
   function one(c, answers = null) {
     const saved = c.id !== "new" && !c.deleted;
     return el("li", { className: "pj-comment", dataset: { id: c.id } },
-      el("div", { className: "who" }, face(c.name), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
+      // (written by another in the team it came from: on the word of who moved it)
+      el("div", { className: "who" }, face(c.copied ?? c.name), el("strong", { text: c.copied ?? c.name }), c.copied ? el("span", { className: "copied", text: `copied by ${c.name}` }) : null, el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
         el("span", { className: "gap" }),
         saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
         saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
-        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
+        c.mine && !c.deleted && !c.copied ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
         c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
       c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
       c.deleted ? null : reactions(v, c),
@@ -2733,7 +2775,7 @@ function find(text, first) {
   const to = (label, p, hint, ic) => c(`Go to ${label}`, () => moveTo(p), hint, ic);
   const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => toMe(ids), "I", "person"),
     ...(ids.length === 1 ? [c("Make a copy", () => copyIssue(ids[0]), undefined, "copy")] : []), c(ids.length > 1 ? "Copy as a list" : "Copy key", () => copyKeys(ids), "Ctrl .", "text"), c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
-    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
+    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), ...(ids.length === 1 && elsewhere(ids[0]).length ? [c("Move to team", () => toTeam(ids[0]), "Ctrl Shift M", "team")] : []), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0])), undefined, "bell"), c("Delete", () => deleteIssues(ids), undefined, "trash")] : [];
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),

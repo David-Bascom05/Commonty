@@ -88,6 +88,11 @@ pub fn is_space(space: &str) -> bool {
     commonty_accounts::users::hex32(space).is_ok()
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn pictures_of(device: &Device, team: &str) -> BTreeSet<String> {
+    Known::read(device).0.get(team).map(|s| s.pictures.clone()).unwrap_or_default()
+}
+
 fn mark(record: &str, team: &str) -> String {
     blake3::derive_key("commonty projects shared team v1", format!("{record}/{team}").as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
 }

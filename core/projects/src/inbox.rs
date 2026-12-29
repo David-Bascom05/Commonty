@@ -250,8 +250,10 @@ impl Workspace {
     /// What every team's merged changes tell the person since last looked
     pub fn notice(&mut self) {
         let mut changed = false;
-        for e in &self.teams {
+        let mut away: Vec<HashSet<String>> = self.teams.iter().map(|e| e.team.moved().filter(|i| self.leads(i) != **i).map(String::from).collect()).collect();
+        for (t, e) in self.teams.iter().enumerate() {
             let seen = self.seen.entry(e.team.id.clone()).or_default();
+            seen.away = std::mem::take(&mut away[t]);
             let before = self.personal.inbox.len();
             let subs = self.personal.subs.len();
             crate::notify::scan(&e.team, &e.me, seen, &mut self.personal);

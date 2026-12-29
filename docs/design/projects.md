@@ -159,10 +159,11 @@ built in; a line goes when it is.
 List and board      grouped, lanes, order, shown symbols, -
                     parts (All, Active, Backlog), drag,
                     groups that fold
-An issue            title, text, symbols, comments with   moved to another team, a
-                    answers and reactions, activity,      reminder, a thread marked
-                    its key copied, a copy made; what     as resolved
-                    is begun and not sent stays
+An issue            title, text, symbols, comments with   a reminder, a thread marked
+                    answers and reactions, activity,      as resolved
+                    its key copied, a copy made; what
+                    is begun and not sent stays; moved
+                    to another team
 Sub-issues          under their parent, progress, typed   -
                     one after another, pasted one a line,
                     an issue made one
@@ -371,8 +372,28 @@ links         Git links, page links, attachments (Integrations)
   - Until then the issue says "Gets a new number"; after, its page says what
     it was, and the activity when. Links in the app hold the issue's id and
     never notice.
-- Moving an issue to another team gives it a number there; the old number
-  keeps pointing to it (a forward record in the old team's `issues`).
+- Moving an issue to another team (Ctrl Shift M) writes it again there, with a
+  number of that team; the old number and links lead to it.
+  - It takes the right to write in both teams, and no guest does it.
+  - The new one is stored first, then the old one is marked: field `moved`,
+    `{team, issue}`. Cut off between the two, the old one is whole, and a
+    second try goes on with the one that was begun. An app that does not know
+    the mark shows the old one as cancelled.
+  - The new one's `created` has `from`: the team, issue and key it was, who
+    wrote it and when. `from.words` is the team it was in when somebody else
+    wrote its text.
+  - What a team has of its own is matched: a status by name, then by kind,
+    labels by name, an estimate on the scale, an assignee who is in the team.
+    Its project, milestone, cycle, parent, sub-issues, relations, own fields,
+    hours and reactions stay behind.
+  - A comment counts only from the account that signed it, so others' cannot
+    go along as theirs. They are copies by whoever moved it: `copied`,
+    `{by, name, team}`, and the text itself begins with who wrote it. The page
+    shows them under the writer, "copied by" the mover, and nobody edits them.
+  - Pictures in others' words go to the new team only when the team they were
+    written in already shows them.
+  - What a person follows, has starred or began to write on it goes after it,
+    and so does what they still said where it was.
 
 ## Screens
 
