@@ -6041,3 +6041,61 @@ fn a_password_written_after_a_folder_is_put_back_takes_no_other_away() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder is put back twice from the same copy. One earlier self had reached
+/// only the second box, the other only the first, each under the same number.
+/// What both wrote is there afterwards, or the person is asked
+#[test]
+fn what_two_other_selves_sent_to_a_box_each_outlasts_a_folder_put_back() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let (one, two) = (Once(DirStore::create_local(&d.path().join("one")).unwrap()), Once(DirStore::create_local(&d.path().join("two")).unwrap()));
+        let gone = Going(&one, 0.into());
+        let lost = Going(&two, 0.into());
+        let boxes: [&dyn PieceStore; 2] = [&one, &two];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open(&home("a"), 11), open(&home("b"), 12));
+        if on(0) {
+            add(&mut a, "before");
+        }
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut parts: [(&str, [&dyn PieceStore; 2]); 2] = [("this", [&gone, &two]), ("that", [&one, &lost])];
+        if on(1) {
+            parts.reverse();
+        }
+        for (text, there) in parts {
+            let mut a = open(&home("a"), 11);
+            add(&mut a, text);
+            for _ in 0..if on(2) { 2 } else { 1 } {
+                let said = a.syncer().unwrap().sync_at(&there, days(0));
+                assert!(said.is_ok(), "one box is enough: {said:?}");
+            }
+            drop(a);
+            std::fs::remove_dir_all(home("a")).unwrap();
+            copy_dir(&home("copy"), &home("a"));
+        }
+        if on(3) {
+            sync(&mut b, &boxes, days(0));
+        }
+        let mut a = open(&home("a"), 11);
+        if on(4) {
+            add(&mut a, "after");
+        }
+        for _ in 0..4 {
+            sync(&mut a, &boxes, days(0));
+            sync(&mut b, &boxes, days(0));
+        }
+        for text in ["this", "that"] {
+            let shown = [&a, &b].map(|db| db_has(db, text));
+            if shown != [true; 2] && !a.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes())) {
+                wrong.push(format!("way {way:05b}: {text} shown to a and b {shown:?}, not asked"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
