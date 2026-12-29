@@ -1056,6 +1056,33 @@ fn notes_of_others_reach_all_after_a_long_history_over_weeks() {
 #[test]
 fn plays_count_once_after_long_histories_of_every_kind() {
     found(19600387, &WEEKS);
+    found(22600142, &WEEKS);
     found(19200499, &TWO_BOXES);
     found(19500168, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_KINDS", 1)]);
+}
+
+/// A device's own note stays with one box too. Goes wrong in about half of the
+/// runs, by the ids drawn
+#[test]
+fn an_own_note_outlasts_long_histories_with_one_box() {
+    let one_box: Vec<(&str, u64)> = WEEKS.iter().copied().filter(|x| x.0 != "BETWEEN_KINDS").chain([("BETWEEN_KINDS", 1), ("BETWEEN_BOXES", 1)]).collect();
+    for _ in 0..12 {
+        found(22700976, &one_box);
+    }
+}
+
+/// What the others show reaches every device, whatever ids are drawn
+#[test]
+fn notes_reach_a_device_that_was_long_away_whatever_ids_are_drawn() {
+    for _ in 0..12 {
+        found(22100113, &WEEKS);
+    }
+}
+
+/// What a device wrote last on a page it shares stays, or the person is asked
+#[test]
+fn an_own_page_outlasts_a_long_history_over_weeks() {
+    for _ in 0..12 {
+        found(20600284, &WEEKS);
+    }
 }
