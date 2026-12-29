@@ -201,7 +201,7 @@ pub struct FlushReport {
 // flush, and how it went: "ok" (protected), "best-effort <time>" or
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
-const UNSENT: &str = "unsent";
+pub(crate) const UNSENT: &str = "unsent";
 // Where uploads on their way write (`Catalog::strays`), beside the catalog: an
 // upload begins with these few bytes on the disk, not the whole catalog. Sealed
 // as the catalog is, and of the catalog last written whole, which has the notes
@@ -475,6 +475,8 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
+    // which files are on this device alone, said beside the catalog (unsent.rs)
+    pub(crate) alone: crate::unsent::Alone,
     // bundles looked for under another ratio in vain, not looked for again
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
@@ -626,7 +628,7 @@ pub struct Client {
     // recovery key signed (a take-back): the next sync re-reads and rewrites
     resync: bool,
     // changes since the last save, waiting for the next log record
-    pending: Vec<Entry>,
+    pub(crate) pending: Vec<Entry>,
     // bytes in the log file
     log_len: u64,
     // the notes of uploads in the catalog on the disk
@@ -1104,6 +1106,7 @@ impl Client {
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
             writes: Default::default(),
+            alone: Default::default(),
             in_vain: Default::default(),
             renamed: Default::default(),
             untold: Default::default(),
@@ -2744,6 +2747,7 @@ impl Client {
     pub fn read_copy(&self) -> Client {
         Client {
             writes: self.writes.clone(),
+            alone: Default::default(),
             in_vain: self.in_vain.clone(),
             renamed: self.renamed.clone(),
             untold: Default::default(),
@@ -3022,8 +3026,10 @@ impl Client {
     // memory again, so no later save or sync brings back what was told as not
     // saved. Their numbers are not given again
     fn commit_new(&mut self, new: &[VersionId]) -> Result<(), Error> {
+        let as_before = self.note_alone(new);
         let done = self.commit_log();
         if done.is_err() {
+            as_before(self);
             self.drop_new(new);
         }
         done
@@ -3078,10 +3084,8 @@ impl Client {
         Ok(())
     }
 
-    fn note_write(&self) -> Result<(), Error> {
-        if !self.dir.join(UNSENT).exists() {
-            atomic_write(&self.dir, UNSENT, b"1", None)?;
-        }
+    fn note_write(&mut self) -> Result<(), Error> {
+        self.say_alone()?;
         self.writes.note();
         Ok(())
     }
@@ -3195,7 +3199,8 @@ impl Client {
             return Ok(false);
         }
         let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
-        if all_up && self.writes.sent(count) {
+        // the note stays while a bundle still being filled waits (unsent.rs)
+        if all_up && self.writes.sent(count) && self.waiting_uploads() == 0 {
             match self.dir.remove(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -5442,6 +5447,7 @@ impl Client {
             return Err(Error::NotFound(name.to_string()));
         }
         self.change(|cat| cat.index.forget(&ids))?;
+        self.purged_alone();
         Ok(ids.len())
     }
 
@@ -6561,6 +6567,9 @@ impl Client {
         }
         for place in told {
             self.told.insert(place, (key.to_string(), now));
+        }
+        if have > 0 {
+            self.told_alone();
         }
         Ok(have)
     }

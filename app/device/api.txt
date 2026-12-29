@@ -9,6 +9,7 @@ crate: pub mod adding
 crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod ask_pace
+crate: pub mod box_keys
 crate: pub mod boxes
 crate: pub mod buckets
 crate: pub mod control
@@ -151,6 +152,11 @@ crate::ask_pace: pub const LIST_BUSY_EVERY: u64
 crate::ask_pace: pub const LIST_EVERY: u64
 crate::ask_pace: pub const LIST_MOST_WAIT: u64
 crate::ask_pace: pub fn openssh_public(key: &[u8; 32]) -> String
+crate::box_keys: impl BoxKeys
+crate::box_keys: impl Device
+crate::box_keys: impl Known
+crate::box_keys: impl Secret
+crate::box_keys: pub const FILE: &str
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
@@ -182,9 +188,9 @@ crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String
 crate::buckets: pub struct Address
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static :: fn device(&self) -> &Device
-crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added
-crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub box_key: String
-crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub seed: String
+crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added
+crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added :: pub box_key: String
+crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added :: pub seed: String
 crate::control: #[derive(Serialize)] pub struct AdminBox
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub lifecycle: String
@@ -200,6 +206,7 @@ crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub on_battery: boo
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub placed: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub release: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub seen: u64
+crate::control: impl Added
 crate::control: impl Control
 crate::control: impl Control :: pub fn call(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<String, String>
 crate::control: impl Control :: pub fn call_envelope(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<Envelope, String>
@@ -218,7 +225,7 @@ crate::control: impl Device :: pub fn device_signer(&self) -> Result<(std::sync:
 crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
 crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String>
-crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
+crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<bool, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
 crate::control: pub static PENDING_LOCK: std::sync::Mutex<()>
 crate::control: pub struct Control
@@ -389,12 +396,17 @@ crate::devkey: impl HeldKey :: pub fn transport_secret(&self) -> Zeroizing<[u8; 
 crate::devkey: impl KeySigner for HeldKey
 crate::devkey: pub const DEVICE_KEY: &str
 crate::devkey: pub const DEVICE_KEY_AGAIN: &str
+crate::devkey: pub const DEVICE_KEY_AGAIN_2: &str
 crate::devkey: pub const KEY_GONE: &str
+crate::devkey: pub const PASSWORDS_KEYS: &str
+crate::devkey: pub const PASSWORDS_MADE: &str
+crate::devkey: pub const PASSWORDS_UNFINISHED: &str
 crate::devkey: pub const PIN_LENGTH: usize
-crate::devkey: pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> Result<(), String>
+crate::devkey: pub fn change_pin(store: &dyn KeyStore, dir: &Path, now: &str, new: &str, public: &Key) -> Result<(), String>
 crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
 crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key, what: &str) -> Result<(), String>
-crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
+crate::devkey: pub fn promote(store: &dyn KeyStore, dir: &Path, name: &str, pin: Option<&str>) -> Result<(), String>
+crate::devkey: pub fn sealed_with_passwords_keys(dir: &Path) -> bool
 crate::devkey: pub struct HeldKey(FileDeviceKey)
 crate::emoji: impl Device
 crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value, String>
