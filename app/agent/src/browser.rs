@@ -61,7 +61,10 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
             Some("pin") => Risk::PinLogin { login: word("name"), site: site()? },
             _ => return Err("not a question".into()),
         };
-        let yes = confirm(risk)?;
+        let said = confirm(risk);
+        // nobody answered: a no to the passwords, and said as what it was
+        let nobody = said.as_ref().is_err_and(|e| e == crate::server::UNANSWERED);
+        let yes = !nobody && said?;
         let mut answered = json!({ "do": "answered", "what": ask["what"], "yes": yes, "origin": action["origin"], "id": action["id"] });
         // a passkey's PIN is for that one request
         if !action["challenge"].is_null() {
@@ -73,6 +76,9 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
             answered["inside"] = action["inside"].clone();
         }
         serve(&answered)?;
+        if nobody {
+            return Err(crate::server::UNANSWERED.into());
+        }
         if !yes {
             return Err("not done: you said no in the Commonty app".into());
         }
@@ -317,6 +323,13 @@ mod tests {
             assert_eq!(heard[1], json!({ "do": "answered", "what": "pin", "yes": yes, "origin": "https://bank.example", "id": "a" }));
             assert_eq!((r.is_ok(), heard.len()), (yes, if yes { 3 } else { 2 }));
         }
+        // nobody there: the passwords hear a no, the browser what it was
+        let mut heard = Vec::new();
+        let r = asking(&fill, &mut |a| {
+            heard.push(a.clone());
+            Ok(json!({ "ask": { "what": "pin", "name": "Bank", "site": "bank.example" } }))
+        }, &mut |_| Err(crate::server::UNANSWERED.into()));
+        assert_eq!((r, heard.len(), heard[1]["yes"].as_bool()), (Err(crate::server::UNANSWERED.into()), 2, Some(false)));
         // a card: always asked, with the PIN only for one that asks for it
         for pin in [true, false] {
             let mut n = 0;
