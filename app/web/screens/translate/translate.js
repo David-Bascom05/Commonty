@@ -20,6 +20,7 @@ let drawn = "";
 let talked = null; // the talk's two halves, while they show
 let typing = null; // the typed text's box and what it means, while they show
 let late = 0;
+let warm = false; // the models were asked for since the screen came up
 let far = ""; // the other language of typed text, not the person's own: Swap goes back to it
 
 async function call(action) {
@@ -313,6 +314,11 @@ function draw() {
   if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
   if (talking || !able) typing = null;
   if (!talking || talked?.id !== seen.talk) talked = null;
+  if (able && !warm) {
+    // read while the languages are chosen: Start then waits for less, or nothing
+    warm = true;
+    ask({ do: "warm" }).catch(() => {}); // Start says what is wrong
+  }
   if (typing) {
     page.className = `tr-screen typing size-${seen.choices.textSize}`;
     if (!page.contains(typing.box)) page.replaceChildren(...typing.all);
@@ -329,6 +335,16 @@ function draw() {
   page.replaceChildren(...(able ? setup() : download(seen.models)).filter(Boolean));
 }
 
+// out of sight with nothing going on, their memory is the phone's
+document.addEventListener("visibilitychange", () => {
+  if (!page || !seen) return;
+  if (!document.hidden) { act(); return; }
+  if (seen.running) return;
+  warm = false;
+  drawn = "";
+  ask({ do: "leave" }).catch(() => {}); // a lock gives them back too
+});
+
 const translate = {
   settings: "translateSettings",
   frame: "app",
@@ -344,6 +360,7 @@ const translate = {
     clearTimeout(timer);
     clearTimeout(late);
     page = null;
+    warm = false;
     talked = null;
     typing = null;
     // an idle engine gives its memory back; a running talk goes on
