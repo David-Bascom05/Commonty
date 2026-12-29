@@ -17,6 +17,7 @@ crate: pub mod photos_import
 crate: pub mod photos_locked
 crate: pub mod photos_mend
 crate: pub mod photos_named
+crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
 crate: pub mod photos_zoom
@@ -234,6 +235,9 @@ crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
+crate::photos_on_tv: #[derive(Default)] pub struct TvPhotos
+crate::photos_on_tv: impl TvApp for TvPhotos
+crate::photos_on_tv: impl TvPhotos
 crate::photos_phone: #[cfg(target_os = "android")] impl Phone for ThisPhone
 crate::photos_phone: #[cfg(target_os = "android")] pub fn send(device: &Device)
 crate::photos_phone: #[cfg(target_os = "android")] pub struct ThisPhone

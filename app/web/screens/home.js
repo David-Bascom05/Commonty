@@ -66,7 +66,7 @@ export const home = {
     // the apps turned on (Settings, Apps) that this space has: Files, Git,
     // Movies and Photos are a space's services, where the person has them; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "games", "computers", "music", "passwords"];
+    const own = ["mail", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) && (a.key !== "photos" || status.account) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },

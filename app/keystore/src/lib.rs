@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 mod file;
 #[cfg(any(target_os = "linux", windows, test))]
 mod long;
-pub use file::{FileStore, STRONG_KIB, STRONG_PASSES};
+pub use file::{stretch, FileStore, STRONG_KIB, STRONG_PASSES};
 #[cfg(target_os = "linux")]
 mod secret;
 #[cfg(target_os = "linux")]
