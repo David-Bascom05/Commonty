@@ -655,8 +655,10 @@ used. Versions from before this rule refuse a record that holds such a kind, so
 nobody makes the first one while any of them is in use: an app says how many
 kinds it knows when it reads a record, the users service keeps that for each
 device (written when it changes and once a week, gone with the device) and
-answers with the least among the apps of the record's people, and a box says it
-in what it tells of itself. A screen offers a new kind once all of them know it
+answers with the least among the apps of the record's people. A device it has
+not heard from counts as an old app for the first 37 days it asks (30, and the
+week a kept answer may be old), as it may only have been off; after that only
+those heard from count. A box says it in what it tells of itself. A screen offers a new kind once all of them know it
 (`Device::takes_kind`), by itself. A change nobody here can read at all is another matter, as it may be the
 one that takes somebody out: a device leaves that record alone and goes on with
 the others, and a box gives nobody anything by it, rather than by the record as

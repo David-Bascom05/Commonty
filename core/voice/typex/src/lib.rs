@@ -5,7 +5,7 @@
 //! characters the keyboard has a key for: ASCII, the Return key. Anything
 //! else is the clipboard's job (`typing::strategy`), never a guessed key.
 pub mod hotkey;
-use commonty_voice::typing::Action;
+use commonty_voice::typing::{while_still, Action};
 use libloading::{Library, Symbol};
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 
@@ -61,6 +61,8 @@ pub enum Error {
     NoKey(char),
     /// Ctrl, Alt, Shift or Super went down while it was typed: the rest is not
     KeysHeld,
+    /// locked, or Dictation turned off, while it was typed: the rest is not
+    Stopped,
 }
 
 impl std::fmt::Display for Error {
@@ -71,6 +73,7 @@ impl std::fmt::Display for Error {
             Error::NoXTest => write!(f, "this X server has no XTest extension"),
             Error::NoKey(c) => write!(f, "no key types {c:?}"),
             Error::KeysHeld => write!(f, "Ctrl, Alt, Shift or Super was held down, so not all of it was typed"),
+            Error::Stopped => write!(f, "Commonty was locked, or Dictation turned off, so not all of it was typed"),
         }
     }
 }
@@ -404,7 +407,8 @@ impl Typer {
 
     /// Types what a plan says, or says which character it cannot and types nothing of the rest
     /// (what came before stays typed: the plan is chunked so the caller can check focus between).
-    pub fn type_plan(&mut self, plan: &[Action]) -> Result<(), Error> {
+    /// `still` is asked before each key, and its no ends it there.
+    pub fn type_plan(&mut self, plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error> {
         let _x = xlock();
         // no control character is ever pressed as a key
         for a in plan {
@@ -415,26 +419,21 @@ impl Typer {
             }
         }
         let mut lent = Lent::default();
-        let result = self.type_all(plan, &mut lent);
+        let result = self.type_all(plan, still, &mut lent);
         self.give_back(&mut lent);
         result
     }
 
-    fn type_all(&self, plan: &[Action], lent: &mut Lent) -> Result<(), Error> {
-        for a in plan {
-            match a {
-                Action::Return => self.key(RETURN, '\n', lent)?,
-                Action::Text(t) => {
-                    for c in t.chars() {
-                        // Latin-1 characters are their own keysyms, the rest 0x01000000 and their code point
-                        let sym = if (c as u32) < 0x100 { c as c_ulong } else { 0x0100_0000 + c as c_ulong };
-                        self.key(sym, c, lent)?;
-                    }
-                }
-            }
-            self.flush();
-        }
-        Ok(())
+    fn type_all(&self, plan: &[Action], still: &dyn Fn() -> bool, lent: &mut Lent) -> Result<(), Error> {
+        // Latin-1 characters are their own keysyms, the rest 0x01000000 and their code point
+        let sym = |c: char| if (c as u32) < 0x100 { c as c_ulong } else { 0x0100_0000 + c as c_ulong };
+        let keys = plan.iter().flat_map(|a| match a {
+            Action::Return => vec![(RETURN, '\n')],
+            Action::Text(t) => t.chars().map(|c| (sym(c), c)).collect(),
+        });
+        let typed = while_still(keys, still, Error::Stopped, |(keysym, c)| self.key(keysym, c, lent));
+        self.flush();
+        typed
     }
 }
 

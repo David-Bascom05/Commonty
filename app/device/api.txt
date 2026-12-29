@@ -3,6 +3,7 @@ crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
 crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
 crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
+crate: #[cfg(target_os = "linux")] pub mod desktop_env
 crate: pub mod account
 crate: pub mod accountkey
 crate: pub mod allowance
@@ -24,6 +25,7 @@ crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
 crate: pub mod hooks
+crate: pub mod invites
 crate: pub mod kept
 crate: pub mod net
 crate: pub mod notes
@@ -279,6 +281,7 @@ crate::crash::native: pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
+crate::desktop_env: pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl Asked
 crate::device: impl By<'_>
@@ -332,7 +335,6 @@ crate::device: impl Device :: pub fn set_services(&self, on: Option<Vec<String>>
 crate::device: impl Device :: pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String>
 crate::device: impl Device :: pub fn set_up(&self) -> bool
 crate::device: impl Device :: pub fn settings(&self) -> Settings
-crate::device: impl Device :: pub fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>
 crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sitting(&self) -> Option<u64>
 crate::device: impl Device :: pub fn status(&self) -> Status
@@ -674,6 +676,27 @@ crate::instance::process: pub struct Handle(*mut c_void)
 crate::instance::process: pub struct Handle(libc::pid_t)
 crate::instance::process: unsafe impl Send for Handle
 crate::instance::process: unsafe impl Sync for Handle
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand :: Invited
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand :: Manager
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand :: Off
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub id: String
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub list: ServerList
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub version: u64
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub fresh: bool
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub knew: BTreeMap<String, u64>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub over: BTreeSet<String>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub set: BTreeMap<String, Stand>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub version: u64
+crate::invites: impl Device
+crate::invites: impl Device :: pub fn change_invites(&self, name: &str, who: &[(Key, Stand)]) -> Result<(), String>
+crate::invites: impl Device :: pub fn invites_end(&self, name: &str) -> Result<(), String>
+crate::invites: impl Device :: pub fn join_invites(&self) -> Result<(), String>
+crate::invites: pub const FOLDER: &str
+crate::invites: pub fn next(all: &Changes, held: Option<&Held>, who: &[(Key, Stand)], now: u64) -> (ServerList, Change)
+crate::invites: pub type Changes = BTreeMap<String, Change>
 crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
 crate::kept: impl Kept
 crate::kept: impl KeptFiles
@@ -854,6 +877,7 @@ crate::privnet: impl Privnet :: pub fn let_in(&self, now: LetIn)
 crate::privnet: impl Privnet :: pub fn lets(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool>
 crate::privnet: impl Privnet :: pub fn lets_known(&self) -> bool
 crate::privnet: impl Privnet :: pub fn mine(&self, me: [u8; 32])
+crate::privnet: impl Privnet :: pub fn newest_list(&self, owner: &[u8; 32], name: &str) -> Option<crate::invites::Held>
 crate::privnet: impl Privnet :: pub fn offered(&self, me: &[u8; 32], log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
 crate::privnet: impl Privnet :: pub fn one_list(&self) -> std::sync::MutexGuard<'_, ()>
 crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>

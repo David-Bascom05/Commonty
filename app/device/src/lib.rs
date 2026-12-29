@@ -18,6 +18,8 @@ pub mod control;
 pub mod crash;
 pub mod device;
 pub mod devkey;
+#[cfg(target_os = "linux")]
+pub mod desktop_env;
 pub mod emoji;
 pub mod feed;
 pub mod downloads;
@@ -29,6 +31,7 @@ pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
+pub mod invites;
 pub mod kept;
 pub mod net;
 pub mod notes;

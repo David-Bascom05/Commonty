@@ -49,13 +49,17 @@ pub(crate) fn here<T: Mergeable + Default + Send + Sync + 'static>(d: &Device, n
             Err(e) => eprintln!("mail: {name} cannot be read: {e}"),
         }
     }
+    last(d, name)
+}
+
+fn last<T: Default + Send + Sync + 'static>(d: &Device, name: &str) -> Arc<T> {
     let known = d.this_sitting().and_then(|s| s.memory(|r: &mut Records| r.0.get(name).cloned())).flatten();
     known.and_then(|k| k.downcast().ok()).unwrap_or_default()
 }
 
 /// The record fetched, and whether it is other than a screen was shown
 pub(crate) fn settled<T: Mergeable + Default + PartialEq + Send + Sync + 'static>(d: &Device, name: &str) -> bool {
-    let was = here::<T>(d, name);
+    let was = last::<T>(d, name);
     match record::<T>(d, name) {
         Ok(now) => now.unwrap_or_default() != was,
         Err(e) => {

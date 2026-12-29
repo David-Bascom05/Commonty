@@ -20,6 +20,8 @@ struct Open(Sessions, HashMap<u64, Kept>);
 #[derive(Clone)]
 struct Kept {
     name: String,
+    // the name the window has for it
+    shown: String,
     // a file of the person's own: a mail's is only read
     own: bool,
     // the version that was read: a save goes on top of it, or beside what replaced it
@@ -122,7 +124,7 @@ pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, 
 /// A mail's attachment, which is only read; `name` is what a copy of it is called
 pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String> {
     let id = open(device, bytes)?;
-    keep(device, id, Kept { name, own: false, base: None, redacted: None })?;
+    keep(device, id, Kept { shown: name.clone(), name, own: false, base: None, redacted: None })?;
     Ok(id)
 }
 
@@ -162,7 +164,7 @@ pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
     // another name; its save is a file of its own
     let base = device.read_copy()?.resolve(&name).ok().filter(|v| v.path == name.as_bytes()).map(|v| v.id);
     let id = open(device, device.get_file(&name)?)?;
-    keep(device, id, Kept { name, own: true, base, redacted: None })?;
+    keep(device, id, Kept { shown: name.clone(), name, own: true, base, redacted: None })?;
     Ok(id)
 }
 
@@ -369,7 +371,7 @@ fn add(device: &Device, action: &Value) -> Result<Value, String> {
         return Err(cannot(Failure::Encrypted.to_string()));
     }
     let viewer = sessions(device, |s| s.get(id))?.ok_or("locked")?;
-    if let Err(e) = if read { Ok(()) } else { viewer.may_arrange(&commonty_pdf::Cancel::new()) } {
+    if let Err(e) = if read { Ok(()) } else if viewer.has_lock() { Err(Failure::Encrypted) } else { viewer.may_arrange(&commonty_pdf::Cancel::new()) } {
         sessions(device, |s| s.close(id))?;
         return Err(cannot(e.to_string()));
     }
@@ -381,21 +383,32 @@ fn own(device: &Device, action: &Value) -> Result<(u64, Arc<Viewer>, Kept), Stri
     let id = action["session"].as_u64().ok_or("no session")?;
     let s = device.this_sitting().ok_or("locked")?;
     let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
-    Ok((id, viewer.ok_or("this PDF is not open")?, kept.filter(|k| k.own).ok_or("This PDF cannot be saved here.")?))
+    let (viewer, mut kept) = (viewer.ok_or("this PDF is not open")?, kept.filter(|k| k.own).ok_or("This PDF cannot be saved here.")?);
+    // renamed since it was opened: what is made of it lies beside it, where it is now
+    if let Some(b) = kept.base {
+        (kept.name, kept.base) = device.read_copy()?.followed(&kept.name, b);
+    }
+    Ok((id, viewer, kept))
 }
 
-// `new` as the file's next version, and open in the place of `id`
-fn put(device: &Device, id: u64, Kept { name, base, .. }: Kept, new: Viewer) -> Result<Value, String> {
+// `new` as the file's next version, under the name it has by now, and open in
+// the place of `id`. `named`: that name, where the window has another
+fn put(device: &Device, id: u64, Kept { name, shown, base, .. }: Kept, new: Viewer) -> Result<Value, String> {
     let s = device.this_sitting().ok_or("locked")?;
-    let (version, beside) = device.by("pdf").with_client_mut(|c| {
+    let (name, version, beside) = device.by("pdf").with_client_mut(|c| {
+        let (name, base) = base.map_or_else(|| (name.clone(), None), |b| c.followed(&name, b));
         let beside = c.heads_of(&name).first().map(|v| v.id) != base;
         let v = c.put_on(&name, new.document().data(), base).map_err(|e| device.write_failed(e))?;
-        Ok((v, beside))
+        Ok((name, v, beside))
     })?;
     let pages = new.info().sizes();
     let session = s.memory(|o: &mut Open| o.0.replace(id, new)).flatten().ok_or("locked")?;
-    keep(device, session, Kept { name, own: true, base: Some(version), redacted: None })?;
-    Ok(json!({ "session": session, "pages": pages, "beside": beside }))
+    let mut out = json!({ "session": session, "pages": pages, "beside": beside });
+    if name != shown {
+        out["named"] = json!(name);
+    }
+    keep(device, session, Kept { shown: name.clone(), name, own: true, base: Some(version), redacted: None })?;
+    Ok(out)
 }
 
 /// A new PDF without what the window's boxes cover, made and read back and kept
@@ -411,10 +424,10 @@ fn redact(device: &Device, action: &Value) -> Result<Value, String> {
 /// The PDF `redact` made, written: as a file of its own beside the original,
 /// or, only where the person says `replace`, as the original's next version
 fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
-    let (id, _, mut kept) = own(device, action)?;
+    let (id, viewer, mut kept) = own(device, action)?;
     let bytes = kept.redacted.take().ok_or("Nothing is redacted yet.")?;
     if action["replace"] == true {
-        let new = Viewer::open(bytes.to_vec(), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let new = viewer.made(bytes.to_vec(), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return put(device, id, kept, new);
     }
     let name = device.by("pdf").with_client_mut(|c| {
@@ -1021,7 +1034,7 @@ mod tests {
         assert!(ask(json!({ "do": "unlocked", "session": id })).unwrap_err().contains("no password"));
         assert!(ask(json!({ "do": "lock", "session": id, "password": "" })).is_err());
         let made = ask(json!({ "do": "lock", "session": id, "password": "open sesame" })).unwrap();
-        assert_eq!((&made["name"], &made["signed"], d.get_file(N).unwrap()), (&json!("lease (locked).pdf"), &json!(false), file));
+        assert_eq!((&made["name"], &made["signed"], d.get_file(N).unwrap()), (&json!("lease (locked).pdf"), &json!(false), file.clone()));
         let there = N.replace("lease.pdf", "lease (locked).pdf");
         let id = json!(open_file(&d, there.clone()).unwrap());
         assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap(), json!({ "locked": true }));
@@ -1031,6 +1044,18 @@ mod tests {
         assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["password"], true);
         let free = ask(json!({ "do": "unlocked", "session": id })).unwrap();
         assert_eq!(free["name"], "lease (unlocked).pdf");
+        // changed as any other, and what is saved wants the password still
+        let shut = |f: &[u8]| Viewer::open(f.to_vec(), &commonty_pdf::Cancel::new()).err() == Some(Failure::Encrypted)
+            && Viewer::open_with(f.to_vec(), "open sesame", &commonty_pdf::Cancel::new()).is_ok();
+        let turned = ask(json!({ "do": "save", "session": id, "pages": [{ "page": 1, "turn": 1 }] })).unwrap();
+        assert_eq!(turned["pages"].as_array().map(Vec::len), Some(1));
+        assert!(shut(&d.get_file(&there).unwrap()));
+        // redacted in its place it is locked, and stays open here
+        ask(json!({ "do": "redact", "session": turned["session"], "boxes": [[0, [0, 0, 90, 90]]] })).unwrap();
+        let done = ask(json!({ "do": "redacted", "session": turned["session"], "replace": true })).unwrap();
+        assert_eq!(ask(json!({ "do": "info", "session": done["session"] })).unwrap()["password"], true);
+        assert!(shut(&d.get_file(&there).unwrap()));
+        assert_eq!(d.get_file(N).unwrap(), file);
         let id = json!(open_file(&d, N.replace("lease.pdf", "lease (unlocked).pdf")).unwrap());
         let info = ask(json!({ "do": "info", "session": id })).unwrap();
         assert_eq!((info["pages"].as_array().map(Vec::len), &info["password"]), (Some(3), &json!(false)));
@@ -1109,6 +1134,37 @@ mod tests {
         let listed: Vec<Vec<u8>> = d.with_client(|c| Ok(c.list().iter().filter(|l| l.path == N).map(|l| c.get(&l.name).unwrap()).collect())).unwrap();
         assert!(listed.len() == 2 && listed.contains(&mine) && listed.contains(&newer), "{} listed", listed.len());
         assert_eq!(out["beside"], json!(true));
+    }
+
+    // renamed while it is open, here or on another device: the save goes into
+    // it, and what is made of it lies beside it there
+    #[test]
+    fn a_save_goes_into_the_file_under_its_new_name() {
+        const TO: &str = "Home/lease 2027.pdf";
+        for elsewhere in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, slow) = with_slow_box(&tmp.path().join("a"));
+            let file = crate::walk_pdf::file(3);
+            d.save_file(N, &file).unwrap();
+            until_whole(&d);
+            let mut other = second(&d, &tmp.path().join("b"), &slow);
+            let id = open_file(&d, N.into()).unwrap();
+            if elsewhere {
+                other.rename(N, TO).unwrap();
+                other.sync().unwrap();
+                until_whole(&d);
+            } else {
+                d.with_client_mut(|c| c.rename(N, TO).map_err(|e| e.to_string())).unwrap();
+            }
+            let taken = handle(&d, &json!({ "do": "extract", "session": id, "pages": [{ "page": 0, "turn": 0 }] })).unwrap();
+            assert!(d.get_file(&format!("Home/{}", taken["name"].as_str().unwrap())).is_ok(), "{taken}, elsewhere {elsewhere}");
+            let out = handle(&d, &without_the_first(&json!(id))).unwrap();
+            assert_eq!((&out["beside"], &out["named"]), (&json!(false), &json!(TO)), "elsewhere {elsewhere}");
+            assert!(heads(&d) == 0 && d.get_file(TO).unwrap() != file);
+            let again = handle(&d, &json!({ "do": "save", "session": out["session"], "pages": [{ "page": 0, "turn": 0 }] })).unwrap();
+            assert_eq!((&again["beside"], &again["named"]), (&json!(false), &Value::Null));
+            assert_eq!(d.with_client(|c| Ok(c.heads_of(TO).len())).unwrap(), 1);
+        }
     }
 
     // it is stored at another name than it is shown under

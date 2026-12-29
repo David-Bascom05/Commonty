@@ -1058,7 +1058,7 @@ mod tests {
         fn invites(&self, _: &str) -> Option<Value> {
             None
         }
-        fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+        fn change_invites(&self, _: &str, _: [u8; 32], _: commonty_app_device::invites::Stand) -> Result<(), String> {
             Err("no".into())
         }
         fn poke(&self, _: &str, _: u16) -> Result<(), String> {

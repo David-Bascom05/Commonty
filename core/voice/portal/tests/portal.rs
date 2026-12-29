@@ -2,7 +2,7 @@
 //! thread that answers as xdg-desktop-portal does (Requests with a Response
 //! signal each, the session handle as a string). The real desktops are tried
 //! on the laptop; this holds the protocol as the portal documents it.
-use commonty_voice_portal::{bind, keyboard, register, Edge, Error};
+use commonty_voice_portal::{bind, keyboard, keysym, press, presses, register, Edge, Error, Sign};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -11,6 +11,9 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 type BindBody<'a> = (ObjectPath<'a>, Vec<(String, HashMap<String, OwnedValue>)>, String, HashMap<String, OwnedValue>);
+
+/// app, the one replaced, icon, title, body, actions, hints, how long
+type NoticeBody = (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedValue>, i32);
 
 const NAME: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -226,9 +229,25 @@ fn keys_are_typed_by_keysym_press_then_release_and_a_no_is_a_no() {
     let b = bus();
     let f = fake(&b.1);
     let (kb, _closer, _token) = keyboard(Some(&b.1), None).expect("a keyboard session");
-    kb.text("Hi\n你").unwrap();
+    for k in [keysym('H'), keysym('i'), 0xff0d, keysym('你')] {
+        kb.key(k).unwrap();
+    }
     let keys = f.log.lock().unwrap().keys.clone();
     assert_eq!(keys, [(72, 1), (72, 0), (105, 1), (105, 0), (0xff0d, 1), (0xff0d, 0), (0x0100_0000 + 0x4F60, 1), (0x0100_0000 + 0x4F60, 0)]);
+    // the desktop ends the session, as the person may by its sharing sign: not one key more. Another program's word is not taken
+    let session = f.log.lock().unwrap().sessions.last().unwrap().clone();
+    let closed = |c: &Connection| c.emit_signal(None::<&str>, session.as_str(), "org.freedesktop.portal.Session", "Closed", &(HashMap::<&str, Value>::new(),)).unwrap();
+    let other = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
+    closed(&other);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    kb.key(65).unwrap();
+    closed(&f.conn);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while kb.key(65).is_ok() {
+        assert!(std::time::Instant::now() < end, "it types on");
+    }
+    let typed = f.log.lock().unwrap().keys.len();
+    assert!(kb.key(65).is_err() && f.log.lock().unwrap().keys.len() == typed);
     // the person said no to the keyboard
     f.log.lock().unwrap().decline_next_start = true;
     assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined));
@@ -280,4 +299,56 @@ fn the_keyboard_session_is_kept_by_a_token_and_a_keyboard_not_allowed_is_a_no() 
     // the person allowed the session but not the keyboard
     f.log.lock().unwrap().devices = Some(0);
     assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined));
+}
+
+#[test]
+fn a_press_reaches_the_app_that_listens_and_one_that_is_closed_is_told_so() {
+    let bus = bus();
+    assert!(!press(Some(&bus.1)).unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (mut heard, answering) = presses(Some(&bus.1)).unwrap();
+    let waits = std::thread::spawn(move || while heard.wait() {
+        tx.send(()).unwrap();
+    });
+    assert!(press(Some(&bus.1)).unwrap() && press(Some(&bus.1)).unwrap());
+    let soon = std::time::Duration::from_secs(5);
+    assert!(rx.recv_timeout(soon).is_ok() && rx.recv_timeout(soon).is_ok());
+    // a second app does not take it from the first
+    assert!(presses(Some(&bus.1)).is_err());
+    // nothing but a press is answered, and it presses nothing
+    let other = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().build().unwrap();
+    assert!(other.call_method(Some("org.commonty.app.Dictation"), "/org/commonty/app/Dictation", Some("org.commonty.app.Dictation"), "Text", &()).is_err());
+    assert!(rx.try_recv().is_err());
+    drop(answering);
+    waits.join().unwrap();
+    assert!(!press(Some(&bus.1)).unwrap());
+}
+
+#[test]
+fn the_sign_is_one_notice_whose_words_change_and_which_is_taken_down() {
+    let bus = bus();
+    let conn = zbus::blocking::connection::Builder::address(bus.1.as_str()).unwrap().name("org.freedesktop.Notifications").unwrap().build().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let calls = MessageIterator::from(conn.clone());
+    std::thread::spawn(move || for m in calls.flatten() {
+        let h = m.header();
+        match h.member().map(|m| m.to_string()).as_deref() {
+            Some("Notify") => {
+                let (_, replaces, _, title, body, _, hints, expire): NoticeBody = m.body().deserialize().unwrap();
+                conn.reply(&h, &7u32).unwrap();
+                tx.send(format!("{replaces} {title}: {body} {} {expire}", u8::try_from(&hints["urgency"]).unwrap())).unwrap();
+            }
+            Some("CloseNotification") => {
+                conn.reply(&h, &()).unwrap();
+                tx.send(format!("closed {}", m.body().deserialize::<u32>().unwrap())).unwrap();
+            }
+            _ => {}
+        }
+    });
+    let mut sign = Sign::new(Some(&bus.1), "org.commonty.app").unwrap();
+    sign.show("Listening", "Press F9 to stop", true);
+    sign.show("Dictation", "Nothing was heard", false);
+    drop(sign);
+    let said: Vec<String> = (0..3).map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).collect();
+    assert_eq!(said, ["0 Listening: Press F9 to stop 2 0", "7 Dictation: Nothing was heard 1 6000", "closed 7"]);
 }

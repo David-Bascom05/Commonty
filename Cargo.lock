@@ -2052,16 +2052,22 @@ name = "commonty-app-passwords"
 version = "0.1.0"
 dependencies = [
  "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-loopback",
  "commonty-passwords",
  "commonty-storage",
+ "ed25519-dalek 2.2.0",
  "serde_json",
  "tempfile",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]
