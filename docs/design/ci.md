@@ -1278,7 +1278,9 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 record of what passed. Three machines do it side by side (`PARTS`): Friends whole;
 the Workers with buckets, Projects and the app's states; and all others, every new
 check among them. Cold, one machine took an hour, most of it our own crates, which
-each of these checks builds with features of its own. A derivation's name is a hash of all it is made from, so
+each of these checks builds with features of its own. Friends whole takes its test
+program from `testPrograms` (`core/rust.nix`): our crates quickly made and once each,
+the outside ones as they ship. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
 built itself as an artifact a part. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
@@ -1417,6 +1419,16 @@ index's.
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- **A page is never tested in a window of other Rust than its head's.** No
+  finished window is handed from one run to another, so none can be of another
+  commit. Each run links its own, from its checkout: cargo takes a crate from
+  main's build only if every file it was made of has the content the head has,
+  and builds it otherwise. A change to pages alone, on main's newest Rust,
+  compiles the window's crate and nothing else: 18 s, where a finished window
+  would save no more than that. On a base main has moved on from, the crates
+  that differ are built too. `test_cache.py` (`Window`) holds it with cargo itself:
+  other pages, other Rust and older Rust on main's build. The pages are no part
+  of the key, so a merge of pages alone makes main build nothing.
 - The program that draws a STEP file is no crate of the workspace, so what
   it is built on has a cache of its own (139 MB). The program itself is
   compiled and tried in every run that tests it: 7 s, 449 s without the cache.
@@ -1431,7 +1443,10 @@ A job chooses its packages once (`.github/app-build.sh`), so cargo works out
 one set of features and nothing is built twice. The app's jobs take every
 outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
-stable rustc). What ships is built by stable cargo alone, with each package's
+stable rustc). That rustc is the one `rust-toolchain.toml` names, for every job
+and on everybody's own computer (`.github/actions/rust`), so a lint says the
+same in both places. Raising it is a commit of its own; the phone app's build
+has its own (`app/android.nix`). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
@@ -1613,10 +1628,15 @@ service. Each starts from Home, so it holds alone; `NEEDS` names the one that
 relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
 walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to five machines of about equal time (`shards`); each
-walks the shell and its share. One of them, counted as such, also runs the
-tests beside the walk: the window that comes back after its page died or hung,
-the locked app, Developer settings and hostile mail.
+splits them over as few machines as each stay under seven minutes, five at most
+(`shards`); each walks the shell and its share. One app is one machine, which
+builds for itself: more would first wait for another to build. The first,
+counted as such, also runs the tests beside the walk: the window that comes
+back after its page died or hung, the locked app and a TV always; Developer
+settings from end to end (`--agent-test`) when Settings, Files, Git, Photos,
+Pages or the agent change, hostile mail (`--frame-test`) when Mail does, both
+with whatever every section walks for (`BESIDE`; `test_units.py` holds that a
+test asks for every app it opens).
 
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no

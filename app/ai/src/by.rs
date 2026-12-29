@@ -86,7 +86,7 @@ pub fn choose(d: &Device, pin: Option<Limit>) -> Result<(), String> {
     let mut last = NotSaved::Changed;
     for _ in 0..3 {
         let on = d.saves(APP).read(CHOICE).ok().flatten().map(|t| t.stamp);
-        match d.saves(APP).save_now(CHOICE, &bytes, on) {
+        match d.saves(APP).save(CHOICE, &bytes, on) {
             Ok(_) => return Ok(()),
             Err(e) => last = e,
         }

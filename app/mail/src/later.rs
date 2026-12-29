@@ -107,6 +107,11 @@ pub(crate) fn sent_at(d: &Device, id: &str, of: &str) -> Option<(u64, BTreeMap<S
     Some((t.when?, t.confirm.clone()))
 }
 
+/// When a time was last given to a draft that says `of`, or taken back
+pub(crate) fn chosen(d: &Device, id: &str, of: &str) -> Option<u64> {
+    records::here::<Later>(d, LATER).sends.get(id).filter(|t| t.of == of).map(|t| t.at)
+}
+
 /// Every draft that goes by itself: which, when, and what it said
 pub(crate) fn sends(d: &Device) -> Vec<(String, u64, String)> {
     let later = records::here::<Later>(d, LATER);
@@ -119,9 +124,10 @@ pub(crate) fn send_at(d: &Device, id: &str, of: &str, when: Option<u64>, confirm
         return Err("no such time".into());
     }
     let now = records::now();
-    records::update(d, LATER, |old: Option<&Later>| {
+    records::update_seen(d, LATER, |old: Option<&Later>, read| {
         let mut new = old.cloned().unwrap_or_default();
-        if when.is_none() && new.sends.get(id).is_none_or(|t| t.when.is_none()) {
+        // (not read, it may go by itself for all this device knows)
+        if read && when.is_none() && new.sends.get(id).is_none_or(|t| t.when.is_none()) {
             return Ok(None);
         }
         new.sends.insert(id.into(), Timed { at: now, when, of: of.into(), confirm: confirm.clone() });

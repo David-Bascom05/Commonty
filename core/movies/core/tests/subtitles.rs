@@ -1,4 +1,4 @@
-use commonty_movies_core::subtitles::{mkv_text, parse_text, vtt, Cue};
+use commonty_movies_core::subtitles::{mkv_text, mkv_text_by_index, mp4_text, parse_text, vtt, Cue};
 use proptest::prelude::*;
 
 #[test]
@@ -30,6 +30,8 @@ proptest! {
         let out = vtt(&cues);
         prop_assert!(out.starts_with("WEBVTT"));
         let _ = mkv_text(&b);
+        let _ = mp4_text(&b);
+        let _ = mkv_text_by_index(&b);
     }
 }
 
@@ -170,4 +172,42 @@ Dialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\\an8}Hello, there\\Nsecond l
         Cue { start_ms: 1500, end_ms: 3000, text: "Hello, there\nsecond line".into() },
         Cue { start_ms: 3_723_250, end_ms: 3_724_000, text: "An hour in".into() },
     ]);
+}
+
+fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> { [&((8 + body.len()) as u32).to_be_bytes()[..], kind, body].concat() }
+fn nums(v: &[u32]) -> Vec<u8> { v.iter().flat_map(|n| n.to_be_bytes()).collect() }
+
+// one long line, named again and again by a small file, as an MP4's sample
+// table and as a Matroska file's index: no track comes to more than a film's
+// words, however often they are named
+#[test]
+fn a_line_named_many_times_ends_as_too_much() {
+    const TIMES: u32 = 40_000;
+    let long = 60_000usize;
+    let sample = [&(long as u16).to_be_bytes()[..], &vec![b'a'; long]].concat();
+    let mdat = atom(b"mdat", &sample);
+    let stbl = [atom(b"stsd", &[nums(&[0, 1]), atom(b"tx3g", &[0; 8])].concat()), atom(b"stts", &nums(&[0, 1, TIMES, 100])),
+        atom(b"stsz", &nums(&[0, sample.len() as u32, TIMES])), atom(b"stsc", &nums(&[0, 1, 1, 1, 1])),
+        atom(b"stco", &[nums(&[0, TIMES]), nums(&vec![8; TIMES as usize])].concat())].concat();
+    let mut hdlr = vec![0u8; 24];
+    hdlr[8..12].copy_from_slice(b"sbtl");
+    let mdia = [atom(b"mdhd", &nums(&[0, 0, 0, 1000, 0, 0])), atom(b"hdlr", &hdlr), atom(b"minf", &atom(b"stbl", &stbl))].concat();
+    let film = [mdat, atom(b"moov", &atom(b"trak", &atom(b"mdia", &mdia)))].concat();
+    assert!(film.len() < 300_000, "a small file");
+    let t = mp4_text(&Mem(film));
+    assert_eq!((t.len(), t[0].cues.len(), t[0].unread.as_deref()), (1, 0, Some("more text than a film has")));
+
+    let line = cue(2, 0, 1000, &vec![b'a'; long]);
+    let head = [el(0x1549_A966, &uint_el(0x2A_D7B1, 1_000_000)), el(0x1654_AE6B, &track(2, "S_TEXT/UTF8", "eng", None))].concat();
+    let time = uint_el(0xE7, 0);
+    // the index stands before the cluster, so its length is known once written
+    let index = |cluster: u64| {
+        let place = el(0xB7, &[uint_el(0xF7, 2), uint_el(0xF1, cluster), uint_el(0xF0, time.len() as u64)].concat());
+        el(0x1C53_BB6B, &el(0xBB, &place).repeat(TIMES as usize))
+    };
+    let at = (head.len() + index(0).len()) as u64;
+    let seg = [head.clone(), index(at), el(0x1F43_B675, &[time.clone(), line].concat())].concat();
+    let film = [el(0x1A45_DFA3, &el(0x4282, b"matroska")), el(0x1853_8067, &seg)].concat();
+    let t = mkv_text_by_index(&Mem(film));
+    assert_eq!((t.len(), t[0].cues.len(), t[0].unread.as_deref()), (1, 0, Some("more text than a film has")));
 }

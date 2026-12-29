@@ -229,6 +229,14 @@ impl Workspace {
         self.teams.iter().position(|e| e.team.projects().iter().any(|p| p.id == id)).ok_or_else(|| "no such project".to_string())
     }
 
+    /// `teams` were just shared with the person: the first look at one of them
+    /// says what they were given in it
+    pub fn given(&mut self, teams: impl IntoIterator<Item = String>) {
+        for t in teams {
+            self.seen.entry(t).or_default().given = true;
+        }
+    }
+
     /// What every team's merged changes tell the person since last looked
     pub fn notice(&mut self) {
         let mut changed = false;

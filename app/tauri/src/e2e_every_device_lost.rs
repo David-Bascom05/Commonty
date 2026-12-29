@@ -464,7 +464,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     for (n, name) in ["First song", "Second song", "Third song"].iter().enumerate() {
         std::fs::write(songs.join(format!("{name}.wav")), wav(0.1 + n as f64 / 10.0)).unwrap();
     }
-    d.music_import_picked(vec![songs]).unwrap();
+    d.music_import_picked(vec![songs], &Value::Null).unwrap();
     until("the songs are not in", || d.music_import_state()["running"] == false);
     assert_eq!(d.music_import_state()["added"], 3, "{}", d.music_import_state());
     let lib = music(d, json!({ "do": "open" }));
@@ -529,7 +529,7 @@ fn fill_mail(d: &Arc<Device>, fleet: &Fleet) {
     mail(d, json!({ "do": "send", "to": "ann", "subject": "To myself", "body": "buy paint" }));
     let file: Vec<DraftFile> = serde_json::from_value(d.attach_files(&[], vec![("list.txt".into(), b"paint, brushes".to_vec())]).unwrap()).unwrap();
     let text = DraftText { to: "bob".into(), subject: "Half written".into(), body: "I was thinking".into(), files: file, ..Default::default() };
-    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None, now: true }).unwrap();
+    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None }).unwrap();
 }
 
 // what a box does: the mail service's hold for this account, into its space

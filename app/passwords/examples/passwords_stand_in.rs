@@ -1,7 +1,7 @@
 //! A stand-in app for the browser extension's tests (tests/extension/fill.mjs):
 //! made-up logins behind the app's real door and its real rule for which
 //! login fits a site. `passwords_stand_in <socket> <commonty-cli>`; "lock",
-//! "unlock", "allow", "deny", "wait", "close", "open" and "behind" (a desktop that
+//! "unlock", "codes gone" (those added), "allow", "deny", "wait", "close", "open" and "behind" (a desktop that
 //! lets only the window in front copy) on its input, what a person
 //! would see on its output. No account, no key, no real login
 use commonty_agent::ipc::Listener;
@@ -62,6 +62,7 @@ impl Backend for StandIn {
             Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
+            Request::PasswordsElsewhere { origin, password } => json!({ "do": "elsewhere", "origin": origin, "password": password }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
             Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
@@ -76,10 +77,20 @@ impl Backend for StandIn {
                 copy = Some(what.word().1);
                 json!({ "do": what.word().0, "origin": origin, "id": id, "near": true })
             }
+            Request::PasswordsPicture { origin, id, wide, high, dots, keep } => json!({ "do": "picture", "origin": origin, "id": id, "wide": wide, "high": high, "dots": dots, "keep": keep }),
+            Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
+            Request::PasswordsCopyField { origin, id, at } => {
+                copy = Some("value");
+                json!({ "do": "field", "origin": origin, "id": id, "at": at })
+            }
             // nothing of the vault, and nothing to ask
-            Request::PasswordsMake { length, symbols, digits } => {
-                println!("make {length} {symbols} {digits}");
-                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, digits, symbols) })));
+            Request::PasswordsMake { length, symbols, digits, words } => {
+                println!("make {length} {symbols} {digits} {}", words.unwrap_or(0));
+                let password = match words {
+                    Some(n) => commonty_passwords::made::words(n as usize, digits),
+                    None => commonty_passwords::made::password(length as usize, digits, symbols),
+                };
+                return Ok(Reply::Json(json!({ "password": password, "words": true })));
             }
             Request::PasswordsUsed { password, copy } => {
                 println!("used {password}");
@@ -136,6 +147,25 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
             },
+            Some("picture") => {
+                let at = items.iter().position(|r| r["id"] == id).ok_or("no such login")?;
+                let Some(set_up) = commonty_passwords::codes::SetUp::seen(a["wide"].as_u64().unwrap_or(0), a["high"].as_u64().unwrap_or(0), a["dots"].as_str().unwrap_or_default()) else { return Ok(json!({ "read": false })) };
+                let with = fit::with_codes(&items[at], &page, &set_up.keep)?;
+                if a["keep"] != true {
+                    return Ok(json!({ "read": true, "site": set_up.site, "account": set_up.account }));
+                }
+                println!("codes kept {}", set_up.keep.as_str());
+                items[at] = with;
+                Ok(json!({ "id": id }))
+            }
+            Some(what @ ("more" | "field")) => {
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => fit::more(r, &page)?,
+                    _ => fit::own_field(r, &page, a["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                asked.login(now, id).map_or_else(rush::say, |()| Ok(v))
+            }
             Some(what @ ("fill" | "code")) => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
                 let sure = a["near"] == true;
@@ -219,6 +249,10 @@ impl StandIn {
                 println!("signed {}", page.host);
                 Ok(v)
             }
+            Some("elsewhere") => match asked.site(now, &page.host).and_then(|()| asked.paste(now)) {
+                Err(h) => rush::say(h),
+                Ok(()) => Ok(json!({ "of": fit::elsewhere(items.iter(), &page, a["password"].as_str().unwrap_or_default()) })),
+            },
             Some("known") => match asked.site(now, &page.host).and_then(|()| asked.compare(now, &page.host)) {
                 Err(h) => rush::say(h),
                 Ok(()) => {
@@ -277,8 +311,11 @@ fn main() -> io::Result<()> {
     // the standard's own example secret (RFC 6238), whose code at 59 s is 287082
     let mut ana = login("ana", "Library, Ana", "ana.moreno", "https://library.test");
     ana["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    ana["notes"] = "Card at the desk\n<b>second floor</b>".into();
+    ana["fields"] = json!([{ "name": "Member", "value": "L-2041", "type": 0 }, { "name": "Desk PIN", "value": "made-up-desk", "type": 1 }, { "name": "Empty", "value": "", "type": 0 }]);
     let mut safe = login("safe", "Safe", "sam", "https://safe.test");
     safe["reprompt"] = 1.into();
+    safe["notes"] = "made-up-note".into();
     safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let mut slow = login("slow", "Slow", "sol", "https://slow.test/slow");
     slow["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
@@ -314,6 +351,11 @@ fn main() -> io::Result<()> {
     println!("ready");
     for line in io::stdin().lock().lines() {
         match line?.as_str() {
+            "codes gone" => {
+                if let Ok(mut items) = b.items.lock() {
+                    items.iter_mut().filter(|r| r["id"] == "family").for_each(|r| r["login"]["totp"] = Value::Null);
+                }
+            }
             "lock" => {
                 b.unlocked.store(false, SeqCst);
                 server.locked();

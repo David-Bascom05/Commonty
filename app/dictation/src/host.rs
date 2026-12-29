@@ -191,7 +191,8 @@ impl<P: Platform> Host for Hosted<'_, P> {
     }
 
     fn recording(&self, run: u64) -> bool {
-        recorder(self.sitting.device()).is_ok_and(|r| r.goes_on(run))
+        // each sitting counts its recordings from one
+        self.sitting.now() && recorder(self.sitting.device()).is_ok_and(|r| r.goes_on(run))
     }
 
     fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String> {

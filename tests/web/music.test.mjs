@@ -4,7 +4,8 @@
 //   node --test tests/web/music.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
 const text = readFileSync(new URL("../../app/web/screens/music/music.js", import.meta.url), "utf8");
 function cut(from) {
@@ -46,6 +47,7 @@ function music() {
   const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {}, queued = {};
     const icon = () => el("i"), cover = () => el("i"), round = () => el("i"), dragging = false;
     ${cut("function fill(")}
+    ${cut("function mover(")}
     ${cut("function queueRow(")}
     ${cut("function drawPanel() {")}
     return { drawPanel, set: (s, p) => { status = s; panel = p; } };`)(el, page, ask, () => new Map(), () => {});
@@ -64,17 +66,52 @@ function searching(own) {
   Object.defineProperty(body, "lastChild", { get: () => body.children.at(-1) });
   body.children[1].classList.add = body.children[1].classList.remove = () => {};
   const ask = (a) => { asked.push(a); return Promise.resolve(a.do === "catalogueSuggest" ? { genres: [{ source: "made" }] } : { items: [] }); };
-  const m = new Function("el", "page", "ask", "whole", "fillOwn", "fill", "recordCard", "ownOnly", `const search = { turn: 0, sources: null, names: [] }, view = { kind: "search" }, query = "rope", lib = {};
+  const m = new Function("el", "page", "ask", "whole", "fillOwn", "fillFound", "ownOnly", `const search = { turn: 0, sources: null, names: [], items: [] }, view = { kind: "search" }, query = "rope", lib = {};
     ${cut("function fillSearch(")}
-    return fillSearch;`)(el, page, ask, (l) => l, () => () => true, () => {}, () => ({}), () => own);
+    return fillSearch;`)(el, page, ask, (l) => l, () => () => true, () => true, () => own);
   m(body);
   return asked;
 }
+// the other tests take pieces of the page: a name declared twice would pass them, and no page would come
+test("each of Music's scripts is read whole, as the window reads it", () => {
+  const at = new URL("../../app/web/screens/music/", import.meta.url);
+  for (const f of readdirSync(at).filter((f) => f.endsWith(".js"))) {
+    const r = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: readFileSync(new URL(f, at)), encoding: "utf8" });
+    assert.equal(r.status, 0, `${f}: ${r.stderr}`);
+  }
+});
+
 test("a search of one's own music alone asks no catalogue, and one of everything does", async () => {
   const own = searching(true), all = searching(false);
   await settled(); await settled();
   assert.deepEqual(own.filter((a) => a.do === "catalogueSearch"), []);
   assert.equal(all.filter((a) => a.do === "catalogueSearch" && a.words === "rope").length, 2);
+});
+
+test("an album or artist of the library that a catalogue has too stands once in a search, as the person's own", () => {
+  const line = (from) => text.slice(text.indexOf(from), text.indexOf("\n", text.indexOf(from)));
+  const lib = { songs: [], albums: [{ id: "a1", title: "Café Röd", artist: "Ann & Bo", tracks: ["s"] }], artists: [{ id: "r1", name: "Ann & Bo", tracks: ["s"] }],
+    saved: [{ source: "made", id: "2", title: "Ann Live", by: "Ann Other" }] };
+  const items = [{ source: "made", id: "1", title: "Cafe Rod", by: "ann bo" }, { source: "made", id: "2", title: "Ann Live", by: "Ann Other" }, { source: "made", id: "3", title: "Ann Sings", by: "Choir" }];
+  const found = (ownOnly, query = "ann") => {
+    const filled = [];
+    const body = { lastChild: { querySelector: () => null, replaceChildren() {} } };
+    const fill = (_, p) => { filled.push(p); };
+    const m = new Function("fill", "ownOnly", "query", "search", `const el = () => {}, markNow = () => {}, artOf = () => null, plural = (n, w) => n + " " + w, show = () => {}, albumItem = (a) => a;
+      const listCard = (key) => ({ name: key }), recordCard = (r) => ({ name: r.source + "/" + r.id }), card = listCard, shelfPart = (title, cards) => cards.length > 0 && { name: title, cards };
+      ${line("const typedIn = ")}
+      ${line("const ownOf = (list")}
+      ${line("const plain = ")}
+      ${cut("function fillFound(")}
+      return fillFound;`)(fill, () => ownOnly, query, { names: [], items });
+    if (!m(body, lib)) return null;
+    filled[0].find((p) => p.name === "cards").again({});
+    return { albums: filled[1].map((c) => c.name), artists: filled[0].find((p) => p.name === "Artists").cards.map((c) => c.name) };
+  };
+  assert.deepEqual(found(false).albums, ["a1", "made/2", "made/3"]);
+  assert.deepEqual(found(false).artists, ["r1", "maker:made/annother"]);
+  assert.deepEqual(found(true).albums, ["a1", "made/2"], "one's own music alone: nothing a catalogue answered");
+  assert.equal(found(true, "zzz"), null);
 });
 
 test("the queue never shows a song it has no name of, and draws each name as it comes", async () => {
@@ -134,7 +171,7 @@ function bar(castTo = "") {
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, carry = () => {}, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
-    const loud = () => null, fullScreen = () => {}, dragging = false;
+    const loud = () => null, fullScreen = () => {}, dragging = false, sleepName = () => "Sleep timer", sleepMenu = () => {};
     ${cut("function sym(")}
     ${cut("function drawBar() {")}
     ${cut("function press(")}
@@ -297,7 +334,7 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
   const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
   let items, gone;
   const lists = new Function("el", "popup", "confirmPopup", "toast", "here", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {}, { item: ([t]) => ({ label: `Keep ${t.app} ${t.id} ${t.title}` }) })(
-    { library: () => ({ playlists: [], folders: [], songs: [{ id: "s2", title: "Lights" }] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, queueing: () => [] });
+    { library: () => ({ playlists: [], folders: [], songs: [{ id: "s2", title: "Lights" }] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, trashes: (id) => id !== "s3" && !id.includes("/"), keeps: (id) => id !== "s3" && !id.includes("/"), queueing: () => [] });
   for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
     gone = null;
     lists.ofSong(null, "s2", p, 0);
@@ -305,26 +342,30 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
     assert.equal(gone, "s2");
     assert.ok(items.some((i) => i.label === "Keep music t/s2 Lights"));
   }
+  // one of a family's library the person only reads: nor is that kept
+  lists.ofSong(null, "s3", undefined, 0);
+  assert.ok(items.length && !items.some((i) => /^Keep|Trash/.test(i.label)));
   // a catalogue's song is not in storage: neither kept nor thrown away
   lists.ofSong(null, "archive/r/1", undefined, 0);
   assert.ok(!items.some((i) => /^Keep|Trash/.test(i.label)));
 });
 
 test("the first screen waits for one answer, and what is behind it for the window to show it", async () => {
-  const run = (frames) => {
+  const run = (frames, spaceId = () => null) => {
     const asked = [], later = [], due = [];
     const code = `let lib = null, base = "", status = null, starting = 0, volume = 100, podcasts = [], servers = [], lookups = null, view = { kind: "home" };
-      const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "";
+      const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "", sugs = { ready() {} };
       const drawSide = () => {}, drawMain = () => {}, drawBar = () => {}, drawHome = () => {}, followLookup = () => {}, followImport = () => {}, says = () => {}, whole = (l) => l, reread = () => ask({ do: "open" });
       const ask = (a) => { asked.push(a.do); const r = Promise.resolve({ token: "t", player: null }); r.then(() => { window.__music.answered++; }); return r; };
       ${cut("function load() {")}
       ${cut("function shown(")}
       ${cut("function behind() {")}
+      ${cut("function refresh(")}
       ${cut("function draw(")}
       return load;`;
     const win = { __music: { first: -1, before: -1, answered: 0 } };
-    const load = new Function("window", "asked", "requestAnimationFrame", "setTimeout", "clearTimeout", "performance", code)(
-      win, asked, (f) => { if (frames) later.push(f); }, (f, ms = 0) => due.push([f, ms]), () => {}, { now: () => 5 });
+    const load = new Function("spaceId", "window", "asked", "requestAnimationFrame", "setTimeout", "clearTimeout", "performance", code)(
+      spaceId, win, asked, (f) => { if (frames) later.push(f); }, (f, ms = 0) => due.push([f, ms]), () => {}, { now: () => 5 });
     load();
     return { asked, later, due, timing: win.__music };
   };
@@ -337,6 +378,12 @@ test("the first screen waits for one answer, and what is behind it for the windo
   assert.deepEqual(seen.asked, ["open", "podcasts", "servers", "prefs", "lookup", "refresh", "open"]);
   // drawn again before the window showed the first: still the first's
   assert.equal(seen.timing.before, 1);
+  // another space was picked before the answer: the library of the one left is not drawn
+  let space = null;
+  const left = run(true, () => space);
+  space = "b2";
+  await settled();
+  assert.deepEqual([left.asked, left.timing.before, left.later.length], [["open"], -1, 0]);
   // a window that shows nothing is not waited for
   const hidden = run(false);
   await settled();
@@ -373,4 +420,76 @@ test("a record whose source did not answer is asked for again by the page itself
   const gone = run(["that is not there any more", there]);
   await settled();
   assert.equal(gone.due.length, 0, "what is gone is not asked for again");
+});
+
+test("the large play button pauses what plays from its page, goes on with it, and starts it anew once it has ended", () => {
+  const page = node("div"), did = [];
+  const line = (from) => text.slice(text.indexOf(from), text.indexOf("\n", text.indexOf(from)));
+  const m = new Function("el", "icon", "page", "did", `let status = null, starting = 0; const CSS = { escape: String }, toggle = () => { did.push("toggle"); };
+    ${line("const ofList =")}
+    ${line("const goesOn =")}
+    ${cut("function bigPlay(")}
+    ${text.slice(text.indexOf("const nowId ="), text.indexOf("function markNow("))}
+    return { bigPlay, ofList, set: (s) => { status = s; } };`)(el, (name) => el("span", { name }), page, did);
+  const to = { kind: "album", id: "a1" };
+  const b = m.bigPlay(m.ofList(["s1", "s2"], to), () => did.push("start"));
+  const at = (s) => { m.set(s); b.__mark(); did.length = 0; b.onclick(); return [b.ariaLabel, b.className.includes("playing"), did.join()]; };
+  const s = { track: "s1", ms: 900, playing: true, at: 0, order: [0, 1], from: { name: "Night Ferry", to } };
+  assert.deepEqual(at(null), ["Play", false, "start"]);
+  assert.deepEqual(at(s), ["Pause", true, "toggle"]);
+  assert.deepEqual(at({ ...s, playing: false }), ["Play", false, "toggle"]);
+  assert.deepEqual(at({ ...s, track: "s9" }), ["Play", false, "start"], "another song");
+  assert.deepEqual(at({ ...s, from: { name: "Sunday", to: { kind: "playlist", id: "p1" } } }), ["Play", false, "start"], "the same song, from a playlist");
+  assert.deepEqual(at({ ...s, from: null }), ["Pause", true, "toggle"], "nobody knows from where");
+  assert.deepEqual(at({ ...s, track: "s2", at: 1, ms: 0, playing: false }), ["Play", false, "start"], "played to its end");
+});
+
+// a podcast's heart: on at the press, before anything answered; refused, it goes back and says why
+test("a podcast is followed at the press, and the heart goes back when it is refused", async () => {
+  const asked = [], said = [];
+  let refuse = false, drawn = 0;
+  const ask = (a) => { asked.push(a.do); return a.do !== "podcasts" && refuse ? Promise.reject("no room") : Promise.resolve({ feeds: [] }); };
+  const heart = new Function("ask", "fail", "side", `let podcasts = [], lib = {}; const page = { isConnected: true }, whole = (l) => l, drawSide = side;
+    const sym = (label, icon, c, off, onclick, pressed) => ({ pressed, press: onclick });
+    ${cut("function followButton(")}
+    return followButton({ feed: "f", followed: false });`)(ask, (e) => said.push(e), () => { drawn++; });
+  heart.press();
+  assert.equal(heart.pressed, true, "at the press");
+  await settled();
+  assert.deepEqual([asked, drawn], [["podcastFollow", "podcasts"], 1]);
+  refuse = true;
+  heart.press();
+  assert.equal(heart.pressed, false);
+  await settled();
+  assert.deepEqual([heart.pressed, said], [true, ["no room"]]);
+});
+
+// where the names in the player lead, for what streams from a server or the Archive
+test("the player leads to a server's album and maker, and to an item of the Archive", () => {
+  const names = new Function(`const servers = [{ id: "v1" }]; ${cut("function names(")} return names;`)();
+  const album = { name: "Low Water", to: { kind: "serveralbum", id: "v1", album: "a" } };
+  assert.deepEqual(names({ podcast: { key: "v1\n2", show: "The Estuary" }, from: album }), { of: album, by: { name: "The Estuary", to: { kind: "server", id: "v1", query: "The Estuary" } } });
+  // the server was removed meanwhile: its maker leads nowhere
+  assert.equal(names({ podcast: { key: "v9\n2", show: "The Estuary" }, from: null }).by, null);
+  const item = { name: "Old reel", to: { kind: "archiveitem", id: "i1" } };
+  assert.deepEqual(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Radio" }, from: item }), { of: item, by: { name: "Radio", to: { kind: "archive", words: "Radio" } } });
+  assert.equal(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Old reel" }, from: item }).by, null, "an item without a maker is not named twice");
+});
+
+test("the sleep timer says how long is left, and what ends it", () => {
+  const code = readFileSync(new URL("../../app/web/screens/music/music.js", import.meta.url), "utf8");
+  const from = code.indexOf("const sleepName ="), name = new Function("status", `${code.slice(from, code.indexOf("\n};", from) + 3)}\nreturn sleepName();`);
+  assert.deepEqual([null, { sleep: null }, { sleep: { left: 29.2 * 60000 } }, { sleep: { left: 4000 } }, { sleep: { at: "album" } }].map((s) => name(s)),
+    ["Sleep timer", "Sleep timer", "Sleep timer: 30 minutes left", "Sleep timer: 1 minute left", "Sleep timer: end of the album"]);
+});
+
+test("the equalizer's presets are told from a curve of the person's own", () => {
+  const code = readFileSync(new URL("../../app/web/screens/music/settings.js", import.meta.url), "utf8");
+  const from = code.indexOf("const PRESETS ="), to = code.indexOf("\n", code.indexOf("const presetOf"));
+  const { PRESETS, presetOf } = new Function(`${code.slice(from, to).replace("export ", "")}\nreturn { PRESETS, presetOf };`)();
+  for (const [name, bands] of PRESETS) {
+    assert.equal(presetOf(bands), name);
+    assert.ok(bands.length === 10 && bands.every((b) => Math.abs(b) <= 120));
+  }
+  assert.equal(presetOf([0, 0, 0, 0, 45, 0, 0, 0, 0, 0]), "Your own");
 });

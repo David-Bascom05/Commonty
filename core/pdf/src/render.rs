@@ -260,18 +260,34 @@ struct R<'a> {
 impl Document {
     /// Draws `page` at `scale` pixels to the point (1.0 is 72 dpi): white paper and what the page paints
     pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap> {
-        Ok(self.drawn(page, scale, None, cancel)?.0)
+        Ok(self.drawn(page, scale, None, 255, cancel)?.0)
+    }
+
+    /// The same with no paper under it: what the page paints, and clear where it paints nothing
+    pub fn render_clear(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap> {
+        let mut on = self.drawn(page, scale, None, 255, cancel)?.0;
+        let dark = self.drawn(page, scale, None, 0, cancel)?.0;
+        // what is as light on black as on white covers all; paper that shines through is lighter by as much
+        for (w, b) in on.data.chunks_exact_mut(4).zip(dark.data.chunks_exact(4)) {
+            let through = (0..3).map(|k| w[k].saturating_sub(b[k])).min().unwrap_or(0);
+            let covers = 255 - i32::from(through);
+            for v in &mut w[..3] {
+                *v = if covers == 0 { 0 } else { ((i32::from(*v) - i32::from(through)) * 255 / covers).clamp(0, 255) as u8 };
+            }
+            w[3] = covers as u8;
+        }
+        Ok(on)
     }
 
     /// How large `page` draws each of its pictures at most, in points across and down the picture, by the offset of
     /// the picture's bytes in the file
     pub fn picture_sizes(&self, page: &Page, cancel: &Cancel) -> Result<Sizes> {
         const SCALE: f64 = 0.25;
-        let sizes = self.drawn(page, SCALE, Some(HashMap::new()), cancel)?.1.unwrap_or_default();
+        let sizes = self.drawn(page, SCALE, Some(HashMap::new()), 255, cancel)?.1.unwrap_or_default();
         Ok(sizes.into_iter().map(|(at, (w, h))| (at, (w / SCALE, h / SCALE))).collect())
     }
 
-    fn drawn(&self, page: &Page, scale: f64, sizes: Option<Sizes>, cancel: &Cancel) -> Result<(Bitmap, Option<Sizes>)> {
+    fn drawn(&self, page: &Page, scale: f64, sizes: Option<Sizes>, paper: u8, cancel: &Cancel) -> Result<(Bitmap, Option<Sizes>)> {
         // one page takes `Limits::page_ms` at most, whoever asks
         let cancel = &cancel.within(self.limits().page_ms);
         let (w, h) = page.size();
@@ -281,7 +297,10 @@ impl Document {
         if pw > 1e6 || ph > 1e6 {
             return Err(Error::Limit("the bitmap of a page"));
         }
-        let bm = Bitmap::new(pw as usize, ph as usize, lim)?;
+        let mut bm = Bitmap::new(pw as usize, ph as usize, lim)?;
+        if paper != 255 {
+            bm.data.chunks_exact_mut(4).for_each(|dot| dot[..3].fill(paper));
+        }
         // the matrix from user space to the bitmap: where the origin and the two unit steps go
         let (o, ux, uy) = (page.to_view(0.0, 0.0), page.to_view(1.0, 0.0), page.to_view(0.0, 1.0));
         let base = Mat([(ux.0 - o.0) * scale, (ux.1 - o.1) * scale, (uy.0 - o.0) * scale, (uy.1 - o.1) * scale, o.0 * scale, o.1 * scale]);

@@ -11,6 +11,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { Camera, FIELD, angles } from "./camera.js";
 import { FACES, drawCube, found } from "./cube.js";
 
@@ -374,7 +375,7 @@ export function view3d({ gone, turned }) {
     stir();
   }
   let half = [1, 1, 1], fitted = true;
-  const seen = new ResizeObserver(sized);
+  const seen = watchSizes(sized);
   seen.observe(canvas);
 
   const go = (to) => {

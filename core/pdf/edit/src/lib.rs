@@ -61,7 +61,7 @@ pub use lighter::{lighter, Detail};
 pub use linked::{link, Linked, LEAST_LINK};
 pub use lock::{lock, unlock, MOST_PASSWORD, SEAL_RANDOM};
 pub use made::{make, Letters, Made, Making, Of, LEAST_FIELD, SIZES};
-pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
+pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Kept, Mark, Shape, Stamped, Stays, Word, BOLD, FRAME};
 pub use mended::{is_damaged, mended, Lost};
 pub use parted::{parted, Part};
 pub use photo::{pictured, Photo, MOST_FILE};
