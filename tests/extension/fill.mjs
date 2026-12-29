@@ -748,6 +748,54 @@ test("opened_and_filled_only_where_it_is_saved", async () => {
   assert.deepEqual([await values(hand), seen], [["", ""], []]);
 });
 
+test("a password pasted on another site", async () => {
+  await freshCounts();
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const paste = async (p, text, sel = "#p") => {
+    await p.bringToFront(); await p.focus(sel); // the clipboard is for a page that has the focus
+    await p.evaluate((t) => navigator.clipboard.writeText(t), text);
+    await p.keyboard.press("ControlOrMeta+v");
+  };
+  const asked = () => seen.filter((l) => l.startsWith("elsewhere"));
+  const none = async (p, why) => { await wait(500); assert.ok(!p.frames().some((f) => f.url().includes("keep.html")), why); };
+  seen = [];
+  const p = await visit("/", "evil.test");
+  await paste(p, "made-up-bank");
+  let bar = await barUp(p);
+  assert.deepEqual(await bar.locator("p").allTextContents(), ["This password is saved for bank.test (Bank).", "This page is evil.test."]);
+  assert.ok(!(await bar.content()).includes("made-up-bank"), "the password is not in it");
+  await shot(p, "pasted", 580);
+  assert.deepEqual(await values(p), ["", "made-up-bank"], "the page's own until the press");
+  await wait(400); await bar.locator(".go").click();
+  await until(async () => (await values(p))[1] === "", "taken out");
+  assert.match(await bar.locator("p").textContent(), /^Taken out/);
+  await bar.locator("button").click(); await none(p, "closed");
+  // left as it is
+  await paste(p, "made-up-bank"); bar = await barUp(p); await wait(400);
+  await bar.locator("button", { hasText: "Leave it" }).click(); await none(p, "left");
+  assert.equal((await values(p))[1], "made-up-bank");
+  // its own site, one kept nowhere, one that asks for the PIN: no word; in another field, or by a script: not even asked
+  await p.goto("https://library.test/"); await paste(p, "made-up-ana"); await none(p, "its own site");
+  await p.goto("https://evil.test/"); await paste(p, "made-up-nowhere"); await none(p, "kept nowhere");
+  await paste(p, "made-up-safe"); await none(p, "one that asks for the PIN");
+  const before = asked().length;
+  await paste(p, "made-up-bank", "#u");
+  await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "made-up-bank"); document.querySelector("#p").dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, composed: true })); });
+  await none(p, "not a person's paste of a password");
+  assert.equal(asked().length, before);
+  assert.ok(!seen.some((l) => l.includes("made-up")), "nor is a password told to anyone but the app");
+  // locked: nothing comes up of it
+  await say("lock"); await paste(p, "made-up-bank"); await none(p, "locked"); assert.ok(!seen.includes("unlock window")); await say("unlock");
+  // turned off in the settings
+  const pop = await popupOver(p); await pop.click("#settings"); await until(() => pop.locator("#kinds input[value=paste]").isChecked()); await pop.locator("#kinds input[value=paste]").uncheck();
+  const w = ctx.serviceWorkers()[0];
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => s.notKinds?.includes("paste"))), "kept");
+  const now = asked().length;
+  await paste(p, "made-up-bank"); await none(p, "turned off"); assert.equal(asked().length, now);
+  await w.evaluate(() => chrome.storage.local.remove("notKinds"));
+  await pop.close(); await p.close();
+});
+
 test("a code's QR picture, from the popup", async () => {
   await freshCounts();
   const add = (pop) => pop.locator(".login", { hasText: "family" }).locator(".parts button", { hasText: "Add a code from this page" });

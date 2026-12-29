@@ -308,6 +308,28 @@ pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String> {
     }
 }
 
+/// The login that a password pasted on `page` is kept for, where that is
+/// another site: its name and its site, for a warning. None where a login of
+/// this site has it too. One that asks for the PIN is never compared, as in
+/// `known`, nor is a password so short that many have it
+pub fn elsewhere<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, password: &str) -> Option<Value> {
+    if password.chars().count() < 8 {
+        return None;
+    }
+    // whose site it is, whatever the way there: http is another matter
+    let plain = |s: &Site| Site { https: true, host: s.host.clone(), port: 443 };
+    let here = plain(page);
+    let mut other = None;
+    for r in items.filter(|r| r["type"] == 1 && r["deletedDate"].is_null() && !asks(r) && r["login"]["password"] == password) {
+        let sites: Vec<Site> = r["login"]["uris"].as_array().into_iter().flatten().filter_map(|u| Site::saved(u["uri"].as_str()?)).collect();
+        if sites.iter().any(|s| plain(s).fits(&here).is_some()) {
+            return None;
+        }
+        other = other.or(sites.first().map(|s| json!({ "name": name(r), "site": s.host })));
+    }
+    other
+}
+
 /// What a login just sent on `page` is to the vault, for the question to save
 /// it: `same` (there already, or not to be changed from outside: nothing is
 /// asked), `new`, or `changed` with the logins it may be the new password of.
@@ -456,6 +478,30 @@ mod tests {
         for r in [has, made("a", "ana", "one", json!({ "reprompt": 1 })), made("a", "ana", "one", json!({ "deletedDate": "2026-01-01T00:00:00.000Z" }))] {
             assert!(with_codes(&r, &at("https://shop.example"), "k").is_err());
         }
+    }
+
+    #[test]
+    fn a_password_of_another_site_is_known_by_that_site() {
+        let items = [
+            made("a", "ana", "made-up-shop", json!({})),
+            made("p", "pia", "made-up-pin", json!({ "reprompt": 1 })),
+            made("t", "tom", "made-up-gone", json!({ "deletedDate": "2026-01-01T00:00:00.000Z" })),
+            made("s", "sol", "short", json!({})),
+            made("w", "wil", "made-up-none", json!({ "login": { "username": "wil", "password": "made-up-none", "uris": null } })),
+        ];
+        let at = |o: &str, p: &str| elsewhere(items.iter(), &Site::origin(o).unwrap(), p);
+        for o in ["https://evil.example", "https://shop.example.evil.example", "http://shop-example.test"] {
+            assert_eq!(at(o, "made-up-shop"), Some(json!({ "name": "Shop", "site": "shop.example" })), "{o}");
+        }
+        for o in ["https://shop.example", "https://login.shop.example", "http://shop.example"] {
+            assert_eq!(at(o, "made-up-shop"), None, "{o}");
+        }
+        for p in ["made-up-pin", "made-up-gone", "short", "made-up-none", "made-up-sho", "made-up-shop ", ""] {
+            assert_eq!(at("https://evil.example", p), None, "{p:?}");
+        }
+        // used on both: this is one of its sites
+        let both = [items[0].clone(), { let mut r = items[0].clone(); r["login"]["uris"] = json!([{ "uri": "https://evil.example" }]); r }];
+        assert_eq!(elsewhere(both.iter(), &Site::origin("https://evil.example").unwrap(), "made-up-shop"), None);
     }
 
     // whatever is sent as the password, the answer is the same: nobody can

@@ -259,6 +259,7 @@ crate::fit: pub const FOUND: usize
 crate::fit: pub fn asks(r: &Value) -> bool
 crate::fit: pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String>
 crate::fit: pub fn code(r: &Value, page: &Site, sure: bool, proved: bool, secs: u64) -> Result<Value, String>
+crate::fit: pub fn elsewhere<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, password: &str) -> Option<Value>
 crate::fit: pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, text: &str) -> Vec<Value>
 crate::fit: pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value
 crate::fit: pub fn has_code(r: &Value, page: &Site, sure: bool) -> Result<(), String>
@@ -457,6 +458,7 @@ crate::rush: impl Rush :: pub fn found<'a>(&mut self, now: Instant, ids: impl It
 crate::rush: impl Rush :: pub fn given(&mut self, now: Instant, id: &str, host: &str)
 crate::rush: impl Rush :: pub fn login(&mut self, now: Instant, id: &str) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn may_ask(&mut self, now: Instant, host: &str) -> Result<(), String>
+crate::rush: impl Rush :: pub fn paste(&mut self, now: Instant) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn refuse(&mut self, now: Instant, host: &str)
 crate::rush: impl Rush :: pub fn site(&mut self, now: Instant, host: &str) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn take(&mut self, now: Instant, id: &str, host: &str, what: &str) -> bool

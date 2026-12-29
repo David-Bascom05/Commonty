@@ -46,6 +46,10 @@ fn a_browsers_request_is_one_site_and_one_login() {
             assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
         }
     }
+    assert!(!parse(json!({ "do": "passwords.elsewhere", "origin": "https://example.com", "password": "made-up-one" })).unwrap().writes());
+    for (origin, password) in [("null", "made-up-one"), ("https://example.com", ""), ("https://example.com", &*"x".repeat(1001))] {
+        assert!(parse(json!({ "do": "passwords.elsewhere", "origin": origin, "password": password })).is_err());
+    }
     let picture = |wide: u32, high: u32, dots: usize| json!({ "do": "passwords.picture", "origin": "https://example.com", "id": "a", "wide": wide, "high": high, "dots": "A".repeat(dots) });
     assert!(!parse(picture(21, 21, 84)).unwrap().writes());
     let mut keep = picture(1024, 1024, 174_764);

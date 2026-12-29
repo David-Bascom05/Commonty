@@ -62,6 +62,7 @@ impl Backend for StandIn {
             Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
+            Request::PasswordsElsewhere { origin, password } => json!({ "do": "elsewhere", "origin": origin, "password": password }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
             Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
@@ -248,6 +249,10 @@ impl StandIn {
                 println!("signed {}", page.host);
                 Ok(v)
             }
+            Some("elsewhere") => match asked.site(now, &page.host).and_then(|()| asked.paste(now)) {
+                Err(h) => rush::say(h),
+                Ok(()) => Ok(json!({ "of": fit::elsewhere(items.iter(), &page, a["password"].as_str().unwrap_or_default()) })),
+            },
             Some("known") => match asked.site(now, &page.host).and_then(|()| asked.compare(now, &page.host)) {
                 Err(h) => rush::say(h),
                 Ok(()) => {
