@@ -182,6 +182,16 @@ impl Folder {
         folders.iter().rev().try_for_each(|d| sync(d))
     }
 
+    /// What a plain file holds once it is on the disk, as its hash
+    pub fn settled(&self, rel: &str) -> std::io::Result<[u8; 32]> {
+        use sha2::Digest;
+        let mut f = self.open_file(rel, false)?;
+        f.sync_all()?;
+        let mut sum = sha2::Sha256::new();
+        std::io::copy(&mut f, &mut sum)?;
+        Ok(sum.finalize().into())
+    }
+
     pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
         #[cfg(test)]
         note("renamed", from);

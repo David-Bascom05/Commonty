@@ -1,7 +1,7 @@
 # commonty-games-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Debug, Deserialize)] pub enum Verb
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, offset: u64 }
-crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool, sha256: String}
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Rebuild
@@ -44,6 +44,7 @@ crate: pub fn say_ports(host: &Mutex<Host>, catalogue: &Catalogue) -> Vec<String
 crate: pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
 crate: pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record>
 crate: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
+crate: pub fn take_world(catalogue: &Catalogue, c: &Config, r: &Record, within: Duration) -> Result<(), String>
 crate: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
 crate: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
 crate: pub fn wakeable(r: &Record) -> Result<(), String>

@@ -408,7 +408,7 @@ mod tests {
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect();
-        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 900 };
+        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 900, purpose: Default::default() };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         Server::new(spec, layout).unwrap()
     }
@@ -486,7 +486,7 @@ mod tests {
             let mut game = commonty_games_core::catalogue::bundled().game("project-zomboid").unwrap().clone();
             // the game itself: says its name, and makes that world if it is not there
             game.recipe.startup = "echo \"plays {{SERVER_NAME}}\"; mkdir -p \".cache/Saves/Multiplayer/{{SERVER_NAME}}\"; echo m >> \".cache/Saves/Multiplayer/{{SERVER_NAME}}/map.bin\"; echo SERVER STARTED; read quit".into();
-            let spec = Spec { game, env: [("SERVER_NAME".to_string(), given.to_string())].into(), update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
+            let spec = Spec { game, env: [("SERVER_NAME".to_string(), given.to_string())].into(), update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600, purpose: Default::default() };
             Server::new(spec, Layout { state: tmp.path().join(format!("{dir}-state")), server: tmp.path().join(dir), wrap: vec![], xvfb: None }).unwrap()
         };
         let said = |s: &Server, line: &str| s.console.since(0).0.iter().any(|(_, l)| l == line);

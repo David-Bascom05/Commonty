@@ -31,6 +31,19 @@ pub struct Spec {
     pub memory_mib: u32,
     pub auto_stop: AutoStop,
     pub backup_every_secs: u64,
+    pub purpose: Purpose,
+}
+
+/// What the VM is up for. A runner of before this plays, whatever it is told
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    #[default]
+    Play,
+    /// from another box: the game installed and kept off, its world put in
+    Arrive,
+    /// to another box: the game kept off, its world taken out
+    Leave,
 }
 
 /// A spec as it is written for a runner of any release. A runner refuses a
@@ -51,6 +64,12 @@ struct Told {
     auto_stop: AutoStop,
     #[serde(default = "backup_every")]
     backup_every_secs: u64,
+    #[serde(default, skip_serializing_if = "is_play")]
+    purpose: Purpose,
+}
+
+fn is_play(p: &Purpose) -> bool {
+    *p == Purpose::Play
 }
 
 /// A game's mods as the runners of 0.46 to 0.48 know them
@@ -74,7 +93,7 @@ impl From<Spec> for Told {
     fn from(s: Spec) -> Told {
         let mods = s.game.mods.as_ref().and_then(|m| serde_json::to_value(m).ok());
         let game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
-        Told { game, mods, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs }
+        Told { game, mods, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs, purpose: s.purpose }
     }
 }
 
@@ -88,7 +107,7 @@ impl From<Told> for Spec {
                 game.mods = None;
             }
         }
-        Spec { game, env: t.env, update_on_start: t.update_on_start, memory_mib: t.memory_mib, auto_stop: t.auto_stop, backup_every_secs: t.backup_every_secs }
+        Spec { game, env: t.env, update_on_start: t.update_on_start, memory_mib: t.memory_mib, auto_stop: t.auto_stop, backup_every_secs: t.backup_every_secs, purpose: t.purpose }
     }
 }
 
@@ -243,6 +262,7 @@ pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec,
             after_secs: s.auto_stop_after_secs.unwrap_or(auto.after_secs),
         },
         backup_every_secs: s.backup_every_secs.unwrap_or(every),
+        purpose: Purpose::Play,
         game,
     })
 }
@@ -426,7 +446,7 @@ mod tests {
     fn a_spec_is_read_back_as_it_was_and_mods_of_a_later_release_cost_only_the_mods() {
         let c = bundled();
         for g in &c.games {
-            let s = Spec { game: g.clone(), env: Env::new(), update_on_start: true, memory_mib: 4096, auto_stop: AutoStop::default(), backup_every_secs: 900 };
+            let s = Spec { game: g.clone(), env: Env::new(), update_on_start: true, memory_mib: 4096, auto_stop: AutoStop::default(), backup_every_secs: 900, purpose: Purpose::Leave };
             let v = serde_json::to_value(&s).unwrap();
             assert_eq!(serde_json::from_value::<Spec>(v.clone()).unwrap(), s, "{}", g.id);
             for later in [json!({"source": "a-later-site"}), json!({"source": "files", "folder": "../out"}), json!(7)] {

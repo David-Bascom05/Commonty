@@ -186,6 +186,16 @@ pub struct Kept {
     /// else succeeds meanwhile)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resize_failed: bool,
+    /// a game server on its way to another box (moves.rs): `box_id` stays its
+    /// home, where it is off, until the new box has the whole world
+    #[serde(skip)]
+    pub moving: Option<crate::moves::Move>,
+    /// a move of it ended: its box is told to let it start again
+    #[serde(skip)]
+    pub staying: bool,
+    /// why its last move ended, until the next one or a start
+    #[serde(skip)]
+    pub move_failed: String,
 }
 
 /// What a resize replaced
@@ -204,6 +214,16 @@ impl Kept {
         match self.resizing {
             Some(b) => Res { cpu_millis: self.res.cpu_millis.max(b.res.cpu_millis), memory: self.res.memory.max(b.res.memory) },
             None => self.res,
+        }
+    }
+
+    /// The box whose room it holds, and whether that is its owner's own: its
+    /// home while it runs, the new one from the moment it moves
+    pub fn holds(&self) -> Option<(u64, bool)> {
+        match &self.moving {
+            _ if self.trashed != 0 => None,
+            Some(m) => Some((m.to, m.to_ours)),
+            None => self.running.then_some((self.box_id, self.ours)),
         }
     }
 }
@@ -279,6 +299,7 @@ pub struct Counted {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "crate::moves::Stored", into = "crate::moves::Stored")]
 pub struct Computers {
     /// by id
     pub kept: BTreeMap<String, Kept>,
@@ -299,6 +320,12 @@ pub struct Computers {
     /// in the users log and when this controller first saw it
     #[serde(default)]
     pub closed_seen: BTreeMap<String, (u64, u64)>,
+    /// what boxes hold of game servers whose home they are not, by server
+    /// and box (moves.rs)
+    pub left: BTreeMap<String, crate::moves::Left>,
+    /// addresses a move gave or took back since the engine last looked
+    #[serde(skip)]
+    pub placing: Vec<crate::moves::Placing>,
 }
 
 /// A box as placement sees it
@@ -546,14 +573,14 @@ impl Computers {
 
     /// What runs on each box that has a computer running
     pub(crate) fn held_by_box(&self) -> std::collections::BTreeMap<u64, Res> {
-        self.kept.values().filter(|k| k.running && k.trashed == 0).map(|k| (k.box_id, self.running_on(k.box_id))).collect()
+        self.kept.values().filter_map(|k| k.holds()).map(|(b, _)| (b, self.running_on(b))).collect()
     }
 
     /// What runs on a box now (the member's word), the QEMU's own included
     pub(crate) fn running_on(&self, box_id: u64) -> Res {
         self.kept
             .values()
-            .filter(|k| k.box_id == box_id && k.running && k.trashed == 0)
+            .filter(|k| k.holds().is_some_and(|(b, _)| b == box_id))
             .fold(Res::default(), |r, k| r.add(Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD }))
     }
 
@@ -738,6 +765,9 @@ impl Computers {
                 invites_seen: 0,
                 resizing: None,
                 resize_failed: false,
+                moving: None,
+                staying: false,
+                move_failed: String::new(),
             },
         );
         Ok(())
@@ -746,6 +776,9 @@ impl Computers {
     /// The order waiting for this computer that its box has not answered
     /// yet, if any: what the member's page shows as under way
     pub fn pending(&self, id: &str, k: &Kept) -> Option<String> {
+        if k.moving.is_some() {
+            return Some("move".into());
+        }
         let orders = self.boxes.get(&k.box_id.to_string())?;
         orders.waiting.iter().find_map(|w| {
             let v: serde_json::Value = serde_json::from_str(&w.order).ok()?;
@@ -763,15 +796,21 @@ impl Computers {
         if done.len() > MOST_DONE {
             return Err(format!("at most {MOST_DONE} outcomes at once"));
         }
-        let Some(orders) = self.boxes.get_mut(&box_id.to_string()) else { return Ok(false) };
         let mut changed = false;
         for d in done {
+            let Some(orders) = self.boxes.get_mut(&box_id.to_string()) else { return Ok(false) };
             let Some(at) = orders.waiting.iter().position(|w| w.seq == d.seq) else { continue };
             let w = orders.waiting.remove(at);
             changed = true;
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&w.order) else { continue };
             let what = v["do"].as_str().unwrap_or_default();
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
+            // a later order for it is on its way
+            let more = orders.waiting.iter().any(|w| w.order.contains(&format!("\"{id}\"")));
+            if self.move_heard(box_id, id, what, d, more) {
+                continue;
+            }
+            let Some(orders) = self.boxes.get(&box_id.to_string()) else { break };
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
             match &d.error {
                 None if what == "purge" => {
@@ -791,8 +830,7 @@ impl Computers {
                         k.closing_confirmed = true;
                     }
                     // its box runs it now, unless a later order is on its way
-                    let later = orders.waiting.iter().any(|w| w.order.contains(&format!("\"{id}\"")));
-                    if what == "start" && !later {
+                    if what == "start" && !more {
                         k.running = true;
                     }
                 }
@@ -870,6 +908,16 @@ impl Computers {
         if k.purging {
             return Err("that computer is being purged".into());
         }
+        if k.moving.is_some() {
+            return Err("that server is moving to another box".into());
+        }
+        if k.staying && matches!(what, "start" | "restart") && !self.waiting(&k, id, "stay", None) {
+            self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "stay", "id": id }), now)?;
+        }
+        if what == "purge" {
+            // what it left on other boxes goes with it
+            self.purge_left(|l| l.server == id, now);
+        }
         let in_trash = k.trashed != 0;
         let (running, trashed, purging) = match what {
             "start" | "stop" | "delete" | "restart" | "rebuild" if in_trash => return Err("that computer is in Trash".into()),
@@ -910,7 +958,7 @@ impl Computers {
         if !k.unmade || what == "purge" {
             self.push(k.box_id, &k.box_key, serde_json::json!({ "do": what, "id": id }), now)?;
         }
-        let k = Kept { running, trashed, purging, ..k };
+        let k = Kept { running, trashed, purging, move_failed: String::new(), ..k };
         self.kept.insert(id.to_string(), k.clone());
         Ok(k)
     }
@@ -941,6 +989,7 @@ impl Computers {
         }
         let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && !k.closing_confirmed && !k.purging).map(|(id, _)| id.clone()).collect();
         for id in ids {
+            self.end_move(&id, "", now);
             let k = self.kept[&id].clone();
             if self.waiting(&k, &id, "delete", Some("closing")) {
                 continue;
@@ -983,6 +1032,7 @@ impl Computers {
         if now < seen.saturating_add(commonty_accounts_worker::closing::CLOSE_SECONDS) {
             return 0;
         }
+        self.purge_left(|l| l.owner == owner_hex, now);
         let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && k.closing_confirmed).map(|(id, _)| id.clone()).collect();
         let mut sent = 0;
         for id in ids {
@@ -1005,8 +1055,10 @@ impl Computers {
     pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize {
         let owner_hex = hex::encode(owner);
         let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex).map(|(id, _)| id.clone()).collect();
+        self.purge_left(|l| l.owner == owner_hex, now);
         let mut sent = 0;
         for id in ids {
+            self.end_move(&id, "", now);
             let k = self.kept[&id].clone();
             if self.waiting(&k, &id, "purge", None) {
                 continue;
@@ -1056,17 +1108,18 @@ impl Computers {
     /// Computers on a box out of placement stay kept (its owner may bring it
     /// back); orders past waiting go
     pub fn forget(&mut self, now: u64) {
-        let kept = &self.kept;
+        let (kept, left) = (&self.kept, &self.left);
         for (b, o) in self.boxes.iter_mut() {
             o.waiting.retain(|w| w.live(now));
-            // a stop that waits for good goes once its server is no longer
-            // kept on that box (purged, or never made there)
+            // an order that waits for good goes once its server is no longer
+            // kept on that box (purged, or never made there), nor has left
+            // anything there
             o.waiting.retain(|w| {
                 !w.durable
                     || serde_json::from_str::<serde_json::Value>(&w.order)
                         .ok()
                         .and_then(|v| v["id"].as_str().map(String::from))
-                        .is_some_and(|id| kept.get(&id).is_some_and(|k| k.box_id.to_string() == *b))
+                        .is_some_and(|id| kept.get(&id).is_some_and(|k| k.box_id.to_string() == *b) || left.contains_key(&format!("{id}/{b}")))
             });
         }
         self.settle_resizes(now);

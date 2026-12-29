@@ -194,7 +194,10 @@ MAY = {
     "core/cli/src/shared/release.rs": {OWN: "download"},
     "core/cli/src/shared/releaselog.rs": {OWN: "append"},
     "core/cli/src/shared/rollout.rs": {SPENT: "save"},
-    "core/compute/box/src/games.rs": {OWN: "forget"},
+    "core/compute/box/src/games.rs": {
+        OWN: "forget",
+        "the copy of a world whose own disk is here and starts now, or is copied out anew": "forget_copy",
+    },
     "core/compute/box/src/host.rs": {
         OWN: "backing create halt replace_file seed",
         ASKED: "rebuild",

@@ -646,6 +646,27 @@ pub struct Restored {
 /// files come back only where they are missing now: a roll back takes none
 /// away and changes none. The server must be stopped.
 pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Restored> {
+    put_in(game, env, server, saves, n, false).map(|(r, _)| r)
+}
+
+/// `restore` on a server made anew on another box: the save's settings files
+/// take the place of the install's own, what the install laid in the world's
+/// folders goes, and every file put in is read back from the disk. An error
+/// unless each is what the save holds
+pub fn restore_whole(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
+    let (_, files) = put_in(game, env, server, saves, n, true)?;
+    // the runner writes that one anew
+    let mark = named_worlds(game).map(|n| n.mark);
+    for rel in files.iter().filter(|f| Some(f.as_str()) != mark) {
+        if server.settled(rel)? != saves.settled(&format!("{}/{rel}", dir_of(n)))? {
+            return Err(invalid(&format!("{rel} is not on the disk as it came")));
+        }
+    }
+    Ok(files.len())
+}
+
+// the files put in, too, by their paths in the server's folder
+fn put_in(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<(Restored, Vec<String>)> {
     // before anything goes
     can_restore(game, env, saves, n)?;
     fits(game, server, saves, n)?;
@@ -659,7 +680,7 @@ pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) 
     let mut aside = Vec::new();
     for w in &game.world {
         let own = |f: &(String, u64)| named_worlds(game).is_none_or(|n| f.0 != n.mark);
-        if !had && server.files_under(w)?.iter().any(own) {
+        if !anew && !had && server.files_under(w)?.iter().any(own) {
             let free = (1..).map(|i| format!("{w}.before-{i}")).find(|p| !server.exists(p)).expect("a free name");
             server.rename(w, &free)?;
             aside.push(free);
@@ -667,15 +688,15 @@ pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) 
             server.remove(w)?;
         }
     }
-    let mut count = 0;
+    let mut put = Vec::new();
     for (path, _) in &files {
         let world = game.world.iter().any(|w| within(path, w));
-        let beside = of_mods.contains(path) || (!game.world.is_empty() && settings(game).any(|s| s == path) && server.exists(path));
+        let beside = of_mods.contains(path) || (!anew && !game.world.is_empty() && settings(game).any(|s| s == path) && server.exists(path));
         if (beside && !world) || path == LEFT_OUT {
             continue;
         }
         saves.copy_to(&format!("{dir}/{path}"), server, path)?;
-        count += 1;
+        put.push(path.clone());
     }
     if let Some(m) = &game.mods {
         mods::put_back(server, m, &saved)?;
@@ -683,13 +704,32 @@ pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) 
     if let (Some(named), Some(name)) = (named_worlds(game), plays) {
         server.write(named.mark, name.as_bytes())?;
     }
-    Ok(Restored { files: count, aside })
+    Ok((Restored { files: put.len(), aside }, put))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use commonty_games_core::catalogue::{bundled, ModSource};
+
+    // on another box the install has laid its own settings file already: the
+    // server's own takes its place there, and in no roll back
+    #[test]
+    fn a_moved_server_keeps_its_settings_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("minecraft").unwrap().clone();
+        server.write("world/level.dat", b"v1").unwrap();
+        server.write("server.properties", b"motd=theirs").unwrap();
+        save(&game, &server, &saves, 1).unwrap();
+        let there = Folder::open(&tmp.path().join("there")).unwrap();
+        there.write("server.properties", b"motd=new").unwrap();
+        restore(&game, &Env::new(), &there, &saves, 1).unwrap();
+        assert_eq!(there.read("server.properties").unwrap(), b"motd=new");
+        assert_eq!(restore_whole(&game, &Env::new(), &there, &saves, 1).unwrap(), 2);
+        assert_eq!(there.read("server.properties").unwrap(), b"motd=theirs");
+    }
 
     #[test]
     fn save_and_roll_back() {

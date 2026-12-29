@@ -163,7 +163,7 @@ mod tests {
         // the game's own port stays (a spec's game is checked); the
         // environment's 0 keeps the stand-in from looking for it bound
         let env = [("SERVER_PORT".to_string(), "0".to_string())].into_iter().collect();
-        Spec { game, env, update_on_start: false, memory_mib: 512, auto_stop: Default::default(), backup_every_secs: 900 }
+        Spec { game, env, update_on_start: false, memory_mib: 512, auto_stop: Default::default(), backup_every_secs: 900, purpose: Default::default() }
     }
 
     fn layout(dir: &std::path::Path) -> Layout {

@@ -73,6 +73,7 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
         "address": format!("{name}.david.internal"), "thing": commonty_accounts_guests::game_thing(&ME, name),
         "chipIns": [{ "account": hex::encode(ANA), "cpuMillis": 0, "memory": 2048u64 << 20 }],
         "chipped": { "cpuMillis": 0, "memory": 2048u64 << 20 },
+        "moving": null, "moveFailed": "", "left": [], "move": { "box": "attic", "ours": true },
     })
 }
 
@@ -185,6 +186,27 @@ pub fn set(value: &Value) {
         // servers made elsewhere, on the list now: the app asks for it once a minute
         games_of_walk().list_heard(&Stand, Stand.controller("games", &Value::Null));
     }
+    // Midgard's new box has its world (`gamesMoved`)
+    if value["gamesMoved"] == true {
+        if let Some(e) = world().games.iter_mut().find(|g| g["name"] == "midgard") {
+            (e["moving"], e["running"], e["box"], e["move"]) = (Value::Null, json!(true), json!("attic"), json!({ "no": "no other box can take it yet" }));
+            e["left"] = json!([{ "box": "home1", "since": crate::device::now(), "started": true }]);
+        }
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.vm = true; }
+        games_of_walk().list_heard(&Stand, Stand.controller("games", &Value::Null));
+    }
+    // its box cannot be reached, by the controller either; found again, the
+    // server made meanwhile goes (`gamesGone`)
+    if let Some(gone) = value["gamesGone"].as_bool() {
+        MUTE.store(gone, Ordering::SeqCst);
+        let mut w = world();
+        for e in w.games.iter_mut().filter(|g| g["name"] == "midgard") {
+            e["move"] = if gone { json!({ "no": "its box cannot be reached, so it stays there" }) } else { json!({ "box": "home1", "ours": true }) };
+        }
+        if !gone { w.games.retain(|g| g["made"] != true); }
+        drop(w);
+        games_of_walk().list_heard(&Stand, Stand.controller("games", &Value::Null));
+    }
     // a mod's file dropped on the window (`gamesDrop`)
     if let Some(name) = value["gamesDrop"].as_str() {
         let at = std::env::temp_dir().join(name);
@@ -258,6 +280,7 @@ impl Source for Stand {
                 let game = p["game"].as_str().unwrap_or_default();
                 let mut e = entry(id, name, game, p["memory"].as_u64().unwrap_or(0) >> 20);
                 e["chipIns"] = json!([]);
+                e["made"] = json!(MUTE.load(Ordering::SeqCst));
                 e["chipped"] = json!({ "cpuMillis": 0, "memory": 0 });
                 w.games.push(e.clone());
                 let mut s = server(game, &[], vec![]);
@@ -284,6 +307,11 @@ impl Source for Stand {
                         e["trashed"] = json!(0);
                     }
                     "stop" => e["running"] = json!(false),
+                    "move" => {
+                        e["running"] = json!(false);
+                        e["moving"] = json!({ "step": "filling", "since": 1, "box": "attic", "boxKey": hex::encode(HOME), "ours": true, "node": format!("arriving.{}.david", e["name"].as_str().unwrap_or_default()) });
+                    }
+                    "move-stay" => e["moving"] = Value::Null,
                     "delete" => {
                         e["running"] = json!(false);
                         e["trashed"] = json!(1);
@@ -320,6 +348,10 @@ impl Source for Stand {
         }
         let mut w = world();
         let node = ask["node"].as_str().unwrap_or_default().to_string();
+        // where a server moves to, its game still on its way there
+        if node.starts_with("arriving.") {
+            return Ok(json!({ "vm": true, "spec": true, "status": { "status": "installing" }, "arrival": "installing", "arrived": false }));
+        }
         // the box's own rule for who may ask what
         if node == "craft.sam" {
             let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
@@ -356,7 +388,8 @@ impl Source for Stand {
                     s.plan = Some(v["plan"].clone());
                     Ok(json!(s.plan))
                 }
-                Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": if node == "county.david" { 3_200_000_000u64 } else { 14 }, "files": 1 }] })),
+                Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": if node == "county.david" { 3_200_000_000u64 } else { 14 }, "files": 1,
+                    "final": !s.vm, "sha256": "d7b525882843eae716519f1daeb7644db26c8072b7e6c170897a37eff969d43b" }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
                 Some("rebuild") if s.old => {
                     s.old = false;

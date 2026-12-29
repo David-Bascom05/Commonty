@@ -200,7 +200,9 @@ fn restore(host: &Mutex<Host>, tries: u32, first: Duration) -> u32 {
 fn serve(path: &str) -> Result<String, String> {
     let c = config(path)?;
     let sock = c.run.join("orders.sock");
-    let host = Arc::new(Mutex::new(Host::open(c)?));
+    let catalogue = Games::default().catalogue;
+    let take: commonty_compute_box::host::TakeFn = Arc::new(move |c, r, within| games::take_world(&catalogue, c, r, within));
+    let host = Arc::new(Mutex::new(Host::open(c)?.with_take(take)));
     // what the owners left running runs again, beside the orders
     let again = host.clone();
     std::thread::spawn(move || {
