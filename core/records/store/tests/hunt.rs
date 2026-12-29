@@ -6099,3 +6099,61 @@ fn what_two_other_selves_sent_to_a_box_each_outlasts_a_folder_put_back() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A log is closed under the new keys, unheard by its writer. The others go on
+/// from the first checkpoint that writer settled, which counts its play; the
+/// writer has settled a second by then. With the keys it goes on in a new log:
+/// the play is not added to the one that counts already
+#[test]
+fn a_play_under_an_earlier_checkpoint_of_its_own_is_counted_once() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let song = [7; 16];
+        let play = |db: &mut Db| db.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        let (mut a, mut e) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("e"), 14, 1));
+        sync(&mut a, &boxes, days(0));
+        for n in [0, 60, 120, 190] {
+            sync(&mut e, &boxes, days(n));
+        }
+        play(&mut a);
+        a.checkpoint(&boxes).unwrap();
+        if on(0) {
+            sync(&mut a, &boxes, days(190));
+        }
+        let first = a.store().unwrap().replica.settled().map(|c| c.frontier.values().map(|h| h.count).sum::<u64>());
+        assert_eq!(first, Some(1), "the first checkpoint counts the play");
+        // and settles one of its own on that
+        for _ in 0..if on(1) { 2 } else { 3 } {
+            e.checkpoint(&boxes).unwrap();
+        }
+        if on(2) {
+            add(&mut a, "a note");
+        }
+        a.checkpoint(&boxes).unwrap();
+        sync(&mut a, &boxes, days(190));
+        if on(3) {
+            play(&mut a);
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..4 {
+            let mut all = [&mut a, &mut e];
+            if on(4) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(191));
+            }
+        }
+        let (want, shown) = (1 + u64::from(on(3)), [&a, &e].map(|db| db.total(&T, song, PLAYS)));
+        if shown != [want; 2] && a.unsent().is_empty() {
+            wrong.push(format!("way {way:05b}: a and e show {shown:?} of {want} plays, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
