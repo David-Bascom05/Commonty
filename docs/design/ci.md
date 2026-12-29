@@ -64,7 +64,7 @@ far: the warrant and its rules (`core/ci/core/src/warrant.rs`,
 checks before it takes one (`core/ci/client/src/pack.rs`), the part of the
 box that takes one run through its jobs (`core/ci/executor/src/runner.rs`) and
 the one that gives each job a VM (`core/ci/executor/src/machines.rs`), without
-secrets, artifacts between jobs and concurrency between runs. Nothing uses them
+secrets and concurrency between runs. Nothing uses them
 yet. Where another section says that a device
 sends the next job, collects a result or runs a schedule, this one replaces it
 once it is built.
@@ -861,6 +861,17 @@ holding characters a shell reads is not carried (checked by
 `earlier_artifacts_are_uploaded_again_before_the_jobs_steps`), and nothing
 but regular files under an artifact's folder is kept, so an uploading job
 cannot write outside it (`what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends`).
+
+In a run on the box the box does the same itself
+(`core/ci/executor/src/handed.rs`): it opens the earlier jobs' sealed
+artifacts as a stream, adds their files to the pack in the source's bundle and
+seals that for the job, so a private run's files are on no disk of the box in
+the clear. A job that needs others gets what every job that ended before it
+uploaded, the last attempt of each; of two files with one path the later one's.
+An upload that was changed since, more than 100,000 files and folders
+together, one more than 64 deep, or more than the job's disk has room for ends
+the job, saying so. Another member's box hands on
+a public run's artifacts too, as they never leave it.
 
 A run also shows `summary.md` beside its log and artifacts: the log's
 annotations (GitHub's `::error`, `::warning`, `::notice`, at most 50), the

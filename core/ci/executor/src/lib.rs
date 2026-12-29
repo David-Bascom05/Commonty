@@ -8,6 +8,8 @@ mod redact;
 pub mod runas;
 pub mod guest;
 #[cfg(unix)]
+mod handed;
+#[cfg(unix)]
 pub mod host;
 #[cfg(unix)]
 pub mod machines;

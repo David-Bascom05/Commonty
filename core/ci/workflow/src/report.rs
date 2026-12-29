@@ -63,7 +63,8 @@ impl Report {
 pub fn of_archive(artifacts: impl Read) -> Report {
     let mut archive = tar::Archive::new(artifacts);
     let Ok(entries) = archive.entries() else { return Report::default() };
-    for entry in entries {
+    // no long name is read into memory: the report has a short one
+    for entry in entries.raw(true) {
         let Ok(mut entry) = entry else { break };
         let at_report = entry.path().is_ok_and(|p| {
             let parts: Vec<_> = p.components().filter(|c| *c != Component::CurDir).map(|c| c.as_os_str()).collect();

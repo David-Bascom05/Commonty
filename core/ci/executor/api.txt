@@ -198,6 +198,15 @@ crate::guest::windows: pub struct Disks :: pub output: Disk
 crate::guest::windows: pub struct Disks :: pub request: Disk
 crate::guest::windows: pub struct Disks :: pub source: Disk
 crate::guest::windows: pub struct SectorWriter
+crate::handed: impl Handed
+crate::handed: impl Handed :: pub fn commit(&self) -> String
+crate::handed: impl Handed :: pub fn join(&self, bundle: impl Read, out: impl Write, open: Open) -> Result<(), String>
+crate::handed: impl Handed :: pub fn length(&self) -> u64
+crate::handed: impl Handed :: pub fn look(archives: usize, open: Open) -> Result<Option<Handed>, String>
+crate::handed: impl Kept
+crate::handed: impl<W: Write> Pack<W>
+crate::handed: pub struct Handed
+crate::handed: pub type Open<'a> = &'a dyn Fn(usize, &mut dyn FnMut(&mut dyn Read) -> Result<(), String>) -> Result<(), String>
 crate::host: impl Drop for Ephemeral
 crate::host: impl Drop for Machine
 crate::host: impl Drop for Watch
@@ -208,6 +217,7 @@ crate::host: pub fn now() -> Result<u64, String>
 crate::host: pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Result<(), String>
 crate::host: pub use commonty_ci_client::transport::
 crate::machines: impl Drop for Made
+crate::machines: impl Earlier
 crate::machines: impl Jobs for Machines<'_>
 crate::machines: impl Machines<'_>
 crate::machines: pub struct Machines<'a>
@@ -248,6 +258,7 @@ crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun :: No(Strin
 crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun :: Waits(String)
 crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun :: Yes
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub after: Vec<String>
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub environment: Option<String>
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub id: String
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub job: String

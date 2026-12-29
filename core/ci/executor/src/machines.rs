@@ -9,6 +9,7 @@
 use crate::{
     adapter::{self, Action, Config},
     atomic_write, guest,
+    handed::Handed,
     runner::{At, Begun, Jobs, Start},
     transport, Journal,
 };
@@ -83,6 +84,33 @@ impl Drop for Made {
     }
 }
 
+/// The uploads a job is handed: whose they are, and where they lie sealed
+struct Earlier {
+    from: Vec<(Made, PathBuf)>,
+    handed: Handed,
+}
+impl Earlier {
+    fn join(&self, bundle: impl Read, out: impl std::io::Write) -> Result<(), String> {
+        self.handed.join(bundle, out, &|i, read| unsealed(&self.from[i], read))
+    }
+}
+
+/// A job's artifacts opened as they are read, on no disk; refused at the end
+/// when they were not whole
+fn unsealed((made, path): &(Made, PathBuf), read: &mut dyn FnMut(&mut dyn Read) -> Result<(), String>) -> Result<(), String> {
+    let said = |e: String| format!("what an earlier job uploaded cannot be handed on: {e}");
+    let file = theirs(path).map_err(|e| said(e.to_string()))?;
+    let (mut reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    std::thread::scope(|t| {
+        let open = t.spawn(move || blob::open(std::io::BufReader::new(file), writer, &made.output_key, &output_scope(&made.assignment.job, "artifacts")));
+        let done = read(&mut reader).and_then(|()| std::io::copy(&mut reader, &mut std::io::sink()).map(drop).map_err(|e| e.to_string()));
+        // one that stopped early lets the other end end too
+        drop(reader);
+        let opened = open.join().unwrap_or_else(|_| Err("it could not be opened".into()));
+        done.and(opened).map_err(said)
+    })
+}
+
 /// The most that is shown of why a job ended
 const MOST_WHY: u64 = 4096;
 
@@ -136,9 +164,6 @@ impl Machines<'_> {
         let w = &self.pack.warrant;
         if !s.secrets.is_empty() {
             return no("a run on the box cannot be given secrets yet");
-        }
-        if s.resolved.artifacts.is_some() {
-            return no("a run on the box cannot hand on artifacts yet");
         }
         let all = images::builtin();
         let mut wanted = wanted(&all, flow, s);
@@ -201,7 +226,7 @@ impl Machines<'_> {
 
     /// The run's source sealed anew for this one job, with a key of its own.
     /// Its plain bytes are on no disk
-    fn seal_source(&self, job: &str, key: &[u8; 32]) -> Result<(String, u64), String> {
+    fn seal_source(&self, job: &str, key: &[u8; 32], earlier: Option<&Earlier>) -> Result<(String, u64), String> {
         let source = self.pack.source.as_ref().ok_or("a private run without its source")?;
         let whole = File::open(self.source).map_err(|e| e.to_string())?;
         if whole.metadata().map_err(|e| e.to_string())?.len() != source.length || guest::stream_hash(&whole)? != source.digest {
@@ -213,7 +238,7 @@ impl Machines<'_> {
         fs::create_dir_all(&inputs).map_err(|e| e.to_string())?;
         let partial = inputs.join(format!("{}.run.partial", hex::encode(random()?)));
         let mut out = OpenOptions::new().read(true).write(true).create_new(true).open(&partial).map_err(|e| e.to_string())?;
-        let done = self.seal_into(&mut out, source, job, key).and_then(|hash| {
+        let done = self.seal_into(&mut out, source, job, key, earlier).and_then(|hash| {
             fs::rename(&partial, inputs.join(&hash)).map_err(|e| e.to_string())?;
             Ok((hash, out.metadata().map_err(|e| e.to_string())?.len()))
         });
@@ -225,16 +250,24 @@ impl Machines<'_> {
         Ok(done)
     }
 
-    fn seal_into(&self, out: &mut File, source: &Source, job: &str, key: &[u8; 32]) -> Result<String, String> {
+    fn seal_into(&self, out: &mut File, source: &Source, job: &str, key: &[u8; 32], earlier: Option<&Earlier>) -> Result<String, String> {
         let mut scope = [0u8; 32];
         hex::decode_to_slice(job, &mut scope).map_err(|e| e.to_string())?;
         let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
         let (opened, sealed) = std::thread::scope(|t| {
             let open = t.spawn(move || blob::open(std::io::BufReader::new(File::open(self.source).map_err(|e| e.to_string())?), writer, &source.key, &self.pack.source_scope()));
-            let sealed = blob::seal(reader, &*out, key, &scope);
+            let sealed = match earlier {
+                None => blob::seal(reader, &*out, key, &scope),
+                Some(e) => std::io::pipe().map_err(|e| e.to_string()).and_then(|(joined, writer)| {
+                    let join = t.spawn(move || e.join(reader, writer));
+                    let sealed = blob::seal(joined, &*out, key, &scope);
+                    join.join().unwrap_or_else(|_| Err("the earlier jobs' uploads could not be added".into())).and(sealed)
+                }),
+            };
             (open.join().unwrap_or_else(|_| Err("the source could not be opened".into())), sealed)
         });
-        opened.and(sealed)?;
+        // when both ended early, the later step knows why
+        sealed.and(opened)?;
         // read by the CI user's attempt unit, as what a device delivers is
         out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644)).map_err(|e| e.to_string())?;
         out.sync_all().map_err(|e| e.to_string())?;
@@ -242,11 +275,11 @@ impl Machines<'_> {
         guest::stream_hash(&*out)
     }
 
-    fn make(&self, s: &Start, mut input: Input) -> Result<Made, String> {
+    fn make(&self, s: &Start, mut input: Input, earlier: Option<&Earlier>) -> Result<Made, String> {
         let (manifest_key, source_key, output_key, subject) = (random()?, random()?, random()?, random()?);
         let source_length;
         (input.source, source_length) = match input.private {
-            true => self.seal_source(&input.job, &source_key)?,
+            true => self.seal_source(&input.job, &source_key, earlier)?,
             false => (format!("git:{}", input.revision), 0),
         };
         let source = input.source.clone();
@@ -326,6 +359,44 @@ impl Machines<'_> {
         Ok(Evidence { grant: sign_grant(&grant, &key)?, permit, input: made.input.clone() })
     }
 
+    /// What the jobs before this one uploaded, if they did. An error is one
+    /// that asking again does not mend
+    fn earlier(&self, s: &Start) -> Result<Option<Earlier>, String> {
+        let mut from = Vec::new();
+        for id in &s.after {
+            let made = self.made(id)?.ok_or("what an earlier job uploaded is not here any more")?;
+            let journal: Journal = adapter::read_json(&adapter::journal_path(self.config, &made.assignment))?;
+            let artifacts = journal.output.ok_or("an earlier job is over without its result")?.artifacts;
+            if !commonty_control_worker::protocol::reference(&artifacts) {
+                return Err("not a result's name".into());
+            }
+            let path = self.config.spool.join("outputs").join(adapter::id(&made.assignment)).join(artifacts);
+            from.push((made, path));
+        }
+        let handed = Handed::look(from.len(), &|i, read| unsealed(&from[i], read))?;
+        Ok(handed.map(|handed| Earlier { from, handed }))
+    }
+
+    /// A public job's source: the repository's bundle, with what the earlier
+    /// jobs uploaded in it
+    fn bundle(&self, s: &Start, made: &Made, id: &str) -> Result<(), String> {
+        let input: Input = serde_json::from_slice(&made.input.payload).map_err(|e| e.to_string())?;
+        let hand = |path: &Path| {
+            let bundle = transport::Bundle { attempt: id.into(), commit: self.pack.warrant.commit.clone(), path: path.into() };
+            transport::local_bundle(self.config, &bundle, self.now).map(drop)
+        };
+        let Some(commit) = input.resolved.and_then(|r| r.artifacts) else { return hand(self.source) };
+        let earlier = self.earlier(s)?.filter(|e| e.handed.commit() == commit).ok_or("an earlier job's upload changed")?;
+        // root's own folder; one a cut left there is written over
+        let whole = self.dir.join("with-uploads.bundle");
+        let done = File::create(&whole)
+            .map_err(|e| e.to_string())
+            .and_then(|out| earlier.join(File::open(self.source).map_err(|e| e.to_string())?, out))
+            .and_then(|()| hand(&whole));
+        let _ = fs::remove_file(&whole);
+        done
+    }
+
     /// The outputs a job said, read from its sealed artifacts as they are
     /// opened and no further than its report
     fn outputs(&self, made: &Made, id: &str, artifacts: &str) -> Result<BTreeMap<String, String>, String> {
@@ -364,7 +435,7 @@ impl Jobs for Machines<'_> {
         let made = match self.made(&s.id)? {
             Some(made) => made,
             None => match self.input(s)? {
-                Ok(input) => {
+                Ok(mut input) => {
                     // the room is asked for before the source is sealed
                     if let Some(waits) = self.full(&input.requirements)? {
                         return Ok(waits);
@@ -372,11 +443,20 @@ impl Jobs for Machines<'_> {
                     if let Err(why) = (Input { source: "0".repeat(64), ..input.clone() }).validate() {
                         return Ok(Begun::No(why));
                     }
-                    let length = fs::metadata(self.source).map_err(|e| e.to_string())?.len();
-                    if length > input.requirements.scratch_bytes / 8 {
-                        return Ok(Begun::No("the repository is too large for the job's disk".into()));
+                    let earlier = match self.earlier(s) {
+                        Ok(earlier) => earlier,
+                        Err(why) => return Ok(Begun::No(why)),
+                    };
+                    let mut length = fs::metadata(self.source).map_err(|e| e.to_string())?.len();
+                    if let Some(e) = &earlier {
+                        input.resolved.get_or_insert_default().artifacts = Some(e.handed.commit());
+                        // sealed, a little longer
+                        length += e.handed.length() + e.handed.length() / 1024;
                     }
-                    self.make(s, input)?
+                    if length > input.requirements.scratch_bytes / 8 {
+                        return Ok(Begun::No("the repository, with what the earlier jobs uploaded, is too large for the job's disk".into()));
+                    }
+                    self.make(s, input, earlier.as_ref())?
                 }
                 Err(not) => return Ok(not),
             },
@@ -399,8 +479,7 @@ impl Jobs for Machines<'_> {
         };
         transport::stage_run(self.config, a, &stage, self.own_box, self.now)?;
         if made.source.starts_with("git:") && !transport::bundle_path(self.config, &id).exists() {
-            let bundle = transport::Bundle { attempt: id, commit: self.pack.warrant.commit.clone(), path: self.source.into() };
-            transport::local_bundle(self.config, &bundle, self.now)?;
+            self.bundle(s, &made, &id)?;
         }
         self.ask(a, Action::Ensure)?;
         Ok(Begun::Yes)
