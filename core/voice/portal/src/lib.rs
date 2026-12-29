@@ -417,14 +417,17 @@ impl Keyboard {
 
     /// Presses and releases one key by its keysym (X's keysym numbers: ASCII is the character).
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
+        self.hold(keysym, true)?;
+        self.hold(keysym, false)
+    }
+
+    /// Presses a key down, or lets it go.
+    pub fn hold(&self, keysym: i32, down: bool) -> Result<(), Error> {
         let session = ObjectPath::try_from(self.session.as_str()).map_err(failed)?;
         if self.ended.load(Ordering::Relaxed) {
             return Err(Error::Failed("it closed Dictation's keyboard".into()));
         }
-        for state in [1u32, 0u32] {
-            self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, state)).map_err(failed)?;
-        }
-        Ok(())
+        self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, u32::from(down))).map_err(failed).map(drop)
     }
 }
 
@@ -446,6 +449,24 @@ pub struct Presses {
     calls: MessageIterator,
 }
 
+/// Which shortcut of the person's own it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Dictate,
+    /// the one for the selected text
+    Command,
+}
+
+impl Pressed {
+    /// What is called for it.
+    pub fn method(self) -> &'static str {
+        match self {
+            Pressed::Dictate => "Press",
+            Pressed::Command => "Command",
+        }
+    }
+}
+
 /// Takes the name for as long as the closer is kept.
 pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error> {
     let conn = session_bus(address)?;
@@ -455,20 +476,21 @@ pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error> {
 }
 
 impl Presses {
-    /// Waits for the next press. False once the closer is dropped. A caller learns only that it was heard.
-    pub fn wait(&mut self) -> bool {
+    /// Waits for the next press. None once the closer is dropped. A caller learns only that it was heard.
+    pub fn wait(&mut self) -> Option<Pressed> {
         while let Some(Ok(msg)) = self.calls.next() {
             let h = msg.header();
             if h.message_type() != zbus::message::Type::MethodCall {
                 continue;
             }
-            if h.member().is_some_and(|m| m.as_str() == "Press") && h.path().is_some_and(|p| p.as_str() == DICTATION_PATH) {
+            let which = [Pressed::Dictate, Pressed::Command].into_iter().find(|p| h.member().is_some_and(|m| m.as_str() == p.method()));
+            if let Some(which) = which.filter(|_| h.path().is_some_and(|p| p.as_str() == DICTATION_PATH)) {
                 let _ = self.conn.reply(&h, &());
-                return true;
+                return Some(which);
             }
-            let _ = self.conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press");
+            let _ = self.conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press and Command");
         }
-        false
+        None
     }
 }
 

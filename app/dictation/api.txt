@@ -50,12 +50,12 @@ crate::gnome: pub const PRESS_FLAG: &str
 crate::gnome: pub fn alone(key: &str) -> bool
 crate::gnome: pub fn group(s: &dyn Settings) -> Result<Option<i32>, String>
 crate::gnome: pub fn here(s: &dyn Settings) -> bool
-crate::gnome: pub fn key(s: &dyn Settings) -> Option<String>
+crate::gnome: pub fn key(s: &dyn Settings, of: Pressed) -> Option<String>
 crate::gnome: pub fn keysyms(text: &str, group: Option<i32>, layout: impl Fn(&[char]) -> Option<Vec<Vec<Sym>>>) -> Result<Vec<i32>, Missing>
 crate::gnome: pub fn refresh(s: &dyn Settings)
-crate::gnome: pub fn remove(s: &dyn Settings) -> Result<(), String>
+crate::gnome: pub fn remove(s: &dyn Settings, of: Pressed) -> Result<(), String>
 crate::gnome: pub fn repeats_after(s: &dyn Settings) -> Duration
-crate::gnome: pub fn set_up(s: &dyn Settings, key: &str) -> Result<(), String>
+crate::gnome: pub fn set_up(s: &dyn Settings, of: Pressed, key: &str) -> Result<(), String>
 crate::gnome: pub fn taken(s: &dyn Settings, key: &str) -> Option<String>
 crate::gnome: pub struct Gsettings
 crate::gnome: pub struct Hold
@@ -87,9 +87,11 @@ crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
 crate::mic: impl Source for Microphone
 crate::mic: pub struct Microphone
 crate::prelude: pub use crate::DictationExt
+crate::wayland: impl Alone<'_>
 crate::wayland: impl Platform for Alone<'_>
 crate::wayland: impl Platform for Portal<'_>
 crate::wayland: impl Stopped
+crate::wayland: impl There for Alone<'_>
 crate::wayland: pub const APP_ID: &str
 crate::wayland: pub const SILENCE: Duration
 crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String

@@ -90,13 +90,24 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": "on" })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": s.own.is_null().then_some("on") })),
         // what the command shortcut took from another app, and what became of it there
         "walk_take" => {
             s.taken = action["taken"].clone();
             Ok(json!({}))
         }
         "taken" => Ok(s.taken.clone()),
+        "armTaken" => {
+            s.taken["armed"] = json!(!action["then"].is_null());
+            s.taken["then"] = action["then"].clone();
+            Ok(json!({}))
+        }
+        // the key was pressed in the other app
+        "walk_pressed" => {
+            s.taken["written"] = json!(s.taken["then"] != "back");
+            s.taken["armed"] = json!(false);
+            Ok(json!({}))
+        }
         "leaveTaken" => {
             s.taken = Value::Null;
             Ok(json!({}))
@@ -112,6 +123,10 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
                 let set = asked("do") == "setShortcut";
                 s.own = json!({ "file": "~/.local/share/applications/org.commonty.app.desktop", "set": set, "works": set });
                 return Ok(json!({ "ok": true }));
+            }
+            if action["of"] == "command" {
+                s.own["command"] = action["key"].clone();
+                return Ok(json!({ "key": action["key"] }));
             }
             s.own = json!({ "key": action["key"], "keys": ["F9", "F8", "Scroll_Lock"] });
             Ok(json!({ "key": action["key"] }))
