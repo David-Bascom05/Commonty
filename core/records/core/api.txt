@@ -258,6 +258,7 @@ crate::state: impl Cells :: pub fn forget(&mut self, under: impl Fn(&OpRef) -> b
 crate::state: impl Cells :: pub fn get(&self, key: &Key) -> Option<Cow<'_, [Value]>>
 crate::state: impl Cells :: pub fn is_deleted(&self, table: &str, record: &RecordId) -> bool
 crate::state: impl Cells :: pub fn key(&mut self, op: &Op) -> Key
+crate::state: impl Cells :: pub fn marked(&self) -> Marked
 crate::state: impl Cells :: pub fn name(&mut self, name: &str) -> Arc<str>
 crate::state: impl Cells :: pub fn record(&self, table: &str, record: &RecordId) -> Vec<(Key, Cow<'_, [Value]>)>
 crate::state: impl Eq for Cells
@@ -268,6 +269,7 @@ crate::state: impl std::fmt::Debug for Cells
 crate::state: pub const DELETED: &str
 crate::state: pub fn marks_deleted<'a>(cells: impl IntoIterator<Item = (&'a Key, &'a[Value])>) -> bool
 crate::state: pub fn shown(kind: Kind, values: &[Value]) -> Option<&Value>
+crate::state: pub type Marked = BTreeMap<(Arc<str>, RecordId), Vec<(Key, Vec<Value>)>>
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub by_value: Vec<(String, String)>
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub words: Vec<(String, String)>

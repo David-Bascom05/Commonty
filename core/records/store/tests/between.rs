@@ -240,6 +240,7 @@ impl Device {
         self.db.as_mut().unwrap()
     }
     fn look(&mut self, did: &str) {
+        follows(self.db());
         if self.gone || self.guest {
             return;
         }
@@ -260,6 +261,31 @@ impl Device {
 /// What the page of `who` says
 fn page(db: &Db, who: u8) -> u64 {
     db.text(&PAGES, [who; 16], TEXT).and_then(|t| t.parse().ok()).unwrap_or(0)
+}
+
+/// The app's copy shows what the merged records give, record by record
+fn follows(db: &Db) {
+    for (table, name) in [(&T, "notes"), (&PAGES, "pages"), (&SHARED, "shared")] {
+        let gives: BTreeMap<[u8; 16], (Option<commonty_records::view::Record>, usize)> = {
+            let store = db.store().unwrap();
+            let cells = store.replica.cells();
+            let mut ids = BTreeSet::new();
+            cells.each(|k, _| if *k.table == *name { ids.insert(k.record); });
+            let tags = |id| cells.record(name, id).iter().filter(|(k, v)| &*k.field == "tags" && !v.is_empty()).count();
+            ids.iter().map(|id| (*id, (commonty_records::view::record(cells, name, id), tags(id)))).collect()
+        };
+        let lists: Vec<[u8; 16]> = gives.iter().filter(|(_, g)| g.0.is_some()).map(|(id, _)| *id).collect();
+        assert_eq!(db.list(table, usize::MAX), lists, "the app's copy of {name} lists others than the records");
+        for (id, (gives, tags)) in gives {
+            let there = gives.is_some();
+            let gives = gives.unwrap_or_default();
+            let text = |f: &str| gives.get(f).filter(|v| !v.is_empty()).map(|v| String::from_utf8_lossy(v).into_owned());
+            assert_eq!((db.text(table, id, TEXT), db.text(table, id, WHERE)), (text("text"), text("where")), "the app's copy of {name} says otherwise than the records");
+            let total = gives.get("plays").and_then(|v| v.as_slice().try_into().ok()).map_or(0, u64::from_le_bytes);
+            assert_eq!(db.total(table, id, PLAYS), total, "the app's copy of {name} counts otherwise than the records");
+            assert_eq!(db.members(table, id, TAGS).len(), if there { tags } else { 0 }, "the app's copy of {name} has another set than the records");
+        }
+    }
 }
 
 fn texts(db: &Db) -> BTreeSet<String> {
@@ -507,6 +533,7 @@ impl World<'_> {
                 }
                 self.tell(deep, format!("{i} done after {} calls: {:?}", line.calls.get(), said.err().map(|e| e.to_string())));
                 d.db().refresh().unwrap();
+                follows(d.db());
                 if !d.gone && !d.guest && stood(d.db()) {
                     // not what it only asks the person about
                     let there = texts(d.db());
@@ -526,6 +553,7 @@ impl World<'_> {
     /// Something written in the record all share
     fn share(&self, deep: usize, i: usize, d: &mut Device, step: u64, what: u64) {
         d.db().refresh().unwrap();
+        follows(d.db());
         let there = shared(d.db());
         let name = format!("{i}:{step}");
         if what >= 10 {
@@ -635,7 +663,44 @@ impl World<'_> {
     }
 }
 
+thread_local! {
+    /// for a test of one history: what would be in the environment
+    static SET: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One history found by the long search, as it was found
+fn found(seed: u64, set: &[(&'static str, u64)]) {
+    SET.with(|s| *s.borrow_mut() = [&[("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1), ("BETWEEN_STEPS", 40)], set].concat());
+    history(seed, false, &Less::default());
+}
+
+/// Two devices each play once, and the folder of one is put back from a copy
+/// made before it met a box. Weeks went by, another had the new keys first, and
+/// checkpoints were offered meanwhile: one play is counted twice, nobody asked
+#[test]
+fn a_play_is_counted_once_over_weeks_and_new_keys() {
+    found(601827, &[("BETWEEN_KINDS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0)]);
+}
+
+/// A device writes two notes and syncs without an error in the middle of
+/// another's sync, which has the new keys. Its folder is put back from a copy
+/// made shortly before: the notes are gone everywhere, nobody asked
+#[test]
+fn notes_sent_while_another_syncs_under_new_keys_outlast_a_folder_put_back() {
+    found(600916, &[("BETWEEN_KINDS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0)]);
+}
+
+/// A device that has the new keys first offers a checkpoint. What one without
+/// them wrote weeks later, sent without an error, shows on that one too
+#[test]
+fn what_one_without_the_new_keys_wrote_shows_to_who_had_them_first() {
+    found(704464, &[("BETWEEN_KINDS", 1), ("BETWEEN_BOXES", 1)]);
+}
+
 fn env(name: &str, or: u64) -> u64 {
+    if let Some(set) = SET.with(|s| s.borrow().iter().find(|x| x.0 == name).map(|x| x.1)) {
+        return set;
+    }
     std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or)
 }
 
@@ -695,6 +760,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
                     said.push(format!("round {round} device {i}: {e}"));
                 }
                 d.db().refresh().unwrap();
+                follows(d.db());
                 d.look("the last syncs");
             }
         }
