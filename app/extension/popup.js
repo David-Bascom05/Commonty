@@ -1,6 +1,6 @@
 // The popup from the browser's bar: drawn by the browser, over no page. The
 // logins of the site open; words typed look through all of them
-import { draw, el, note } from "./list.js";
+import { draw, drawMore, el, note } from "./list.js";
 const { settings, signIn, notOn, offer } = globalThis.chosen;
 const list = document.getElementById("list"), find = document.getElementById("find");
 const port = chrome.runtime.connect({ name: "popup" });
@@ -17,7 +17,7 @@ const show = (v) => {
 let told;
 const say = (words) => { clearTimeout(told); $("told").textContent = words; told = setTimeout(() => { $("told").textContent = ""; }, 4000); };
 const FRONT = "This desktop lets only the window in front copy. Copy it in Commonty";
-const PARTS = { user: "User name", password: "Password", code: "One-time code" };
+const PARTS = { user: "User name", password: "Password", code: "One-time code", field: "Field" };
 const onto = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${PARTS[what]} copied`), () => say("It could not be copied"));
 function copy(e, m) {
   if (m.do !== "copy") return press(e, m);
@@ -29,6 +29,7 @@ port.onMessage.addListener((v) => {
     const words = v.did ? (v.copy === "made" ? "Copied" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
     return v.copy === "made" ? void ($("said").textContent = words) : say(words);
   }
+  if (v.more) return drawMore(list, v.more, v.is, press);
   if (v.filled || v.put) return window.close();
   if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
   if (v.made !== undefined) return made(v);

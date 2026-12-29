@@ -538,6 +538,13 @@ pub enum Request {
     /// takes it away again after a while. The browser is not told it
     #[serde(rename = "passwords.copy")]
     PasswordsCopy { origin: String, id: String, what: Part },
+    /// a login's note and its own fields, to be looked at in the popup: of a
+    /// hidden field only the name
+    #[serde(rename = "passwords.more")]
+    PasswordsMore { origin: String, id: String },
+    /// the field at that place put on the clipboard, as `passwords.copy`
+    #[serde(rename = "passwords.copyField")]
+    PasswordsCopyField { origin: String, id: String, at: u32 },
     /// a new strong password
     #[serde(rename = "passwords.make")]
     PasswordsMake {
@@ -964,7 +971,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -980,14 +987,14 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -1057,6 +1064,8 @@ impl Request {
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
+            PasswordsMore { .. } => "passwords.more",
+            PasswordsCopyField { .. } => "passwords.copyField",
             PasswordsDetails { .. } => "passwords.details",
             PasswordsDetail { .. } => "passwords.detail",
             PasswordsPasskeys { .. } => "passwords.passkeys",
@@ -1442,7 +1451,7 @@ impl Request {
                 (challenge.len() >= 22 && handle.len() <= 88 && [challenge, handle].into_iter().all(|s| coded(s))).then_some(()).ok_or_else(|| "not a passkey's request".into())
             }
             PasswordsMake { length, words, .. } => ((8..=64).contains(length) && words.is_none_or(|n| (3..=8).contains(&n))).then_some(()).ok_or_else(|| "a password of 8 to 64 characters, or of 3 to 8 words".into()),
-            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
+            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } | PasswordsMore { origin, id } | PasswordsCopyField { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
             }

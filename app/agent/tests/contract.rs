@@ -42,10 +42,13 @@ fn a_browsers_request_is_one_site_and_one_login() {
     assert_eq!((ok.service(), ok.name(), ok.writes()), (Service::Passwords, "passwords.fill", false));
     assert!(parse(json!({ "do": "passwords.open" })).is_ok());
     for (origin, id) in [("https://", "a"), ("null", "a"), ("https://a/b", "a"), ("https://x@a", "a"), ("chrome-extension://abc", "a"), ("https://a", ""), ("https://a", "../x")] {
-        for what in ["passwords.fill", "passwords.code", "passwords.copy"] {
+        for what in ["passwords.fill", "passwords.code", "passwords.copy", "passwords.more", "passwords.copyField"] {
             assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
         }
     }
+    assert!(!parse(json!({ "do": "passwords.more", "origin": "https://example.com", "id": "a" })).unwrap().writes());
+    assert!(parse(json!({ "do": "passwords.copyField", "origin": "https://example.com", "id": "a", "at": 0 })).unwrap().writes());
+    assert!(parse(json!({ "do": "passwords.copyField", "origin": "https://example.com", "id": "a", "at": -1 })).is_err());
     assert!(parse(json!({ "do": "passwords.details", "origin": "https://example.com", "kind": "card" })).is_ok());
     assert!(parse(json!({ "do": "passwords.details", "origin": "https://example.com", "kind": "login" })).is_err());
     let detail = |origin: &str, id: &str, parts: serde_json::Value| parse(json!({ "do": "passwords.detail", "origin": origin, "id": id, "parts": parts }));
