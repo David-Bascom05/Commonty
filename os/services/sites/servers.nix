@@ -2,8 +2,7 @@
 # each in a VM of its own, started by a program of its own when the sites
 # program asks on a local socket, and gone when that connection is. Each is run
 # by a user of its own that is made for it and gone with it; neither that
-# program nor the VM is root's or has a network. Off, and the sites
-# program does not ask yet.
+# program nor the VM is root's or has a network. Off.
 {
   config,
   lib,
@@ -73,10 +72,20 @@ in
       readOnly = true;
       description = "Where the sites program asks for one: a socket for each place, 1.sock and on.";
     };
+    asked = lib.mkOption {
+      type = lib.types.attrs;
+      default = {
+        places = map (n: "${cfg.places}/${n}.sock") numbers;
+        inherit within;
+        most = cfg.atOnce;
+      };
+      readOnly = true;
+      description = "What the sites program is told of them (core/sites/box/src/asked.rs).";
+    };
     atOnce = lib.mkOption {
       type = lib.types.ints.positive;
       default = 16;
-      description = "The most that run at once (core/sites/box/src/awake.rs keeps to it too).";
+      description = "The most that run at once.";
     };
     cpus = lib.mkOption {
       type = lib.types.ints.positive;

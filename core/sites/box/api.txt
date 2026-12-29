@@ -2,11 +2,19 @@
 crate: #[cfg(target_os = "linux")] pub mod channel
 crate: #[cfg(target_os = "linux")] pub mod vm
 crate: pub fn service(label: &str) -> [u8; 32]
+crate: pub mod asked
 crate: pub mod awake
 crate: pub mod checks
 crate: pub mod forward
 crate: pub mod given
 crate: pub mod shown
+crate::asked: #[cfg(not(target_os = "linux"))] pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>, _: Servers) -> axum::Router
+crate::asked: #[cfg(target_os = "linux")] pub use on_linux::router
+crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers
+crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub most: usize
+crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub places: Vec<PathBuf>
+crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub within: PathBuf
+crate::asked::on_linux: pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>, c: Servers) -> axum::Router
 crate::awake: #[derive(Clone)] pub struct Awake
 crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits
 crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub again: Duration
@@ -83,6 +91,7 @@ crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub kept
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub owner_only: bool
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub servers: Option<asked::Servers>
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_owner: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
 crate::shown: impl Chunks for Shown
@@ -97,7 +106,7 @@ crate::shown: impl Shown :: pub fn owner_only(mut self, on: bool) -> Shown
 crate::shown: impl Shown :: pub fn suspend(&self) -> bool
 crate::shown: impl Shown :: pub fn visits(&self) -> All
 crate::shown: impl Turns
-crate::shown: pub async fn run(c: Config) -> Result<(), String>
+crate::shown: pub async fn run(mut c: Config) -> Result<(), String>
 crate::shown: pub const MOST_LISTS: usize
 crate::shown: pub const MOST_SITES: usize
 crate::shown: pub fn members(users: &Users, owner_only: bool) -> Result<Known, String>

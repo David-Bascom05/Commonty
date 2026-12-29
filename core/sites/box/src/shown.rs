@@ -2,7 +2,7 @@
 //! members' devices put in their spaces, checks whose it is, and serves it
 //! from there. A label is served only for the account its username is.
 
-use crate::{deployment, part, service, PART, SITES};
+use crate::{asked, deployment, part, service, PART, SITES};
 use commonty_accounts::transport::{safe_url, Http};
 use commonty_accounts::Users;
 use commonty_buckets::public::{Chunk, Chunks};
@@ -458,6 +458,9 @@ pub struct Config {
     /// Where the count of visits outlives a restart of the box.
     #[serde(default)]
     pub kept: Option<PathBuf>,
+    /// None: a site that has a server is answered for its files alone.
+    #[serde(default)]
+    pub servers: Option<asked::Servers>,
 }
 
 fn key(s: &str) -> Result<Key, String> {
@@ -498,7 +501,7 @@ pub fn members(users: &Users, owner_only: bool) -> Result<Known, String> {
 }
 
 /// Serves until the listener fails.
-pub async fn run(c: Config) -> Result<(), String> {
+pub async fn run(mut c: Config) -> Result<(), String> {
     safe_url(&c.users_url)?;
     if !c.owner_only && commontys(&c.domain, &c.users_url) {
         return Err(format!("sites cannot be under Commonty's own domain ({}) unless only the owner has any (owner_only)", c.domain));
@@ -517,7 +520,7 @@ pub async fn run(c: Config) -> Result<(), String> {
     });
     let (checking, domain, doors) = (shown.clone(), c.domain.clone(), c.doors.clone());
     std::thread::spawn(move || crate::checks::run(&checking, &domain, &doors));
-    let looking = shown.clone();
+    let (looking, servers) = (shown.clone(), c.servers.take());
     std::thread::spawn(move || {
         let (mut known, mut told) = ((Vec::new(), Vec::new()), None);
         if let Some(kept) = &c.kept {
@@ -561,6 +564,9 @@ pub async fn run(c: Config) -> Result<(), String> {
             std::thread::sleep(every);
         }
     });
-    let app = router(shown.sites.clone(), shown);
+    let app = match servers {
+        Some(s) => asked::router(shown.sites.clone(), shown, s),
+        None => router(shown.sites.clone(), shown),
+    };
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.map_err(|e| e.to_string())
 }

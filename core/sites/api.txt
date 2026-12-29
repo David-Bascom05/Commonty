@@ -218,6 +218,8 @@ crate::serve: impl Sites :: pub fn opened(&self, label: &str, preview: bool, req
 crate::serve: impl Sites :: pub fn passes(&self, req: &Request) -> Option<Passed>
 crate::serve: impl Sites :: pub fn sent(&self, label: &str, who: IpAddr, bytes: u64)
 crate::serve: impl Sites :: pub fn serve(&self, req: &Request) -> Answer
+crate::serve: impl Sites :: pub fn server(&self, deployment: &str) -> Option<Server>
+crate::serve: impl Sites :: pub fn servers(&self) -> HashSet<String>
 crate::serve: impl Sites :: pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>)
 crate::serve: impl Sites :: pub fn switch(&self, label: &str, signed: &Signed, fetch: &mut dyn FnMut(&str) -> Option<Signed>) -> Taken
 crate::serve: impl Sites :: pub fn take(&self, label: &str, req: &Request, bytes: u64, time: u64) -> Option<IpAddr>

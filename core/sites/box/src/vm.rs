@@ -319,6 +319,10 @@ async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::R
     };
     // one that refused says why, so what it says is read either way
     let sent = sends.await;
+    if sent.as_ref().is_ok_and(|n| *n < size) {
+        // it would wait for the rest
+        return Err(bad("the archive could not be read whole"));
+    }
     let line = line(to).await;
     if line == b"up\n" {
         return Ok(());

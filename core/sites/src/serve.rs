@@ -8,7 +8,7 @@
 
 use crate::limits::{Counts, WINDOW};
 use crate::pass::{not_running, Passed};
-use crate::record::{Deployment, Live, Record, Signed};
+use crate::record::{Deployment, Live, Record, Server, Signed};
 use crate::rules::name_of;
 use commonty_buckets::http::answering;
 use commonty_buckets::public::{file, Answer, Body, Chunks, File, Request};
@@ -303,6 +303,25 @@ impl Sites {
         let Some(first) = &live.production else { return vec![] };
         let ids = std::iter::once(first).chain(live.recent.iter().filter(|id| *id != first));
         ids.filter_map(|id| site.held.get(id).cloned()).collect()
+    }
+
+    /// The deployments with a server that some address shows now, but for what
+    /// is suspended.
+    pub fn servers(&self) -> HashSet<String> {
+        self.with_server(|_| true).into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// The server of one of those.
+    pub fn server(&self, deployment: &str) -> Option<Server> {
+        self.with_server(|id| id == deployment).pop().map(|(_, s)| s)
+    }
+
+    fn with_server(&self, asked: impl Fn(&str) -> bool) -> Vec<(String, Server)> {
+        let (down, sites) = (read(&self.down), read(&self.sites));
+        let up = sites.iter().filter(|(l, _)| !down.0.contains(*l)).filter_map(|(_, s)| Some((s, s.live.as_ref()?)));
+        let shown = up.flat_map(|(s, live)| live.production.iter().chain(live.previews.values()).map(move |id| (s, id)));
+        let of = |(s, id): (&Site, &String)| s.held.get(id)?.server.clone().map(|server| (id.clone(), server));
+        shown.filter(|(_, id)| asked(id)).filter_map(of).filter(|(_, s)| !s.archive.chunks.iter().any(|c| down.1.contains(&c.hash))).collect()
     }
 
     /// The deployment a host name shows.

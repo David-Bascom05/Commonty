@@ -3153,7 +3153,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "commonty-sites",
+ "commonty-sites-box",
  "ed25519-dalek 2.2.0",
+ "serde_json",
  "tokio",
 ]
 
