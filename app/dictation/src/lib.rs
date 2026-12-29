@@ -16,6 +16,8 @@ use commonty_app_device::saves::Saves;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_voice::api::{Api, Files, Listed};
 use commonty_voice::models::{self, Role};
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+use commonty_voice_portal::Pressed;
 use commonty_voice_run::{Context, Ended, Finished, Kind, Recorder, NONE_KEPT};
 pub use commonty_voice_run::MEETING_SECONDS;
 use serde_json::{json, Value};
@@ -78,6 +80,9 @@ struct Live {
     /// where the desktop lets no app set a shortcut (`gnome`): the key of the person's own, if one is set up
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     own_key: Option<Option<String>>,
+    /// and that of the second, for the selected text
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    own_command: Option<String>,
     /// where the desktop gives a shortcut only to an app it has a desktop file of (`known`)
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     known: Option<known::Known>,
@@ -284,20 +289,32 @@ fn layout(chars: &[char]) -> Option<Vec<Vec<gnome::Sym>>> {
     LAYOUT.get().and_then(|read| read(chars))
 }
 
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+fn of_action(action: &Value) -> Pressed {
+    if action["of"] == "command" { Pressed::Command } else { Pressed::Dictate }
+}
+
 /// What the button in Settings does where the shortcut needs one, and its opposite: the shortcut of the person's own with `key`
 /// (`gnome`), or the desktop file (`known`).
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
-fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, String> {
+fn set_shortcut(device: &Device, set: bool, key: Option<&str>, of: Pressed) -> Result<Value, String> {
     let s = sitting(device)?;
     let (own, known) = s.memory(|l: &mut Live| (l.own_key.is_some(), l.known)).ok_or("locked")?;
     if own {
         let key = if set { Some(key.ok_or("which key")?) } else { None };
         match key {
-            Some(k) => gnome::set_up(&gnome::Gsettings, k)?,
-            None => gnome::remove(&gnome::Gsettings)?,
+            Some(k) => gnome::set_up(&gnome::Gsettings, of, k)?,
+            None => gnome::remove(&gnome::Gsettings, of)?,
+        }
+        // nothing answers the second without the first
+        if key.is_none() && of == Pressed::Dictate {
+            gnome::remove(&gnome::Gsettings, Pressed::Command)?;
         }
         s.memory(|l: &mut Live| {
-            l.own_key = Some(key.map(String::from));
+            match of {
+                Pressed::Dictate => l.own_key = Some(key.map(String::from)),
+                Pressed::Command => l.own_command = key.map(String::from),
+            }
             l.asked += 1;
         });
         return Ok(json!({ "key": key }));
@@ -322,7 +339,7 @@ fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, 
 fn own_key(l: &Live) -> Value {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     return match (&l.own_key, l.known) {
-        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS }),
+        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS, "command": l.own_command }),
         (None, Some(k)) => json!({ "file": known::path().map(|p| known::shown(&p)), "set": k.set, "works": k.works }),
         (None, None) => Value::Null,
     };
@@ -1218,9 +1235,9 @@ impl DictationExt for Device {
             }
             Some("keepNotes") => keep_left_over(self, &api, &own, action["id"].as_str().ok_or("which notes")?),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str()),
+            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str(), of_action(action)),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("dropShortcut") => set_shortcut(self, false, None),
+            Some("dropShortcut") => set_shortcut(self, false, None, of_action(action)),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
                 let (state, notice, trigger, said, own_key, command) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone())).unwrap_or_default();
@@ -1231,7 +1248,7 @@ impl DictationExt for Device {
             #[cfg(not(any(windows, target_os = "linux")))]
             Some("taken") => Ok(Value::Null),
             #[cfg(any(windows, target_os = "linux"))]
-            Some(what @ ("taken" | "leaveTaken" | "writeTaken" | "writeBack")) => {
+            Some(what @ ("taken" | "leaveTaken" | "armTaken" | "writeTaken" | "writeBack")) => {
                 let s = sitting(self)?;
                 let of = action["id"].as_u64().unwrap_or(0);
                 match what {
@@ -1240,6 +1257,7 @@ impl DictationExt for Device {
                         command::leave(&s, of);
                         return Ok(json!({}));
                     }
+                    "armTaken" => return command::arm(&s, of, &action["then"]),
                     _ => {}
                 }
                 #[cfg(windows)]

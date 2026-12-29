@@ -31,7 +31,7 @@ pub(crate) trait There: Platform {
 }
 
 /// Another app's text, and what was said of it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Taken {
     id: u64,
     app: Option<String>,
@@ -44,6 +44,22 @@ pub(crate) struct Taken {
     why: Option<String>,
     /// what stands there now in its place
     written: Option<String>,
+    /// where no window can be come back to (Wayland): the key that does it when the person presses it there
+    key: Option<String>,
+    /// what that key does next
+    armed: Option<Armed>,
+    /// what became of it, for the page: why nothing was written, or that a line break was left out
+    told: Option<String>,
+    /// it was not written, or perhaps not: the page offers to copy it
+    copy: bool,
+}
+
+// only GNOME has a key that waits (`pressed`)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone)]
+pub(crate) enum Armed {
+    Write(String),
+    Back,
 }
 
 type Read = Arc<std::sync::Mutex<Option<Result<(u64, May, String), String>>>>;
@@ -69,11 +85,21 @@ fn expect(vocab: &mut Vocabulary) {
     vocab.words.extend(rewrite::EXPECTED.map(|t| Word { text: t.into(), edited: u64::MAX, deleted: false }));
 }
 
+fn key_of(l: &Live) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return l.own_command.clone();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = l;
+        None
+    }
+}
+
 /// Keeps it for the page, and brings the window forward
 fn show(sitting: &Sitting, make: impl FnOnce(u64) -> Taken) {
     let shown = sitting.memory(|l: &mut Live| {
         l.takes += 1;
-        l.taken = Some(make(l.takes));
+        l.taken = Some(Taken { key: key_of(l), ..make(l.takes) });
     });
     if let (Some(()), Some(front)) = (shown, FRONT.get()) {
         front(true);
@@ -81,7 +107,7 @@ fn show(sitting: &Sitting, make: impl FnOnce(u64) -> Taken) {
 }
 
 fn nothing(sitting: &Sitting, app: Option<String>, why: String) {
-    show(sitting, |id| Taken { id, app, window: 0, text: String::new(), say: String::new(), send: false, why: Some(why), written: None });
+    show(sitting, |id| Taken { id, app, why: Some(why), ..Taken::default() });
 }
 
 fn read_there(there: &mut dyn There, account: &Account, app: Option<&str>) -> Result<(u64, May, String), String> {
@@ -191,7 +217,7 @@ impl<T: There> Host for Asks<'_, T> {
             match heard {
                 Ok(v) => {
                     let say = v["text"].as_str().unwrap_or("").to_string();
-                    show(sitting, |id| Taken { id, app: said.app, window, text, say, send: may == May::Send, why: None, written: None });
+                    show(sitting, |id| Taken { id, app: said.app, window, text, say, send: may == May::Send, ..Taken::default() });
                 }
                 Err(e) => nothing(sitting, said.app, e),
             }
@@ -238,8 +264,45 @@ impl Commands {
 /// For the page: what was taken last
 pub(crate) fn taken(sitting: &Sitting) -> Value {
     let t = sitting.memory(|l: &mut Live| l.taken.clone()).flatten();
-    t.map_or(Value::Null, |t| json!({ "id": t.id, "app": t.app, "text": t.text, "say": t.say, "send": t.send, "why": t.why, "written": t.written.is_some() }))
+    t.map_or(Value::Null, |t| json!({ "id": t.id, "app": t.app, "text": t.text, "say": t.say, "send": t.send, "why": t.why, "written": t.written.is_some(), "key": t.key, "told": t.told, "copy": t.copy, "armed": t.armed.is_some() }))
 }
+
+/// What the key does the next time it is pressed: `then` is the text to write over the words, or "back"; else what it always does
+pub(crate) fn arm(sitting: &Sitting, id: u64, then: &Value) -> Result<Value, String> {
+    let t = this(sitting, id)?;
+    let armed = match (then["text"].as_str(), then == "back") {
+        (Some(text), _) => Some(Armed::Write(text.into())),
+        (_, true) if t.written.is_some() => {
+            undoable(&accounts(sitting, &device_id(sitting.device())?)?, &t)?;
+            Some(Armed::Back)
+        }
+        _ => None,
+    };
+    let _ = sitting.memory(|l: &mut Live| if let Some(t) = l.taken.as_mut().filter(|t| t.id == id) { (t.armed, t.told, t.copy) = (armed, None, false) });
+    Ok(json!({}))
+}
+
+/// The key was pressed in the other app. None: it is to be what it always is, for nothing waits to be written, or other words are
+/// selected now. Else what went wrong
+#[cfg(target_os = "linux")]
+pub(crate) fn pressed(sitting: &Sitting, there: &mut dyn There, id: &str) -> Option<Result<(), String>> {
+    let t = sitting.memory(|l: &mut Live| l.taken.clone()).flatten()?;
+    let done = match t.armed? {
+        Armed::Write(_) if !there.selected().is_ok_and(|s| same(&s, &t.text)) => return None,
+        Armed::Write(text) => accounts(sitting, id).and_then(|a| write(sitting, there, &a, t.id, &text)),
+        Armed::Back => accounts(sitting, id).and_then(|a| write_back(sitting, there, &a, t.id)),
+    };
+    let told = match &done {
+        Err(why) => Some(why.clone()),
+        Ok(r) => r["told"].as_str().map(String::from),
+    };
+    let copy = done.as_ref().map_or(true, |r| r["stays"] == true);
+    let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == t.id) { (n.armed, n.told, n.copy) = (None, told, copy) });
+    Some(done.map(drop))
+}
+
+/// What the page says of a text whose line breaks were left out
+pub(crate) const ONE_LINE: &str = "Written on one line: a line break could send it there";
 
 fn this(sitting: &Sitting, id: u64) -> Result<Taken, String> {
     sitting.memory(|l: &mut Live| l.taken.clone()).flatten().filter(|t| t.id == id && t.why.is_none()).ok_or_else(|| "That text is not here any more".into())
@@ -311,7 +374,13 @@ pub(crate) fn write(sitting: &Sitting, there: &mut dyn There, account: &Account,
     let kept = done.is_ok().then(|| written.clone());
     let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == id) { n.written = kept });
     done?;
-    Ok(json!({ "lines": lines || !text.contains('\n'), "stays": stays(there, &t.text).then_some(STAYS) }))
+    let (lines, stays) = (lines || !text.contains('\n'), stays(there, &t.text));
+    Ok(json!({ "stays": stays, "told": if stays { Some(STAYS) } else { (!lines).then_some(ONE_LINE) } }))
+}
+
+/// Whether the old words may go there again: the rule the answer was written by. On one line they would not be the old words
+fn undoable(account: &Account, t: &Taken) -> Result<(), String> {
+    if t.text.contains(['\n', '\r']) && !account.takes_lines(t.app.as_deref()) { Err(NO_LINES.into()) } else { Ok(()) }
 }
 
 /// Brings the old words back, if what was written still stands right before the cursor
@@ -321,10 +390,7 @@ pub(crate) fn write_back(sitting: &Sitting, there: &mut dyn There, account: &Acc
         return Err("Dictation is off in that app".into());
     }
     let written = t.written.clone().ok_or("Nothing was replaced")?;
-    // the rule the answer was written by; on one line they would not be the old words
-    if t.text.contains(['\n', '\r']) && !account.takes_lines(t.app.as_deref()) {
-        return Err(NO_LINES.into());
-    }
+    undoable(account, &t)?;
     back(there, &t)?;
     there.select_back(written.chars().count()).map_err(|e| match e {
         TypeError::Refused(why) => why,

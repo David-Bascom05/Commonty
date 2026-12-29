@@ -73,7 +73,7 @@ impl There for App {
 
 fn taken_from(sitting: &Sitting, app: &App) -> u64 {
     let (name, text, window) = (app.name.map(String::from), app.field.1.clone(), app.window);
-    show(sitting, |id| Taken { id, app: name, window, text, say: "fix the grammar".into(), send: true, why: None, written: None });
+    show(sitting, |id| Taken { id, app: name, window, text, say: "fix the grammar".into(), send: true, ..Taken::default() });
     taken(sitting)["id"].as_u64().unwrap()
 }
 
@@ -90,7 +90,7 @@ fn the_answer_takes_the_words_place_and_undo_brings_them_back() {
     with(|_, s, a| {
         let mut app = App::new();
         let id = taken_from(s, &app);
-        assert_eq!(write(s, &mut app, a, id, "It is late, 会.").unwrap()["stays"], Value::Null);
+        assert_eq!(write(s, &mut app, a, id, "It is late, 会.").unwrap()["stays"], false);
         assert_eq!(app.all(), "Dear Ann, It is late, 会.. Bye");
         assert_eq!(taken(s)["written"], true);
         write_back(s, &mut app, a, id).unwrap();
@@ -159,7 +159,7 @@ fn a_line_break_goes_only_where_it_is_safe() {
         // not known to take one: it could send the message
         let mut app = App { name: Some("Unheard of"), ..App::new() };
         let id = taken_from(s, &app);
-        assert_eq!(write(s, &mut app, a, id, "- it\n- is late").unwrap()["lines"], false);
+        assert_eq!(write(s, &mut app, a, id, "- it\n- is late").unwrap()["told"], ONE_LINE);
         assert!(!app.all().contains('\n'), "{}", app.all());
         write_back(s, &mut app, a, id).unwrap();
         assert_eq!(app.all(), "Dear Ann, it are late. Bye");
@@ -191,7 +191,7 @@ fn a_text_that_can_only_be_read_gets_no_letters_and_the_page_says_so() {
     with(|_, s, a| {
         let mut app = App { only_read: true, ..App::new() };
         let id = taken_from(s, &app);
-        assert_eq!(write(s, &mut app, a, id, "It is late").unwrap()["stays"], STAYS);
+        assert_eq!(write(s, &mut app, a, id, "It is late").unwrap()["told"], STAYS);
         assert_eq!(app.all(), "Dear Ann, it are late. Bye");
     });
 }
@@ -227,4 +227,43 @@ fn one_chord_is_not_both_shortcuts() {
     assert_eq!(chord(&with("")), Ok(None));
     assert!(chord(&with("alt+control+space")).is_err());
     assert!(chord(&with("a")).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_key_pressed_there_writes_what_waits_and_only_over_those_words() {
+    with(|d, s, _| {
+        let me = device_id(d).unwrap();
+        let mut app = App { name: None, ..App::new() };
+        let id = taken_from(s, &app);
+        assert!(pressed(s, &mut app, &me).is_none(), "nothing waits");
+        arm(s, id, &json!({ "text": "It is late" })).unwrap();
+        // other words: the press is a new command, and what waits goes on waiting
+        let field = std::mem::replace(&mut app.field.1, "other words".into());
+        assert!(pressed(s, &mut app, &me).is_none());
+        app.field.1 = field;
+        pressed(s, &mut app, &me).unwrap().unwrap();
+        assert_eq!(app.all(), "Dear Ann, It is late. Bye");
+        assert!(pressed(s, &mut app, &me).is_none(), "once");
+        arm(s, id, &json!("back")).unwrap();
+        pressed(s, &mut app, &me).unwrap().unwrap();
+        assert_eq!(app.all(), "Dear Ann, it are late. Bye");
+        // old words with a line break: refused before the person goes there
+        app.field.1 = "it\nare late".into();
+        let two = taken_from(s, &app);
+        arm(s, two, &json!({ "text": "It is late" })).unwrap();
+        pressed(s, &mut app, &me).unwrap().unwrap();
+        assert_eq!(arm(s, two, &json!("back")).unwrap_err(), NO_LINES);
+        assert!(pressed(s, &mut app, &me).is_none());
+        // a text that can only be read: the page offers to copy the answer
+        app = App { name: None, only_read: true, ..App::new() };
+        let id = taken_from(s, &app);
+        arm(s, id, &json!({ "text": "It is late" })).unwrap();
+        pressed(s, &mut app, &me).unwrap().unwrap();
+        assert_eq!((&taken(s)["told"], &taken(s)["copy"]), (&json!(STAYS), &json!(true)));
+        // the answer was discarded on the page
+        arm(s, id, &json!({ "text": "It is late" })).unwrap();
+        arm(s, id, &Value::Null).unwrap();
+        assert!(pressed(s, &mut app, &me).is_none());
+    });
 }

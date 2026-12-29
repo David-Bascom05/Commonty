@@ -1,5 +1,8 @@
 # commonty-voice-portal: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Clone)] pub struct Keyboard
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Pressed
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Pressed :: Command
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Pressed :: Dictate
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Declined
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Ended
@@ -15,10 +18,13 @@ crate: impl Drop for Closer
 crate: impl Drop for FirstLayout
 crate: impl Drop for Sign
 crate: impl Keyboard
+crate: impl Keyboard :: pub fn hold(&self, keysym: i32, down: bool) -> Result<(), Error>
 crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
 crate: impl Keyboard :: pub fn press(&self, keysym: i32, first: Option<&FirstLayout>, still: &dyn Fn() -> bool) -> Result<(), Error>
+crate: impl Pressed
+crate: impl Pressed :: pub fn method(self) -> &'static str
 crate: impl Presses
-crate: impl Presses :: pub fn wait(&mut self) -> bool
+crate: impl Presses :: pub fn wait(&mut self) -> Option<Pressed>
 crate: impl Shortcut
 crate: impl Shortcut :: pub fn connection(&self) -> &Connection
 crate: impl Shortcut :: pub fn wait(&mut self) -> Option<Edge>

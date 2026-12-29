@@ -7,13 +7,15 @@
 //! desktop does not say which app has the keyboard, so what is said is typed
 //! as heard: never cleaned up by a model, never with a line break, and the
 //! account's "never dictate into this app" cannot be applied here.
+use super::command::{self, Commands, There};
 use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
+use commonty_voice::select::Unread;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Sign};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Pressed, Sign};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use crate::known::{self, Known};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -217,6 +219,82 @@ struct Alone<'a> {
     /// whether it may be opened, or why not
     may: Result<(), String>,
     open: Option<(Keyboard, Closer)>,
+    /// after whose press it types
+    of: Pressed,
+}
+
+/// The text selected in another app is read from the X server GNOME runs for X apps, which has every app's; GNOME says of no text
+/// which window it is in, and gives no window the keyboard back: the person goes there and presses the key.
+impl There for Alone<'_> {
+    fn window(&mut self) -> Option<u64> {
+        Some(0)
+    }
+
+    fn selected(&mut self) -> Result<String, Unread> {
+        commonty_voice_typex::Typer::open(None).map_err(|e| Unread::Failed(e.to_string()))?.selected()
+    }
+
+    fn go_to(&mut self, _: u64) -> bool {
+        true
+    }
+
+    // GNOME does not say whether a place takes text: letters are never pressed there. Its X server hands the clipboard to every app
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        let said = |e: TypeError| match e {
+            TypeError::Refused(why) => why,
+            TypeError::Unsuitable => "Nothing was written".into(),
+        };
+        self.opened().map_err(said)?;
+        if !gnome::key(&Gsettings, self.of).is_some_and(|k| gnome::alone(&k)) {
+            return Err(HELD_KEY.into());
+        }
+        let v = gnome::keysyms("v", gnome::group(&Gsettings)?, layout).map_err(|_| "Your keyboard's layout has no V, which pasting needs, so nothing was written")?;
+        let Some((kb, _)) = &self.open else { return Err("Nothing was written".into()) };
+        let still = || working(self.sitting);
+        commonty_voice_typex::clipboard::paste(None, text, &mut || {
+            if !still() {
+                return Err("locked".into());
+            }
+            kb.hold(CONTROL_L, true).map_err(|e| e.to_string())?;
+            let done = v.iter().try_for_each(|k| kb.press(*k, None, &still));
+            kb.hold(CONTROL_L, false).and(done).map_err(|e| e.to_string())
+        })
+    }
+
+    fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
+        self.opened()?;
+        let Some((kb, _)) = &self.open else { return Err(TypeError::Unsuitable) };
+        let still = || working(self.sitting);
+        kb.hold(SHIFT_L, true).map_err(|e| Stopped::Desktop(e).told())?;
+        let done = press_all(&vec![LEFT; n], &still, &mut |k| kb.press(k, None, &still));
+        kb.hold(SHIFT_L, false).map_err(|e| Stopped::Desktop(e).told())?;
+        done.map_err(Stopped::told)
+    }
+
+    fn let_go(&mut self) {
+        if let Some((kb, _)) = &self.open {
+            let _ = kb.key(RIGHT);
+        }
+    }
+}
+
+const SHIFT_L: i32 = 0xffe1;
+const CONTROL_L: i32 = 0xffe3;
+const LEFT: i32 = 0xff51;
+const RIGHT: i32 = 0xff53;
+
+fn selection(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
+    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, of: Pressed::Command }))
+}
+
+impl Alone<'_> {
+    fn opened(&mut self) -> Result<(), TypeError> {
+        self.may.clone().map_err(TypeError::Refused)?;
+        if self.open.is_none() {
+            self.open = Some(may_type(self.sitting, &self.id, "on").map_err(TypeError::Refused)?);
+        }
+        Ok(())
+    }
 }
 
 impl Platform for Alone<'_> {
@@ -243,13 +321,10 @@ impl Platform for Alone<'_> {
 
     fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
         let refused = |why: &str| TypeError::Refused(format!("{why} What you said is in your history."));
-        self.may.clone().map_err(TypeError::Refused)?;
-        if self.open.is_none() {
-            self.open = Some(may_type(self.sitting, &self.id, "on").map_err(TypeError::Refused)?);
-        }
+        self.opened()?;
         let Some((kb, _)) = &self.open else { return Err(refused("The desktop's keyboard is not open, so nothing was typed.")) };
         // changed in GNOME's own settings meanwhile
-        if !gnome::key(&Gsettings).is_some_and(|k| gnome::alone(&k)) {
+        if !gnome::key(&Gsettings, self.of).is_some_and(|k| gnome::alone(&k)) {
             return Err(TypeError::Refused(HELD_KEY.into()));
         }
         let group = gnome::group(&Gsettings).map_err(|why| refused(&why))?;
@@ -278,8 +353,8 @@ fn own_key(sitting: &Sitting, id: &str) {
     let asked = || sitting.memory(|l: &mut Live| l.asked).unwrap_or_default();
     while working(sitting) {
         let turn = asked();
-        let key = gnome::key(&Gsettings);
-        let _ = sitting.memory(|l: &mut Live| l.own_key = Some(key.clone()));
+        let (key, second) = (gnome::key(&Gsettings, Pressed::Dictate), gnome::key(&Gsettings, Pressed::Command));
+        let _ = sitting.memory(|l: &mut Live| (l.own_key, l.own_command) = (Some(key.clone()), second.clone()));
         let changed = || !working(sitting) || asked() != turn;
         let wait = || while !changed() {
             std::thread::sleep(Duration::from_millis(200));
@@ -293,7 +368,7 @@ fn own_key(sitting: &Sitting, id: &str) {
         let (tx, rx) = channel();
         // it ends when the closer goes, at the end of this turn
         let answering = presses(None).map(|(mut pressed, closer)| {
-            device.behind(APP, move |_| while pressed.wait() && tx.send(Instant::now()).is_ok() {});
+            device.behind(APP, move |_| while pressed.wait().is_some_and(|which| tx.send((which, Instant::now())).is_ok()) {});
             closer
         });
         let Ok(_answering) = answering else {
@@ -315,9 +390,14 @@ fn own_key(sitting: &Sitting, id: &str) {
         };
         // a no is not asked again
         let may = keyboard.map(drop);
-        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None };
+        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, of: Pressed::Dictate };
+        // where the answer to a command is written
+        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, of: Pressed::Command };
+        let mut commands = Commands::default();
+        // which key began the recording, or was pressed last
+        let mut by = Pressed::Dictate;
         let name = id.to_string();
-        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None }));
+        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, of: Pressed::Dictate }));
         let mut dictator = Dictator::default();
         let mut listening = false;
         let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();
@@ -331,18 +411,25 @@ fn own_key(sitting: &Sitting, id: &str) {
         while rx.try_recv().is_ok() {}
         while !changed() {
             let rec = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten();
-            let run = dictator.run().filter(|r| rec.as_ref().is_some_and(|x| x.goes_on(*r)));
+            let run = if by == Pressed::Command { commands.dictator.run() } else { dictator.run() }.filter(|r| rec.as_ref().is_some_and(|x| x.goes_on(*r)));
             let came = rx.recv_timeout(Duration::from_millis(100));
             let let_go = came.is_err() && hold.let_go(Instant::now());
             match came {
-                Ok(at) => match hold.came(at) {
-                    Came::Press => {}
-                    Came::Again => continue,
-                    Came::Unsure => if let Ok(next) = rx.recv_timeout(Hold::NEXT) {
-                        hold.came(next);
-                        continue;
-                    },
-                },
+                // the other key while one is spoken to
+                Ok((which, _)) if which != by && run.is_some() => continue,
+                Ok((which, at)) => {
+                    if by != which {
+                        (by, hold) = (which, Hold::new(gnome::repeats_after(&Gsettings)));
+                    }
+                    match hold.came(at) {
+                        Came::Press => {}
+                        Came::Again => continue,
+                        Came::Unsure => if let Ok((_, next)) = rx.recv_timeout(Hold::NEXT) {
+                            hold.came(next);
+                            continue;
+                        },
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) if let_go && began && run.is_some() => {}
                 // enough was said, or as much as is kept
                 Err(RecvTimeoutError::Timeout) if !hold.held() && run.is_some_and(|r| rec.as_ref().is_some_and(|x| x.quiet(r).is_some_and(|q| q >= SILENCE))) => {}
@@ -350,7 +437,9 @@ fn own_key(sitting: &Sitting, id: &str) {
                     // ended in the window
                     if listening && run.is_none() {
                         (listening, writing) = (false, true);
-                        typist.over();
+                        if by == Pressed::Dictate {
+                            typist.over();
+                        }
                     }
                     if writing && !typist.busy() {
                         writing = false;
@@ -369,6 +458,29 @@ fn own_key(sitting: &Sitting, id: &str) {
             if run.is_some() {
                 show("Writing", "", true);
             }
+            if by == Pressed::Command {
+                // an answer waits for this press, unless other words are selected by now
+                if run.is_none() {
+                    if let Some(done) = command::pressed(sitting, &mut there, id) {
+                        there.open = None;
+                        match done {
+                            Ok(()) => show("", "", false),
+                            Err(why) => show("Selected text", &why, false),
+                        }
+                        continue;
+                    }
+                }
+                for edge in [DEdge::Down, DEdge::Up] {
+                    commands.edge(sitting, id, &mut there, selection, edge);
+                }
+                (listening, writing) = (commands.dictator.run().is_some(), false);
+                began = listening;
+                match listening {
+                    true => show("Listening", "Say what to do with the selected text: shorter, fix the grammar, as a list, as an email.", true),
+                    false => show("Selected text", "Open Commonty to see it.", false),
+                }
+                continue;
+            }
             let mut host = Hosted { sitting, id, platform: &mut platform, typist: Some(&typist), spoken: None };
             dictator.edge(&mut host, DEdge::Down);
             dictator.edge(&mut host, DEdge::Up);
@@ -379,11 +491,11 @@ fn own_key(sitting: &Sitting, id: &str) {
             if listening {
                 typist.begun();
                 // the person may have changed it in GNOME meanwhile
-                let key = gnome::key(&Gsettings).unwrap_or_else(|| key.clone()).replace(['<', '_'], " ").replace('>', "+");
+                let key = gnome::key(&Gsettings, Pressed::Dictate).unwrap_or_else(|| key.clone()).replace(['<', '_'], " ").replace('>', "+");
                 show("Listening", &format!("Press {} to stop, or stop talking.", key.trim()), true);
             }
         }
-        if let (Some(run), Ok(Some(rec))) = (dictator.run(), sitting.memory(|l: &mut Live| l.recorder.clone()).ok_or(())) {
+        if let (Some(run), Ok(Some(rec))) = (dictator.run().or(commands.dictator.run()), sitting.memory(|l: &mut Live| l.recorder.clone()).ok_or(())) {
             rec.cancel_run(run);
         }
     }

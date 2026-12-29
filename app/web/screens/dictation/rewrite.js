@@ -30,7 +30,7 @@ export function rewritePage() {
       undo.hidden = false;
       from.written = true;
       paint();
-      tell(r.stays ?? (r.lines ? "" : "Written on one line: a line break could send it there"));
+      tell(r.told ?? "");
       if (r.stays) copies("Copy the answer", words);
     }, () => copies("Copy the answer", words));
     back = over(text, was, answer.textContent);
@@ -41,6 +41,7 @@ export function rewritePage() {
   }, "primary");
   const card = el("div", { className: "dic-row dic-answer", hidden: true }, el("div", { className: "dic-text" }, answer), replace, small("Discard", () => show("")));
   const undo = small("Undo", () => {
+    if (from?.key) return arm("back", `To bring the old words back, go to the text and press ${from.key.replace("_", " ")}`);
     if (from) return inThere(undo, { do: "writeBack" }, () => { undo.hidden = true; from.written = false; paint(); tell(""); }, () => copies("Copy the old text", from.text));
     if (!back()) tell("The text was changed since, so it stays");
     undo.hidden = true;
@@ -62,7 +63,40 @@ export function rewritePage() {
   const chosen = () => (from ? { text: from.text } : selected(text));
 
   const tell = (words) => { said.textContent = words; };
-  const show = (words) => { answer.textContent = words; card.hidden = !words; };
+  const show = (words) => {
+    answer.textContent = words;
+    card.hidden = !words;
+    // a desktop that gives no window back: the person goes to the text and presses the key there
+    replace.hidden = !!from?.key;
+    if (from?.key && !from.written && (words || armed)) arm(words ? { text: words } : null, words && `To replace the selected words, go back to them and press ${from.key.replace("_", " ")}`);
+  };
+  let armed = null; // one object for each time
+  // `then`: what that key does next; this page looks until it is done
+  async function arm(then, say) {
+    const { id } = from;
+    const back = then === "back", way = () => copies(back ? "Copy the old text" : "Copy the answer", back ? from.text : then.text);
+    const mine = armed = then ? {} : null;
+    if (then) again.replaceChildren();
+    try { await there({ do: "armTaken", id, then }); } catch (e) {
+      if (armed === mine) armed = null;
+      tell(String(e?.message ?? e));
+      return then && way();
+    }
+    if (!then) return;
+    tell(say);
+    while (armed === mine && from?.id === id && text.isConnected) {
+      await new Promise((r) => setTimeout(r, 500));
+      const t = await there({ do: "taken" }).catch(() => null); // asked again in half a second; after a lock this page is gone
+      if (armed !== mine || from?.id !== id || !t || t.id !== id || t.armed) continue;
+      armed = null;
+      from.written = t.written;
+      undo.hidden = !t.written;
+      if (t.written !== back) show("");
+      tell(t.told ?? "");
+      if (t.copy) way();
+      paint();
+    }
+  }
   const who = el("span", { className: "dic-meta" }), again = el("span");
   // Says who is asked, before anything is sent; the name, or "": the choice cannot be read
   const named = (w) => {

@@ -127,7 +127,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
-| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11 and Windows | The shortcut (Flow: Command Mode) on Wayland and macOS. At the start of a dictation the phrases are typed as said |
+| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows and GNOME before 48 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, KDE and macOS. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
@@ -662,6 +662,17 @@ Built:
     only where one is safe: elsewhere nothing changes, and the page offers to copy them.
   - A lock forgets the text; so does the next one, and Close. One text is held, in memory only.
   - Tried in a real X server with a window manager and Whisper small (`tests/dictation/x11.sh`).
+- The same on GNOME before 48 (`own_key` in `app/dictation/src/wayland.rs`): a second key of the person's own, set up in Dictation's
+  settings beside the first one, a key alone as that is. GNOME tells no app which window the text is in and gives none the keyboard back. So:
+  - The text and what was said are shown on the page, and sent only after a press there. A notice says to open Commonty; it cannot
+    come forward by itself.
+  - The person goes back to the text and presses the same key: the answer is written if the very words are still selected. Undo
+    waits for a press there too. With other words selected, the press is a new command.
+  - The answer is pasted in one go, as on X11: Ctrl+V, by the clipboard of the X server GNOME runs, which it hands to every app.
+    A layout without a V cannot paste, and the page says so. Old words with a line break never come back by Undo, for the app is not known: the page
+    offers to copy them.
+  - A terminal cannot be told from another app there. Ctrl+V pastes nothing in one, and what is written has no line break.
+  - Tried in the real GNOME 46 (`tests/dictation/gnome.sh`).
 - Reading what is selected in another app, with no key pressed and the clipboard not touched:
   - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
     mouse button. Only that of the app with the keyboard is taken. It works in GNOME 46 on
@@ -674,7 +685,7 @@ Built:
   Where the app is not known (Wayland), the text is shown first and sent only after a press
   (`select::allowed`).
 
-Not built: the command shortcut on Wayland (GNOME, KDE) and macOS. Not tried: Windows, whose part compiles and passes the checks.
+Not built: the command shortcut on GNOME 48 and newer, KDE and macOS. Not tried: Windows, whose part compiles and passes the checks.
 
 ## Speaking into a message
 
