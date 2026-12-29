@@ -372,4 +372,37 @@ async function whileSizesAreTold() {
   await frame(); await frame();
   removeEventListener("error", note);
 }
-addEventListener("load", () => run().then(measuredGone).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+// On a slow machine a frame costs many times what the rows of one turn do: the
+// rows grow with it, or a long list brings one part a frame and takes minutes.
+// And how high a row is, is not asked for every part, which lays out the page
+async function slowFrames() {
+  const { rows } = await import("/kit/rows.js");
+  const busy = (ms) => { for (const end = performance.now() + ms; performance.now() < end;); };
+  const host = document.createElement("div"), PARTS = 80;
+  host.style.cssText = "position: fixed; inset: 0; overflow: auto";
+  document.body.append(host);
+  let frames = 0, asked = 0, on = true, cost = .2;
+  const make = (i) => {
+    busy(cost); // .2 ms a row: a part takes more than a short turn
+    const r = Object.assign(document.createElement("div"), { textContent: i });
+    r.dataset.id = i;
+    r.style.height = "20px";
+    return r;
+  };
+  const items = Array.from({ length: PARTS * 50 }, (_, i) => i);
+  const slow = () => { frames++; busy(120); if (on) requestAnimationFrame(slow); };
+  rows(host, items, make);
+  requestAnimationFrame(slow);
+  await until("a slow page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
+  on = false;
+  check(`a slow page: ${frames} frames for ${PARTS} parts of a list`, frames < PARTS / 2);
+  cost = 0;
+  rows(host, items, make);
+  for (const r of host.querySelectorAll("[data-id]")) r.getBoundingClientRect = function () { asked++; return Element.prototype.getBoundingClientRect.call(this); };
+  await until("a quick page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
+  said[`a list of ${PARTS} parts, how often its first rows were measured`] = asked;
+  check(`a list of ${PARTS} parts measured its first rows ${asked} times`, asked < PARTS / 2);
+  host.remove();
+  await frame();
+}
+addEventListener("load", () => run().then(measuredGone).then(slowFrames).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

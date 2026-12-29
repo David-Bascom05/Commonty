@@ -7,7 +7,8 @@
 import { watchSizes } from "./sizes.js";
 
 const BLOCK = 50; // rows laid out or left out together
-const TURN = 8; // the most milliseconds the other rows take of the page at once
+const TURN = 8; // the milliseconds the other rows take of the page at once,
+const LONG = 40; // and the most, where the page's frame takes as long itself
 const NEAR = 800; // pixels past the view's edges that are made ahead
 const drawn = new WeakMap(); // host -> stops the drawing before
 
@@ -96,19 +97,21 @@ export function rows(host, items, make) {
     if (now) scroller.scrollTop += now.getBoundingClientRect().top - top() - held[1];
     refocus();
   };
-  let left = [], sample, heading, high = 0, pin;
+  let left = [], sample, heading, high = 0, low = 0, pin;
   const blocks = [];
+  // (by the heights known: asking for one here laid the page out again for
+  // every part, most of the time a long list took to be there)
   const fill = (b) => {
     b.box.append(...items.slice(b.from, b.to).map(make));
     b.box.style.minHeight = "";
-    room(b.box, sample, heading);
+    room(b.box, high, low);
   };
   // how high a row is, by one that is always laid out (never a heading): the
   // parts not laid out take their room by it, and those not made yet
   const guess = () => {
     for (const box of host.children) {
       if (!box.matches(".rows-block")) continue;
-      if (box.childElementCount) { room(box, sample, heading); continue; }
+      if (box.childElementCount) { room(box, high, low); continue; }
       const b = blocks.find((b) => b.box === box);
       if (!b) continue;
       const px = `${Math.round((b.to - b.from) * high)}px`;
@@ -143,6 +146,7 @@ export function rows(host, items, make) {
     const now = sample.getBoundingClientRect().height;
     if (!(now > 0 && Math.abs(now - high) >= 1)) return false;
     high = now;
+    low = lowOf(heading, high);
     guess();
     hold();
     return true;
@@ -164,12 +168,18 @@ export function rows(host, items, make) {
     hold();
     pinned();
   };
+  // A frame costs the page the same however many rows it brings. On a slow or
+  // busy machine that is many times a turn, and a list that brought one part a
+  // frame took minutes: the rows take as long as the page does, up to LONG
+  let over = 0;
   const turn = () => {
+    const long = over && performance.now() - over > LONG ? LONG : TURN;
     if (!host.isConnected) stop();
     if (drawn.get(host) !== stop) return;
     if (!settled()) pinned();
-    for (const until = performance.now() + TURN; left.length && performance.now() < until;) fill(left.shift());
+    for (const until = performance.now() + long; left.length && performance.now() < until;) fill(left.shift());
     hold();
+    over = performance.now();
     if (left.length) afterFrame(turn);
     else refocus();
   };
@@ -201,6 +211,7 @@ export function rows(host, items, make) {
   sample = sampleIn(blocks[0].box) ?? blocks[0].box.lastElementChild;
   heading = headingIn(blocks[0].box);
   high = sample.getBoundingClientRect().height;
+  low = lowOf(heading, high);
   left = blocks.slice(1);
   host.append(...left.map((b) => b.box));
   guess();
@@ -226,10 +237,9 @@ const sampleIn = (box) => [...box.children].findLast((r) => r.dataset.id !== und
 // a heading (a row without an id) is lower than a row: a part that is made but
 // not laid out yet takes the room of both, or the list moves once it is seen
 const headingIn = (box) => [...box.querySelectorAll(".rows-block > :not([data-id])")].at(-1) ?? [...box.children].findLast((r) => !r.matches("[data-id], .rows-block"));
-function room(box, row, heading) {
-  if (!row) return;
+const lowOf = (heading, high) => (heading ? heading.getBoundingClientRect().height : high); // 0 where a phone hides it
+function room(box, high, low) {
   const rows = box.querySelectorAll(":scope > [data-id]").length;
-  const high = row.getBoundingClientRect().height, low = heading ? heading.getBoundingClientRect().height : high; // 0 where a phone hides it
   box.style.containIntrinsicBlockSize = `auto ${Math.round(rows * high + (box.childElementCount - rows) * low)}px`;
 }
 
@@ -239,11 +249,11 @@ function room(box, row, heading) {
 export function moreRows(host, items, make) {
   const above = host.querySelector("[data-id]");
   if (!above || !host.getClientRects().length) return false;
-  const heading = headingIn(host);
+  const high = above.getBoundingClientRect().height, low = lowOf(headingIn(host), high);
   for (let i = 0; i < items.length; i += BLOCK) {
     const box = el("rows-block");
     box.append(...items.slice(i, i + BLOCK).map(make));
-    room(box, above, heading);
+    room(box, high, low);
     host.append(box);
   }
   return true;
