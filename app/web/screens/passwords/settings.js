@@ -18,12 +18,10 @@ import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
 
-function section(title, body, ...buttons) {
-  return el("section", { className: "pw-sec" }, el("h2", { text: title }), body, ...buttons);
-}
-
-const rows = (...children) => el("div", { className: "rows" }, ...children);
-const sets = section;
+// a title over what it holds: rows, or a card of its own (a form, a word)
+const section = (title, ...body) => el("section", { className: "sect" }, el("h2", { text: title }), ...body);
+const rows = (...children) => el("div", { className: "card rows" }, ...children);
+const card = (...children) => el("div", { className: "card pw-in" }, ...children);
 
 // the Bitwarden apps' server, and Commonty's certificate put into this computer's browsers: said first
 // and done only on a yes. Set up already, there is nothing to ask, and nothing is made anew: a new
@@ -140,7 +138,7 @@ export const passwordsSettings = {
   service: "Passwords",
   sub: true,
   render(p = {}) {
-    const body = el("c-sections", { className: "pw-set" });
+    const body = el("c-sections", { className: "tab pw-set" });
     let page = ["apps", "import", "emergency"].includes(p.page) ? p.page : "main";
     let last = null;
     let emergency = null;
@@ -163,7 +161,7 @@ export const passwordsSettings = {
       if (!s.on) {
         const start = el("c-row", { icon: "padlock", title: "Not set up on this device", action: "Set up" });
         start.onaction = () => go("passwords");
-        return [sets("Passwords", rows(start))];
+        return [section("Passwords", rows(start))];
       }
       const list = [];
       const stay = el("c-select", { label: "Stay open after unlock", bare: true, size: "small", options: STAY.map(([m, words]) => ({ value: String(m), label: words })), value: String(s.minutes) });
@@ -193,7 +191,7 @@ export const passwordsSettings = {
           try { await ask({ do: "fingerprint", on }); toast("Saved"); }
           catch (err) { fp.checked = !on; fail(err); }
         });
-        list.push(el("c-row", { icon: "key", title: "Fingerprint, then PIN", end: fp }));
+        list.push(el("c-row", { icon: "padlock", title: "Fingerprint, then PIN", end: fp }));
       }
       // the Bitwarden apps are apart from keeping passwords: set up only by those who want them
       if (s.supported && !s.setUp) {
@@ -212,7 +210,7 @@ export const passwordsSettings = {
       const em = el("c-row", { icon: "person", title: "Emergency access", action: "Open" });
       em.onaction = async () => { try { emergency = await ask({ do: "emergency" }); page = "emergency"; draw(last); } catch (e) { fail(e); } };
       list.push(em);
-      const parts = [sets("General", rows(...list))];
+      const parts = [section("General", rows(...list))];
       // the entries and the files attached to them, opened here or not
       const here = [el("c-row", { icon: "laptop", title: "All entries and their files", end: device.button([{ app: "passwords", id: "all", title: "Passwords" }]) })];
       if (s.open) {
@@ -235,13 +233,13 @@ export const passwordsSettings = {
         await turn();
       };
       here.push(off);
-      parts.push(sets("This device", rows(...here)));
+      parts.push(section("This device", rows(...here)));
       return parts;
     };
     // Bitwarden apps: the address, sign-ins waiting, the apps signed in, the stores that trust this device
     const apps = (s) => {
-      const parts = [section("Server address for this device", el("c-codebox", { value: s.address }),
-        el("p", { className: "meta", text: "In the Bitwarden app: Self-hosted → paste → Log in with SSO." }))];
+      const parts = [section("Server address for this device", card(el("c-codebox", { value: s.address }),
+        el("p", { className: "meta", text: "In the Bitwarden app: Self-hosted → paste → Log in with SSO." })))];
       if (s.waiting.length) {
         parts.push(section("Asking to sign in", rows(...s.waiting.map(([id, app]) => {
           const r = el("c-row", { icon: "laptop", title: `Bitwarden ${app} wants to sign in`, action: "Allow with PIN", action2: "Deny" });
@@ -255,15 +253,16 @@ export const passwordsSettings = {
         r.onaction = () => act({ do: "signOut", session }, "Signed out");
         return r;
       });
-      parts.push(section("Signed in", signed.length ? rows(...signed) : el("c-empty", { quiet: true, title: "None" })));
+      parts.push(section("Signed in", signed.length ? rows(...signed) : card(el("c-empty", { quiet: true, title: "None" }))));
       const stores = s.stores.map((st) => el("c-row", { icon: st.trust.state === "trusted" ? "check" : "warn", title: st.name, meta: trustWords(st.trust) }));
       const cli = el("c-row", { icon: "terminal", title: "Bitwarden command line", meta: "NODE_EXTRA_CA_CERTS", action: "Save certificate" });
       cli.onaction = async () => {
         try { const r = await ask({ do: "authorityFile" }); toast(`Saved ${r.file}`); }
         catch (e) { fail(e); }
       };
-      const again = el("c-button", { label: "Trust", variant: "secondary", size: "small", onclick: () => act({ do: "trust" }) });
-      parts.push(section("Trusted by", rows(...stores, cli), s.stores.some((st) => st.trust.state !== "trusted") ? again : null));
+      const all = rows(...stores, cli), trust = el("c-button", { label: "Trust", variant: "secondary", size: "small", onclick: () => act({ do: "trust" }) });
+      parts.push(s.stores.some((st) => st.trust.state !== "trusted")
+        ? el("section", { className: "sect" }, el("div", { className: "sect-head" }, el("h2", { text: "Trusted by" }), trust), all) : section("Trusted by", all));
       const remove = el("c-row", { icon: "trash", title: "Remove from this device", action: "Remove", danger: true, confirm: "Remove the Bitwarden apps' server and certificate from this device?" });
       remove.onaction = async () => { page = "main"; await act({ do: "remove" }, "Removed"); };
       parts.push(section("This device", rows(remove)));
@@ -359,14 +358,14 @@ export const passwordsSettings = {
       const save = () => saved({ do: "export", password: exportPass.value || null });
       const saveZip = () => saved({ do: "exportZip" });
       return [
-        section("Import", el("div", { className: "rows-form" }, choose, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
-          el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
-        section("Export", el("div", { className: "rows-form" }, exportPass, el("div", { className: "pw-buttons" }, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip }))),
-          el("p", { className: "meta", text: "Bitwarden's format. Without a password, and always in the zip, the file holds your passwords in the clear: keep it somewhere safe and delete it after." }))];
+        section("Import", card(choose, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result,
+          el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." }))),
+        section("Export", card(exportPass, el("div", { className: "pw-buttons" }, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip })),
+          el("p", { className: "meta", text: "Bitwarden's format. Without a password, and always in the zip, the file holds your passwords in the clear: keep it somewhere safe and delete it after." })))];
     };
     // Emergency access: who may get in and after how long, the requests to refuse
     const emergencyPage = () => {
-      if (!emergency.available) return [section("Emergency access", el("c-empty", { quiet: true, title: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
+      if (!emergency.available) return [section("Emergency access", card(el("c-empty", { quiet: true, title: "Needs the boxes and Commonty's account service, which this device does not reach yet" })))];
       const again = async (done) => { try { emergency = await ask({ do: "emergency" }); draw(last); if (done) toast(done); } catch (e) { fail(e); } };
       const parts = [];
       if (emergency.requests.length) {
@@ -381,10 +380,10 @@ export const passwordsSettings = {
         const r = el("c-row", { icon: "person", title: g.grantee, meta: `After a wait of ${days(g)}`, action: "End", danger: true, confirm: `End ${g.grantee}'s access? What they were given stops working.` });
         r.onaction = async () => { try { await ask({ do: "emergencyEnd", id: g.id }); await again("Ended"); } catch (e) { fail(e); } };
         return r;
-      })) : el("c-empty", { quiet: true, title: "Nobody" })));
+      })) : card(el("c-empty", { quiet: true, title: "Nobody" }))));
       const who = el("c-field", { id: "emergency-who", label: "Their username" });
       const wait = el("c-select", { label: "Wait", options: [1, 3, 7, 14, 30, 90].map((d) => ({ value: String(d), label: `${d} day${d > 1 ? "s" : ""}` })), value: String(emergency.defaultWait) });
-      parts.push(section("Give access", el("div", { className: "rows-form" }, who, wait,
+      parts.push(section("Give access", card(who, wait,
         el("c-button", { label: "Give access", onclick: async () => {
           if (!who.value.trim()) { fail("Say who"); return; }
           try { await ask({ do: "emergencyGrant", grantee: who.value.trim(), waitDays: Number(wait.value) }); await again("Access given, after the wait"); } catch (e) { fail(e); }

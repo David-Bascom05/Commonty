@@ -15,6 +15,9 @@ crate::folders: impl Folders
 crate::folders: impl Mergeable for Folders
 crate::folders: impl OfSitting for Last
 crate::folders: pub const FOLDERS: &str
+crate::groups: impl Group
+crate::groups: impl Mergeable for Groups
+crate::groups: pub const GROUPS: &str
 crate::labels: impl Labels
 crate::labels: impl Mergeable for Labels
 crate::labels: impl<T: Clone + Default + Ord> Set<T>
@@ -71,7 +74,9 @@ crate::mail: pub use crate::words::WORDS
 crate::old: impl From<String> for End
 crate::old: impl OfSitting for Bringing
 crate::old: impl<'a> New<'a>
-crate::old: impl<R: Read> Read for Counted<R>
+crate::old_files: impl Picked
+crate::old_files: impl Place
+crate::old_files: impl Run
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found

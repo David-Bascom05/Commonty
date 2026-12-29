@@ -103,7 +103,7 @@ impl Records for Mem {
     fn read(&self, id: &Key) -> Result<Read, String> {
         with(|w| {
             let (_, a, whose) = w.records.iter().find(|(i, _, _)| i == id).ok_or("no such record")?;
-            Ok(Read { access: a.clone(), whose: *whose, next: 0 })
+            Ok(Read { access: a.clone(), whose: *whose, next: 0, unknown: vec![] })
         })
     }
     fn change(&self, id: &Key, _: u64, op: &Value) -> Result<(), String> {
@@ -137,7 +137,7 @@ static INVITES: AtomicBool = AtomicBool::new(false);
 static WAITS: Mutex<Vec<Invited>> = Mutex::new(Vec::new());
 
 fn invitation(record: Key, whose: Key, person: Key, account: Key, op: &Value) -> Invited {
-    let said = Said { by: String::new(), at: 0, signature: String::new() };
+    let said = Said { by: String::new(), at: 0, signature: "a7".into() };
     Invited { record, whose, kind: "work".into(), person, what: Invitation { op: op.to_string(), account: hex::encode(account), said, since: 0, at: now(), yes: None } }
 }
 
@@ -219,8 +219,11 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
                 .map(|i| invitation_view(i, "workshop", name_of(&LINGYUN))).collect();
             Ok(s)
         }
-        Org::Answer { yes, .. } => {
+        Org::Answer { shown, yes, .. } => {
             let mut all = WAITS.lock().unwrap_or_else(|e| e.into_inner());
+            if !all.iter().any(|i| i.person == DAVID && i.what.said.signature == *shown) {
+                return Err("that is not the invitation the page showed".into());
+            }
             if *yes {
                 for i in all.iter_mut().filter(|i| i.person == DAVID) { i.what.yes = Some(i.what.said.clone()); }
             } else {

@@ -335,17 +335,38 @@ window.__layoutCheck = (scope = document.body) => {
 
 {
   const { set, frame } = window.__unwrapped;
-  // once a new size is laid out: two frames drawn and nothing left to do for it
-  // (walk_look.js), however long a busy machine takes; a page that never rests
-  // is looked at after 10 s. Without a new size (the phone's walk) 150 ms: what
-  // arrives in it is looked at too
-  window.__laidOut = (resized) => new Promise((done) => {
-    set(done, resized ? 10000 : 150);
-    if (resized) (async () => {
-      do { await frame(); await frame(); } while (window.__sizing());
-      done();
-    })();
-  });
+  const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
+  // the page's own observers have heard of the size it has now: one made now
+  // is told in the next drawing, after all that were there before it. Then
+  // two frames, for what they draw from one (Photos' grid does)
+  const heard = async () => {
+    const page = document.documentElement;
+    let width;
+    do {
+      width = page.clientWidth;
+      await new Promise((done) => {
+        const o = new ResizeObserver(() => { o.disconnect(); done(); });
+        o.observe(page);
+      });
+      await frame(); await frame();
+    } while (page.clientWidth !== width);
+  };
+  // once a new size is laid out: the page has heard of it, however long a
+  // slow machine takes to draw (a limit of 150 ms on all of it looked at
+  // Photos' grid still at its old width, 2026-12-29); then no short timer due
+  // and nothing still moving, for which 150 ms is the most. False when the
+  // page drew nothing in 10 s. Without a new size (the phone's walk) the
+  // 150 ms in full: what arrives in it is looked at too
+  window.__laidOut = async (resized) => {
+    const most = (ms, said) => new Promise((done) => set(() => done(said), ms));
+    if (!resized) return most(150, true);
+    if (!await Promise.race([heard().then(() => true), most(10000, false)])) return false;
+    let over = false;
+    const still = async () => { while (!over && (window.__shortDue() || moving())) { await frame(); await frame(); } };
+    await Promise.race([still(), most(150)]);
+    over = true;
+    return true;
+  };
 }
 
 // where everything is, for WALK_SETTLE_CHECK
@@ -385,7 +406,7 @@ window.__layoutAt = async (step, size, width, look, check) => {
       // without looking first, which is not a look)
       const resized = window.__size !== size;
       window.__size = size;
-      await window.__laidOut(resized);
+      const drawn = await window.__laidOut(resized);
       if (check) {
         const h0 = `${innerWidth}x${innerHeight}`, before = boxes();
         await new Promise((done) => setTimeout(done, 200));
@@ -401,6 +422,7 @@ window.__layoutAt = async (step, size, width, look, check) => {
       } catch (e) {
         found = [`the check failed: ${e}`];
       }
+      if (!drawn) found.push("the page drew nothing in 10 s at this size");
       const kept = (window.__layout ||= {});
       for (const f of found) (kept[`${size}: ${f}`] ||= []).push(step);
     }

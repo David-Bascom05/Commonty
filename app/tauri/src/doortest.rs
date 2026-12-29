@@ -377,6 +377,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "signature" }),
         json!({ "do": "signatureSave", "text": "x" }),
         json!({ "do": "signatureDrop", "text": "x" }),
+        json!({ "do": "groups" }),
+        json!({ "do": "groupSave", "id": null, "name": "x", "people": ["bob"] }),
+        json!({ "do": "groupDelete", "id": id }),
         json!({ "do": "snooze", "emails": [{ "ids": [id], "until": 1 }] }),
         json!({ "do": "sendLater", "id": id, "when": 1 }),
         json!({ "do": "sendSoon", "id": id, "confirm": {} }),
@@ -421,12 +424,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "people", "share", "share_ready", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
-            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines", "put_template",
+            "open", "read", "behind", "people", "writers", "edited", "share", "share_ready", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
+            "duplicate", "comment_add", "comment_reply", "line_name", "comment_resolve", "comment_edit", "comment_delete", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines", "put_template",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
-            "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview",
+            "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview", "live",
         ]),
         ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "each", "numberable", "numbered", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
@@ -449,7 +452,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
-            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
+            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop", "voices", "say", "hush",
             "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile", "dropped", "keep", "shareSee", "share",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
             "memoryAdd", "memoryEdit", "memoryDelete", "memoryClear", "memoryTo",
@@ -487,9 +490,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("dictation", &[
             "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "taken", "leaveTaken", "armTaken", "writeTaken", "writeBack", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
-            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
+            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learnFrom", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write", "tell"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {
@@ -611,7 +614,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("ungrant", &grant),
         org("remove", &person),
         org("leave", ""),
-        org("answer", r#","yes":true"#),
+        org("answer", r#","shown":"y","yes":true"#),
         org("withdraw", &person),
         org("addTeam", r#","name":"t""#),
         org("dropTeam", r#","team":1"#),

@@ -75,6 +75,9 @@ fn chosen<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T
 
 /// Said when a deletion went through all it could name, and something may be left.
 pub const LEFT: &str = "Some dictations can't be opened right now, so they may still be on this device";
+/// How many of the last dictations selected words are compared with
+const LAST: usize = 5;
+pub const NOTHING_TO_LEARN: &str = "Nothing to learn: no word here sounds like another one in your last dictations";
 const GONE: &str = "That dictation is not here any more";
 const UNCLEAR: &str = "Dictation's settings are there and can't be read";
 
@@ -111,11 +114,11 @@ impl Api<'_> {
     }
 
     fn apps(&self, account: &Account) -> Vec<Value> {
-        let mut names: Vec<String> = self.history().into_iter().filter_map(|r| r.app).chain(account.line_breaks.keys().cloned()).filter(|a| !crate::settings::is_terminal(a)).collect();
+        let mut names: Vec<String> = self.history().into_iter().filter_map(|r| r.app).chain(account.line_breaks.keys().chain(account.tones.keys()).cloned()).filter(|a| !crate::settings::is_terminal(a)).collect();
         // as the system wrote it last, before the key it is kept under
         names.sort_by_cached_key(|n| app_key(n));
         names.dedup_by_key(|n| app_key(n));
-        names.iter().map(|n| json!({ "app": n, "key": app_key(n), "lines": account.takes_lines(Some(n)) })).collect()
+        names.iter().map(|n| json!({ "app": n, "key": app_key(n), "lines": account.takes_lines(Some(n)), "tone": account.tones.get(&app_key(n)) })).collect()
     }
 
     /// How long the account keeps dictations. None: its settings are there and cannot be read now, so nothing is deleted by them.
@@ -260,6 +263,10 @@ impl Api<'_> {
                 if a.line_breaks.len() > 500 || a.line_breaks.keys().any(|n| n.len() > 100 || n.chars().any(char::is_control)) {
                     return Err("too many apps, or a name that is not one".into());
                 }
+                if a.tones.len() > 500 || a.tones.keys().any(|n| n.len() > 100 || n.chars().any(char::is_control)) {
+                    return Err("too many apps, or a name that is not one".into());
+                }
+                a.tones = std::mem::take(&mut a.tones).into_iter().map(|(app, t)| (app_key(&app), t)).collect();
                 a.join_line_breaks();
                 a.edited = self.now;
                 // the page may show what is not theirs while the real ones cannot be read: those are not written over
@@ -318,6 +325,29 @@ impl Api<'_> {
                     _ => vec![],
                 };
                 Ok(json!({ "record": r, "ask": ask }))
+            }
+            // words selected in another app, put right there: what to ask of them, by the last dictations of this device. `say`: what was
+            // said of them, where it may be something else that is to be done
+            Some("learnFrom") => {
+                if action["say"].as_str().is_some_and(|s| !crate::rewrite::learns(s)) {
+                    return Ok(json!({ "other": true }));
+                }
+                let text = crate::select::text(action["text"].as_str().unwrap_or("").into()).map_err(|e| e.to_string())?;
+                let mut last = self.history();
+                last.retain(|r| r.device == self.device);
+                last.sort_by_key(|r| std::cmp::Reverse(r.at));
+                last.truncate(LAST);
+                if last.is_empty() {
+                    return Ok(json!({ "ask": [], "why": "There is nothing to compare it with: no dictation from this device is in your history" }));
+                }
+                let vocab = self.vocabulary()?;
+                for r in last {
+                    let ask = if self.learns(&r)? { vocab.to_ask_of(&r.text, &text) } else { vec![] };
+                    if !ask.is_empty() {
+                        return Ok(json!({ "id": r.id, "ask": ask }));
+                    }
+                }
+                Ok(json!({ "ask": [], "why": NOTHING_TO_LEARN }))
             }
             // their yes
             Some("learn") => {
@@ -567,7 +597,23 @@ pub mod tests {
         said("d2", None);
         assert_eq!(right("d2").unwrap()["ask"], json!([]));
 
-        for wrong in [json!({ "do": "correct", "id": "d1", "text": " " }), json!({ "do": "correct", "id": "none", "text": "x" }), json!({ "do": "correct", "id": "../x", "text": "x" }),
+        // words put right in another app
+        let from = |text: &str, say: Option<&str>| a.run(&json!({ "do": "learnFrom", "text": text, "say": say })).unwrap();
+        a.keep_dictation(&Record { text: "Ask cooper netties.".into(), device: a.device.into(), ..record("d3", 95) }).unwrap();
+        a.keep_dictation(&Record { text: "Nothing of it.".into(), device: a.device.into(), ..record("d4", 96) }).unwrap();
+        let ask = json!([{ "heard": "cooper netties", "written": "Kubernetes", "everyday": false }]);
+        for say in [None, Some("Learn this.")] {
+            assert_eq!(from("Kubernetes", say), json!({ "id": "d3", "ask": ask }), "not the last, but one of the last");
+        }
+        assert_eq!(from("Kubernetes", Some("Make it shorter")), json!({ "other": true }));
+        assert_eq!(from("Copenhagen", None)["why"], NOTHING_TO_LEARN);
+        assert!(a.current().unwrap().2.live_corrections().next().is_none(), "nothing is learnt by asking");
+        // the person has Dictation stay out of the app it went into, also since; and another device's dictations are not looked at
+        a.keep_dictation(&Record { text: "Ask joanna.".into(), app: Some("1Password".into()), device: a.device.into(), ..record("d5", 97) }).unwrap();
+        a.keep_dictation(&Record { text: "Ask joanna.".into(), device: "cd34".into(), ..record("d6", 98) }).unwrap();
+        assert_eq!(from("Joanna", None)["ask"], json!([]));
+
+        for wrong in [json!({ "do": "learnFrom", "text": " " }), json!({ "do": "correct", "id": "d1", "text": " " }), json!({ "do": "correct", "id": "none", "text": "x" }), json!({ "do": "correct", "id": "../x", "text": "x" }),
             json!({ "do": "learn", "id": "d1", "heard": "a\nb", "written": "c" }), json!({ "do": "learn", "id": "none", "heard": "a", "written": "c" }), json!({ "do": "unlearn", "heard": "x" })] {
             assert!(a.run(&wrong).is_err(), "{wrong}");
         }
@@ -723,15 +769,25 @@ pub mod tests {
             a.keep_dictation(&Record { app: Some(app.into()), ..record(id, 1_000_000) }).unwrap();
         }
         let state = || a.run(&json!({ "do": "state" })).unwrap();
-        assert_eq!(state()["apps"], json!([{ "app": "Slack", "key": "slack", "lines": false }, { "app": "thunderbird", "key": "thunderbird", "lines": true }]));
+        assert_eq!(state()["apps"], json!([{ "app": "Slack", "key": "slack", "lines": false, "tone": null }, { "app": "thunderbird", "key": "thunderbird", "lines": true, "tone": null }]));
         let mut account = state()["account"].clone();
         account["line_breaks"]["slack"] = json!(true);
         a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
-        assert_eq!(state()["apps"][0], json!({ "app": "Slack", "key": "slack", "lines": true }));
+        assert_eq!(state()["apps"][0], json!({ "app": "Slack", "key": "slack", "lines": true, "tone": null }));
         // taken back under another spelling: refused, and kept once
         account["line_breaks"]["SLACK"] = json!(false);
         a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
         assert_eq!((&state()["apps"][0]["lines"], &state()["account"]["line_breaks"]), (&json!(false), &json!({ "slack": false })));
+        // a tone of its own, and back to that of all others
+        account["tones"]["Slack"] = json!("small");
+        a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
+        assert_eq!((&state()["apps"][0]["tone"], &state()["account"]["tones"]), (&json!("small"), &json!({ "slack": "small" })));
+        account["tones"] = json!({});
+        a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
+        assert_eq!(state()["apps"][0]["tone"], json!(null));
+        let mut bad = account.clone();
+        bad["tones"]["bad\u{7}"] = json!("small");
+        assert!(a.run(&json!({ "do": "setAccount", "account": bad })).is_err());
         account["line_breaks"]["bad\u{7}"] = json!(true);
         assert!(a.run(&json!({ "do": "setAccount", "account": account })).is_err());
     }

@@ -175,6 +175,7 @@
 .compose-form .line input { flex: 1; min-width: 0; border: 0; outline: 0; font: 15px var(--sans); color: var(--ink); background: transparent; }
 .mail-names { min-width: 220px; padding: 6px; }
 .mail-names .name { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm); font: 500 var(--t-sm) var(--sans); cursor: pointer; }
+.mail-names .many { margin-left: auto; padding-left: 16px; color: var(--ink-2); font-weight: 400; }
 .mail-names .name:hover { background: var(--panel); }
 .mail-names .name[aria-selected="true"] { background: var(--picked); }
 @media (pointer: coarse) { .mail-names .name { min-height: 46px; } }
@@ -343,7 +344,7 @@
 
 /* a filter: what it asks for beside what it does, one under the other on a phone */
 .filter-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
-.mailbox-form { display: grid; gap: 16px; }
+.group-form, .mailbox-form { display: grid; gap: 16px; }
 .filter-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .filter-part h3 { font-size: var(--t); font-weight: 700; }
 .filter-count { font-size: var(--t-sm); font-weight: 600; margin-bottom: 4px; }

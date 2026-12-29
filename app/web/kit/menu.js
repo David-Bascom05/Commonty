@@ -9,12 +9,14 @@
 // what makes one) opens a menu of its own beside it, one with `list` (() => what
 // picker.js takes) a list to pick from.
 // Up, Down, Home, End, a letter, Enter; Right and Left go into such a one and
-// back; Esc and Tab close it. The mouse moves the same mark the keys move
+// back; Esc and Tab close it. The mouse moves the same mark the keys move.
+// `search`: the name of a field on top that leaves only what has the words typed
 "use strict";
 
 import { el, icon } from "./dom.js";
 import { areKeys, caps } from "./keys.js";
 import { open } from "./layer.js";
+import { searchIn } from "./searchin.js";
 import { adopt } from "./style.js";
 
 adopt("menu", `
@@ -30,21 +32,24 @@ adopt("menu", `
 .c-menu .tick { width: 16px; flex: none; display: flex; margin-left: 4px; }
 .c-menu .into { width: 14px; height: 14px; margin-right: -4px; rotate: -90deg; }
 .c-menu .tick .icon { color: var(--accent); }
+.c-menu input { flex: none; height: 38px; margin: 0 0 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 500 var(--t-sm) var(--sans); }
+.c-menu [hidden] { display: none; }
 .c-menu .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-menu .hint { font-weight: 400; color: var(--ink-4); }
 .c-menu hr { width: 100%; margin: 5px 0; border: 0; border-top: 1px solid var(--line-soft); }
 .c-menu .group { padding: 8px 10px 4px; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); }
-@media (pointer: coarse) { .c-menu button { min-height: 46px; font-size: var(--t); } }
+@media (pointer: coarse) { .c-menu button, .c-menu input { min-height: 46px; font-size: var(--t); } }
 @media (forced-colors: active) { .c-menu button:focus { outline: 2px solid Highlight; } }
 `);
 
 // `anchor`: the element it belongs to, focused again afterwards; `at`: a
 // point to open at instead, as a context menu does. `all`, `take`: for a menu
 // in a menu: what closes them all, and whether it takes the focus
-export function menu(anchor, items, { label = "", at = null, side, align, gap, onclose = null, all = null, take = true } = {}) {
+export function menu(anchor, items, { label = "", at = null, side, align, gap, onclose = null, all = null, take = true, search = "" } = {}) {
   const ticks = items.some((i) => i.checked !== undefined);
   let close = null, sub = null, wait = 0;
-  const buttons = [], whole = () => (all ?? close)();
+  let buttons = [];
+  const whole = () => (all ?? close)();
   // the menu or the list an item leads to; `focus`: gone into, not only shown
   const shut = () => sub?.close();
   const into = async (i, b, focus) => {
@@ -80,7 +85,7 @@ export function menu(anchor, items, { label = "", at = null, side, align, gap, o
     if (e.pointerType === "touch" || (sub ? sub.b === b : document.activeElement === b)) { if (sub?.b === b) clearTimeout(wait); return; }
     const go = () => {
       shut();
-      b.focus({ preventScroll: true });
+      if (!field || document.activeElement !== field) b.focus({ preventScroll: true }); // (who types in the field goes on)
       if (i.items || i.list) wait = setTimeout(() => into(i, b, false), 100);
     };
     clearTimeout(wait);
@@ -103,10 +108,11 @@ export function menu(anchor, items, { label = "", at = null, side, align, gap, o
     b.leads = i.items || i.list ? () => into(i, b, true) : null;
     return b;
   }));
+  const every = [...buttons], field = search ? searchIn(panel, search, () => { buttons = every.filter((b) => !b.hidden); }, () => buttons[0]?.click()) : null;
   let typed = "", typedAt = 0;
   panel.addEventListener("keydown", (e) => {
     const now = buttons.indexOf(document.activeElement), n = buttons.length;
-    if (!n) return;
+    if (!n || (document.activeElement === field && !["ArrowDown", "ArrowUp"].includes(e.key))) return;
     clearTimeout(wait);
     if (e.key === "ArrowRight" && buttons[now]?.leads) { e.preventDefault(); e.stopPropagation(); buttons[now].leads(); return; }
     let to = { ArrowDown: now + 1, ArrowUp: now < 0 ? n - 1 : now - 1, Home: 0, End: n - 1 }[e.key];
@@ -125,10 +131,12 @@ export function menu(anchor, items, { label = "", at = null, side, align, gap, o
     buttons[(to + n) % n].focus();
   });
   close = open(panel, { anchor, at, side, align, ...(gap === undefined ? {} : { gap }), tabCloses: true, onclose: () => { clearTimeout(wait); onclose?.(); } });
-  const first = () => (buttons.find((b) => b.ariaChecked === "true") ?? buttons[0])?.focus({ preventScroll: true });
+  // (a finger's keyboard would lie over the field)
+  const first = () => (field && !matchMedia("(pointer: coarse)").matches ? field : buttons.find((b) => b.ariaChecked === "true") ?? buttons[0])?.focus({ preventScroll: true });
   if (take) first();
   return { el: panel, close, first };
 }
+
 
 // `host`, a button or a kit button, opens a menu of `items` (a list, or what
 // makes one) and closes it again

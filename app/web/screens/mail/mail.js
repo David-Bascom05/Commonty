@@ -1833,7 +1833,8 @@ function writer(p, over, under = null) {
     const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", autocomplete: "off", spellcheck: false, value: p.cc ?? "" }); // lines of the mail's head, as To is
     const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", autocomplete: "off", spellcheck: false, value: p.bcc ?? "" }); // and this one
     const asked = () => mailDo({ do: "people" });
-    for (const f of [to, cc, bcc]) suggest(f, asked);
+    const groups = () => mailDo({ do: "groups" });
+    for (const f of [to, cc, bcc]) suggest(f, asked, groups);
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });

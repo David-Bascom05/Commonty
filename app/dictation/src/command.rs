@@ -198,7 +198,7 @@ impl<T: There> Host for Asks<'_, T> {
             let device = sitting.device();
             let own = Own::new(device);
             let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
-            let heard = work_out(device, &api, &id, said.app.as_deref(), spoken);
+            let heard = work_out(device, &api, &id, said.app.as_deref(), spoken).map(|done| done.0);
             // it was asked for as the recording began, and answers or gives up within a second or two
             let got = loop {
                 if let Some(g) = read.lock().unwrap_or_else(|e| e.into_inner()).take() {
