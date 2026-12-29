@@ -1488,7 +1488,9 @@ impl Folder {
         // once one is gone. One replaced since is no longer what was let go
         let on = made_from(c, &name, &k);
         let let_go = k.gone.clone();
-        k.gone.retain(|v| live.contains(v));
+        // a record says every one it was joined from: another device may have
+        // joined the same ones since
+        k.gone.retain(|v| live.contains(v) || (k.kind, k.how) == (Kind::Text, How::Record));
         if k.kind == Kind::Text {
             // one commit: a record's history says what it was joined from, and
             // what it was typed over goes with it
@@ -1662,8 +1664,12 @@ impl Folder {
                 let (base, over) = (r.versions().0, r.versions().1.to_vec());
                 let now = match (here, r.value) {
                     (Some((k, mine)), Some(theirs)) => {
-                        let from = c.versions_of(name).into_iter().find(|v| Some(v.id) == k.base);
-                        let from = from.and_then(|v| (rules.decode)(&c.read_version(&v).ok()?));
+                        // made from every version joined in it, not the last alone:
+                        // what one of those had, and it has no more, was taken off
+                        let made: Vec<_> = k.gone.iter().copied().chain(k.base).collect();
+                        let theirs: Vec<_> = heads.iter().map(|v| v.id).collect();
+                        let last = || (rules.decode)(&c.read_version(&c.versions_of(name).into_iter().find(|v| Some(v.id) == k.base)?).ok()?);
+                        let from = merged::base_of(c, name, rules, &made, &theirs).or_else(last);
                         Some((rules.merge)(from.as_ref(), &mine, &theirs))
                     }
                     (here, stored) => here.map(|h| h.1).or(stored),
@@ -3008,6 +3014,89 @@ mod tests {
     fn a_text_is_not_let_go_with_what_a_copy_of_it_became() {
         the_same_text_twice(false, true);
         the_same_text_twice(true, true);
+    }
+
+    // Two devices each put a word on one list. The laptop joins the two, takes
+    // the phone's word off, and that waits. The phone, which has not heard of
+    // it, joins the same two and changes the list. The word stays off, as with
+    // the laptop's in storage already, whichever of the two its text stands on;
+    // put on again after that, it is there
+    #[test]
+    fn what_was_taken_off_stays_off_beside_one_that_had_not_heard() {
+        for (phone_last, stored) in [(false, false), (true, false), (false, true), (true, true)] {
+            let case = format!("phone last: {phone_last}, stored: {stored}");
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            let give = |c: &mut Client| {
+                at(c).give(c, true);
+                c.sync().unwrap();
+            };
+            change(&a, "house", "");
+            give(&mut a);
+            b.sync().unwrap();
+            // the one saved last is the one a joined text stands on
+            let mut both = [(&mut a, "laptop"), (&mut b, "phone")];
+            if !phone_last {
+                both.reverse();
+            }
+            for (c, word) in both {
+                change(c, word, "");
+                at(c).give(c, true);
+                std::thread::sleep(Duration::from_millis(1100));
+            }
+            let own = a.heads_of(M)[0].id;
+            b.sync().unwrap();
+            a.sync().unwrap();
+            assert_eq!(change(&a, "", "phone"), "house laptop");
+            assert_eq!(at(&a).kept(&file_of(M)).unwrap().unwrap().base == Some(own), !phone_last);
+            if stored {
+                at(&a).give(&mut a, true);
+            }
+            b.sync().unwrap();
+            assert_eq!(change(&b, "more", ""), "house laptop more phone");
+            give(&mut b);
+            a.sync().unwrap();
+            assert_eq!(record(&a).as_deref(), Some("house laptop more"), "{case}");
+            give(&mut a);
+            assert_eq!(record(&a).as_deref(), Some("house laptop more"), "given, {case}");
+            b.sync().unwrap();
+            change(&b, "phone", "");
+            give(&mut b);
+            a.sync().unwrap();
+            assert_eq!(record(&a).as_deref(), Some("house laptop more phone"), "put on again, {case}");
+        }
+    }
+
+    // The laptop took a word off, and what it joined waits; the phone hears of
+    // that text and puts the word on again: it stays on
+    #[test]
+    fn what_was_put_on_again_stays_on_beside_one_that_waits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        change(&a, "house off", "");
+        at(&a).give(&mut a, true);
+        a.sync().unwrap();
+        b.sync().unwrap();
+        change(&a, "", "off");
+        at(&a).give(&mut a, true);
+        std::thread::sleep(Duration::from_millis(1100));
+        change(&b, "phone", "");
+        at(&b).give(&mut b, true);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        // stands on the phone's, which has the word, and joins its own to it
+        assert_eq!(change(&a, "laptop", ""), "house laptop phone");
+        // the phone joins the same two, and only then puts it on again
+        b.sync().unwrap();
+        a.sync().unwrap();
+        b.sync().unwrap();
+        assert_eq!(change(&b, "more", ""), "house more phone");
+        at(&b).give(&mut b, true);
+        assert_eq!(change(&b, "off", ""), "house more off phone");
+        at(&b).give(&mut b, true);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        assert_eq!(record(&a).as_deref(), Some("house laptop more off phone"));
     }
 
     // What a sent text took the place of is no list that grows with each save

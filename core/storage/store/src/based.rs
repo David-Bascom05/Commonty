@@ -145,13 +145,14 @@ impl Client {
         self.put_at(usable_name(path)?, data, Base::Saved(base, saved))
     }
 
-    /// `put_saved`, taking the place of the versions in `over` that still stand:
-    /// all in one commit, by which it is known later that the save was made from
-    /// them too (`merged`). In two, what the save had let go of came back
+    /// `put_saved`, taking the place of the versions in `over`, those another
+    /// one took the place of since too: all in one commit, by which it is known
+    /// later that the save was made from them (`merged`). In two, what the save
+    /// had let go of came back
     pub fn put_saved_for(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved, over: &[VersionId]) -> Result<VersionId, Error> {
         let (path, on) = (usable_name(path)?, Base::Saved(base, saved));
-        let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
-        let over: Vec<VersionId> = over.iter().copied().filter(|v| live.contains(v)).collect();
+        let there: BTreeSet<VersionId> = self.cat.index.versions.of_path(path.as_bytes()).iter().filter(|v| !v.deleted).map(|v| v.id).collect();
+        let over: Vec<VersionId> = over.iter().copied().filter(|v| there.contains(v)).collect();
         if over.is_empty() {
             return self.put_at(path, data, on);
         }
@@ -170,7 +171,8 @@ impl Client {
         let parent = self.parent_for(path, on);
         // given before, and cut off: only what it replaced is left to go
         if let Some(there) = self.same_save(path, self.manifest_hash(&refs), parent, on) {
-            for v in over.iter().filter(|v| **v != there) {
+            let live: Vec<VersionId> = self.heads_of(path).iter().map(|v| v.id).collect();
+            for v in over.iter().filter(|v| **v != there && live.contains(v)) {
                 self.delete_version(path, *v)?;
             }
             return Ok(there);

@@ -131,6 +131,14 @@ pub fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, gone: &[Versi
     Ok(Merged { value: Some(value), base: Some(first.id), over, unread })
 }
 
+/// What a text made from the versions `mine`, all of them joined in it, and
+/// the versions `theirs` were both made from. None when that is not known
+pub fn base_of<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, mine: &[VersionId], theirs: &[VersionId]) -> Option<T> {
+    let history = History::new(c.versions_of(path));
+    let all = |of: &[VersionId]| of.iter().flat_map(|v| history.ancestry(*v)).collect();
+    history.base(c, rules, &all(mine), &all(theirs)).ok().flatten()
+}
+
 /// `value` saved over what `read` gave, its conflict copies let go in the
 /// same commit
 pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: &T) -> Result<VersionId, Error> {

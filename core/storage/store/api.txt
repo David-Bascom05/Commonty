@@ -1428,6 +1428,7 @@ crate::merged: impl<'a, T: Mergeable + 'a> Rules<'a, T> :: pub fn typed() -> Sel
 crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
 crate::merged: impl<T> Merged<T> :: pub fn versions(&self) -> (Option<VersionId>, &[VersionId])
+crate::merged: pub fn base_of<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, mine: &[VersionId], theirs: &[VersionId]) -> Option<T>
 crate::merged: pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>, before: &[u8], mine: &[u8]) -> Result<(VersionId, Vec<u8>), String>
 crate::merged: pub fn here(c: &Client, path: &str) -> bool
 crate::merged: pub fn of_stamp(stamp: &str) -> Option<VersionId>
