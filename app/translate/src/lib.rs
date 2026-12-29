@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use voice::{Out, Voice};
@@ -37,6 +37,10 @@ pub const MEMORY: u64 = commonty_app_core::apps::TRANSLATE_MEMORY;
 pub trait Host: Send + Sync {
     /// All the device's memory, if it says
     fn memory(&self) -> Option<u64>;
+    /// The device says its memory is short
+    fn short(&self) -> bool {
+        false
+    }
     /// On a network that counts what it carries
     fn metered(&self) -> bool;
     /// The person picks a folder, and the listed files it holds are copied
@@ -249,7 +253,7 @@ impl Translate {
     }
 
     // the models read, which takes seconds, and kept
-    fn loaded(&self) -> Result<Arc<Engine>, String> {
+    fn loaded(self: &Arc<Self>) -> Result<Arc<Engine>, String> {
         let _one = lock(&self.loading);
         if let Some(engine) = self.engine() {
             return Ok(engine);
@@ -257,8 +261,13 @@ impl Translate {
         let engine = Arc::new((self.load)(&self.models()).map_err(|e| e.to_string())?);
         let (wanted, let_go) = std::sync::mpsc::channel::<()>();
         let held = engine.clone();
+        let me = Arc::downgrade(self);
         if !self.host.behind(Box::new(move || {
-            let _ = let_go.recv();
+            // while nobody is at work with them, other apps come first
+            while let Err(RecvTimeoutError::Timeout) = let_go.recv_timeout(LOOK) {
+                let Some(me) = me.upgrade() else { break };
+                me.unload_if(|| me.host.short());
+            }
             drop(held);
         })) {
             return Err("locked".into());
@@ -333,7 +342,7 @@ impl Translate {
     }
 
     // the typed text's pieces, one after another, until none is left
-    fn write_all(&self) {
+    fn write_all(self: &Arc<Self>) {
         loop {
             let Some(next) = lock(&self.typed).next() else { break };
             let made = self.write_engine().and_then(|engine| {
@@ -354,7 +363,7 @@ impl Translate {
     }
 
     // one load at a time, and none kept past a lock
-    fn write_engine(&self) -> Result<Arc<Engine>, String> {
+    fn write_engine(self: &Arc<Self>) -> Result<Arc<Engine>, String> {
         let _one = lock(&self.starting);
         if self.over.load(Ordering::SeqCst) {
             return Err("locked".into());
@@ -376,8 +385,14 @@ impl Translate {
     // the models' memory given back, if the screen was left and nobody is at
     // work with them; else whoever is asks this when done
     fn let_go(&self) {
-        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working || self.starting.try_lock().is_err();
-        if !used && self.left.swap(false, Ordering::SeqCst) {
+        self.unload_if(|| self.left.swap(false, Ordering::SeqCst));
+    }
+
+    // held to the end, `starting` keeps a start from taking what is unloaded
+    fn unload_if(&self, why: impl FnOnce() -> bool) {
+        let Ok(_none_starts) = self.starting.try_lock() else { return };
+        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working;
+        if !used && why() {
             self.unload();
         }
     }
@@ -387,7 +402,7 @@ impl Translate {
     fn warm(self: &Arc<Self>) -> Result<(), String> {
         self.able()?;
         self.left.store(false, Ordering::SeqCst);
-        if self.engine().is_some() || self.warming.swap(true, Ordering::SeqCst) {
+        if self.host.short() || self.engine().is_some() || self.warming.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
         if !self.aside(|me| {
@@ -996,6 +1011,9 @@ impl Translate {
 
 /// The most characters of a phrase said aloud
 const PHRASE: usize = 200;
+
+/// How often the device is asked for its memory while the models lie idle
+const LOOK: Duration = Duration::from_secs(2);
 
 fn other(lang: Lang) -> Lang {
     match lang {

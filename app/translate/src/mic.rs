@@ -42,6 +42,9 @@ impl Host for Phone {
             android::memory()
         }
     }
+    fn short(&self) -> bool {
+        android::memory_short()
+    }
     fn metered(&self) -> bool {
         android::metered()
     }

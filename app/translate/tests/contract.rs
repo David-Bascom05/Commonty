@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Phone {
     memory: u64,
+    short: AtomicBool,
     metered: AtomicBool,
     refuse: AtomicBool,
     /// it is allowed, and does not open
@@ -60,6 +61,9 @@ struct Shared(Arc<Phone>);
 impl Host for Shared {
     fn memory(&self) -> Option<u64> {
         Some(self.0.memory)
+    }
+    fn short(&self) -> bool {
+        self.0.short.load(Ordering::SeqCst)
     }
     fn metered(&self) -> bool {
         self.0.metered.load(Ordering::SeqCst)
@@ -1046,7 +1050,7 @@ struct Reads {
     go: std::sync::mpsc::Sender<()>,
 }
 
-fn reading(dir: &Path) -> (Arc<Translate>, Reads) {
+fn reading(dir: &Path) -> (Arc<Translate>, Arc<Phone>, Reads) {
     let (go, wait) = std::sync::mpsc::channel::<()>();
     let (begun, wait) = (Arc::new(AtomicUsize::new(0)), Mutex::new(wait));
     let count = begun.clone();
@@ -1058,7 +1062,7 @@ fn reading(dir: &Path) -> (Arc<Translate>, Reads) {
     let phone = Arc::new(phone());
     let t = Arc::new(Translate::new(dir.into(), manifest(), load, Box::new(Shared(phone.clone()))));
     phone.to.set(Arc::downgrade(&t)).unwrap();
-    (t, Reads { begun, go })
+    (t, phone, Reads { begun, go })
 }
 
 fn soon(what: &str, done: impl Fn() -> bool) {
@@ -1073,7 +1077,7 @@ fn soon(what: &str, done: impl Fn() -> bool) {
 fn the_models_are_read_once_when_the_screen_opens_and_start_waits_for_that_read() {
     let dir = tempfile::tempdir().unwrap();
     with_files(dir.path());
-    let (t, r) = reading(dir.path());
+    let (t, _, r) = reading(dir.path());
     // it answers at once, and asked twice it reads once
     ask(&t, json!({ "do": "warm" }));
     ask(&t, json!({ "do": "warm" }));
@@ -1102,7 +1106,7 @@ fn a_screen_left_or_files_deleted_while_the_models_are_read_keep_none() {
     for how in ["leave", "delete"] {
         let dir = tempfile::tempdir().unwrap();
         with_files(dir.path());
-        let (t, r) = reading(dir.path());
+        let (t, _, r) = reading(dir.path());
         ask(&t, json!({ "do": "warm" }));
         soon("read", || r.begun.load(Ordering::SeqCst) == 1);
         ask(&t, json!({ "do": how }));
@@ -1131,4 +1135,30 @@ fn a_phrase_is_said_with_no_model_there_and_only_with_a_voice_that_is() {
     let (t, p) = translator(none.path(), Plan::default(), Phone { missing: Some(Lang::Zh), ..phone() });
     assert_eq!(t.handle(&json!({ "do": "phrase", "text": "谢谢。", "lang": "zh" })).unwrap_err(), "No offline voice for 中文.");
     assert!(p.said.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_phone_short_of_memory_gets_it_back_but_not_during_a_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p, r) = reading(dir.path());
+    let reads = || r.begun.load(Ordering::SeqCst);
+    // short already: nothing is read ahead
+    p.short.store(true, Ordering::SeqCst);
+    ask(&t, json!({ "do": "warm" }));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(reads(), 0);
+    // a talk goes on for longer than it is looked at
+    r.go.send(()).unwrap();
+    ask(&t, json!({ "do": "start" }));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(state(&t)["running"], true);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(reads(), 1);
+    // over, they lie idle: given back, so the next talk reads them again
+    std::thread::sleep(Duration::from_millis(2500));
+    r.go.send(()).unwrap();
+    ask(&t, json!({ "do": "start" }));
+    assert_eq!(reads(), 2);
+    ask(&t, json!({ "do": "stop" }));
 }
