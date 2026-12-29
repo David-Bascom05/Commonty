@@ -36,6 +36,7 @@ crate: pub mod openfiles
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
+crate: pub mod presses
 crate: pub mod privnet
 crate: pub mod reads
 crate: pub mod recovery_test
@@ -49,6 +50,7 @@ crate: pub mod trust
 crate: pub mod tv_page
 crate: pub mod tvs
 crate: pub mod uploads
+crate: pub use commonty_accounts::away
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
 crate::account: impl Device :: pub fn account_view(&self) -> Option<AccountView>
@@ -116,12 +118,12 @@ crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_he
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
-crate::android: pub fn archive_noted() -> Option<String>
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
+crate::android: pub fn gather_presses()
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn is_tv() -> bool
 crate::android: pub fn keystore_test()
@@ -144,7 +146,6 @@ crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
-crate::android: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
@@ -202,12 +203,9 @@ crate::boxes: pub fn settle(c: &mut Client)
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Answer { id: u64, yes: bool }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Forget { name: String }
-crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Key { bucket: String, name: String, under: String, may: May, asks: bool }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Make { name: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Publish { name: String, host: String, listing: bool }
-crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
-crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Unpublish { name: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Waiting {}
 crate::buckets: impl Device
@@ -216,11 +214,15 @@ crate::buckets: impl<H: Holds> Keep for Kept<H>
 crate::buckets: impl<H: Holds> Spaces for Own<H>
 crate::buckets: pub const PORT: u16
 crate::buckets: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
+crate::buckets: pub fn at<H: Holds>(held: &H, port: u16) -> Result<String, String>
 crate::buckets: pub fn keys<H: Holds>(held: &H) -> Result<Arc<KeyStore>, String>
+crate::buckets: pub fn keys_changed(device: &Device)
+crate::buckets: pub fn named(device: &Device) -> Result<BTreeMap<String, Bucket>, String>
 crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
 crate::buckets: pub struct Address
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static :: fn device(&self) -> &Device
+crate::buckets: pub use commonty_buckets::local::
 crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added
 crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added :: pub box_key: String
 crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added :: pub seed: String
@@ -781,6 +783,7 @@ crate::net: pub struct Reach
 crate::notes: #[cfg(target_os = "android")] impl commonty_shared_notify::System for Phone
 crate::notes: #[cfg(target_os = "android")] pub struct Phone
 crate::notes: impl Device
+crate::notes: impl Device :: pub fn local_now(&self) -> Option<i64>
 crate::notes: impl Device :: pub fn notices(&self, action: &Value) -> Result<Value, String>
 crate::notes: impl Device :: pub fn say(&self, notes: Vec<Note>)
 crate::notes: impl Device :: pub fn unsay(&self, app: &str, ids: &[String])
@@ -854,6 +857,15 @@ crate::played: pub struct Played
 crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64
 crate::played: pub struct Played :: pub total: u64
+crate::presses: impl Default for Presses
+crate::presses: impl Presses
+crate::presses: impl Presses :: pub const fn new() -> Self
+crate::presses: impl Presses :: pub fn add(&self, note: Noted, ago: Duration)
+crate::presses: impl Presses :: pub fn done(&self, note: &Noted)
+crate::presses: impl Presses :: pub fn first(&self) -> Option<Noted>
+crate::presses: pub static ARCHIVED: Presses
+crate::presses: pub static OPENED: Presses
+crate::presses: pub struct Presses(Mutex<Vec<(Noted, Instant)>>)
 crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub all: bool

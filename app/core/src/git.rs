@@ -82,6 +82,12 @@ pub enum Git {
     },
     /// the days with commits in every repository of the account
     Activity,
+    /// what a device that left had signed and only the person can say of;
+    /// `keep`: the answer
+    Left {
+        #[serde(default)]
+        keep: Option<bool>,
+    },
     About {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -117,7 +123,12 @@ pub enum Git {
         public: bool,
     },
     Rename { repo: String, to: String },
-    Delete { repo: String },
+    /// `both`: an earlier repository of the same name goes too
+    Delete {
+        repo: String,
+        #[serde(default)]
+        both: bool,
+    },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
     /// CI runs, releases and caches (docs/design/ci.md)
@@ -136,6 +147,8 @@ pub enum Git {
         #[serde(default)]
         inputs: std::collections::BTreeMap<String, String>,
     },
+    /// the earlier repository of a deleted name, still on a box that was away
+    DeleteEarlier { repo: String },
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
@@ -188,8 +201,13 @@ pub enum Git {
         notes: String,
         #[serde(default)]
         prerelease: bool,
+        #[serde(default)]
+        draft: bool,
     },
     ReleaseDelete { repo: String, tag: String },
+    /// the app asks which files, in the system's dialog
+    ReleaseAdd { repo: String, tag: String },
+    ReleaseRemove { repo: String, tag: String, name: String },
     ReleaseSave { repo: String, tag: String, name: String },
     Packages { repo: String },
     /// the image library (docs/design/images.md)
@@ -530,10 +548,10 @@ impl Git {
             Some(p) => Err(format!("{p} is not a path in a repository")),
         };
         match self {
-            Git::Repos | Git::Activity | Git::Search { .. } => Ok(()),
+            Git::Repos | Git::Activity | Git::Left { .. } | Git::Search { .. } => Ok(()),
             Git::Refresh { repo: Some(r) } => repo(r),
             Git::Refresh { repo: None } => Ok(()),
-            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
+            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r, .. } | Git::DeleteEarlier { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } | Git::Bytes { repo: r, at: a, path: p, .. } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
             Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } | Git::About { repo: r, at: a } => repo(r).and(at(a)),
@@ -618,9 +636,9 @@ impl Git {
             Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
             ),
-            Git::ReleaseDelete { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
+            Git::ReleaseDelete { repo: r, tag } | Git::ReleaseAdd { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
             Git::Archive { repo: r, at: a, format } => repo(r).and(at(a)).and(if matches!(format.as_str(), "zip" | "tar.gz") { Ok(()) } else { Err("zip or tar.gz".into()) }),
-            Git::ReleaseSave { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
+            Git::ReleaseSave { repo: r, tag, name } | Git::ReleaseRemove { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
                 if !name.is_empty() && name.len() <= 255 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a release file's name".into()) },
             ),
             Git::CacheDelete { repo: r, key } => repo(r).and(match key {

@@ -89,6 +89,16 @@ export function warm() {
   });
   return warming;
 }
+// the servers people who are no friends invited this person to, each waiting
+// for a yes (Home says so)
+export function offered() {
+  const mine = sitting;
+  return ask({ do: "servers" }).then((s) => {
+    if (mine !== sitting) return [];
+    servers = s;
+    return s.offers ?? [];
+  });
+}
 // commands sent this session, by server, and how many lines a console keeps
 const history = new Map();
 const KEPT_LINES = 5000;
@@ -219,10 +229,8 @@ function settingsFields(g, values) {
   const seen = new Set();
   const first = ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours));
   const more = g.settings.filter((s) => !first.includes(s));
-  return [
-    ...first.map((f) => field(f, values?.[f.var])),
-    more.length ? el("details", {}, el("summary", { text: "More settings" }), ...more.map((f) => field(f, values?.[f.var]))) : null,
-  ];
+  const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var])));
+  return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
 
 // Search (home.js): the member's servers and the library's games by name
@@ -309,7 +317,7 @@ function guestGames() {
   } }, link, el("c-button", { type: "submit", label: "Add" }));
   if (guestList) draw(guestList);
   guests({ do: "servers" }).then((r) => { if (page.isConnected || !guestList) draw(r.servers); }).catch(() => {});
-  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch("Join through the system"));
+  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch("Use your networks in every program"));
   return page;
 }
 
@@ -696,7 +704,7 @@ function chipSection(s, again) {
 }
 
 function worldRow(s, w, again, from) {
-  return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
+  return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) + (w.without_mods ? ", without mods" : "") }),
     !s.can.rollBack ? null : confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
@@ -1052,7 +1060,7 @@ export const guestServer = {
   render(p) {
     const root = el("div", { className: "games-page" });
     // kept over a redraw, a question open in it too
-    const net = networkSwitch("Join through the system");
+    const net = networkSwitch("Use your networks in every program");
     const draw = (s) => {
       const join = main("Join", async () => {
         try { await guests({ do: "join", thing: p.thing }); toast(`Start the game and join ${s.address}`, "long"); } catch (e) { fail(e); }

@@ -496,7 +496,7 @@ Under `music/` in its space's storage, every object sealed by storage
   music library lives in one shared space, so a large one reaches that
   limit (a person's own library lives in their own space, with its own
   list). The limit is being looked at in storage; until it moves, a family
-  library near it will refuse new songs, and Settings, Music will say how
+  library near it will refuse new songs, and Music settings will say how
   full it is.
 
 The person's own, in their own space whichever library a song is in
@@ -576,7 +576,7 @@ the tracks most likely next, downloads and the smart cache.
 ## Quality
 
 - Original quality on Wi-Fi and wired; on mobile data, the small copy. A
-  toggle in Settings, Music plays the original on data too. The player asks
+  toggle in Music settings plays the original on data too. The player asks
   the system whether the network is metered (Android's
   `ConnectivityManager`, Windows' cost, NetworkManager's metered flag on
   Linux, macOS' constrained path).
@@ -591,7 +591,7 @@ the tracks most likely next, downloads and the smart cache.
   not) get one later from any device with the add right and the library
   open, on power and idle.
 - The cost: about a fifth more space for a lossless library, two fifths
-  for one of 320 kbit/s MP3s. Settings, Music says how much the copies
+  for one of 320 kbit/s MP3s. Music settings says how much the copies
   take, and a library-wide switch turns them off.
 
 ## Playing
@@ -669,7 +669,7 @@ As Movies' TMDB, from the device only:
   with the edit right; others keep theirs on the device.
 - Each look-up service learns, from the device's address, what it was
   asked. Off until the person turns it on, where the first songs are added
-  or in Settings, Music; off, nothing is asked.
+  or in Music settings; off, nothing is asked.
 
 ## History
 
@@ -683,7 +683,7 @@ As Movies' TMDB, from the device only:
   those lines and the library.
 - Never sent anywhere: no Last.fm, no ListenBrainz (David, 2026-12-20). A
   Subsonic client's `scrobble` lands here.
-- Settings, Music can pause history and clear it. Cleared is a time in the
+- Music settings can pause history and clear it. Cleared is a time in the
   person's settings (`history_from`): lines before it are shown nowhere and
   written nowhere again, whatever another device still has, and the objects
   that hold them are deleted.
@@ -1081,7 +1081,7 @@ only typed is not.
 
 ## The in-app Subsonic server
 
-- Off by default, turned on per device in Settings, Music, with the PIN.
+- Off by default, turned on per device in Music settings, with the PIN.
   It says once: "Apps you connect can read your music and keep their own
   copies, outside Commonty's encryption."
 - Listens on `127.0.0.1` (and `::1`) on a port picked once. HTTPS from
@@ -1091,7 +1091,7 @@ only typed is not.
   owner check, the Host and CORS walls and the slowing of guesses are one
   shared crate (`core/loopback`) used by Passwords and Music, not copied.
   A device that set up Passwords needs no second step; one that did not
-  is taken through the same setup from Settings, Music.
+  is taken through the same setup from Music settings.
 - Every address under a per-device secret,
   `https://127.0.0.1:<port>/<secret>/rest/...`, 130 bits, as Passwords;
   the user name is `commonty` and the password a second random
@@ -1124,7 +1124,7 @@ Drawn on a canvas for David first, in the app's style:
 - An album or artist opens in the ribbon, as Movies' titles.
 - Now playing: the cover, the bar, synced lyrics beside it, the queue,
   outputs; a mini player at the foot of every Music screen.
-- Settings, Music: quality on data, downloads and cache caps, look-ups on
+- Music settings: quality on data, downloads and cache caps, look-ups on
   or off, history, the Subsonic server, the small copies; per space, for
   admins, the rights.
 

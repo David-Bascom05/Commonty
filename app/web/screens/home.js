@@ -128,6 +128,19 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. It waits for your answer.` }),
         el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
       : null;
+    // and so does a server somebody who is no friend invited them to: this
+    // device is on none of those before a yes (games.md)
+    const servers = el("div", { className: "home-check", hidden: true });
+    let said = "";
+    const waiting = (l) => {
+      const words = l.length === 1 ? `${l[0].owner} invited you to the game server ${l[0].name}. It waits for your answer.` : `${l.length} game servers wait for your answer.`;
+      servers.hidden = !l.length;
+      if (l.length && words !== said) servers.replaceChildren(el("c-notice", { text: words }), el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("games") }));
+      said = l.length ? words : "";
+    };
+    const lookServers = () => import("./games/games.js").then((g) => g.offered()).then((l) => { if (servers.isConnected) waiting(l); }).catch(() => {}) // asked again below; Games says what is wrong
+      .finally(() => setTimeout(() => { if (servers.isConnected) lookServers(); }, 30000));
+    if (!warn && !askNote && shown.some((a) => a.key === "games")) lookServers();
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
@@ -140,7 +153,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check, addedNote,
+      unstored, damaged, warn, askNote, check, addedNote, servers,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

@@ -430,7 +430,10 @@ plan each one as written.
   spool is not on ZFS runs no job.
 - The job holds one token, good for that job alone and only while it runs.
 - A job reaches the network outward only: never the box's own services or
-  another job.
+  another job. Its connections are under hosted computers' own rules, made
+  from the same lists (compute.md, the egress rules; `os/services/egress.nix`):
+  not the home's networks whatever addresses they use, not port 25, not a
+  mining port. No attempt starts before they are loaded.
 - On a stranger's box this protects the box from the job and jobs from each
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
@@ -521,8 +524,8 @@ engines).
   ends before the guest connects fails the attempt at once, saying so
   (`a_network_that_ended_is_said_at_once`). The
   `ci-egress` tests check the network on both engines: the internet is reached, the
-  box's own addresses, its LAN, the gateway and the metadata address are
-  not.
+  box's own addresses, its LAN (on public addresses too), the gateway, the
+  metadata address, port 25 and a mining port are not.
 - Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,
   backing files included, but not qcow2's LUKS encryption, and refuses an
   encrypted image (measured on 52.0). dm-crypt would need a loop device and
@@ -706,7 +709,8 @@ does not stop a job it has taken.
 ## Caches on the owner's box
 
 Built, for queued jobs on the owner's own boxes. Each job of a repository's
-workflows has, for each runner image, a cache disk on the box (`ci.cachesDir`,
+workflows has, for each runner image, a cache disk on the box, under the
+owner's key, so a box that changes hands starts cold (`ci.cachesDir`,
 at most `ci.cacheGiB` on disk in all, 64 by default): a matrix's legs share
 their job's, so jobs running side by side do not replace each other's, and a
 job with none yet starts from the one the repository's other jobs wrote last.
@@ -732,6 +736,8 @@ Threats, and the test for each:
 - A fork's, tag's or release run reads it: it is given none (`sender_tests`),
   and input naming a cache for a public or fork job is refused.
 - A stranger's job touches it: it has no cache field (same refusal).
+- A box's next owner reads the last one's: the owner is in the disk's name,
+  and a job without one has no cache (`a_new_owner_gets_nothing_of_the_last_ones`).
 
 Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
 
@@ -1154,6 +1160,27 @@ Threats, and the test for each:
   the newest record of a tag counts, deleting one is a record too.
   Unrelated boxes are boxes of different owners in different homes; the
   owner's own build counts by itself.
+- On its page the owner makes a release or a draft, changes its name, notes
+  and pre-release mark, and adds and takes out files. Which files is asked by
+  the system's own dialog, opened by the app: the window names none. They are
+  stored beside whatever else goes on, and only then named in the release. A
+  file taken out is deleted unless a release, a run, a package or a commit
+  names it too; that is looked up before anything is written.
+- A draft is shown to its owner only: no page and no address of the site gives
+  it. A public repository's draft, record and files, is in the owner's
+  storage, encrypted, and no box can read it. Publishing copies the files into
+  the clear, then writes the public record, then deletes the draft's; making a
+  release a draft again goes the other way and purges the files from the
+  boxes. A power cut between leaves the old one or the new one, never neither.
+  Drafts stay behind when a repository goes public.
+- No file goes while a record of the repository cannot be read, in either place:
+  it may be the only one that names it. Deleting a release or taking a file out
+  then changes nothing and says why; publishing and adding go on, and what was
+  left goes at a later change.
+- Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
+  download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
+  newest release that is neither a draft nor a pre-release (`/releases/latest`
+  leads to it), as on GitHub.
 
 ## Packages
 
@@ -1773,6 +1800,10 @@ job-report    box key      payload: JobReport -> kept for the owner (a
   job sent to its own box. The box signs a check only when the assignment
   names what it ran: the signed Input's commit, workflow, job and event,
   and the repository it bundled.
+- While a job runs, the box's agent asks its own executor every 3 seconds
+  whether it has ended (`v2runtime::wait`), so its results go up then and not
+  with the agent's next report, up to two minutes later. That costs the
+  controller at most one round of the agent's a job.
 - A pull request from someone without Write, or from a fork, is dispatched
   with `runs: wait` and no secrets, and is submitted only once someone with
   Write approved that revision (Who may trigger). The owner's app folds the

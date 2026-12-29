@@ -171,6 +171,10 @@ impl Document {
         if let Some(enc) = doc.trailer.get(&Name::new("Encrypt")).cloned() {
             doc.unlock(&enc, key)?;
         }
+        if doc.revisions.iter().any(|r| r.kind == RevisionKind::Repaired) {
+            doc.gather(cancel)?;
+        }
+        doc.crown();
         if doc.root().is_none() {
             return Err(Error::Syntax { at: 0, what: "the file has no document catalog" });
         }
@@ -348,33 +352,63 @@ impl Document {
         let view = entries.iter().map(|(n, e)| (*n, (0usize, *e))).collect();
         doc.revisions = vec![Revision {
             kind: RevisionKind::Repaired, startxref: 0, startxref_span: Span::default(), xref_span: Span::default(),
-            trailer: trailer.clone(), trailer_span: Span::default(), prev: None, entries: entries.clone(), end: data.len(),
+            trailer: trailer.clone(), trailer_span: Span::default(), prev: None, entries, end: data.len(),
         }];
         doc.locate_all(view, cancel, warnings, false)?;
-        // objects in object streams: each stream found in the scan says which it holds
-        let streams: Vec<u32> = doc.index.iter().filter(|(n, _)| doc.parsed.get(n).and_then(|o| o.as_dict()).and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == "ObjStm")).map(|(n, _)| *n).collect();
-        for sn in streams {
-            cancel.check()?;
-            let Ok(os) = doc.open_objstm(sn) else { continue };
-            for (i, (n, _)) in os.items.iter().enumerate() {
-                // an object of the file itself of the same number stands (it may be newer)
-                if !doc.index.contains_key(n) {
-                    entries.insert(*n, Entry::InStream { stream: sn, index: i as u32 });
-                    doc.index.insert(*n, Located { id: ObjId::new(*n, 0), location: Location::InStream { stream: sn, index: i as u32 }, revision: 0 });
-                }
-            }
-        }
-        doc.revisions[0].entries = entries;
-        if let std::collections::btree_map::Entry::Vacant(slot) = trailer.entry(Name::new("Root")) {
-            // the catalog is the object that says so
-            let root = doc.index.keys().copied().find(|n| doc.get(ObjId::new(*n, 0)).ok().and_then(|o| o.as_dict().and_then(|d| d.get(&Name::new("Type")).and_then(Object::as_name).map(|t| t == "Catalog"))).unwrap_or(false));
-            if let Some(n) = root {
-                slot.insert(Object::Ref(ObjId::new(n, 0)));
-            }
-        }
         doc.trailer = trailer;
         doc.trailing = Span::new(data.len(), data.len());
         Ok(doc)
+    }
+
+    // after a scan, and with the lock open: the objects in object streams, each of which says what it holds. Of two of a number the one further on in the file is the newer
+    fn gather(&mut self, cancel: &Cancel) -> Result<()> {
+        let is = |o: &Object, kind: &str| o.as_dict().and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == kind);
+        let start = |l: &Located| match l.location { Location::File { span } => span.start, Location::InStream { .. } => 0 };
+        let mut streams: Vec<(usize, u32)> = self.index.iter().filter(|(n, _)| self.parsed.get(n).is_some_and(|o| is(o, "ObjStm"))).map(|(n, l)| (start(l), *n)).collect();
+        streams.sort_unstable();
+        for (at, sn) in streams {
+            cancel.check()?;
+            let Ok(os) = self.open_objstm(sn) else { continue };
+            for (i, (n, _)) in os.items.iter().enumerate() {
+                if self.index.get(n).is_some_and(|l| start(l) >= at && !matches!(l.location, Location::InStream { .. })) {
+                    continue;
+                }
+                if self.index.len() >= self.limits.objects {
+                    return Err(Error::Limit("objects"));
+                }
+                self.revisions[0].entries.insert(*n, Entry::InStream { stream: sn, index: i as u32 });
+                self.index.insert(*n, Located { id: ObjId::new(*n, 0), location: Location::InStream { stream: sn, index: i as u32 }, revision: 0 });
+            }
+        }
+        Ok(())
+    }
+
+    // a catalog where the one the file names is not to be read: another of it, or one of our own
+    fn crown(&mut self) {
+        if self.catalog().is_ok_and(|c| matches!(&*c, Object::Dict(_))) {
+            return;
+        }
+        let is = |o: &Object, kind: &str| o.as_dict().and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == kind);
+        // the catalog is the object that says so
+        let of_kind = |kind: &str| self.index.keys().copied().find(|n| self.get(ObjId::new(*n, 0)).is_ok_and(|o| is(&o, kind)));
+        let root = match of_kind("Catalog") {
+            Some(n) => n,
+            None => {
+                let new = self.index.keys().next_back().and_then(|n| n.checked_add(1)).filter(|_| of_kind("Page").is_some());
+                let Some(new) = new else { return };
+                let mut catalog = Dict::from([(Name::new("Type"), Object::Name(Name::new("Catalog")))]);
+                // the node over all pages, where it is plain which that is
+                let mut tops = self.index.values().filter(|l| self.get(l.id).is_ok_and(|o| is(&o, "Pages") && o.as_dict().is_some_and(|d| d.contains_key(&Name::new("Kids")) && !d.contains_key(&Name::new("Parent")))));
+                if let (Some(top), None) = (tops.next(), tops.next()) {
+                    catalog.insert(Name::new("Pages"), Object::Ref(top.id));
+                }
+                self.parsed.insert(new, Arc::new(Object::Dict(catalog)));
+                self.index.insert(new, Located { id: ObjId::new(new, 0), location: Location::File { span: Span::default() }, revision: 0 });
+                self.warnings.push(Warning { at: 0, what: "the document catalog is missing".into() });
+                new
+            }
+        };
+        self.trailer.insert(Name::new("Root"), Object::Ref(ObjId::new(root, 0)));
     }
 
     // an encrypted file: the key from the password, every string opened where it lies, and each stream's

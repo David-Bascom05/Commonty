@@ -192,3 +192,27 @@ fn only_a_claimed_box_takes_private_jobs() {
     assert!(!private::claimed(false, true));
     assert!(!private::claimed(false, false));
 }
+
+// between the agent's rounds, minutes apart, only the box's own executor is
+// asked; each job that ended calls for a round once
+#[test]
+fn a_job_that_ended_is_told_once() {
+    let mut told = std::collections::BTreeSet::new();
+    let mut exec = Exec { state: "running".into(), ..Default::default() };
+    let both = [assignment("a"), assignment("b")];
+    assert!(!private::ended(&both, &mut told, &mut exec));
+    exec.state = "candidate".into();
+    assert!(private::ended(&both, &mut told, &mut exec));
+    assert_eq!(exec.calls.len(), 4);
+    assert!(exec.calls.iter().all(|(command, v)| command == "reconcile" && v["action"] == "status"));
+    // its results could not be taken in: not asked again and again
+    assert!(!private::ended(&both, &mut told, &mut exec));
+    assert_eq!(exec.calls.len(), 4);
+    // gone, and another one ends
+    assert!(!private::ended(&[], &mut told, &mut exec));
+    assert!(told.is_empty());
+    for over in ["accepted", "unknown", "cancelled"] {
+        exec.state = over.into();
+        assert!(private::ended(&[assignment(over)], &mut told, &mut exec), "{over}");
+    }
+}

@@ -248,7 +248,8 @@ impl Kept {
     }
 }
 
-// a name of the app's own folder: `<app>/`, or `.commonty/<app>/`, which Files does not show
+// a name of the app's own folder: `<app>/`, or `.commonty/<app>/`, which no
+// version shows in Files
 fn under(app: &str, name: &str) -> bool {
     name.strip_prefix(commonty_app_core::apps::FOLDER).unwrap_or(name).strip_prefix(app).and_then(|r| r.strip_prefix('/')).is_some_and(|_| commonty_storage::client::safe_name(name.as_bytes()))
 }

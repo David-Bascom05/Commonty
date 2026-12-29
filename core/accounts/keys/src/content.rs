@@ -497,6 +497,11 @@ impl<'a> Content<'a> {
     /// file from before entries, whose author nothing says. Another name does
     /// not make it another's: what its author signed goes with it.
     pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
+        Ok(self.signed(name)?.map(|(account, _)| account))
+    }
+    /// The same, with the length of the access record it was judged at: what
+    /// the author might do then is read from the record up to there.
+    pub fn signed(&self, name: &str) -> Result<Option<(Key, u64)>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
         let (name, entry) = match self.manifest.renamed.get(name) {
             Some(r) => (r.name.as_str(), r.entry.as_ref()),
@@ -504,7 +509,7 @@ impl<'a> Content<'a> {
         };
         let Some(entry) = entry else { return Ok(None) };
         self.check_author(name, file, entry)?;
-        Ok(Some(entry.author.account))
+        Ok(Some((entry.author.account, entry.author.access)))
     }
     /// About how many more small files its list has room for
     pub fn room(&self) -> Result<usize, String> {

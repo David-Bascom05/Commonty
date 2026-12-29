@@ -7,15 +7,17 @@
 //! A public bucket is served by a box, not from here. This device keeps what
 //! publishing it takes (`Publication`), sealed like the rest, and sends each
 //! new list to the site.
+//!
+//! A key is made, replaced and stopped with every other key (app/git keys.rs).
 
 use crate::device::Device;
 use commonty_accounts_core::access::Kind;
 use commonty_accounts_keys::content::Content;
-use commonty_accounts_limited::rules::DEFAULT_LIFE;
 use commonty_accounts_limited::store::Store as KeyStore;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
-use commonty_buckets::local::{bucket_name_ok, Keep, Local, May, Running};
+use commonty_buckets::local::{bucket_name_ok, Keep, Local, Running};
+pub use commonty_buckets::local::{part, May as BucketMay, MOST_BYTES};
 use commonty_buckets::public::List;
 use commonty_buckets::store::{Bucket, Failed};
 use commonty_buckets_files::publish::{list, publish, send, withdraw, Publication};
@@ -55,16 +57,12 @@ pub struct Address {
 pub enum Action {
     List {},
     Make { name: String },
-    /// Stops serving a bucket and every key for it; its files stay.
+    /// Stops serving a bucket and takes it out of its keys; its files stay.
     Forget { name: String },
-    /// `asks`: replacing and deleting wait for a yes.
-    Key { bucket: String, name: String, under: String, may: May, #[serde(default)] asks: bool },
     /// What waits for a yes; asked again while the screen is open, so it is
     /// not taken as the person being there.
     Waiting {},
     Answer { id: u64, yes: bool },
-    Replace { id: String },
-    Stop { id: String },
     /// Makes a bucket's files public at `host`, or sends what changed.
     Publish { name: String, host: String, listing: bool },
     Unpublish { name: String },
@@ -120,14 +118,7 @@ struct Own<H>(H);
 
 impl<H: Holds> Spaces for Own<H> {
     fn buckets(&self) -> Vec<Bucket> {
-        let held: Result<Vec<Bucket>, String> = (|| {
-            let Some(bytes) = Kept(self.0.clone(), "buckets").load()? else { return Ok(Vec::new()) };
-            let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            let buckets: std::collections::BTreeMap<String, Bucket> =
-                serde_json::from_value(state["buckets"].clone()).map_err(|e| e.to_string())?;
-            Ok(buckets.into_values().collect())
-        })();
-        held.unwrap_or_default()
+        named(self.0.device()).unwrap_or_default().into_values().collect()
     }
 
     fn open(&self, bucket: &Bucket, writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed> {
@@ -141,6 +132,26 @@ impl<H: Holds> Spaces for Own<H> {
                 Ok(())
             })
             .map_err(|_| Failed::Unavailable)
+    }
+}
+
+/// The buckets here, by name.
+pub fn named(device: &Device) -> Result<BTreeMap<String, Bucket>, String> {
+    let Some(bytes) = load_sealed(device, &state_name(device, "buckets")?)? else { return Ok(BTreeMap::new()) };
+    let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    serde_json::from_value(state["buckets"].clone()).map_err(|e| e.to_string())
+}
+
+/// Where a program reaches the buckets, started if it is not up.
+pub fn at<H: Holds>(held: &H, port: u16) -> Result<String, String> {
+    Ok(format!("http://{}", address(held, port)?.1))
+}
+
+/// A key was replaced or stopped: what it asked goes with it.
+pub fn keys_changed(device: &Device) {
+    let local = device.s3.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|up| up.local.clone());
+    if let Some(local) = local {
+        local.drop_questions();
     }
 }
 
@@ -196,8 +207,6 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     device.unlocked_here()?;
     let (local, at) = address(held, port)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
-    // the one time a secret leaves: to the screen that asked for the key
-    let mut made = None;
     // why a site did not take what was just published
     let mut not_sent = None;
     match action {
@@ -210,26 +219,18 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         }
         Action::Publish { name, host, listing } => not_sent = device.bucket_publish(&local, &name, host.trim(), listing)?,
         Action::Unpublish { name } => device.bucket_unpublish(&name, false)?,
-        Action::Key { bucket, name, under, may, asks } => {
-            let make = if asks { Local::make_asking_key } else { Local::make_key };
-            made = Some(make(&local, &name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
-        }
         Action::Waiting {} => {}
         // a question already gone is what the screen then shows
         Action::Answer { id, yes } => drop(local.answer(id, yes, now)),
-        Action::Replace { id } => made = Some(local.replace_key(&id, now)?),
-        Action::Stop { id } => local.stop_key(&id, now)?,
     }
     let buckets: Vec<String> = local.buckets().into_iter().map(|(name, _)| name).collect();
     Ok(json!({
         "address": format!("http://{at}"),
         "buckets": buckets,
-        "keys": local.keys(),
         "waiting": local.waiting(now).into_iter().map(|w| {
             let named = local.keys().into_iter().find(|k| k.id == w.key).map(|k| k.name);
             json!({ "id": w.id, "key": named, "what": w.what })
         }).collect::<Vec<_>>(),
-        "made": made,
         "public": device.published()?,
         "not_sent": not_sent,
     }))
@@ -400,8 +401,8 @@ mod tests {
     fn a_screen_asks_in_these_words_only() {
         let read = |s: &str| serde_json::from_str::<Action>(s);
         assert!(matches!(read(r#"{"do":"list"}"#), Ok(Action::List {})));
-        let key = r#"{"do":"key","bucket":"docs","name":"n","under":"","may":"add"}"#;
-        assert!(matches!(read(key), Ok(Action::Key { may: May::Add, .. })));
+        // keys are made in one place (app/git keys.rs), not here too
+        assert!(read(r#"{"do":"key","bucket":"docs","name":"n","under":"","may":"add"}"#).is_err());
         assert!(read(r#"{"do":"list","extra":1}"#).is_err());
         assert!(read(r#"{"do":"secret","id":"x"}"#).is_err());
         let public = r#"{"do":"publish","name":"docs","host":"docs.example","listing":false}"#;

@@ -8955,6 +8955,22 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8963,8 +8979,16 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+          }
+          {
             name = "commonty-projects";
             packageId = "commonty-projects";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -9000,10 +9024,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-          }
-          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -9011,6 +9031,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
           }
           {
             name = "commonty-storage-net";
@@ -10504,6 +10528,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
@@ -10611,10 +10639,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
@@ -18213,9 +18237,9 @@ rec {
       };
       "field-offset" = rec {
         crateName = "field-offset";
-        version = "0.3.6";
+        version = "0.3.8";
         edition = "2015";
-        sha256 = "0zq5sssaa2ckmcmxxbly8qgz3sxpb8g1lwv90sdh1z74qif2gqiq";
+        sha256 = "0v2r1gnfrncc2cd80azr89zg3cvvrs13dfkklcyb749ghp2rg2dd";
         libName = "field_offset";
         authors = [
           "Diggory Blake <diggsey@googlemail.com>"
@@ -18224,12 +18248,6 @@ rec {
           {
             name = "memoffset";
             packageId = "memoffset";
-          }
-        ];
-        buildDependencies = [
-          {
-            name = "rustc_version";
-            packageId = "rustc_version";
           }
         ];
 
@@ -53296,9 +53314,9 @@ rec {
       };
       "zbus" = rec {
         crateName = "zbus";
-        version = "5.19.0";
+        version = "5.19.1";
         edition = "2024";
-        sha256 = "01sram5sgwsg3x8mghx77cjbsfa2c10mar7fnzj23d2w0xybxd2x";
+        sha256 = "02rv4lrw6mcih6yn9bbb8n7kzi8f21r91vw4yap584nlkyqrk81d";
         authors = [
           "Zeeshan Ali Khan <zeeshanak@gnome.org>"
         ];
@@ -53465,9 +53483,9 @@ rec {
       };
       "zbus_macros" = rec {
         crateName = "zbus_macros";
-        version = "5.19.0";
+        version = "5.19.1";
         edition = "2024";
-        sha256 = "0h4gr26kyhdyn503rgg8h44sjxm8d6n8qbzpd0cdzrmd15fn7419";
+        sha256 = "1nxba1icr9j2fmd27ax29w1kly6chhl2n5jdw974vq20ad31dj3d";
         procMacro = true;
         authors = [
           "Marc-André Lureau <marcandre.lureau@redhat.com>"
