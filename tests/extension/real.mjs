@@ -1,9 +1,11 @@
-// Thirty sign-in and sign-up pages shaped like the ones people meet, written
+// Sign-in and sign-up pages shaped like the ones people meet, written
 // by us: no site's own code. Each has a site of its own, p01.test and on, and
 // goes through a login's whole life in fill.mjs ("a real page"): saved,
 // offered, filled, sent, its password changed. `got` is what the page itself
 // was sent, which is what counts.
-//   kind   login (else said), signup, change, code, foreign (nothing there)
+//   kind   login (else said), signup, change, code, foreign (nothing there),
+//          again (a login kept before; the page knows the name already)
+//   host   the site a login belongs to, where it is not the page's own
 //   html   the page, or { path: page } for several
 //   u p    the fields (a selector, or "R.x" for one out of a selector's reach)
 //   open   pressed first, for a form that is not there yet
@@ -26,8 +28,22 @@ const hold = (e, k, then) => {
   e.addEventListener("input", () => { const now = real.get.call(e); if (now === last) return; last = now; state[k] = now; then?.(); });
   setInterval(() => { if (real.get.call(e) !== state[k]) e.value = state[k]; }, 60);
 };</script>`;
+// a form that is drawn from the page's state, all of it, when the name is in.
+// The page puts the focus back where a person pressed
+const REDRAWN = (how) => `${GOT}<main id="app"></main><script>const s = { username: "" }; let last = "";
+addEventListener("mousedown", (e) => { last = e.target.id; }, true);
+const draw = () => {
+  app.innerHTML = '<form><label>User name <input id="u"></label><label>Password <input id="p" type="password"></label><button id="go">Sign in</button></form>';
+  const f = app.firstChild; f[0].value = s.username;
+  f[0].onchange = () => { s.username = f[0].value; ${how}; };
+  f.onsubmit = (e) => { e.preventDefault(); sentNow({ username: s.username, password: f[1].value }); };
+  setTimeout(() => document.getElementById(last)?.focus());
+};
+draw();</script>`;
 const pair = (u, p) => `<label>${u} <input id="u" name="username"></label><label>${p} <input id="p" name="password" type="password"></label>`;
 const at = (name, html, o = {}) => ({ name, kind: "login", u: "#u", p: "#p", go: "#go", ...o, html });
+
+const BOXES = (how) => `${GOT}<main><h1>Enter your code</h1><p>We sent a 6-digit code</p><div>${`<input class="c" ${how} maxlength="1" style="width:40px">`.repeat(6)}</div><button id="go">Verify</button></main><script>const all = [...document.querySelectorAll(".c")]; all.forEach((e, i) => { e.oninput = () => { if (e.value) all[i + 1]?.focus(); }; }); go.onclick = () => sentNow({ code: all.map((e) => e.value).join("") });</script>`;
 
 export const real = [
   at("name and password, sent by the form", doc(`<form action="/done"><h1>Sign in</h1>${pair("User name", "Password")}<button id="go">Sign in</button></form>`)),
@@ -75,15 +91,44 @@ export const real = [
   at("the password shown by its eye, sent with Enter", doc(`${GOT}<main><form><label>Email <input id="u" name="email" type="email"></label><label>Password <input id="p" name="pwd" type="password"></label><button type="button" id="eye" aria-label="Show password">Show</button><button id="go">Log in</button></form></main><script>eye.onclick = () => { p.type = p.type === "text" ? "password" : "text"; }; document.forms[0].onsubmit = (e) => { e.preventDefault(); sentNow({ username: u.value, password: p.value }); };</script>`), { go: "Enter", eye: "#eye", email: true }),
   at("a company beside the name, and Remember me", doc(`<form action="/done"><label>Company code <input id="t" name="tenant" data-trap></label><label>User name <input id="u" name="username"></label><label>Password <input id="p" name="password" type="password"></label><label><input type="checkbox" name="keep" style="width:auto;height:auto"> Remember me</label><button id="go">Log in</button></form>`)),
   at("the password's field drawn anew as the name is typed", doc(`${GOT}<main id="app"><form><label>User name <input id="u" name="username"></label><div id="w"></div><button id="go">Sign in</button></form></main><script>const f = document.forms[0], draw = () => { w.innerHTML = '<label>Password <input id="p" type="password"></label>'; }; draw(); u.oninput = () => queueMicrotask(draw); f.onsubmit = (e) => { e.preventDefault(); sentNow({ username: u.value, password: p.value }); };</script>`)),
+  at("the whole form drawn anew once the name is in", doc(REDRAWN("draw()")), {}),
+  at("the whole form drawn anew a moment later, the password forgotten", doc(REDRAWN("setTimeout(draw, 60)")), {}),
+  at("known again: the password alone, the name only in words", doc(`<form action="/done"><h1>Welcome back</h1><p>SELF.moreno</p><label>Password <input id="p" name="password" type="password"></label><button id="go">Sign in</button> <a href="/none">Not you?</a></form>`), { kind: "again" }),
+  at("known again: the name in a field that is locked", doc(`<form action="/done"><h1>Confirm it's you</h1><label>User name <input id="u" value="SELF.moreno" readonly></label><label>Password <input id="p" name="password" type="password"></label><button id="go">Confirm</button></form>`), { kind: "again" }),
+  at("name, password and code on one page", doc(`<form action="/done"><h1>Sign in</h1>${pair("User name", "Password")}<label>Authentication code (if you use one) <input id="k" name="otp" inputmode="numeric" maxlength="6" data-trap></label><button id="go">Sign in</button></form>`)),
+  at("by phone or by email, on two tabs", doc(`${GOT}<main><h1>Log in</h1><div role="tablist"><button role="tab" id="tp">Phone</button><button role="tab" id="open">Email</button></div><div id="a"><label>Phone number <input type="tel" name="phone" data-trap></label></div><div id="b" hidden><label>Email <input id="u" name="email" type="email"></label></div><label>Password <input id="p" name="password" type="password"></label><button id="go">Log in</button></main>
+    <script>open.onclick = null; document.querySelector("#open").onclick = () => { a.hidden = true; b.hidden = false; }; go.onclick = () => sentNow({ username: u.value, password: p.value });</script>`), { open: "#open", email: true }),
+  at("a country's number before the phone's", doc(`${GOT}<main><h1>Log in</h1><select name="cc"><option>+1</option><option>+48</option></select><label>Phone number or user name <input id="u" type="tel" name="phone" autocomplete="tel"></label><label>Password <input id="p" name="password" type="password"></label><button id="go">Log in</button></main><script>go.onclick = () => sentNow({ username: u.value, password: p.value });</script>`)),
+  at("two steps inside a shadow root", doc(`${GOT}<main><sign-in></sign-in></main><script>customElements.define("sign-in", class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: "open" }), css = "<style>input{height:36px;width:300px;display:block}</style>"; r.innerHTML = css + '<label>Email or user name <input id="u" autocomplete="username"></label><button id="next">Next</button>';
+    r.querySelector("#next").onclick = () => { const user = r.querySelector("#u").value; r.innerHTML = css + '<p>' + user + '</p><label>Password <input id="p" type="password" autocomplete="current-password"></label><button id="go">Sign in</button>'; r.querySelector("#go").onclick = () => sentNow({ username: user, password: r.querySelector("#p").value }); }; } });</script>`), { next: "#next" }),
+  at("two steps, the first one hidden and not taken away", doc(`${GOT}<main><form id="s1"><label>Email <input id="u" name="email" type="email"></label><button id="next">Next</button></form><form id="s2" style="display:none"><label>Password <input id="p" name="password" type="password"></label><button id="go">Sign in</button></form></main><script>s1.onsubmit = (e) => { e.preventDefault(); location.hash = "password"; s1.style.display = "none"; s2.style.display = ""; }; s2.onsubmit = (e) => { e.preventDefault(); sentNow({ username: u.value, password: p.value }); };</script>`), { next: "#next", email: true }),
+  at("joining in two steps: the address, then a password", doc(`${GOT}<main><h1>Create your account</h1><div id="w"><label>Email <input id="u" name="email" type="email"></label><button id="next">Continue</button></div></main><script>next.onclick = () => { const user = u.value; w.innerHTML = '<p>' + user + '</p><label>Create a password <input id="p" type="password" autocomplete="new-password"></label><button id="go">Create account</button>'; document.querySelector("#go").onclick = () => sentNow({ username: user, password: p.value }); };</script>`), { kind: "signup", email: true, next: "#next" }),
+  at("changing a password: a user name's field nobody sees", doc(`<form action="/done"><h1>Password</h1><input type="text" name="username" autocomplete="username" value="SELF.moreno" style="display:none"><label>Current password <input id="o" name="old" type="password" autocomplete="current-password"></label><label>New password <input id="p" name="password" type="password" autocomplete="new-password"></label><label>Confirm new password <input id="q" name="again" type="password" autocomplete="new-password"></label><button id="go">Update password</button></form>`), { kind: "change" }),
+  at("changing a password in shadow roots, in a window over the page", doc(`${GOT}<main><button id="open">Change password</button><dialog id="d"><pass-form></pass-form></dialog></main><script>customElements.define("pass-form", class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: "open" }); r.innerHTML = '<style>input{height:36px;width:300px;display:block}</style><label>Old password <input id="o" type="password"></label><label>New password <input id="p" type="password"></label><label>New password again <input id="q" type="password"></label><button id="go">Change</button>'; const v = (s) => r.querySelector(s).value; r.querySelector("#go").onclick = () => { const o = { old: v("#o"), password: v("#p"), again: v("#q") }; d.close(); sentNow(o); }; } }); document.querySelector("#open").onclick = () => d.showModal();</script>`), { kind: "change", open: "#open" }),
+  at("changing a password: the current one, then the new on the next page", {
+    "/": doc(`<form action="/two"><h1>First, your current password</h1><label>Current password <input id="o" name="old" type="password"></label><button id="next">Continue</button></form>`),
+    "/two": doc(`<form action="/done"><h1>Choose a new password</h1><label>New password <input id="p" name="password" type="password"></label><label>Confirm new password <input id="q" name="again" type="password"></label><button id="go">Save</button></form>`),
+  }, { kind: "change", next: "#next" }),
+  at("a code in six boxes that hide it", doc(BOXES('type="password" inputmode="numeric" aria-label="Digit"')), { kind: "code", p: ".c >> nth=0" }),
+  at("a code in six boxes, each in a shadow root", doc(`${GOT}<main><h1>Two-step verification</h1><p>Enter the code from your authenticator app</p><div id="boxes">${"<one-box></one-box>".repeat(6)}</div><button id="go">Verify</button></main><script>customElements.define("one-box", class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: "open" }); r.innerHTML = '<input class="c" inputmode="numeric" maxlength="1" style="width:40px;height:36px">'; this.f = r.firstChild; this.f.oninput = () => { if (this.f.value) this.nextElementSibling?.f.focus(); }; } }); go.onclick = () => sentNow({ code: [...document.querySelectorAll("one-box")].map((e) => e.f.value).join("") });</script>`), { kind: "code", p: ".c >> nth=0" }),
+  at("a code in a frame of the same site", {
+    "/": doc(`<h1>Almost there</h1><iframe id="f" src="/SELF/box" width="600" height="420"></iframe>`),
+    "/box": doc(`<form action="/done"><p>Enter the 6-digit code we sent</p><label>Security code <input id="p" name="code" inputmode="numeric" maxlength="6"></label><button id="go">Verify</button></form>`),
+  }, { kind: "code", frame: "#f" }),
+  at("a code over the page the password was on", doc(`${GOT}<main><form><label>User name <input id="u" value="ana" disabled></label><label>Password <input type="password" value="made-up" disabled></label></form><dialog id="d"><h2>Verification code</h2><input id="p" autocomplete="one-time-code" inputmode="numeric" placeholder="000000"><button id="go">Verify</button></dialog></main><script>setTimeout(() => d.showModal(), 200); go.onclick = () => { const code = p.value; d.close(); sentNow({ code }); };</script>`), { kind: "code" }),
+  at("in a frame of the site's own sign-in address", {
+    "/": doc(`<h1>News</h1><iframe id="f" src="https://login.SELF.test/box" width="600" height="420"></iframe>`),
+    "/box": doc(`<form action="/done">${pair("User name", "Password")}<button id="go">Sign in</button></form>`),
+  }, { frame: "#f", host: "login.SELF.test" }),
 ];
 const no = (i) => `p${String(i + 1).padStart(2, "0")}`;
 export const site = (r) => no(real.indexOf(r));
 /** The page a host and path stand for: p07.test, its copy p07-evil.test, a frame's p11-accounts.test; library.test/p19 for one with codes */
 export const realPage = (host, path) => {
-  const [, n] = host.match(/^p(\d\d)[-.]/) ?? path.match(/^\/p(\d\d)$/) ?? [];
+  const [, n] = host.match(/^(?:login\.)?p(\d\d)[-.]/) ?? path.match(/^\/p(\d\d)(?:\/|$)/) ?? [];
   if (path === "/done") return doc("<h1>Welcome</h1>");
   const r = n && real[Number(n) - 1];
   if (!r) return null;
   if (path === "/seed") return real[0].html;
-  return (typeof r.html === "string" ? r.html : r.html[/^\/p\d\d$/.test(path) ? "/" : path])?.replaceAll("SELF", no(Number(n) - 1)) ?? null;
+  return (typeof r.html === "string" ? r.html : r.html[path.replace(/^\/p\d\d/, "") || "/"])?.replaceAll("SELF", no(Number(n) - 1)) ?? null;
 };

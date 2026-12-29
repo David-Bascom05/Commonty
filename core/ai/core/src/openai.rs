@@ -205,7 +205,7 @@ pub fn parse_chat(body: &[u8]) -> Result<ChatRequest, Bad> {
     }
     let max = v["max_completion_tokens"].as_u64().or_else(|| v["max_tokens"].as_u64()).unwrap_or(4096).min(u64::from(MOST_OUTPUT)) as u32;
     let f = |k: &str| v[k].as_f64().map(|x| x as f32).filter(|x| x.is_finite());
-    let limits = Limits { max_output: max.max(1), temperature: f("temperature"), top_p: f("top_p"), seed: v["seed"].as_u64() };
+    let limits = Limits { max_output: max.max(1), temperature: f("temperature"), top_p: f("top_p"), seed: v["seed"].as_u64(), level: None };
     Ok(ChatRequest { model, messages, tools, limits, stream: v["stream"].as_bool().unwrap_or(false) })
 }
 
