@@ -1,5 +1,6 @@
 """test-rustc.rs: which compiler calls it changes, and that it changes only the level."""
 import os
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -71,6 +72,13 @@ class TestRustc(unittest.TestCase):
         self.assertEqual(len(steps), 2)
         for s in steps:
             self.assertIn("test-rustc.sh", s.split("cargo test --no-run")[0])
+
+    def test_the_apps_jobs_build_in_the_tests_profile_alone(self):
+        # another profile compiles our crates a second time, a minute and more on Windows
+        with open(os.path.join(HERE, "workflows/app.yml"), encoding="utf-8") as f:
+            built = re.findall(r"^\s*(?:if .*then )?(cargo build\b.*)", f.read(), re.M)
+        self.assertTrue(built)
+        self.assertEqual([b for b in built if "--profile test " not in b], [])
 
 
 if __name__ == "__main__":

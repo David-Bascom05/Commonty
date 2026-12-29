@@ -1441,7 +1441,9 @@ index's.
 ### One build a job
 
 A job chooses its packages once (`.github/app-build.sh`), so cargo works out
-one set of features and nothing is built twice. The app's jobs take every
+one set of features and nothing is built twice; every build of the app's
+jobs is in the tests' profile, or our crates are compiled again for the other.
+The app's jobs take every
 outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
 stable rustc). That rustc is the one `rust-toolchain.toml` names, for every job
