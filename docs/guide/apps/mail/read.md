@@ -1,6 +1,6 @@
 ---
 title: Read and find mail
-description: Open messages, view and save attachments, follow links and search.
+description: Open messages, save attachments, follow links and search.
 ---
 
 ![A message](message.png)
@@ -13,9 +13,7 @@ description: Open messages, view and save attachments, follow links and search.
 
 ## Attachments
 
-- Click **View** to open a picture, PDF, Word or Excel file, video or other file the app can show.
-- The arrows at the top step through the message's other files. **Back** returns to the message.
-- Click **Save** to keep a copy.
+Click **Save** beside a file.
 
 ## Links and pictures
 

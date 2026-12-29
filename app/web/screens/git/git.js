@@ -1197,9 +1197,9 @@ function file(p, host, root) {
         const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
-      // a file with a viewer of its own (app/web/shared/file), in a
+      // a file with a viewer of its own (app/web/shared/preview), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.opened : null)?.(body, { id: b.id, repo: p.repo, at: b.commit ?? ref, name: path, size: b.size, plain: text ? plain : undefined, link: (at) => to.blob(p.owner, p.repo, ref, at) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -1820,15 +1820,6 @@ function setting(title, control, refused) {
 
 const TOPIC = /^[a-z0-9-]+$/;
 
-// A move that stopped as something cannot be read now (talk.rs, WITHOUT):
-// whether to go on without them is the owner's to say. True when asked
-const askWithout = (e, yes, onyes) => {
-  if (!String(e?.message ?? e).includes("or go on without what is missing")) return false;
-  confirmPopup({ title: "Some of this repository cannot be read now", yes, onyes,
-    text: "A box does not answer, or what it lists is on none of them. Try again when every box is back, and nothing is lost. If you go on now, what is missing is gone for good: pushes, releases, packages, CI runs, issues, pull requests, comments and large files." });
-  return true;
-};
-
 function general(p, host, repo, root) {
   const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
   const rename = el("c-button", { variant: "secondary", label: "Rename" });
@@ -1840,15 +1831,9 @@ function general(p, host, repo, root) {
     named.save(async () => {
       const bad = nameProblem(n);
       if (bad) throw bad;
-      const go = async (without) => {
-        await host.data.rename(p.repo, n, without);
-        host.toast(`Renamed to ${n}`);
-        host.go(to.settings(p.owner, n));
-      };
-      try { await go(false); } catch (e) {
-        askWithout(e, "Rename without them", () => go(true).catch((e2) => { host.fail(e2); throw e2; }));
-        throw e;
-      }
+      await host.data.rename(p.repo, n);
+      host.toast(`Renamed to ${n}`);
+      host.go(to.settings(p.owner, n));
     }).finally(() => { rename.disabled = false; });
   };
   const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
@@ -1887,20 +1872,20 @@ function general(p, host, repo, root) {
 
 function access(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
-  const change = async (open, without = false) => {
+  const change = async (open) => {
     flip.disabled = true;
     try {
-      const r = await host.data.setPublic(p.repo, open, without);
+      const r = await host.data.setPublic(p.repo, open);
       host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
       host.go(to.settings(p.owner, p.repo, "access"));
-    } catch (e) {
-      flip.disabled = false;
-      if (without || !askWithout(e, "Make private without them", () => change(open, true))) host.fail(e);
-    }
+    } catch (e) { host.fail(e); flip.disabled = false; }
   };
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
-    onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
-      text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
+    onclick: () => confirmPopup(repo.public
+      ? { title: `Make ${full} private?`, yes: "Make private", danger: false, onyes: () => change(false),
+        text: "Only you can open it then. Others can no longer clone it or read its issues, and what they wrote is hidden until it is public again. Copies they have already stay with them." }
+      : { title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
+        text: `The whole history of ${full} becomes public, with its issues, pull requests, earlier names, releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private.` }) });
   return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
 }
 
@@ -1943,8 +1928,34 @@ function settings(p, host, root) {
     };
     main.append(
       sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
-      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
+      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }),
+        ["general", "access"].includes(p.section) ? unreadCard(p, host) : "", bodies[p.section]()));
   });
+}
+
+// shown only while some of its issues, comments or rules do not read: they
+// hold up a push, a new name and a change of who can see it
+function unreadCard(p, host) {
+  const card = el("div", { className: "card", hidden: true });
+  host.data.unread(p.repo).then(({ records, away }) => {
+    if (!records.length) return;
+    const one = records.length === 1;
+    const leave = el("c-button", { variant: "danger", label: "Leave out", onclick: () => confirmPopup({
+      title: one ? "Leave it out?" : `Leave ${records.length} out?`,
+      text: `${one ? "It" : "Each"} may be an issue, a comment or a branch rule, which then no longer protects its branch. ${one ? "It is" : "They are"} not kept when you rename the repository or change who can see it.${away ? " A box is away and may still have it." : ""}`,
+      yes: "Leave out", danger: true,
+      onyes: async () => {
+        try {
+          for (let i = 0; i < records.length; i += 1000) await host.data.setAside(p.repo, records.slice(i, i + 1000));
+          card.hidden = true; host.toast("Left out");
+        } catch (e) { host.fail(e); throw e; }
+      } }) });
+    card.append(el("div", { className: "setting" }, el("h3", { text: "Cannot be read" }), leave,
+      el("p", { className: "note", text: `${one ? "A record" : `${records.length} records`} of its issues, comments and rules. Pushing and renaming wait for ${one ? "it" : "them"}.` }),
+      el("p", { className: "note" }, ...records.slice(0, 20).flatMap((id) => [el("code", { text: id.slice(0, 16), title: id }), " "]))));
+    card.hidden = false;
+  }).catch(() => {}); // only a hint: a push, a new name or a change of who sees it says so itself
+  return card;
 }
 
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
@@ -2617,10 +2628,12 @@ export function appData(call, me, onChange) {
         return card;
       }, (e) => { k.drop(key); k.changed(); throw e; });
     },
-    rename: (r, toName, loseMissing = false) => wrote(call({ do: "rename", repo: r, to: toName, loseMissing })),
+    rename: (r, toName) => wrote(call({ do: "rename", repo: r, to: toName })),
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
-    setPublic: (r, isPublic, loseMissing = false) => wrote(call({ do: "visibility", repo: r, public: isPublic, loseMissing })),
+    unread: (r) => call({ do: "unread", repo: r }),
+    setAside: (r, ids) => wrote(call({ do: "setAside", repo: r, ids })),
+    setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
     rulesets: (r) => call({ do: "rulesets", repo: r }),
     rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),
     rulesetDelete: (r, name) => wrote(call({ do: "rulesetDelete", repo: r, name })),

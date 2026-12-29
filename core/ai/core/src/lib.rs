@@ -13,7 +13,6 @@
 
 pub mod attest;
 pub mod chat;
-pub mod chatgpt;
 pub mod context;
 pub mod engine;
 pub mod keep;

@@ -101,7 +101,4 @@ server.on('upgrade', async (incoming, conn) => {
   console.log('connected', box.slice(0, 12));
 });
 
-server.listen(Number(process.env.PORT ?? 8787), '0.0.0.0', () => {
-  // with PORT=0 the system picks the port: a test reads it from this line
-  console.log(`listening ${server.address().port}`);
-});
+server.listen(Number(process.env.PORT ?? 8787), '0.0.0.0');

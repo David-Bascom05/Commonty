@@ -17,7 +17,7 @@ box.succeed(
     "mkdir -p /root/w && cd /root/w && git init -q -b main"
     " && printf '# Still running\n' > README.md && git add -A"
     f" && {env} git commit -q -m First && git remote add origin commonty://ann/demo"
-    f" && {env} git push -q origin main && {env} commonty-cli git public demo"
+    f" && {env} git push -q origin main && {env} commonty-cli git public demo --yes"
 )
 resources = dict(cpu_millis=100, memory_bytes=512 * 1024 * 1024, scratch_bytes=0, named=[])
 contract = dict(

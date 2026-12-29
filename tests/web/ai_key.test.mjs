@@ -18,7 +18,7 @@ function form(ask) {
     { state: { providers: [{ id: "openai", name: "OpenAI", keysAt: "platform.openai.com" }] } }, el, ask, popup, (close) => el("cancel", { onclick: close }), () => {}, async () => {}, () => {});
   const secret = made.find((e) => e.label === "Key");
   secret.value = "sk-typed";
-  return { secret, name: made.find((e) => e.label === "Name"), add: made.find((e) => e.label === "Add key"), cancel: made.find((e) => e.tag === "cancel") };
+  return { secret, add: made.find((e) => e.label === "Add key"), cancel: made.find((e) => e.tag === "cancel") };
 }
 
 test("a key is out of its field as it is read, though the provider refuses it", async () => {
@@ -26,14 +26,6 @@ test("a key is out of its field as it is read, though the provider refuses it", 
   const f = form(async (a) => { sent = a.secret; during = f.secret.value; throw new Error("refused"); });
   await f.add.onclick();
   assert.deepEqual([sent, during, f.secret.value, f.add.disabled], ["sk-typed", "", "", false]);
-});
-
-test("a key goes with the name given to it", async () => {
-  let sent;
-  const f = form(async (a) => { sent = a; });
-  f.name.value = "Work";
-  await f.add.onclick();
-  assert.deepEqual([sent.name, sent.secret], ["Work", "sk-typed"]);
 });
 
 test("a key typed and cancelled is not left in the page", () => {

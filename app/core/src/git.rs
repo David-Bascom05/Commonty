@@ -109,6 +109,9 @@ pub enum Git {
         default_branch: Option<String>,
     },
     Visibility { repo: String, public: bool },
+    /// Its issues, comments and rules that no box gives, and letting some go
+    Unread { repo: String },
+    SetAside { repo: String, ids: Vec<String> },
     Create {
         repo: String,
         #[serde(default)]
@@ -533,7 +536,10 @@ impl Git {
             Git::Repos | Git::Activity | Git::Search { .. } => Ok(()),
             Git::Refresh { repo: Some(r) } => repo(r),
             Git::Refresh { repo: None } => Ok(()),
-            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
+            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } | Git::Unread { repo: r } => repo(r),
+            Git::SetAside { repo: r, ids } => repo(r).and(
+                if (1..=1000).contains(&ids.len()) && ids.iter().all(|i| i.len() == 64 && i.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) { Ok(()) } else { Err("not records".into()) },
+            ),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } | Git::Bytes { repo: r, at: a, path: p, .. } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
             Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } | Git::About { repo: r, at: a } => repo(r).and(at(a)),

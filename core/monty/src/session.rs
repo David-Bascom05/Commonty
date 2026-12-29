@@ -8,14 +8,13 @@ use crate::backend::Generate;
 use crate::chat::{AnswerTo, Chat, MessageId};
 use crate::corrections::{Correction, Corrections};
 use crate::decide::{self, Input, Outcome, Settings};
-use crate::decision::{Args, Decision, Value};
+use crate::decision::{Args, Decision};
 use crate::extras::{Extras, Reference};
 use crate::memory::Memory;
 use crate::prompt::RoutineLine;
 use crate::route::Route;
 use crate::routines::{self, Ctx, Effect as RFx, Engine, How, Script};
-use crate::truth;
-use crate::types::{AppState, Guide, ItemRef, Registry};
+use crate::types::{AppState, ItemRef, Registry};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,12 +25,9 @@ pub enum Event {
     Text(String),
     Go { place: String, item: Option<String> },
     Point { control: String, text: String },
-    /// with what the card draws: the window does what it showed, and nothing else
-    Ask { ask_id: u64, text: String, offers_always: bool, action: String, args: Args },
+    Ask { ask_id: u64, text: String, offers_always: bool },
     /// buttons the member may press; nothing behind them has run
     Buttons(Vec<(u64, String)>),
-    /// guides that say more, by their ids
-    Guides(Vec<(String, String)>),
     /// the shell runs this through the agent edge
     Execute { action: String, args: Args },
     /// a hand-off for the router (ai.md's agent loop)
@@ -60,13 +56,6 @@ pub struct Session {
     shown: Option<Decision>,
     last_message: String,
     tainted: bool,
-    /// who answered last, and from which message on they may be told
-    by: String,
-    since: usize,
-    /// said yes to, until the window tells whether it worked
-    asked: HashMap<u64, String>,
-    /// what was really done in this conversation
-    done: Vec<String>,
 }
 
 pub struct Env<'a> {
@@ -74,7 +63,6 @@ pub struct Env<'a> {
     pub route: Route,
     pub settings: &'a Settings,
     pub registry: &'a Registry,
-    pub guides: &'a [Guide],
     pub state: &'a AppState,
     pub shortlist: &'a [ItemRef],
     pub rules: &'a dyn Rules,
@@ -104,31 +92,6 @@ impl Session {
             shown: None,
             last_message: String::new(),
             tainted: false,
-            by: String::new(),
-            since: 0,
-            asked: HashMap::new(),
-            done: vec![],
-        }
-    }
-
-    /// The window did what a press on card `ask_id` allowed, or could not
-    pub fn did(&mut self, ask_id: u64, ok: bool) {
-        if let Some(what) = self.asked.remove(&ask_id).filter(|_| ok) {
-            self.done.push(what);
-        }
-    }
-
-    /// A model's words, with what was done where they say something was
-    fn honest(&self, text: &str, card: bool) -> String {
-        truth::told(&self.last_message, text, &self.done, card)
-    }
-
-    /// Who answers from here on. One away from the member's own is not told
-    /// what was said to another before it
-    pub fn asks(&mut self, by: &str, away: bool) {
-        if self.by != by {
-            self.by = by.into();
-            self.since = if away { self.chat.msgs.len() } else { 0 };
         }
     }
 
@@ -139,17 +102,16 @@ impl Session {
     }
 
     /// A member's message. Any message pauses a running routine first.
-    pub fn send(&mut self, text: &str, e: &Env, said: &mut dyn FnMut(&str) -> bool) -> Vec<Event> {
+    pub fn send(&mut self, text: &str, e: &Env) -> Vec<Event> {
         let mid = self.chat.member_says(text, e.now);
         self.last_message = text.to_string();
         let paused = self.engine.interrupt(e.now);
         let line = self.engine.current().map(|(id, _)| RoutineLine { id: id.into(), step_title: self.engine.step_title().unwrap_or_default(), paused });
         let notes: Vec<String> = self.memory.retrieve(text, 5).iter().map(|n| n.text.clone()).collect();
-        let history: Vec<crate::prompt::Turn> = self.chat.msgs.iter().skip(self.since).map(|m| crate::prompt::Turn { from_member: m.from_member, text: m.text.clone() }).collect();
+        let history: Vec<crate::prompt::Turn> = self.chat.msgs.iter().map(|m| crate::prompt::Turn { from_member: m.from_member, text: m.text.clone() }).collect();
         let hist = &history[..history.len().saturating_sub(1)];
         let input = Input {
             registry: e.registry,
-            guides: e.guides,
             state: e.state,
             shortlist: e.shortlist,
             memory: &notes,
@@ -161,7 +123,7 @@ impl Session {
             today: e.today,
             roll: e.roll,
         };
-        let out = decide::decide(e.backend, e.route, e.settings, &mut self.extras, e.reference, &input, said);
+        let out = decide::decide(e.backend, e.route, e.settings, &mut self.extras, e.reference, &input);
         let mut ev = vec![Event::Working];
         ev.extend(self.handle(out, AnswerTo::message(mid), e));
         if paused {
@@ -194,13 +156,6 @@ impl Session {
     fn handle(&mut self, out: Outcome, to: AnswerTo, e: &Env) -> Vec<Event> {
         match out {
             Outcome::NoRoute => vec![Event::NoModel],
-            Outcome::Stopped { said } => {
-                let said = self.honest(&said, false);
-                if !said.is_empty() {
-                    self.chat.answer(to, &said);
-                }
-                vec![Event::Done]
-            }
             Outcome::Unclear => {
                 self.chat.answer(to, "I couldn't work that out.");
                 vec![Event::Text("I couldn't work that out.".into()), Event::NoModel]
@@ -217,29 +172,6 @@ impl Session {
                 let b: Vec<(u64, String)> = options.into_iter().map(|d| (self.button(d.clone()), Self::label(&d, e.registry))).collect();
                 vec![Event::Buttons(b)]
             }
-            Outcome::Answered { text, places, guides, tainted } => {
-                self.tainted = tainted;
-                self.shown = None;
-                let text = self.honest(&text, places.iter().any(|d| matches!(d, Decision::Do { .. })));
-                let mut ev = vec![];
-                if !text.is_empty() {
-                    self.chat.answer(to, &text);
-                    ev.push(Event::Text(text));
-                }
-                // what it would do is a card of its own, places a button each
-                let (does, places): (Vec<_>, Vec<_>) = places.into_iter().partition(|d| matches!(d, Decision::Do { .. }));
-                for d in does {
-                    ev.extend(self.dispatch(d, to, e));
-                }
-                if !places.is_empty() {
-                    ev.push(Event::Buttons(places.into_iter().map(|d| (self.button(d.clone()), Self::label(&d, e.registry))).collect()));
-                }
-                let guides: Vec<_> = guides.iter().filter_map(|id| e.guides.iter().find(|g| g.id == *id)).map(|g| (g.id.clone(), g.title.clone())).collect();
-                if !guides.is_empty() {
-                    ev.push(Event::Guides(guides));
-                }
-                ev
-            }
             Outcome::Decided { decision, tainted } => {
                 self.tainted = tainted;
                 self.shown = Some(decision.clone());
@@ -251,7 +183,6 @@ impl Session {
     fn dispatch(&mut self, d: Decision, to: AnswerTo, e: &Env) -> Vec<Event> {
         match d {
             Decision::Say { text } => {
-                let text = self.honest(&text, false);
                 self.chat.answer(to, &text);
                 vec![Event::Text(text)]
             }
@@ -297,9 +228,8 @@ impl Session {
             }
             Gate::Run => vec![Event::Execute { action: action.into(), args }],
             Gate::Ask { why } => {
-                let c = self.asks.open(a, args.clone(), why);
-                self.chat.answer(to, &c.text);
-                vec![Event::Ask { ask_id: c.ask_id, text: c.text, offers_always: c.offers_always, action: action.into(), args }]
+                let c = self.asks.open(a, args, why);
+                vec![Event::Ask { ask_id: c.ask_id, text: c.text, offers_always: c.offers_always }]
             }
         }
     }
@@ -341,11 +271,7 @@ impl Session {
     pub fn approve(&mut self, ask_id: u64, choice: Choice, e: &Env) -> Vec<Event> {
         let to = AnswerTo::button(self.chat.button_pressed(e.now));
         match self.asks.answer(ask_id, choice) {
-            Some((action, args, _)) => {
-                self.chat.answer(to, "They said yes.");
-                self.asked.extend(crate::does::did(&action, &args).map(|d| (ask_id, d)));
-                vec![Event::Execute { action, args }]
-            }
+            Some((action, args, _)) => vec![Event::Execute { action, args }],
             None => {
                 self.chat.answer(to, "Okay, not doing that.");
                 vec![Event::Text("Okay, not doing that.".into())]
@@ -384,23 +310,12 @@ impl Session {
     }
 }
 
-/// Arguments as the window reads them: an item by its id
-fn plain(args: &Args) -> serde_json::Map<String, serde_json::Value> {
-    let one = |v: &Value| match v {
-        Value::Str(s) => s.as_str().into(),
-        Value::Int(n) => (*n).into(),
-        Value::Bool(b) => (*b).into(),
-        Value::Item(i) => i.id.as_str().into(),
-    };
-    args.iter().map(|(k, v)| (k.clone(), one(v))).collect()
-}
-
 /// No model runtime is wired into this build yet: every decision says so and
 /// the panel offers the lists that need no model (monty.md, Where the decision
 /// model runs). The runtime's job replaces this when it lands.
 pub struct NoRuntime;
 impl Generate for NoRuntime {
-    fn generate(&self, _: &crate::backend::GenerateRequest, _: &mut dyn FnMut(&str) -> bool) -> Result<crate::backend::Generation, crate::backend::GenerateError> {
+    fn generate(&self, _: &crate::backend::GenerateRequest) -> Result<crate::backend::Generation, crate::backend::GenerateError> {
         Err(crate::backend::GenerateError::Unavailable)
     }
 }
@@ -427,9 +342,8 @@ impl Event {
             Event::Text(s) => json!({"t":"text","text":s}),
             Event::Go { place, item } => json!({"t":"go","place":place,"item":item}),
             Event::Point { control, text } => json!({"t":"point","control":control,"text":text}),
-            Event::Ask { ask_id, text, offers_always, action, args } => json!({"t":"ask","id":ask_id,"text":text,"always":offers_always,"action":action,"args":plain(args)}),
+            Event::Ask { ask_id, text, offers_always } => json!({"t":"ask","id":ask_id,"text":text,"always":offers_always}),
             Event::Buttons(b) => json!({"t":"buttons","buttons":b.iter().map(|(i,l)| json!({"id":i,"label":l})).collect::<Vec<_>>()}),
-            Event::Guides(g) => json!({"t":"guides","guides":g.iter().map(|(i,t)| json!({"id":i,"title":t})).collect::<Vec<_>>()}),
             Event::Execute { action, .. } => json!({"t":"execute","action":action}),
             Event::HandOff { big, tools, .. } => json!({"t":"hand","big":big,"tools":tools}),
             Event::RoutineAsk { ask_id, text, buttons } => {

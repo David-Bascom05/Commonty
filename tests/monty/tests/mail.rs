@@ -65,8 +65,8 @@ fn a_decision_over_mails_registry_ignores_an_injected_subject() {
     let codes = CodeTable::build(&r.without_forbidden(), &items, 11);
     let sent = codes.places.iter().find(|(_, v)| *v == "mail.sent").unwrap().0.clone();
     let b = Scripted::text(&format!("{{\"k\":\"go\",\"p\":\"{sent}\"}}"));
-    let inp = Input { registry: &r, guides: &[], state: &st, shortlist: &items, memory: &[], history: &[], routine: None, message: "show my sent mail", allowed_tools: &[], seed: 11, today: 1, roll: 1 };
-    let o = decide(&b, Route::Device, &Settings::default(), &mut Extras::new(), &NoReference, &inp, &mut |_| true);
+    let inp = Input { registry: &r, state: &st, shortlist: &items, memory: &[], history: &[], routine: None, message: "show my sent mail", allowed_tools: &[], seed: 11, today: 1, roll: 1 };
+    let o = decide(&b, Route::Device, &Settings::default(), &mut Extras::new(), &NoReference, &inp);
     match o {
         Outcome::Decided { decision: Decision::Go { target, .. }, .. } => assert_eq!(target.place, "mail.sent"),
         other => panic!("{other:?}"),

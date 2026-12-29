@@ -424,9 +424,9 @@ const known = ({ type, sort, filter, group, date }) => Object.fromEntries(Object
 // the table of a page that is one, with its bar. `inside`: it stands in another
 // page, which stays the one looked at, and shows its first rows
 const INSIDE_MOST = 100;
-function databaseBox(page, inside = false, month = undefined) {
+function databaseBox(page, inside = false) {
   // made: rows made since what is shown was last chosen: they stay in sight
-  const state = { find: "", filters: [], made: [], columns: [], views: [], view: lookedAt(page), mode: "table", month };
+  const state = { find: "", filters: [], made: [], columns: [], views: [], view: lookedAt(page), mode: "table" };
   const holder = el("div", { className: "dbwrap" });
   const area = el("div");
   const read = async () => {
@@ -556,9 +556,8 @@ async function dropRow(page, r, redraw) {
   toast(`${r.cells.name || "Untitled"} is in Deleted`, "", () => dbEdit(page, [{ do: "put_back_row", row: r.id }]).then(redraw, () => null)); // `dbEdit` said why
 }
 
-// `month`: the one a calendar opens at, 2027-01; none: this one
-async function databaseView(page, wrap, month) {
-  const { holder, draw, first } = databaseBox(page, false, month);
+async function databaseView(page, wrap) {
+  const { holder, draw, first } = databaseBox(page);
   const d = await first();
   // the person may be on another page by now
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
@@ -805,14 +804,7 @@ async function moveOut(b, mirror) {
   } }) });
 }
 async function movePage(id, parent, page) {
-  const at = document.querySelector(".pages-screen");
-  try {
-    await ask({ do: "move_page", page: id, parent: parent ?? undefined });
-    if (parent) open.add(parent);
-    // gone elsewhere before the answer: they stay there
-    if (at?.isConnected) go("pages", { page });
-    else if (here() === "pages") await pages.changed(["pages"]);
-  } catch (err) { fail(err); }
+  try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
 }
 async function choosePlace(page, space) {
   const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
@@ -1546,7 +1538,7 @@ export const pages = {
       }
       shown = page;
       if (tree.find((n) => n.id === page)?.kind === "database") {
-        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap, p.month)].filter(Boolean));
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap)].filter(Boolean));
         const from = el("div", { className: "pfrom" });
         main.querySelector(".pbody").append(from);
         linkedFrom(page, from);

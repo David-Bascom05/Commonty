@@ -15,7 +15,6 @@ export const STATES = {
   locked: ["Commonty is locked", "Unlock", { do: "unlock" }],
   closed: ["Passwords is closed", "Open", { do: "open" }],
   away: ["The Commonty app is not running"],
-  quiet: ["Turned off in the settings of this extension"],
 };
 
 // the way to be left alone on this site; taken back in the popup's settings
@@ -55,13 +54,8 @@ export function draw(at, v, pressed, copies = false) {
     return at.replaceChildren(...(v.all ? v.ok.details : v.ok.details.slice(0, 1)).map(row));
   }
   if (v.ok) {
-    const keys = (v.ok.passkeys ?? []).map((l) => {
-      const sub = el("span", { className: "sub", textContent: ["Passkey", l.user, l.asks && "Asks for your PIN"].filter(Boolean).join(" · ") });
-      return el("button", { className: "row", onclick: (e) => { if (l.asks) sub.textContent = "Enter your PIN in Commonty"; pressed(e, { do: "sign", i: l.i }); } },
-        tile(l.name), el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), sub));
-    });
-    if (!v.ok.logins.length && !keys.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
-    return at.replaceChildren(...keys, ...v.ok.logins.map((l) => {
+    if (!v.ok.logins.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
+    return at.replaceChildren(...v.ok.logins.map((l) => {
       const whole = (row) => copies ? copying(l, row, pressed) : row;
       // one of another site, from a search: that site is opened, nothing is filled here
       if (l.other) {

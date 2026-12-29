@@ -243,7 +243,7 @@ pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], cancel: &Cancel) -
     let root = r.new.add(Object::Dict(Dict::from([(key("Type"), name("Catalog")), (key("Pages"), tree)])));
     let plan = r.new.plan(&root, &kids);
 
-    let new = Document::open(file(doc, &plan, None, cancel)?, doc.limits().clone(), cancel)?;
+    let new = Document::open(file(doc, &plan, cancel)?, doc.limits().clone(), cancel)?;
     check(doc, &pages, &new, &looks, cancel)?;
     let left = left(&new, &gone, cancel)?;
     Ok(Redacted { doc: new, left })

@@ -8,7 +8,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
-import { ask, x, again, bar, csvButton, issueChoice, loading, save, keep } from "./extras.js";
+import { ask, x, again, bar, csvButton, loading, save, keep } from "./extras.js";
 import { reportView } from "./charts.js";
 import { act, field } from "./parts.js";
 import { face, symbol } from "./symbols.js";
@@ -119,14 +119,12 @@ export function logTime(team, issue, list, after, was = {}) {
   const hours = field("Hours", { type: "number", value: String(was.hours ?? 1), autofocus: true });
   const date = field("Day", { type: "date", value: was.date ?? today });
   const note = field("What was done", { value: was.note ?? "" });
+  const pick = el("select", { ariaLabel: "Issue" });
   let rows = [];
-  let pick = issueChoice("Issue", rows);
   if (!issue) {
     ask({ do: "list", team, scope: "active", filter: "" }).then((a) => {
       rows = Object.values(a.rows);
-      const now = issueChoice("Issue", rows, was.issue);
-      pick.replaceWith(now);
-      pick = now;
+      pick.replaceChildren(...rows.map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}`, selected: r.id === was.issue })));
     }, fail);
   }
   const pp = popup({ title: "Log time", className: "small", body: el("div", { className: "pj-form" }, issue ? null : pick, el("div", { className: "pj-form row" }, hours, date), note),

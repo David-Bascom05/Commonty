@@ -38,9 +38,8 @@ const fits = async (site, code, person = false) => {
 };
 // a new password, to be shown and filled after a press
 const made = (symbols, person = false) => ask({ do: "passwords.make", length: 20, symbols }, person);
-// a site where a person wants nothing offered, or a kind they want nowhere:
-// only what they ask for themselves
-const quiet = async (site, kind) => { const s = await settings(); return s.notOn.includes(new URL(site).host) || s.notKinds.includes(kind); };
+// a site where a person wants nothing offered: only what they ask for themselves
+const quiet = async (site) => (await settings()).notOn.includes(new URL(site).host);
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
@@ -75,7 +74,7 @@ async function arrived(tab, document, site) {
     if (did === true) { filled(tab, g.id, site, g.code && !wants.code); expect(tab, document, site); }
   }
 }
-const expect = async (tab, document, site) => { if (next.get(tab)?.site === site && !await quiet(site, "login")) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
+const expect = async (tab, document, site) => { if (next.get(tab)?.site === site && !await quiet(site)) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
 
 // ---- a card's form in a payment company's frame on a shop's page ----
 // Whose frame it is, and whose page, is the browser's record of the sender. A
@@ -137,8 +136,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     const f = framed(from);
     if (!f) { answer(false); return; }
     const menu = { tab: from.tab.id, document: from.documentId, ...f, details: "card", asked: false };
-    menu.look = (person) => Promise.all([quiet(f.site, "card"), quiet(f.top, "card")]).then((no) => no.includes(true) ? { why: "quiet" } : kept(f.site, "card", person));
-    menu.first = menu.look(false);
+    menu.first = Promise.all([quiet(f.site), quiet(f.top)]).then((no) => no.includes(true) ? { why: "quiet" } : kept(f.site, "card"));
     menus.set(m.token, menu);
     menu.first.then(async (v) => {
       let up = v.ok ? v.ok.details.length > 0 : v.why === "locked" || v.why === "closed";
@@ -165,24 +163,16 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     const of = code && next.get(from.tab.id)?.site === site ? next.get(from.tab.id).id : null;
     if (of) drop(next, from.tab.id);
     // on a site to be left alone the app is not asked
-    // the site waits for a passkey, to be offered here: only in the window's own page
-    const wants = !code && !make && !details && from.frameId === 0 && m.passkey ? asked1(m.passkey) : null;
-    // asked again after an unlock: what is not to be offered is left out then too
-    // a right-click is a person asking, on a site to be left alone too; a
-    // kind they turned off stays off
-    const quietHere = (kind) => m.asked === true ? settings().then((s) => s.notKinds.includes(kind)) : quiet(site, kind);
-    const look = (person) => Promise.all([quietHere(make ? "new" : details ?? "login"), quietHere("passkey")]).then(async ([no, noKeys]) => {
-      if (wants && !noKeys) return withKeys(site, wants, person, no);
-      if (no) return { why: "quiet" };
-      if (make) return made(true, person);
-      if (details) return kept(site, details, person);
-      const v = await fits(site, code, person), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
+    const first = quiet(site).then(async (no) => {
+      if (no && m.asked !== true) return { why: "quiet" };
+      if (make) return made(true);
+      if (details) return kept(site, details);
+      const v = await fits(site, code), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
       return its.length ? { ...v, ok: { logins: its } } : v;
     });
-    const first = look(false);
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, details, wants, look, first, asked: m.asked === true });
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, details, first, asked: m.asked === true });
     first.then((v) => {
-      const up = m.asked === true || (v.ok ? make || (v.ok.details ?? v.ok.logins).length > 0 || v.ok.passkeys?.length > 0 : v.why === "locked" || v.why === "closed");
+      const up = m.asked === true || (v.ok ? make || (v.ok.details ?? v.ok.logins).length > 0 : v.why === "locked" || v.why === "closed");
       if (!up) menus.delete(m.token);
       answer(up);
     });
@@ -191,7 +181,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (origin(from.origin) && from.origin === origin(from.tab.url)) {
       const { origin: site, tab } = from;
       if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
-      else quiet(site, "save").then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
+      else quiet(site).then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
     }
   } else if (m.do === "passkey") {
     passkeys(m, from).then(answer);
@@ -247,18 +237,9 @@ function menu(p, token) {
     return chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
   };
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
-  // after a person's Unlock; one switched off meanwhile goes, and one that has nothing left to offer
-  const look = async () => {
-    const v = await (at.first = at.look(true));
-    if ((v.why === "quiet" && !at.asked) || v.ok?.passkeys?.length === 0 && !v.ok.logins.length) page({ do: "close" });
-    return v;
-  };
-  if (at.make) making(p, page, at.first, look);
-  else if (at.details) detailing(p, page, at.site, at.details, look, at.top && ((id) => framedCard(at, token, id)));
-  else {
-    serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document }, look);
-    if (at.wants) signing(p, page, at);
-  }
+  if (at.make) making(p, page, at.first);
+  else if (at.details) detailing(p, page, at.site, at.details, at.top && ((id) => framedCard(at, token, id)));
+  else serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document });
   p.onMessage.addListener((m) => {
     if (m.do === "size") page({ do: "size", height: m.height });
     else if (m.do === "never") notOn(new URL(at.top ?? at.site).host, true).then(() => page({ do: "close" }));
@@ -361,12 +342,12 @@ function serve(p, site, code, page, at, look = (person) => fits(site(), code, pe
 }
 
 // the menu under a field for a new password: the one shown is the one filled
-function making(p, page, first, look) {
+function making(p, page, first) {
   let now = null;
   const say = (v) => { now = v.ok?.password ?? null; p.postMessage(v); };
   first.then((v) => { now = v.ok?.password ?? null; });
   p.onMessage.addListener(async (m) => {
-    if (m.do === "unlock") say(await look());
+    if (m.do === "unlock") say(await made(true, true));
     else if (m.do === "open") { await ask({ do: "passwords.open" }, true); p.disconnect(); }
     else if (m.do === "another") say(await made(m.symbols !== false, true));
     else if (m.do === "use" && now) {
@@ -383,12 +364,12 @@ const kept = (site, kind, person = false) => ask({ do: "passwords.details", orig
 
 // the menu under a field of a card or an address: only the parts the form
 // shows are asked for, and the app asks the person every time
-function detailing(p, page, site, kind, look, framed) {
+function detailing(p, page, site, kind, framed) {
   let there = true;
   p.onDisconnect.addListener(() => { there = false; });
   const say = (v) => { if (there) p.postMessage(v); };
   p.onMessage.addListener(async (m) => {
-    if (m.do === "unlock") say(await look());
+    if (m.do === "unlock") say(await kept(site, kind, true));
     else if (m.do === "open") { await ask({ do: "passwords.open" }, true); if (there) p.disconnect(); }
     else if (m.do === "detail" && framed) say(await framed(m.id));
     else if (m.do === "detail") {
@@ -489,42 +470,13 @@ const unasked = (tab, k, v = null) => {
   chrome.tabs.sendMessage(tab, { do: "close", token: k.token }, { documentId: k.document }).catch(() => {});
 };
 
-const asked1 = (m) => ({ n: m.n, rp: String(m.rp), allow: Array.isArray(m.allow) ? m.allow.map(String) : [], challenge: String(m.challenge), verify: m.verify === true });
-const keysFor = (site, a, person = false) => ask({ do: "passwords.passkeys", origin: site, rp: a.rp, allow: a.allow }, person);
-const signed = (site, a, l) => ask({ do: "passwords.passkey", origin: site, rp: a.rp, allow: a.allow, challenge: a.challenge, verify: a.verify, id: l.id, passkey: l.passkey }, true);
-
-// the menu of a field where the site takes a passkey too: those first
-// alone where a person wants no logins offered
-async function withKeys(site, a, person, alone) {
-  const v = alone ? { ok: { logins: [] } } : await fits(site, false, person);
-  if (!v.ok) return v;
-  const k = await keysFor(site, a, person);
-  if (alone && k.why) return k;
-  return { ...v, ok: { logins: v.ok.logins, passkeys: (k.ok?.logins ?? []).map((l) => ({ ...l, asks: l.asks || a.verify })) } };
-}
-function signing(p, page, at) {
-  let busy = false;
-  p.onMessage.addListener(async (m) => {
-    if (m.do !== "sign" || busy) return;
-    const l = (await at.first).ok?.passkeys?.[m.i];
-    // the request as it stands now: a site may have made a new one since
-    const now = await chrome.tabs.sendMessage(at.tab, { do: "passkey-under" }, { documentId: at.document }).catch(() => null);
-    if (!l || !now) return void page({ do: "close" });
-    busy = true;
-    const a = asked1(now), v = await signed(at.site, a, l);
-    busy = false;
-    if (v.ok) { told(at.tab, { ask: a, document: at.document }, v.ok); page({ do: "close" }); }
-    else try { p.postMessage(v); } catch { /* the menu is gone */ }
-  });
-}
-
 async function passkeys(m, from) {
   const site = origin(from.origin), tab = from.tab.id;
-  if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site, "passkey")) return false;
-  const ask1 = asked1(m);
+  if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site)) return false;
+  const ask1 = { n: m.n, rp: String(m.rp), allow: Array.isArray(m.allow) ? m.allow.map(String) : [], challenge: String(m.challenge), verify: m.verify === true };
   const make = m.make === true && { handle: String(m.handle), user: String(m.user), display: String(m.display) };
   const from1 = Date.now();
-  const v = await (make ? ask({ do: "passwords.newPasskey", origin: site, rp: ask1.rp, user: make.user, have: ask1.allow }) : keysFor(site, ask1));
+  const v = await ask(make ? { do: "passwords.newPasskey", origin: site, rp: ask1.rp, user: make.user, have: ask1.allow } : { do: "passwords.passkeys", origin: site, rp: ask1.rp, allow: ask1.allow });
   // later than the page has its no (bridge.js): nothing comes up after it
   if (!(make ? v.ok : v.ok?.logins.length) || Date.now() - from1 > 500) return false;
   const old = keys.get(tab);
@@ -562,7 +514,8 @@ function passkey(p, token) {
       const l = k.logins[m.i];
       if (!l) return;
       k.signing = true;
-      const v = await signed(k.site, k.ask, l);
+      const { rp, allow, challenge, verify } = k.ask;
+      const v = await ask({ do: "passwords.passkey", origin: k.site, rp, allow, challenge, verify, id: l.id, passkey: l.passkey }, true);
       k.signing = false;
       if (v.ok) unasked(tab, k, v.ok);
       else say({ error: v.why === "closed" ? "Passwords is closed: open it in Commonty" : v.error ?? "The Commonty app is not running" });

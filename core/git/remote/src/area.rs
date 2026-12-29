@@ -20,11 +20,6 @@ pub const PART: usize = 16 << 20;
 pub trait Area {
     // the names in a directory of the repository ("tips", "meta", "packs")
     fn names(&mut self, dir: &str) -> Vec<String>;
-    // the same, and how many boxes did not say what they hold: for what is
-    // cleared after it is read
-    fn names_and_silent(&mut self, dir: &str) -> (Vec<String>, usize) {
-        (self.names(dir), 0)
-    }
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String>;
     // several names' bytes, in their order; a public area asks its boxes
     // side by side
@@ -186,12 +181,16 @@ impl Private<'_> {
 impl Area for Private<'_> {
     fn names(&mut self, dir: &str) -> Vec<String> {
         let under = format!("{}{dir}/", self.base);
-        self.c
-            .list()
+        let listed = self.c.list();
+        let apart = match dir == crate::talk::DIR {
+            true => crate::repo::held_apart(&listed, self.base["git/".len()..].trim_end_matches('/')),
+            false => Default::default(),
+        };
+        listed
             .into_iter()
             .filter(|l| !l.conflict)
             .filter_map(|l| l.path.strip_prefix(&under).map(str::to_string))
-            .filter(|n| !n.contains('/'))
+            .filter(|n| !n.contains('/') && !apart.contains(n))
             .collect()
     }
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {
@@ -294,8 +293,6 @@ pub struct Public {
     base: String,
     // stores a write did not reach
     pub missed: usize,
-    // the owner's boxes this device has no way to now
-    unreached: usize,
     // each store's box's name: a write must reach a box the controller
     // places public Git on now, so the site serves it; the others catch up
     // through repair (repo::repair_public)
@@ -332,7 +329,7 @@ impl Public {
         Public {
             stores,
             base: format!("git/pub/{}/", commonty_git_core::name::repo_key(repo)),
-            missed: 0, unreached: 0,
+            missed: 0,
             names: Vec::new(),
             known: Vec::new(),
             owner: None,
@@ -342,7 +339,7 @@ impl Public {
     // files under another base in the device's own space: a member's batches
     // for someone else's public repository (talk.rs)
     pub fn at(stores: Vec<Arc<dyn PieceStore>>, base: &str) -> Public {
-        Public { stores, base: base.to_string(), missed: 0, unreached: 0, names: Vec::new(), known: Vec::new(), owner: None }
+        Public { stores, base: base.to_string(), missed: 0, names: Vec::new(), known: Vec::new(), owner: None }
     }
 
     // "git/pub/<repo>/", where its files are in an owner's space
@@ -360,7 +357,6 @@ impl Public {
             .unzip();
         let mut p = Public::new(stores, repo);
         p.names = names;
-        p.unreached = c.boxes().iter().filter(|b| !removing.contains(&b.place) && c.store(b.place).is_none()).count();
         p.known = c.boxes().iter().map(|b| b.name.clone()).collect();
         p.owner = Some(c.owner());
         p
@@ -421,14 +417,13 @@ impl Public {
     }
 
     fn listed(&self, s: &dyn PieceStore, dir: &str) -> Vec<String> {
-        self.said(s, dir).unwrap_or_default()
-    }
-
-    // none from a box that does not answer
-    fn said(&self, s: &dyn PieceStore, dir: &str) -> Option<Vec<String>> {
         let under = format!("{}{dir}/", self.base);
-        let all = s.list(&under).ok()?;
-        Some(all.into_iter().filter_map(|n| n.strip_prefix(&under).map(str::to_string)).filter(|n| !n.contains('/')).collect())
+        s.list(&under)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|n| n.strip_prefix(&under).map(str::to_string))
+            .filter(|n| !n.contains('/'))
+            .collect()
     }
 
     // every pack's (or, in "lfs", object's) parts as boxes list them: by
@@ -833,13 +828,8 @@ impl Read for Parts<'_> {
 
 impl Area for Public {
     fn names(&mut self, dir: &str) -> Vec<String> {
-        self.names_and_silent(dir).0
-    }
-    fn names_and_silent(&mut self, dir: &str) -> (Vec<String>, usize) {
-        let said = side_by_side(&self.stores, 16, |s| self.said(s.as_ref(), dir));
-        let silent = self.unreached + said.iter().filter(|s| s.is_none()).count();
-        let all: BTreeSet<String> = said.into_iter().flatten().flatten().collect();
-        (all.into_iter().collect(), silent)
+        let all: BTreeSet<String> = self.listed_all(dir).into_iter().flatten().collect();
+        all.into_iter().collect()
     }
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {
         self.get_any(name)

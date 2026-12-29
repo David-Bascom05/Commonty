@@ -189,7 +189,8 @@ impl Run<'_> {
                 return Some(f.clone());
             }
         }
-        let f = self.doc.font(entry, self.cancel)?;
+        let obj = self.doc.resolve(entry);
+        let f = Arc::new(Font::load(self.doc, obj.as_dict()?, self.cancel));
         if let Object::Ref(r) = entry {
             if self.fonts.len() < 1024 {
                 self.fonts.insert(*r, f.clone());

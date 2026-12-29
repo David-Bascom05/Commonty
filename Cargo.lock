@@ -1490,20 +1490,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-ai-box"
-version = "0.1.0"
-dependencies = [
- "commonty-ai-device",
- "commonty-ai-runtime",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "ureq",
-]
-
-[[package]]
 name = "commonty-ai-device"
 version = "0.1.0"
 dependencies = [
@@ -1523,7 +1509,6 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
  "sha2 0.10.9",
- "tempfile",
  "ureq",
 ]
 
@@ -1570,7 +1555,6 @@ dependencies = [
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
- "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
  "commonty-app-updater",
@@ -1596,12 +1580,10 @@ dependencies = [
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-projects",
- "commonty-shapes",
  "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
- "commonty-words",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1651,11 +1633,8 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-storage",
- "commonty-storage-net",
- "commonty-transport",
  "futures-util",
  "hex",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -1678,18 +1657,6 @@ dependencies = [
  "sha2 0.10.9",
  "windows",
  "zeroize",
-]
-
-[[package]]
-name = "commonty-app-backup"
-version = "0.1.0"
-dependencies = [
- "commonty-backup",
- "commonty-storage",
- "libc",
- "serde_json",
- "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1779,7 +1746,6 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "zeroize",
- "zstd",
 ]
 
 [[package]]
@@ -1789,11 +1755,8 @@ dependencies = [
  "blake3",
  "commonty-app-core",
  "commonty-app-device",
- "commonty-power",
  "commonty-storage",
- "commonty-words",
  "fuser",
- "hex",
  "libc",
  "serde_json",
  "tempfile",
@@ -1913,6 +1876,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1990,9 +1954,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
- "commonty-network",
  "commonty-storage",
- "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -2035,33 +1997,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
-]
-
-[[package]]
-name = "commonty-app-people"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "blake3",
- "commonty-accounts",
- "commonty-accounts-core",
- "commonty-accounts-guests",
- "commonty-accounts-worker",
- "commonty-app-core",
- "commonty-app-device",
- "commonty-app-keystore",
- "commonty-feed",
- "commonty-network",
- "commonty-people",
- "commonty-storage",
- "commonty-storage-net",
- "ed25519-dalek 2.2.0",
- "hex",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -2139,20 +2074,6 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ureq",
-]
-
-[[package]]
-name = "commonty-backup"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "commonty-storage",
- "getrandom 0.2.17",
- "libc",
- "proptest",
- "serde_json",
- "tempfile",
- "zstd",
 ]
 
 [[package]]
@@ -2394,13 +2315,7 @@ dependencies = [
 name = "commonty-decision-bench"
 version = "0.1.0"
 dependencies = [
- "commonty-ai-box",
- "commonty-ai-device",
- "commonty-ai-engine",
- "commonty-ai-runtime",
  "commonty-decision-eval",
- "commonty-monty",
- "commonty-monty-all",
  "serde_json",
 ]
 
@@ -2973,21 +2888,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-people"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "blake3",
- "crypto_box",
- "ed25519-dalek 2.2.0",
- "getrandom 0.2.17",
- "hex",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -3113,38 +3013,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-records"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "commonty-records-rules",
- "commonty-storage",
-]
-
-[[package]]
-name = "commonty-records-rules"
-version = "0.1.0"
-
-[[package]]
-name = "commonty-records-sim"
-version = "0.1.0"
-dependencies = [
- "commonty-records",
-]
-
-[[package]]
-name = "commonty-records-store"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "commonty-records",
- "commonty-storage",
- "ed25519-dalek 2.2.0",
- "rustix",
- "tempfile",
-]
-
-[[package]]
 name = "commonty-shapes"
 version = "0.1.0"
 dependencies = [
@@ -3231,9 +3099,6 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-network",
- "commonty-people",
- "commonty-records",
- "commonty-records-store",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",
@@ -3312,15 +3177,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "commonty-words"
-version = "0.1.0"
-dependencies = [
- "commonty-pdf",
- "flate2",
- "quick-xml",
 ]
 
 [[package]]
@@ -4718,12 +4574,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
@@ -14172,9 +14027,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -14207,9 +14062,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

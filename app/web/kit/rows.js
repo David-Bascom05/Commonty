@@ -46,7 +46,7 @@ export function rows(host, items, make) {
   const rowOf = (id) => host.querySelector(`[data-id="${CSS.escape(id)}"]`);
   // the first row in view, and how far below the view's edge it begins
   // (by its part of the list: asking where a row is lays out its whole part)
-  const inView = (list, over = 0) => { const edge = top() + over; return [...list].find((r) => r.getBoundingClientRect().bottom > edge); };
+  const inView = (list) => [...list].find((r) => r.getBoundingClientRect().bottom > top());
   const part = at > 0 ? inView(host.children) : undefined;
   const row = part?.matches(".rows-block") ? inView(part.querySelectorAll("[data-id]")) : part;
   const held = row?.dataset.id === undefined ? undefined : [row.dataset.id, row.getBoundingClientRect().top - top()];
@@ -72,112 +72,81 @@ export function rows(host, items, make) {
     if (now) scroller.scrollTop += now.getBoundingClientRect().top - top() - held[1];
     refocus();
   };
-  let left = [], sample, heading, high = 0, pin;
+  if (items.length <= 2 * BLOCK) {
+    host.replaceChildren(...items.map(make));
+    back();
+    return;
+  }
+
   const blocks = [];
+  for (let i = 0; i < items.length; i += BLOCK) blocks.push({ from: i, to: Math.min(i + BLOCK, items.length), box: el("rows-block") });
   const fill = (b) => {
     b.box.append(...items.slice(b.from, b.to).map(make));
     b.box.style.minHeight = "";
     room(b.box, sample, heading);
   };
-  // how high a row is, by one that is always laid out (never a heading): the
-  // parts not laid out take their room by it, and those not made yet
-  const guess = () => {
-    for (const box of host.children) {
-      if (!box.matches(".rows-block")) continue;
-      if (box.childElementCount) { room(box, sample, heading); continue; }
-      const b = blocks.find((b) => b.box === box);
-      if (!b) continue;
+  // the last row of the first, always laid out, tells how high a row is (never
+  // a heading): the rest take their room before they are made
+  let sample, heading;
+  blocks[0].box.style.contentVisibility = "visible";
+  fill(blocks[0]);
+  host.replaceChildren(blocks[0].box);
+  sample = [...blocks[0].box.children].findLast((r) => r.dataset.id !== undefined) ?? blocks[0].box.lastElementChild;
+  heading = headingIn(blocks[0].box);
+  const guess = (high) => {
+    for (const b of blocks) {
       const px = `${Math.round((b.to - b.from) * high)}px`;
-      box.style.containIntrinsicBlockSize = `auto ${px}`;
-      box.style.minHeight = px;
+      if (b.box.childElementCount) { room(b.box, sample, heading); continue; }
+      b.box.style.containIntrinsicBlockSize = `auto ${px}`;
+      b.box.style.minHeight = px;
     }
   };
+  let high = sample.getBoundingClientRect().height;
+  guess(high);
+  // measured before the screen's styles had come, the guess is put right once
+  // they have: rows not yet made take the height the made ones really have
+  const restyled = new ResizeObserver(() => {
+    if (!host.isConnected) { restyled.disconnect(); return; }
+    const now = sample.getBoundingClientRect().height;
+    if (!(now > 0 && Math.abs(now - high) >= 1)) return;
+    // whoever is scrolling keeps the row at the top of the view where it was
+    // last seen: rows above it grew with the styles, parts above it take the
+    // new guess. Only rows not yet made change here, never the sample, so this
+    // cannot call itself again
+    high = now;
+    guess(high);
+    if (pin?.row.isConnected) scroller.scrollTop += pin.row.getBoundingClientRect().top - top() - pin.at;
+  });
+  restyled.observe(sample);
+  host.append(...blocks.slice(1).map((b) => b.box));
+  scroller.scrollTop = at;
 
-  // The place in the list: the row at the top of the view, and where it stood
-  // when it was last looked at. (Less than a pixel of a row is not seen)
+  let left = blocks.slice(1);
+  let pin;
   const pinned = () => {
-    const first = scroller.scrollTop > 0 ? inView(host.children, 1) : undefined;
-    const r = first?.matches(".rows-block") ? inView(first.querySelectorAll("[data-id]"), 1) ?? first : first;
+    const first = scroller.scrollTop > 0 ? inView(host.children) : undefined;
+    const r = first?.matches(".rows-block") ? inView(first.querySelectorAll("[data-id]")) ?? first : first;
     pin = r ? { row: r, at: r.getBoundingClientRect().top - top() } : undefined;
   };
-  const hold = () => {
-    const by = pin?.row.isConnected ? pin.row.getBoundingClientRect().top - top() - pin.at : 0;
-    if (Math.abs(by) >= .5) scroller.scrollTop += by;
-  };
-  // Rows can grow under the person: drawn before the screen's styles came, or
-  // in a window made narrower. Whoever sees it first, a frame, a scroll or the
-  // next rows being made, puts the guess right and holds the row where it was
-  // before: looking for the place only then would take the wrong one for it
-  const settled = () => {
-    if (!sample.isConnected) {
-      restyled.unobserve(sample);
-      sample = sampleIn(host) ?? sample;
-      restyled.observe(sample);
-    }
-    const now = sample.getBoundingClientRect().height;
-    if (!(now > 0 && Math.abs(now - high) >= 1)) return false;
-    high = now;
-    guess();
-    hold();
-    return true;
-  };
-  const stop = () => { left = []; scroller.removeEventListener("scroll", near); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
-  // only parts' room changes here, never the sample: it cannot call itself again
-  const restyled = new ResizeObserver(() => { if (host.isConnected) settled(); else stop(); });
   const near = () => {
-    if (!settled()) pinned();
     const view = scroller.getBoundingClientRect();
     const seen = new Set(left.filter((b) => {
       const r = b.box.getBoundingClientRect();
       return r.bottom > view.top - NEAR && r.top < view.bottom + NEAR;
     }));
-    if (!seen.size) return;
     left = left.filter((b) => !seen.has(b));
     seen.forEach(fill);
-    hold();
     pinned();
   };
+  const stop = () => { left = []; scroller.removeEventListener("scroll", near); restyled.disconnect(); drawn.delete(host); };
   const turn = () => {
     if (!host.isConnected) stop();
-    if (drawn.get(host) !== stop) return;
-    if (!settled()) pinned();
     for (const until = performance.now() + TURN; left.length && performance.now() < until;) fill(left.shift());
-    hold();
     if (left.length) afterFrame(turn);
-    else refocus();
+    else if (drawn.get(host) === stop) { stop(); refocus(); }
   };
-  // from here on, for as long as the list is there
-  const watch = () => {
-    pinned();
-    drawn.set(host, stop);
-    restyled.observe(sample);
-    scroller.addEventListener("scroll", near, { passive: true });
-  };
-
-  if (items.length <= 2 * BLOCK) {
-    host.replaceChildren(...items.map(make));
-    back();
-    sample = sampleIn(host);
-    if (!sample) return;
-    heading = headingIn(host);
-    high = sample.getBoundingClientRect().height;
-    watch();
-    return;
-  }
-
-  for (let i = 0; i < items.length; i += BLOCK) blocks.push({ from: i, to: Math.min(i + BLOCK, items.length), box: el("rows-block") });
-  // the last row of the first part, always laid out, is the sample: the rest
-  // take their room before they are made
-  blocks[0].box.style.contentVisibility = "visible";
-  fill(blocks[0]);
-  host.replaceChildren(blocks[0].box);
-  sample = sampleIn(blocks[0].box) ?? blocks[0].box.lastElementChild;
-  heading = headingIn(blocks[0].box);
-  high = sample.getBoundingClientRect().height;
-  left = blocks.slice(1);
-  host.append(...left.map((b) => b.box));
-  guess();
-  scroller.scrollTop = at;
+  drawn.set(host, stop);
+  scroller.addEventListener("scroll", near, { passive: true });
   for (const at of near0) {
     const b = Math.floor(at / BLOCK);
     const ahead = left.filter((x) => Math.abs(blocks.indexOf(x) - b) <= 1);
@@ -190,11 +159,9 @@ export function rows(host, items, make) {
   // filled above it is as high as its rows, no longer a guess
   near();
   back();
-  watch();
   afterFrame(turn);
 }
 
-const sampleIn = (box) => [...box.children].findLast((r) => r.dataset.id !== undefined);
 // a heading (a row without an id) is lower than a row: a part that is made but
 // not laid out yet takes the room of both, or the list moves once it is seen
 const headingIn = (box) => [...box.querySelectorAll(".rows-block > :not([data-id])")].at(-1) ?? [...box.children].findLast((r) => !r.matches("[data-id], .rows-block"));

@@ -49,17 +49,24 @@ const TESTS = {
     await press("Make public");
     must(p.asked("setPublic").length === 0, "made public without asking");
     const popup = document.querySelector(".c-popup");
-    for (const what of ["ann/garden", "whole history", "releases", "packages", "large files", "build caches", "check results", "CI runs stay private", "hidden while it is public"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
+    for (const what of ["ann/garden", "whole history", "issues, pull requests, earlier names", "releases", "packages", "large files", "build caches", "check results", "CI runs stay private"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
     await press("Cancel", popup);
     must(p.asked("setPublic").length === 0, "made public after Cancel");
     await press("Make public");
     await press("Make public", document.querySelector(".c-popup"));
     must(p.asked("setPublic").length === 1, "not made public after yes");
   },
-  async "making it private needs no question and says what stays"() {
+  async "making it private asks first and says what stays"() {
     const p = await page("access", { repo: { public: true } });
     await press("Make private");
-    must(p.asked("setPublic").length === 1, "not made private");
+    must(p.asked("setPublic").length === 0, "made private without asking");
+    const popup = document.querySelector(".c-popup");
+    for (const what of ["ann/garden", "issues", "what they wrote is hidden", "stay with them"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
+    await press("Cancel", popup);
+    must(p.asked("setPublic").length === 0, "made private after Cancel");
+    await press("Make private");
+    await press("Make private", document.querySelector(".c-popup"));
+    must(p.asked("setPublic").length === 1, "not made private after yes");
     must(p.toasts.some((t) => t.includes("already fetched")), `no word on copies already fetched: ${p.toasts}`);
   },
   async "a default branch that was not saved is not shown as chosen"() {
@@ -77,20 +84,6 @@ const TESTS = {
       must(shows(title) === value, `${title} lost what was typed`);
       must(setting(title).textContent.includes("Not saved"), `${title} is not marked`);
     }
-  },
-  async "what cannot be read now is the owner's to leave, each kind named"() {
-    const no = "stopped before anything was cleared: 1 of your boxes does not answer. Try again when every box answers, or go on without what is missing";
-    const p = await page("access", { repo: { public: true }, setPublic: (repo, open, without) => { if (!without) throw new Error(no); } });
-    await press("Make private");
-    const popup = document.querySelector(".c-popup");
-    for (const kind of ["gone for good", "pushes", "releases", "packages", "CI runs", "issues", "pull requests", "comments", "large files"]) {
-      must(popup?.textContent.includes(kind), `${kind} not named: ${popup?.textContent}`);
-    }
-    await press("Cancel", popup);
-    must(p.asked("setPublic").length === 1, "went on after Cancel");
-    await press("Make private");
-    await press("Make private without them", document.querySelector(".c-popup"));
-    must(p.asked("setPublic").at(-1).at(-1) === true, `sent ${JSON.stringify(p.asked("setPublic"))}`);
   },
   async "rename is sent once while it runs"() {
     let done;

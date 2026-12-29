@@ -10,46 +10,21 @@ import { hold, tell as tellApp } from "../../leaving.js";
 const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
-let photosAt = null; // where Photos' own pictures are, in this unlocking
-let photos = null; // Photos' library by names a person reads, as Photos says them, read last
-let mixed = {}; // the apps' files, made once for each list: { of, photos, all }
 const unread = new Map(); // why a list never read could not be: by space, and "trash"
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
 let reads = 0, locks = 0;
-// where a file's bytes are, for this sitting (files_open.rs)
-const scheme = (() => { try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; } })();
-let token = null;
-const address = (kind, t) => {
-  if (!token) return null;
-  const at = (state) => `${scheme}${token}/${kind}/${state}/${hex(t.name)}`;
-  // a page's file never changes under its name; only its bytes are had, not a picture of it
-  if (t.page) return ["fv", "fs"].includes(kind) ? at("page") : null;
-  return spaceKey() || t.app || t.fresh || t.version ? null : at(`${t.time}-${t.size}`);
-};
-const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
-// a file opened by its name alone (from Home, Monty): as the list has it
-export async function known(t) {
-  if (!token) await read();
-  return t.time === undefined && !t.page ? list()?.things.find((x) => x.name === t.name) ?? t : t;
-}
-// a photo of the library has its small picture in Photos
-export const tileOf = (t) => (t.id ? photosAt && `${photosAt}g/${t.id}` : address("ft", t));
-export const pictureOf = (t) => address("fp", t);
-export const bytesOf = (t) => address("fv", t);
-// what the app makes of a 3D file or a DWG (app/tauri/src/opened.rs)
-export const shapesOf = (t) => address("fs", t);
 let sending = null; // files on their way in, read last
 let looking = false;
 let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = photosAt = undone = sending = token = cut = null; mixed = {}; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = cut = null; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
-// still to come in or go out: the app waits for the change
+// still to come in: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
-export const holds = () => asked.size > 0 || Boolean(sending?.active || sending?.down?.active);
+export const holds = () => asked.size > 0 || Boolean(sending?.active);
 export const settled = async () => { while (asked.size) await line; };
 hold("files", holds);
 const held = () => tellApp(invoke, fail);
@@ -62,13 +37,6 @@ export const within = (name, folder) => name === folder || name.startsWith(`${fo
 export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
-// the apps' files. What Photos keeps has letters for names: its photos stand
-// for it, by their own names
-export function apps() {
-  const of = list()?.apps ?? [];
-  if (mixed.of !== of || mixed.photos !== photos) mixed = { of, photos, all: [...of.filter((t) => t.app !== "photos"), ...(photos ?? [])] };
-  return mixed.all;
-}
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
 export const uploads = () => sending;
 export const cutOff = () => cut;
@@ -77,8 +45,6 @@ export const undoable = () => undone;
 export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
 const tell = (sent) => { for (const f of watchers) f(sent); };
 const ask = (action) => invoke("files", { action });
-/** The files that say every word of `query` inside, each with its line */
-export const inside = (query) => ask({ do: "search", query });
 
 // where a file goes by `pairs`, [from, to] with a folder's slash after it and
 // no `to` for what goes away: itself if it stays, null if it is gone. A map by
@@ -116,14 +82,7 @@ function free(l) {
 // `l` as it is once `a` is done
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
-  // what a read has already is not added again
-  const more = (add) => { const there = new Set(l.things.map((t) => t.name)); return [...l.things, ...add.filter((t) => !there.has(t.name))]; };
-  if (a.do === "putBack") return { ...l, things: more(a.was.things), folders: [...l.folders, ...a.was.folders] };
-  if (a.do === "restore") return { ...l, things: l.things.map((t) => (t.name === a.name ? { ...t, size: a.size, time: Math.floor(Date.now() / 1000) } : t)) };
-  if (a.do === "copy") {
-    const to = goes(a.pairs), made = (n, folder) => { const m = to(n, folder); return m === n ? [] : [m]; };
-    return { ...l, things: more(l.things.flatMap((t) => made(t.name).map((name) => ({ ...t, name })))), folders: l.arranges ? [...new Set([...l.folders, ...l.folders.flatMap((f) => made(f, true))])] : l.folders };
-  }
+  if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
   const to = goes(a.pairs);
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
   // a folder that was emptied stays
@@ -137,23 +96,12 @@ export async function read(bySent) {
     const r = await ask({ do: "list" });
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
-    token = r.token ?? token;
     let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [] };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
     unread.delete(key);
     tell(bySent === true && "list");
   } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }
-}
-
-export async function readPhotos() {
-  const mine = locks;
-  try {
-    const [l, s] = await Promise.all(["named", "session"].map((d) => invoke("photos", { action: { do: d } })));
-    if (mine !== locks) return;
-    photosAt = `${scheme}${s.token}/`;
-    photos = l.map((t) => ({ ...t, app: "photos" })); tell();
-  } catch (e) { if (mine === locks) fail(e); }
 }
 
 export async function readTrash() {
@@ -186,8 +134,7 @@ function renamed(meant, got) {
     a.pairs = a.pairs?.map((p) => p.map(now));
     if (a.wire?.names) a.wire.names = a.wire.names.map((n) => (Array.isArray(n) ? n.map(now) : now(n)));
     if (a.wire?.name && a.do !== "newFolder") a.wire.name = now(a.wire.name);
-    if (a.do === "restore") a.name = now(a.name);
-    if (a.wire?.to && ["move", "copy"].includes(a.do)) a.wire.to = to(a.wire.to, true);
+    if (a.wire?.to && a.do === "move") a.wire.to = to(a.wire.to, true);
   }
   if (undone?.back.pairs) undone.back.pairs = undone.back.pairs.map((p) => p.map(now));
   for (const f of named) f(to);
@@ -212,21 +159,18 @@ function change(a, wire, meant) {
 // at most once a second
 let readAt = 0;
 function sent(u) {
-  const active = u.active || u.down?.active;
   const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
   sending = u;
   cut = u.cut ?? (u.active ? null : cut);
   held();
   if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
   tell("sent");
-  if (!active || looking) return;
+  if (!u.active || looking) return;
   looking = true;
   setTimeout(() => { looking = false; if (sending) look(); }, 400);
 }
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); } // locked meanwhile, most often: nothing was asked for, and Files looks again as it opens
 export function upload(action) { return ask(action).then(sent, fail); }
-
-export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
@@ -243,17 +187,6 @@ export function move(list, to) {
   const back = { do: "moveBack", pairs: pairs.map(([a, b]) => [b, a]) };
   undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back }, change({ do: "move", pairs }, { do: "move", names: list.map(wired), to }, pairs.map((p) => p[1])));
 }
-// beside what is there
-export function copy(list, to) {
-  undone = null;
-  const as = free(seen.get(""));
-  const pairs = list.map((t) => [wired(t), wired({ ...t, name: as(join(to, base(t.name)), t.folder) })]);
-  change({ do: "copy", pairs }, { do: "copy", names: list.map(wired), to }, pairs.map((p) => p[1]));
-  return pairs.map((p) => p[1].replace(/\/$/, ""));
-}
-// a file's versions, the newest first
-export const versions = (t) => ask({ do: "versions", name: t.name });
-export const restore = (t, v) => change({ do: "restore", name: t.name, size: v.size }, { do: "restore", name: t.name, version: v.version });
 export function remove(list) {
   const l = seen.get("");
   const pairs = list.map((t) => [wired(t)]), to = goes(pairs);

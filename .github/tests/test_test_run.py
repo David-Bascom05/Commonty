@@ -43,19 +43,6 @@ class TestRun(unittest.TestCase):
                     mock.patch.object(test_run.os, "access", lambda *_: True):
                 self.assertEqual(test_run.memory(), want)
 
-    def test_a_doctest_s_own_result_is_cargo_s_on_windows_too(self):
-        said = [sys.executable, "-c", "raise SystemExit(3)", "rustdoctest"]
-        with mock.patch.object(test_run.os, "name", "nt"), mock.patch.object(test_run.subprocess, "call", lambda argv: 3), \
-                self.assertRaises(SystemExit) as end:
-            test_run.record("nowhere", ["C:/rustdoctest1/a.exe", *said])
-        self.assertEqual(end.exception.code, 3)
-
-    def test_where_each_system_s_folders_go(self):
-        for platform, want in (("win32", ("D:/t", ["TMP", "TEMP"])), ("darwin", (None, [])), ("linux", ("/dev/shm", ["TMPDIR"]))):
-            with mock.patch.object(test_run.sys, "platform", platform), mock.patch.object(test_run, "memory", lambda: "/dev/shm"), \
-                    mock.patch.dict(os.environ, {"RUNNER_TEMP": "D:/t"}):
-                self.assertEqual(test_run.folder(), want)
-
     def test_the_longest_go_first(self):
         runs = [run("x", stem, "") for stem in ("quick", "powercut", "net")]
         for r in runs:

@@ -185,7 +185,6 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
-        ("git_save", json!({ "action": { "do": "bytes", "repo": "x", "ref": "main", "path": "a.pdf" } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
@@ -194,13 +193,6 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "moveBack", "names": [[format!("{MARKER}.txt"), "x"]] } })),
         ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
         ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
-        ("files", json!({ "action": { "do": "download", "names": ["notes.txt"] } })),
-        ("files", json!({ "action": { "do": "downloadRetry" } })),
-        ("files", json!({ "action": { "do": "downloadStop" } })),
-        ("files", json!({ "action": { "do": "copy", "names": ["notes.txt"], "to": "" } })),
-        ("files", json!({ "action": { "do": "versions", "name": "notes.txt" } })),
-        ("files", json!({ "action": { "do": "search", "query": "rent" } })),
-        ("files", json!({ "action": { "do": "restore", "name": "notes.txt", "version": "1.1" } })),
         ("files", json!({ "action": { "do": "uploads" } })),
         ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
         ("files", json!({ "action": { "do": "dropped", "to": "" } })),
@@ -211,10 +203,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
-        ("open_pdf", json!({ "name": format!("{MARKER}.pdf"), "room": [900, 1] })),
+        ("open_pdf", json!({ "name": format!("{MARKER}.pdf") })),
         ("open_mail_pdf", json!({ "id": key, "index": 0 })),
-        ("open_git_pdf", json!({ "repo": "x", "at": "main", "path": "a.pdf", "room": null })),
-        ("file_token", json!({})),
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
         ("leave", json!({ "holds": false, "go": null })),
@@ -260,7 +250,6 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "newRecovery", "key": "x", "pin": pin }),
         json!({ "do": "replaceRecovery", "check": "x" }),
         json!({ "do": "checkRecovery", "key": "x" }),
-        json!({ "do": "testRecovery", "key": "x" }),
         json!({ "do": "askRecovery", "pin": pin }),
         json!({ "do": "confirmAskRecovery", "check": "x" }),
         json!({ "do": "cancelAskRecovery", "pin": pin }),
@@ -344,7 +333,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "add_table", "add_col", "open_row", "copy_blocks", "fill", "move_row", "move_col",
             "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "emoji_use",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "add", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "text", "links", "contents", "openLink", "search", "marks", "words", "lay", "fields", "typed", "retype", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "add", "copy", "close"]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
@@ -364,19 +353,17 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
-            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
-            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen",
+            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
-            "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",
         ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
-        ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
+        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "modAdd", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
-            "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
+            "session", "open", "month", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "backupView", "backupRemove", "backupAdd", "backupNow", "importState",
             "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedRefresh", "sharedSync", "sharedNew",
@@ -407,7 +394,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let monty = [
         r#"{"do":"send","text":"x"}"#, r#"{"do":"press","id":1}"#, r#"{"do":"answer","ask_id":1,"choice":"x"}"#, r#"{"do":"close"}"#,
         r#"{"do":"memory_list"}"#, r#"{"do":"memory_edit","id":"1","text":"x"}"#, r#"{"do":"memory_delete","id":"1"}"#,
-        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, r#"{"do":"open"}"#, r#"{"do":"stop"}"#, r#"{"do":"who"}"#, r#"{"do":"did","ask_id":1,"ok":true}"#, face,
+        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
     ];
     all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,
@@ -469,6 +456,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("environmentWaiting", ""),
         repo("environmentApprove", r#","run":"a1","environment":"release""#),
         repo("onFailure", ""),
+        repo("unread", ""),
+        repo("setAside", &format!(r#","ids":["{}"]"#, "1".repeat(64))),
         repo("queue", r#","number":1,"on":true"#),
         repo("queuePass", ""),
         repo("queueSetting", r#","on":true"#),
@@ -516,27 +505,6 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("hide", r#","apps":[]"#),
         org("open", r#","service":"files""#),
     ];
-    let one = |d: &str| format!(r#"{{"do":"{d}","person":"{key}"}}"#);
-    let mut people: Vec<String> = ["list", "count", "link", "scan"].iter().map(|d| format!(r#"{{"do":"{d}"}}"#)).collect();
-    people.extend(["ask", "accept", "decline", "withdraw", "remove", "block", "unblock"].iter().map(|d| one(d)));
-    people.extend(
-        [
-            r#"{"do":"find","name":"bo"}"#,
-            r#"{"do":"who","who":"nobody"}"#,
-            r#"{"do":"servers"}"#,
-            r#"{"do":"showServer","server":"x","game":"y","on":true}"#,
-            r#"{"do":"joinServer","id":"00"}"#,
-            r#"{"do":"unlink","address":"https://commonty.org/friend#x"}"#,
-            r#"{"do":"look","link":"https://commonty.org/friend#x"}"#,
-            r#"{"do":"listAgain"}"#,
-            r#"{"do":"acceptOrg","org":"00"}"#,
-            r#"{"do":"setName","name":"Bo"}"#,
-            r#"{"do":"setPicture","pictures":[]}"#,
-            r#"{"do":"open","link":"https://commonty.org/friend#x"}"#,
-        ]
-        .map(String::from),
-    );
-    all.extend(people.iter().map(|a| ("people", json!({ "action": parsed(a) }))));
     all.extend(orgs.iter().map(|a| ("org", json!({ "action": parsed(a) }))));
     all
 }

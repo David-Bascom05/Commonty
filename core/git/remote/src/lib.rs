@@ -25,7 +25,6 @@ pub mod gitcli;
 pub mod gixops;
 pub mod images;
 pub mod helper;
-mod left_out;
 pub mod lfs;
 pub mod manual;
 pub mod mirrors;

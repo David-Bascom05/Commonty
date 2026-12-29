@@ -80,17 +80,6 @@ export class Sheet {
     this.rows = this.row.length - 1;
     if (!this.rows) throw new Bad("This table is empty.");
   }
-  // the row a line of the file is in, both as they are counted there: lines
-  // from 1, with the notes and those that are no row. -1 for a note
-  on(line) {
-    let left = line - this.notes.length - 1, i = 0;
-    if (left < 0) return -1;
-    while (left > 0 && (i = this.b.indexOf(LF, i) + 1)) left--;
-    if (left) return -1;
-    let lo = 0, hi = this.rows - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.from[this.row[mid]] <= i) lo = mid; else hi = mid - 1; }
-    return lo;
-  }
   at(r, c) { const i = this.row[r] + c; return r >= 0 && c >= 0 && i < this.row[r + 1] ? i : -1; }
   cell(r, c) {
     const i = this.at(r, c);

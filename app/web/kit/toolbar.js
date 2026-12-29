@@ -33,11 +33,7 @@ class Toolbar extends Kit {
     queueMicrotask(() => { this.stops().forEach((b, i) => { b.tabIndex = i ? -1 : 0; }); });
   }
   // fields keep a Tab stop of their own, as arrows cannot leave them
-  // (and one that is hidden is none, once the row is on the page)
-  stops() {
-    const all = [...this.querySelectorAll(`${FOCUSABLE}, button[tabindex="-1"]:not(:disabled)`)].filter((x) => !x.matches("input, select, textarea"));
-    return this.offsetParent ? all.filter((x) => x.offsetParent) : all;
-  }
+  stops() { return [...this.querySelectorAll(`${FOCUSABLE}, button[tabindex="-1"]:not(:disabled)`)].filter((x) => !x.matches("input, select, textarea")); }
 }
 prop(Toolbar, "items", "label");
 customElements.define("c-toolbar", Toolbar);

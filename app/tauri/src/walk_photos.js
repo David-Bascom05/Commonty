@@ -270,41 +270,22 @@ window.__hands = (() => {
       const drawn = (sharp, picture) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough, .glance")) && !(picture && t.firstElementChild.className === "glance")).length / Math.max(full, seen.length); };
       // every 4 px of the bar are screens of photos
       const way = { normal: { by: 1, every: 0.033, n: 90 }, fast: { by: 6, every: 0.016, n: 70 }, jump: { by: 380, every: 0.05, n: 1 } }[kind];
-      // how the pictures come, whatever the machine's speed: `alone`, the
-      // share of the photos passed that were read one by one and not with
-      // their screen; and `late`, the frames with a photo still standing
-      // without the picture that had come for it
-      const { fetch, createImageBitmap } = window, of = new Map(), brought = new Set(), single = new Set(), due = new Set();
-      const bare = (e) => !e.firstElementChild || e.firstElementChild.className === "glance";
-      let late = 0, moving = true;
-      window.fetch = async (url, ...more) => {
-        const [, size, ids] = String(url).match(/\/(gs?|g2)\/([^/]+)$/) ?? [];
-        if (moving && ids && size !== "gs" && !brought.has(ids)) single.add(ids);
-        const list = size === "gs" ? ids.split("-") : [], at = [...sc.querySelectorAll(".ph-tile")].filter((e) => list.includes(e.dataset.id));
-        const a = await fetch.call(window, url, ...more);
-        if (list.length) { const blob = a.blob.bind(a); a.blob = async () => { const b = await blob(); of.set(b, [list, at]); return b; }; }
-        return a;
-      };
-      window.createImageBitmap = async (from, ...more) => { const b = await createImageBitmap.call(window, from, ...more); const [list, at] = of.get(from) ?? [[], []]; for (const id of list) brought.add(id); for (const e of at) due.add(e); return b; };
       const y0 = thumb(), acts = [];
       for (let i = 1; i <= way.n; i++) acts.push("mousemove", ...on(x, y0 + i * way.by), "sleep", way.every);
       await hand("mousemove", ...on(x, y0), "sleep", 0.1, "mousedown", 1, "sleep", 0.05);
       const gaps = []; let last = performance.now(), going = true, filled = 0, pictures = 0, least = 1, frames = 0;
-      const beat = (t) => { gaps.push(t - last); last = t; frames++; const f = drawn(); filled += f; least = Math.min(least, f); pictures += drawn(false, true); late += [...due].some((e) => e.isConnected && bare(e)); if (going) requestAnimationFrame(beat); };
+      const beat = (t) => { gaps.push(t - last); last = t; frames++; const f = drawn(); filled += f; least = Math.min(least, f); pictures += drawn(false, true); if (going) requestAnimationFrame(beat); };
       requestAnimationFrame((t) => { last = t; requestAnimationFrame(beat); });
       await hand(...acts);
-      moving = false;
-      const alone = Math.round((100 * single.size) / Math.max(1, new Set([...single, ...brought]).size));
       const top = sc.scrollTop, stop = performance.now();
       const small = (await until(() => sc.scrollTop > 0 && drawn(false, true) === 1, 10000)) ? Math.round(performance.now() - stop) : -1;
       const came = await until(() => sc.scrollTop > 0 && drawn(true) === 1, 10000);
       const wait1 = performance.now() - stop;
       going = false;
-      Object.assign(window, { fetch, createImageBitmap });
       await hand("mouseup", 1);
       gaps.sort((a, b) => a - b);
       const q = (f) => Math.round(gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * f))]);
-      return { kind, px: Math.round(top), of: long, frames, p50: q(0.5), p95: q(0.95), max: q(1), filled: Math.round((100 * filled) / frames), least: Math.round(100 * least), pictures: Math.round((100 * pictures) / frames), alone, late, small, shown: came ? Math.round(wait1) : -1 };
+      return { kind, px: Math.round(top), of: long, frames, p50: q(0.5), p95: q(0.95), max: q(1), filled: Math.round((100 * filled) / frames), least: Math.round(100 * least), pictures: Math.round((100 * pictures) / frames), small, shown: came ? Math.round(wait1) : -1 };
     },
   };
 })();

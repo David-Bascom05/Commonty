@@ -42,7 +42,7 @@ pub trait GuestsExt {
     fn me(&self) -> Result<Arc<dyn DeviceKey>, String>;
     fn guest_step(&self, account: &Key, act: &Act) -> Result<(), String>;
     fn ledger_read(&self, account: &Key);
-    fn ledger_taken(&self, ledger: &Value);
+    fn ledger_taken(&self, users: &Users, ledger: &Value);
     fn guest_invite(&self, account: &Key, thing: &str) -> Result<Value, String>;
     fn guest_open(&self, account: &Key, link: &str) -> Result<Value, String>;
     fn display_name(&self, account: &Key) -> String;
@@ -96,7 +96,7 @@ impl GuestsExt for Device {
         let users = self.users()?;
         let me = self.me()?;
         let ledger = users.guest_step(account, &Speak(me.as_ref()), act).map_err(plain)?;
-        self.ledger_taken(&ledger);
+        self.ledger_taken(&users, &ledger);
         Ok(())
     }
 
@@ -114,10 +114,10 @@ impl GuestsExt for Device {
     }
 
     // a ledger a step answered: kept, and offered to the box with the rest
-    fn ledger_taken(&self, ledger: &Value) {
+    fn ledger_taken(&self, users: &Users, ledger: &Value) {
         let _ = self.privnet_keeper();
         self.privnet.set_ledger(ledger, false);
-        self.offer_records();
+        self.feed.offer(self.privnet.offered(&users.records(), users.signed_head(), &users.access_held()));
     }
 
     // a member's link to a server they manage: the names log's guest invite
@@ -135,7 +135,7 @@ impl GuestsExt for Device {
         let names = Step::Names(Entry { signer: *account, seq: Users::next_names_seq(&st, account), action: Action::InviteGuest(token), at: 0 });
         users.submit(vec![users.signed(&names, &Speak(me.as_ref()))], json!({})).map_err(plain)?;
         let ledger = users.guest_step(account, &Speak(me.as_ref()), &Act::Invite { thing: thing.to_string(), token: hex::encode(token) }).map_err(plain)?;
-        self.ledger_taken(&ledger);
+        self.ledger_taken(&users, &ledger);
         Ok(json!({ "link": guest_link(&self.cfg.domain, &secret), "expires": now() + rules::INVITE_LIFE }))
     }
 
@@ -232,7 +232,6 @@ impl GuestsExt for Device {
         let status = self.game_ask(thing, &node, json!({ "do": "status" }));
         let game = status.as_ref().and_then(|v| crate::games::catalogue().game(v["game"].as_str()?));
         s["state"] = crate::games::guests_state(status.as_ref());
-        s["planned"] = status.as_ref().map(|v| v["planned"].clone()).unwrap_or(Value::Null);
         s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
             s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map_or(Value::Null, |v| v["players"].clone());

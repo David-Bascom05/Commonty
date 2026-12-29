@@ -95,12 +95,12 @@ fn a_name_in_any_case_is_one_repository() {
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
 
     // a new case is a rename that keeps everything where it is
-    let v = app.run(&mut c, Action::Rename { repo: "myapp".into(), to: "myApp".into(), lose_missing: false }).unwrap();
+    let v = app.run(&mut c, Action::Rename { repo: "myapp".into(), to: "myApp".into() }).unwrap();
     assert_eq!(v["name"], "myApp");
     assert_eq!(app.run(&mut c, Action::Commits { repo: "MyApp".into(), reference: None, path: None, limit: Some(5), after: None }).unwrap()["commits"].as_array().unwrap().len(), 2);
     // and a rename to another repository's name in another case is refused
     app.run(&mut c, Action::Create { repo: "Other".into(), description: String::new(), public: false }).unwrap();
-    let e = app.run(&mut c, Action::Rename { repo: "other".into(), to: "MYAPP".into(), lose_missing: false }).unwrap_err();
+    let e = app.run(&mut c, Action::Rename { repo: "other".into(), to: "MYAPP".into() }).unwrap_err();
     assert!(e.contains("myApp is there already"), "{e}");
 
     // public: the box serves it under any case, shown as typed

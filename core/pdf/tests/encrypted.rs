@@ -96,59 +96,25 @@ fn a_file_that_wants_a_password_stays_locked() {
         let r = Document::open(make(v, r, bits, aes, true), Limits::default(), &Cancel::new());
         assert!(matches!(r, Err(Error::Encrypted)));
     }
-    // a handler this does not read is said as such: no password would open it
+    // a handler this does not read is also locked, not guessed at
     let mut f = make(2, 3, 128, false, false);
     let s = String::from_utf8_lossy(&f).replace("/Filter /Standard", "/Filter /Other___");
     f = s.into_bytes();
-    assert!(matches!(Document::open(f, Limits::default(), &Cancel::new()), Err(Error::Cipher)));
-}
-
-// another program's files, each way of locking there is: name, the user's password, the owner's, the file
-fn locked() -> Vec<(&'static str, &'static str, &'static str, Vec<u8>)> {
-    include_str!("support/locked.txt").lines().skip(1).map(|l| {
-        let [name, user, owner, file] = l.split('|').collect::<Vec<_>>()[..] else { panic!("{l}") };
-        (name, user, owner, (0..file.len()).step_by(2).map(|i| u8::from_str_radix(&file[i..i + 2], 16).unwrap()).collect())
-    }).collect()
-}
-
-#[test]
-fn a_password_opens_what_qpdf_locked_the_users_and_the_owners() {
-    let all = locked();
-    assert_eq!(all.len(), 7);
-    for (name, user, owner, file) in all {
-        let open = |p: &str| Document::open_with(file.clone(), p, Limits::default(), &Cancel::new());
-        for p in [user, owner] {
-            let d = open(p).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(d.title().as_deref(), Some("Quarterly"), "{name}");
-            let pages = d.pages(&Cancel::new()).unwrap();
-            assert_eq!(d.page_text(&pages[0], &Cancel::new()).unwrap().plain(), "Secret", "{name}");
-            // the file is as it was, still locked, and what is said of it holds no key
-            assert_eq!(d.data(), &file[..]);
-        }
-        for p in ["", "open Sesame", "open sesame ", &"x".repeat(5000)] {
-            assert_eq!(open(p).err(), Some(Error::Encrypted), "{name}");
-        }
-    }
+    assert!(matches!(Document::open(f, Limits::default(), &Cancel::new()), Err(Error::Encrypted)));
 }
 
 #[test]
 fn damaged_encrypted_files_never_panic() {
-    damaged(make(4, 4, 128, true, false), "", 300);
-    for (_, user, _, file) in locked() {
-        damaged(file, user, 60);
-    }
-}
-
-fn damaged(base: Vec<u8>, password: &str, times: usize) {
+    let base = make(4, 4, 128, true, false);
     let mut seed = 77u64;
     let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
-    for _ in 0..times {
+    for _ in 0..300 {
         let mut b = base.clone();
         for _ in 0..(1 + next() % 6) {
             let i = (next() as usize) % b.len();
             match next() % 3 { 0 => b[i] = next() as u8, 1 => { b.remove(i); } _ => b.insert(i, next() as u8) }
         }
-        if let Ok(d) = Document::open_with(b, password, Limits::default(), &Cancel::new()) {
+        if let Ok(d) = Document::open(b, Limits::default(), &Cancel::new()) {
             if let Ok(p) = d.pages(&Cancel::new()) {
                 if let Some(p) = p.first() {
                     let _ = d.page_text(p, &Cancel::new());

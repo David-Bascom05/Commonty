@@ -96,17 +96,6 @@ cleanup runs also marks the chunk (a write barrier). `naive_gc_loses_chunk`: wit
 barrier, a concrete interleaving commits a version whose chunk was swept (finding 4). No
 assumptions.
 
-Device backups (`Storage/BackupGC.lean`, docs/design/device-backups.md): the same system plus
-committed backups with their chunk lists, deleting one (it waits in "Recently deleted"),
-bringing it back within 30 days, expiring it after, and upload sessions whose pins are on the
-device's disk, so a crash keeps them and loses only what the upload held in memory.
-`BackupGC.sweep_safe`: a chunk swept is named by no kept version, no backup listed or recently
-deleted, and no upload in flight, crashed ones included. `backups_stored`: every chunk of every
-such backup is stored at every point. `recently_deleted_restorable`: a backup deleted under 30
-days ago has every chunk and can be brought back. `crashed_upload_resumes`: every chunk an
-upload saw stored stays stored and pinned until it commits or is given up, so a resumed upload
-finds it again. No assumptions.
-
 ## 6. Thinning history (`Storage/Thinning.lean`)
 
 `Storage.Thinning.thin_sublist`: the result is a sublist (so a subset) of the input.
@@ -983,21 +972,6 @@ can see the library; others' boxes only when not opted out and the viewer has ro
 ranking, so whatever box is chosen is one of those given and its owner can see the library
 (`choose_permitted`, `never_stranger`); for a personal library, only its owner's boxes
 (`personal_own_boxes`). The rule is `placement::choose` in `core/movies/core/src/placement.rs`.
-
-# Records proofs (`Records/`)
-
-The shared record store (docs/design/records.md). Writes are ordered by Git's key
-(`Git.Collab.key`). These are models over sets of writes; that the Rust keeps to them is
-tested, not yet proved on the code.
-
-- `Records.removed_no_effect`, `accepted_stays`: writes past a removed writer's cut-off change
-  nothing, whatever they carry; those under it stay.
-- `Records.merge_any_order`, `latest_one`: what shows depends only on the writes held.
-- `Records.checkpoint_eq_live`, `checkpoint_eq_latest`: a checkpoint and the batches after it
-  show what all the batches show.
-- `Records.deletes_only_covered`, `covered_and_rest`: clean-up deletes only covered batches.
-- `Records.uncovered_saw_settled`, `number_past_seen`, `forgotten_stays_forgotten`: once a
-  later checkpoint covers every agreement, forgetting deleted and replaced things is safe.
 
 ## Projects: the scheduling pass (`Projects/`; projects.md)
 

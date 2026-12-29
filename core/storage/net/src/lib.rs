@@ -4,11 +4,9 @@
 //! boxes reach it as a remote PieceStore; the storage Worker grants repair
 //! leases and spot-checks boxes.
 
-pub mod ai;
 pub mod allowance;
 pub mod arbiter;
 pub mod backoff;
-pub mod bare;
 pub mod book_asks;
 pub mod closed;
 pub mod compute_now;
@@ -28,7 +26,6 @@ pub mod mine;
 pub mod network;
 pub mod noise;
 pub mod observe;
-pub mod people;
 pub mod public;
 pub mod public_fetch;
 pub mod reach;
@@ -37,7 +34,6 @@ pub mod front;
 pub mod removed;
 pub mod roots;
 pub mod remote;
-pub mod records;
 pub mod resource;
 pub mod server;
 pub mod shared;

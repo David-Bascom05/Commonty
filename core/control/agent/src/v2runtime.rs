@@ -9,7 +9,7 @@ use std::{
     io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tungstenite::{Message, client::IntoClientRequest};
 struct Installed;
@@ -154,11 +154,43 @@ pub fn report_every(now: u64, slow_until: u64) -> u64 {
 pub fn jobs_now(hinted: bool, running: bool, now: u64, taken: u64, spread: u64, slow_until: u64) -> bool {
     hinted || running || (now >= slow_until && now >= taken.saturating_add(1800 + spread))
 }
-fn read_timeout(socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>, seconds: u64) -> Result<(), String> {
+type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+fn read_timeout(socket: &mut Socket, most: Duration) -> Result<(), String> {
     match socket.get_mut() {
-        tungstenite::stream::MaybeTlsStream::Plain(s) => s.set_read_timeout(Some(Duration::from_secs(seconds))).map_err(|e| e.to_string()),
-        tungstenite::stream::MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(Some(Duration::from_secs(seconds))).map_err(|e| e.to_string()),
+        tungstenite::stream::MaybeTlsStream::Plain(s) => s.set_read_timeout(Some(most)).map_err(|e| e.to_string()),
+        tungstenite::stream::MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(Some(most)).map_err(|e| e.to_string()),
         _ => Err("unsupported transport".into()),
+    }
+}
+/// How often a box looks whether a job it runs has ended, asking nobody but
+/// itself: its results wait for this, not for the next report
+const LOOK: Duration = Duration::from_secs(3);
+/// What ended a wait on the controller's connection
+enum Woke {
+    Frame(Message),
+    /// `until` came
+    Report,
+    /// a job here ended
+    Job,
+}
+/// The controller's next frame, or that `until` came; while jobs run here,
+/// `ended` is asked every `look`
+fn wait(socket: &mut Socket, until: Instant, look: Duration, running: impl Fn() -> bool, mut ended: impl FnMut() -> bool) -> Result<Woke, String> {
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left < Duration::from_millis(1) {
+            return Ok(Woke::Report);
+        }
+        let looking = running();
+        read_timeout(socket, if looking { left.min(look) } else { left })?;
+        match socket.read() {
+            Ok(m) => return Ok(Woke::Frame(m)),
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if looking && ended() {
+            return Ok(Woke::Job);
+        }
     }
 }
 fn connect(
@@ -207,40 +239,43 @@ fn connect(
         .map_err(|e| e.to_string())?;
     let mut slow_until = 0_u64;
     let mut every = REPORT_SECONDS;
-    read_timeout(&mut socket, every)?;
+    let mut told = std::collections::BTreeSet::new();
+    let mut until = Instant::now() + Duration::from_secs(every);
     loop {
-        match socket.read() {
-            Ok(Message::Text(text)) if text == "alive-v2" => {
+        let woke = wait(&mut socket, until, LOOK, || super::jobs::running(path), || super::jobs::ended(path, &mut told))?;
+        // a job's results go up now; the report keeps its own time
+        if let Woke::Job = woke {
+            jobs_taken = super::now()?;
+            if let Err(e) = super::jobs::tick(config, journal, path, key) {
+                eprintln!("private jobs: {e}");
+            }
+            continue;
+        }
+        until = Instant::now() + Duration::from_secs(every);
+        match woke {
+            Woke::Frame(Message::Text(text)) if text == "alive-v2" => {
                 journal.pending = None;
                 v2::save(path, journal)?;
                 continue;
             }
-            Ok(Message::Text(text)) if text == "report-v2" => {}
-            Ok(Message::Text(text)) if text == "job-v2" => jobs_due = true,
+            Woke::Frame(Message::Text(text)) if text == "report-v2" => {}
+            Woke::Frame(Message::Text(text)) if text == "job-v2" => jobs_due = true,
             // the owner changed (a claim, a pause): look at once
-            Ok(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
+            Woke::Frame(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
             // things placed on this box moved on the private networks
-            Ok(Message::Text(text)) if text == "net-v2" => net_hinted = true,
+            Woke::Frame(Message::Text(text)) if text == "net-v2" => net_hinted = true,
             // orders wait for this box's computers
-            Ok(Message::Text(text)) if text == "compute-v1" => compute_hinted = true,
-            Ok(Message::Text(text)) => {
+            Woke::Frame(Message::Text(text)) if text == "compute-v1" => compute_hinted = true,
+            Woke::Frame(Message::Text(text)) => {
                 slow_until = receive(config, journal, path, &text)?;
-                let want = report_every(super::now()?, slow_until);
-                if want != every {
-                    every = want;
-                    read_timeout(&mut socket, every)?;
-                }
+                every = report_every(super::now()?, slow_until);
+                until = Instant::now() + Duration::from_secs(every);
                 continue;
             }
-            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
-            Ok(Message::Close(_)) => return Err("controller closed connection".into()),
-            Ok(_) => return Err("unexpected controller frame".into()),
-            Err(tungstenite::Error::Io(e))
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(e) => return Err(e.to_string()),
+            Woke::Frame(Message::Ping(_) | Message::Pong(_)) => continue,
+            Woke::Frame(Message::Close(_)) => return Err("controller closed connection".into()),
+            Woke::Frame(_) => return Err("unexpected controller frame".into()),
+            Woke::Report | Woke::Job => {}
         }
         // the owner's key for CI: on the controller's hint, else hourly
         if super::now()? >= owner_checked.saturating_add(3600) {
@@ -264,10 +299,6 @@ fn connect(
                     // devices on the box's feed (feed.md); the first look
                     // only notes it
                     feed::tell_owner_change(Path::new(feed::SOCKET), &kept, owner_state.as_deref(), state, owner.as_deref(), owner_checked);
-                    let mine = (state != "box-left").then(|| feed::owner_space(&kept, owner.as_deref())).flatten();
-                    if let Err(e) = feed::say_owner(Path::new(feed::AI_OWNER), mine.as_deref()) {
-                        eprintln!("whose AI this is not said: {e}");
-                    }
                     if owner_state.as_deref() != Some(state) {
                         let _ = commonty_control_agent::save_value(&state_file, &state);
                         owner_state = Some(state.to_string());
@@ -319,7 +350,7 @@ fn connect(
         // slow mode over: the usual cadence again
         if every != report_every(now, slow_until) {
             every = report_every(now, slow_until);
-            read_timeout(&mut socket, every)?;
+            until = Instant::now() + Duration::from_secs(every);
         }
         if jobs_now(jobs_due, super::jobs::running(path), now, jobs_taken, jitter, slow_until) {
             jobs_due = false;
@@ -523,6 +554,49 @@ mod tests {
     use super::*;
     // a controller hinting after every ask (2026-12-12): the box asks at
     // most once a minute, and on its own at its usual pace
+    // a connection to a controller that says `says` after `after`, then nothing
+    fn connected(says: Option<(&'static str, Duration)>) -> (Socket, std::thread::JoinHandle<()>) {
+        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/", at.local_addr().unwrap());
+        let there = std::thread::spawn(move || {
+            let mut s = tungstenite::accept(at.accept().unwrap().0).unwrap();
+            if let Some((text, after)) = says {
+                std::thread::sleep(after);
+                s.send(Message::Text(text.into())).unwrap();
+            }
+            // until this side hangs up
+            while s.read().is_ok() {}
+        });
+        (tungstenite::connect(url).unwrap().0, there)
+    }
+
+    // a job that ends is noticed within a look, with the report far off; with
+    // no job here nothing is asked, and the report comes when it is due
+    #[test]
+    fn a_job_that_ends_is_noticed_at_the_next_look_and_not_with_the_next_report() {
+        let look = Duration::from_millis(20);
+        let far = || Instant::now() + Duration::from_secs(600);
+        let (mut socket, there) = connected(Some(("job-v2", Duration::from_millis(300))));
+        let looks = std::cell::Cell::new(0);
+        let woke = wait(&mut socket, far(), look, || true, || {
+            looks.set(looks.get() + 1);
+            looks.get() == 3
+        });
+        assert!(matches!(woke, Ok(Woke::Job)));
+        assert_eq!(looks.get(), 3);
+        // the controller is heard between the looks
+        let woke = wait(&mut socket, far(), look, || true, || false);
+        assert!(matches!(woke, Ok(Woke::Frame(Message::Text(t))) if t == "job-v2"));
+        // the report is not put off by the looks
+        let due = Instant::now() + Duration::from_millis(90);
+        assert!(matches!(wait(&mut socket, due, look, || true, || false), Ok(Woke::Report)));
+        assert!(Instant::now() >= due - Duration::from_millis(1));
+        let due = Instant::now() + Duration::from_millis(90);
+        assert!(matches!(wait(&mut socket, due, look, || false, || panic!("no job runs here")), Ok(Woke::Report)));
+        drop(socket);
+        there.join().unwrap();
+    }
+
     #[test]
     fn hints_are_taken_at_most_once_a_minute() {
         // asked at start

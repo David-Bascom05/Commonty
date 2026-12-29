@@ -97,14 +97,11 @@ pub struct Order {
     pub at: u64,
 }
 
-/// Home's tile that is no app to turn off: Friends (docs/design/people.md)
-pub const FRIENDS: &str = "friends";
-
-/// An order as the window sends it: known apps and Friends only, each once
+/// An order as the window sends it: known apps only, each once
 pub fn order_of(keys: &[String], at: u64) -> Order {
     let mut out: Vec<String> = Vec::new();
     for k in keys {
-        if (known(k) || k == FRIENDS) && !out.contains(k) {
+        if known(k) && !out.contains(k) {
             out.push(k.clone());
         }
     }
@@ -181,7 +178,7 @@ mod tests {
             format!("music/t/{id}"), format!("music/o/{id}"), format!("music/gone/{id}"), format!("music/art/{}", &id[..24]),
             format!("music/t/{id} (conflict from desk)"), format!("music/p/pl/{id}"), "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(),
             "music/p/settings".into(), "music/p/folders".into(), "music/p/saved".into(), "music/p/free".into(), "music/settings".into(), "projects/you".into(), "projects/you (conflict from desk)".into(),
-            format!("ai/chats/{id}/{id}"), format!("ai/chats/{id}/meta"), format!("ai/gone/{id}"), format!("ai/drafts/{id}"), format!("ai/salts/{id}"), "ai/keys".into(), "ai/keys (conflict from desk)".into(), "ai/settings".into(), "ai/monty".into(), "ai/apps".into(), "ai/writing/0123456789abcdef".into(), "ai/programs/0123456789abcdef".into(), "ai/chatgpt/0123456789abcdef".into(),
+            format!("ai/chats/{id}/{id}"), format!("ai/chats/{id}/meta"), format!("ai/gone/{id}"), format!("ai/drafts/{id}"), format!("ai/salts/{id}"), "ai/keys".into(), "ai/keys (conflict from desk)".into(), "ai/settings".into(), "ai/apps".into(), "ai/writing/0123456789abcdef".into(), "ai/programs/0123456789abcdef".into(),
             format!("projects/teams/{id}/0123456789abcdef/0"), format!("projects/money/{id}/0123456789abcdef/12"),
         ] {
             assert!(own_file(&own) && hidden_from_files(&own), "{own}");
@@ -195,12 +192,6 @@ mod tests {
         }
         assert!(!own_file(&format!("music/t/{id}/a")) && !own_file(&format!("music/t/{id}.mp3")));
         assert!(hidden_from_files("mail/index.json") && hidden_from_files(FILE));
-    }
-
-    #[test]
-    fn friends_keeps_its_place_on_home_and_is_no_app() {
-        assert_eq!(order_of(&["friends".into(), "mail".into(), "friends".into()], 1).keys, ["friends", "mail"]);
-        assert!(!known(FRIENDS), "nothing to turn off in Settings, Apps");
     }
 
     #[test]

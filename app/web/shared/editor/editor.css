@@ -13,7 +13,7 @@
 .editor .blk .txt.h3 { font-size: 19px; font-weight: 700; line-height: 1.35; margin-top: 10px; }
 .editor .blk.quote .txt { border-left: 3px solid var(--navy); padding-left: 14px; color: var(--ink-2); }
 .editor .blk.code .txt { font: 14px/1.5 var(--mono, monospace); background: var(--panel); border-radius: var(--r-sm); padding: 10px 12px; }
-.editor .blk:not(.code) .txt code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.editor .blk .txt :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
 .editor .blk .txt a { color: var(--green); text-decoration: underline; cursor: pointer; }
 .editor .blk .txt [class*="bg-"] { border-radius: 3px; }
 .editor-bar c-button button { white-space: nowrap; }

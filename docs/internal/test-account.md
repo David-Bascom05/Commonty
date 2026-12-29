@@ -16,9 +16,7 @@ of files), and sees nothing of anyone else's but what is shared with it.
   `~/.config/commonty-os/test-account/` (the folder mode 700, each file
   600): `pin` (the device PIN, six digits), `invite-code` (the code
   `declare` made; spent at sign-up), `recovery-key` and `password` (written
-  by sign-up). They are never printed, logged or committed. The recovery key
-  is also a GitHub secret, for the [scheduled restore
-  test](restore-test.md): the account must never hold anything real.
+  by sign-up). They are never printed, logged or committed.
 - The account's app folders: `~/data/test-account-home`
   (`home/`, `data/org.commonty.app/`, `cache/`, `config/`, `state/`,
   `run/`; reports in `reports/`). The app is pointed there by

@@ -89,9 +89,6 @@ pub struct Meta {
     /// a chat pinned to a route, a model or a provider key
     #[serde(default)]
     pub pin: Limit,
-    /// its model thinks longer before it answers
-    #[serde(default)]
-    pub thorough: bool,
     pub at: u64,
 }
 

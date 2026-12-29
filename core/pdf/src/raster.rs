@@ -73,23 +73,6 @@ impl Blend {
         }
     }
 
-    /// Mixes `rgb` (0..=255 each) into one dot of a bitmap with coverage-and-alpha `k`
-    pub fn put(self, dot: &mut [u8], rgb: [f64; 3], k: f64) {
-        // most paint covers what is there
-        if self == Blend::Normal && k == 1.0 {
-            for (d, c) in dot.iter_mut().zip(rgb) {
-                *d = ((c / 255.0).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            }
-            return;
-        }
-        let b = [dot[0] as f64 / 255.0, dot[1] as f64 / 255.0, dot[2] as f64 / 255.0];
-        let mixed = self.blend_rgb(b, [rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0]);
-        for i in 0..3 {
-            let src = mixed[i].clamp(0.0, 1.0) * 255.0;
-            dot[i] = (b[i] * 255.0 * (1.0 - k) + src * k + 0.5) as u8;
-        }
-    }
-
     /// The mix of a backdrop and a source colour, each of three channels (0..=1)
     pub fn blend_rgb(self, b: [f64; 3], s: [f64; 3]) -> [f64; 3] {
         match self {
@@ -159,28 +142,15 @@ impl Bitmap {
         }
         Ok(Bitmap { width, height, data: vec![255; width * height * 4], blend: Blend::Normal, off: false })
     }
-    /// The bitmap as a PNG, packed quickly: it goes to the window beside it, and packing it small took longer
-    /// than drawing the page. A page without colours, as most are, is one value a dot instead of four
+    /// The bitmap as a PNG
     pub fn to_png(&self) -> Result<Vec<u8>> {
-        let dots = self.data.chunks_exact(4);
-        let clear = dots.clone().any(|p| p[3] != 255);
-        let (kind, dots): (_, std::borrow::Cow<[u8]>) = if clear {
-            (png::ColorType::Rgba, self.data.as_slice().into())
-        } else if dots.clone().all(|p| p[0] == p[1] && p[1] == p[2]) {
-            (png::ColorType::Grayscale, dots.map(|p| p[0]).collect())
-        } else {
-            (png::ColorType::Rgb, dots.flat_map(|p| [p[0], p[1], p[2]]).collect())
-        };
         let mut out = Vec::new();
         {
             let mut e = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
-            e.set_color(kind);
+            e.set_color(png::ColorType::Rgba);
             e.set_depth(png::BitDepth::Eight);
-            // up to a few million bytes the window takes them sooner as they are than it unpacks them
-            let small = dots.len() < 4 << 20;
-            e.set_compression(if small { png::Compression::NoCompression } else { png::Compression::Fast });
             let mut w = e.write_header().map_err(|_| Error::Limit("the picture could not be written"))?;
-            w.write_image_data(&dots).map_err(|_| Error::Limit("the picture could not be written"))?;
+            w.write_image_data(&self.data).map_err(|_| Error::Limit("the picture could not be written"))?;
         }
         Ok(out)
     }
@@ -189,7 +159,12 @@ impl Bitmap {
         if self.off {
             return;
         }
-        self.blend.put(&mut self.data[o..o + 4], rgb, k);
+        let b = [self.data[o] as f64 / 255.0, self.data[o + 1] as f64 / 255.0, self.data[o + 2] as f64 / 255.0];
+        let mixed = self.blend.blend_rgb(b, [rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0]);
+        for i in 0..3 {
+            let src = mixed[i].clamp(0.0, 1.0) * 255.0;
+            self.data[o + i] = (b[i] * 255.0 * (1.0 - k) + src * k + 0.5) as u8;
+        }
     }
 
     pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {

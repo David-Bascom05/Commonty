@@ -1,5 +1,4 @@
 import CIProofs
-import RecordsProofs
 import ControlProofs
 import UpdatesProofs
 import CoreProofs
@@ -50,10 +49,6 @@ open StorageCore
 #print axioms nearest.nearest_spec
 #print axioms nearest.by_distance_spec
 #print axioms gc.live_set_union
-#print axioms waiting.waited_le
-#print axioms waiting.over_thirty_days
-#print axioms waiting.goes_spec
-#print axioms waiting.goes_thirty_days
 #print axioms gc.bundle_fate_delete_iff
 #print axioms place.survivable_spec
 #print axioms index.sort_ids_spec
@@ -361,9 +356,3 @@ open StorageCore
 #print axioms ControlCore.pin_claim_gate
 #print axioms ControlCore.ticket_offer_gate
 #print axioms ControlCore.ticket_complete_gate
-
--- core/records/rules: what counts and what may be forgotten
-#print axioms RecordsRules.saw_all_spec
-#print axioms RecordsRules.may_forget_spec
-#print axioms RecordsRules.forgetting_is_safe
-#print axioms RecordsRules.most_num_spec

@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, clear, sight, box, ours, sends, detail, within } = globalThis.commonty;
+  const { find, read, clear, box, ours, sends, detail } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -21,7 +21,7 @@ if (!globalThis.commonty.page) {
   })();
 
   /** The login form a field is in, as found now: its elements, `code` one for each box */
-  const form = (field, fresh = false, is = () => true) => {
+  const form = (field, fresh = false) => {
     const { fields, at } = read(document);
     for (const g of find(fields)) {
       if (!["login", "name", "code", "signup", "change"].includes(g.kind)) continue;
@@ -31,7 +31,7 @@ if (!globalThis.commonty.page) {
       if (fresh ? f.fresh.length : field && f.fresh.includes(field)) return { code: [], fresh: f.fresh };
       if (fresh || g.kind === "signup") continue; // no login yet to fill
       f.fresh = [];
-      if ((!field || f.username === field || f.password === field || f.code.includes(field)) && is(f)) return f;
+      if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
     }
     return null;
   };
@@ -51,7 +51,8 @@ if (!globalThis.commonty.page) {
 
   // the field a person right-clicked, which has the focus then
   const active = () => {
-    const a = within(document.activeElement);
+    let a = document.activeElement;
+    while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
     return a?.localName === "input" || a?.localName === "textarea" ? a : null;
   };
   /** The login a person says this field is part of, where the finder saw none:
@@ -83,7 +84,7 @@ if (!globalThis.commonty.page) {
     const width = Math.min(Math.max(r.width, 300), 400);
     const below = innerHeight - r.bottom > 220 || r.top < 220;
     const css = { width: `${width}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`, ...(below ? { top: `${r.bottom + 6}px` } : { bottom: `${innerHeight - r.top + 6}px` }) };
-    open = { field, as, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }, field) };
+    open = { field, as, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }) };
   };
 
   const fresh = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""); // not randomUUID: a page over http has none
@@ -135,7 +136,7 @@ if (!globalThis.commonty.page) {
     close();
     const token = fresh();
     const f = other ? { fresh: [] } : formOf(field, as);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null }).catch(() => null);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as) }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
@@ -156,7 +157,7 @@ if (!globalThis.commonty.page) {
       offer(f.code[0]);
     }, 500);
   };
-  const target = (e) => { const t = within(e.composedPath()[0]); return t?.localName === "input" ? t : null; };
+  const target = (e) => { const t = e.composedPath()[0]; return t?.localName === "input" ? t : null; };
   const fill = (d, values) => {
     const lang = document.documentElement.lang || navigator.language;
     for (const [role, e] of Object.entries(d?.parts ?? {})) {
@@ -192,10 +193,8 @@ if (!globalThis.commonty.page) {
   }, true);
 
   const put = (e, v) => {
-    // as it is now: what a person cannot see gets nothing
-    if (!e || e.disabled || typeof v !== "string" || !sight(e)) return;
-    e.focus(); // some are locked until they have it
-    if (e.readOnly) return;
+    if (!e || e.readOnly || e.disabled || typeof v !== "string") return;
+    e.focus();
     e.value = v;
     for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, { bubbles: true, composed: true }));
   };
@@ -265,20 +264,7 @@ if (!globalThis.commonty.page) {
       close();
       if (f && own) {
         put(f.username, m.values.username);
-        // a page may draw the form anew once it has the name, or a part of it:
-        // then the fields that are in their places now, the same by all they
-        // say of themselves. Once at once, and once a moment later
-        const same = (a, b) => (!a && !b) || (a && b && ["type", "name", "id", "autocomplete"].every((k) => a[k] === b[k]));
-        const anew = () => {
-          if (!f.password || (f.password.isConnected && (!f.username || f.username.isConnected))) return false;
-          const now = form(null, false, (g) => same(g.password, f.password) && same(g.username, f.username) && (!f.username?.isConnected || g.username === f.username));
-          if (now) [f.username, f.password] = [now.username, now.password];
-          return Boolean(now);
-        };
-        const again = () => { if (anew() && f.username && !f.username.value) { put(f.username, m.values.username); anew(); } };
-        again();
         put(f.password, m.values.password);
-        setTimeout(() => { again(); if (f.password?.isConnected && !f.password.value) put(f.password, m.values.password); }, 120);
         for (const e of f.fresh) put(e, m.values.fresh);
         const code = m.values.code;
         // in boxes, one to each
@@ -289,8 +275,5 @@ if (!globalThis.commonty.page) {
       answer(Boolean(f && own));
     }
   });
-  // the press that woke us, which came before these lines
-  const first = globalThis.commonty.pressed;
-  if (first?.isConnected && active() === first) offer(first);
-  Object.assign(globalThis.commonty, { page: true, own, active, byHand, pressed: null });
+  Object.assign(globalThis.commonty, { page: true, own, active, byHand });
 }

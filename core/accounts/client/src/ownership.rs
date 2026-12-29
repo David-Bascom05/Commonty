@@ -61,30 +61,3 @@ pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String> {
     let plain = secret.unseal(&bytes).map_err(|_| "ownership copy does not open")?;
     serde_json::from_slice(&plain).map_err(|_| "ownership record encoding".into())
 }
-
-/// Whose boxes the records name, each judged where the controller took it:
-/// the names log only grows, and a record names the position it was signed at
-pub struct Judge<'a> {
-    fleet: Key,
-    admins: &'a [String],
-    records: Vec<commonty_accounts_worker::wire::Record>,
-    now: &'a commonty_accounts_worker::service::State,
-    // the log replayed to a position, once for all boxes added there
-    at: std::collections::BTreeMap<u64, commonty_accounts_worker::service::State>,
-}
-
-impl<'a> Judge<'a> {
-    pub fn new(users: &'a crate::users::Users, now: &'a commonty_accounts_worker::service::State, fleet: &Key) -> Judge<'a> {
-        Judge { fleet: *fleet, admins: users.admins(), records: users.records(), now, at: Default::default() }
-    }
-
-    /// The account `record` names for `box_key`, taken at log position `accepted_at`
-    pub fn owner(&mut self, record: &Record, box_key: &Key, accepted_at: u64) -> Result<Key, String> {
-        use std::collections::btree_map::Entry;
-        let signed = match self.at.entry(accepted_at) {
-            Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => e.insert(state_at(self.fleet, self.admins, &self.records, accepted_at)?),
-        };
-        record.check(signed, self.now, &self.fleet, box_key, accepted_at)
-    }
-}

@@ -62,12 +62,7 @@ crate::named: pub fn ask(id: &str) -> Result<Vec<u8>, Error>
 crate::named: pub fn item(answer: &Value, app: Option<u32>) -> Result<Item, Error>
 crate::named: pub fn page(site: Site, id: &str) -> Option<String>
 crate::named: pub fn read(site: Site, text: &str) -> Result<(String, String), &'static str>
-crate::thunderstore: pub fn code(answer: &[u8]) -> Result<String, Error>
-crate::thunderstore: pub fn loader(game: &str) -> Option<&'static str>
-crate::thunderstore: pub fn named(stem: &str) -> Option<(String, [u32; 3])>
 crate::thunderstore: pub fn package_url(project: &str) -> Option<String>
 crate::thunderstore: pub fn pick(answer: &Value) -> Result<(File, Vec<String>), Error>
-crate::thunderstore: pub fn profile(name: &str, mods: &[(String, [u32; 3])]) -> String
 crate::thunderstore: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
 crate::thunderstore: pub fn search_url(community: &str, q: &str) -> String
-crate::thunderstore: pub fn share(zip_b64: &str) -> Result<Vec<u8>, Error>

@@ -4,66 +4,50 @@
 
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
-import { parts, scale } from "./parts.js";
 
-const UNASKED = 50;          // pages that are printed without asking which
+export const AT_ONCE = 50;   // pages in one go: each is a picture held until it is on paper
+const SHARP = 200 / 72;      // pixels to a point, for few pages
+const PIXELS = 100e6;        // of all of them together
 const TOGETHER = 2;          // pictures asked for at once, so that the pages being read still come
 
 let sheets = null;           // the pages last given to the printer
 function clear() { sheets?.remove(); sheets = null; }
 window.addEventListener("commonty-locked", clear);
 
-// sizes: the pages' in points; picture(page, scale): the address of a page's picture. Gives back { done }, to
-// call when the PDF is left
-export function printPages({ sizes, picture }) {
+// sizes: the pages' in points; picture(page, scale): the address of a page's picture; now: the page being
+// read. Gives back { done }, to call when the PDF is left
+export function printPages({ sizes, picture, now }) {
   let left = false;
   const wrong = el("div");
   const said = el("p", { className: "c-popup-text", role: "status" });
   const field = (label, value) => el("c-field", { label, inputmode: "numeric", value: String(value) });
-  const [from, to] = [field("From page", 1), field("To page", sizes.length)];
-  const go = el("c-button", { label: "Print", variant: "primary", size: "tiny", hidden: sizes.length <= UNASKED, onclick: () => rest ? print() : chosen() });
-  const many = sizes.length > UNASKED;
-  let rest = null;           // the parts still to print, once the first has gone
+  const first = Math.floor(now / AT_ONCE) * AT_ONCE;
+  const [from, to] = [field("From page", first + 1), field("To page", Math.min(sizes.length, first + AT_ONCE))];
+  const go = el("c-button", { label: "Print", variant: "primary", size: "tiny", onclick: chosen });
+  const many = sizes.length > AT_ONCE;
   const range = el("div", { className: "pdfv-range" }, from, to);
-  const ask = el("div", { className: "pdfv-ask" }, range, said, wrong);
-  const p = popup({ title: "Print", className: "small", onclose: () => { left = true; }, body: ask,
-    foot: [el("c-button", { label: "Cancel", variant: "secondary", size: "tiny", onclick: () => p.close() }), go] });
+  const p = popup({ title: "Print", className: "small", onclose: () => { left = true; },
+    body: el("div", { className: "pdfv-ask" }, many ? range : null, many ? el("p", { className: "c-popup-text", text: `Up to ${AT_ONCE} pages at a time.` }) : null, said, wrong),
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", size: "tiny", onclick: () => p.close() }), many ? go : null] });
   range.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); chosen(); } });
-  range.addEventListener("input", foretell);
-  if (many) foretell();
-  else {
-    range.remove();
-    rest = parts(sizes, 0, sizes.length);
-    print();
-  }
+  if (!many) print(0, sizes.length);
 
-  // [from, up to], or what is wrong with them
-  function asked() {
-    const [a, b] = [from, to].map((f) => Number(f.value.trim()));
-    const is = (n) => Number.isInteger(n) && n >= 1 && n <= sizes.length;
-    return { a: a - 1, b, from: is(a) ? null : `A page from 1 to ${sizes.length}.`, to: !is(b) ? `A page from 1 to ${sizes.length}.` : is(a) && b < a ? "After the first page." : null };
-  }
-  function foretell() {
-    const it = asked(), n = it.from || it.to ? 1 : parts(sizes, it.a, it.b).length;
-    said.textContent = n > 1 ? `So many pages go to the printer in ${n} parts, one after another.` : "";
-  }
   function chosen() {
     if (go.disabled) return;
-    const it = asked();
-    from.error = it.from;
-    to.error = it.to;
-    if (it.from || it.to) { (it.from ? from : to).focus(); return; }
-    rest = parts(sizes, it.a, it.b);
-    print();
+    const [a, b] = [from, to].map((f) => Number(f.value.trim()));
+    const is = (n) => Number.isInteger(n) && n >= 1 && n <= sizes.length;
+    from.error = is(a) ? null : `A page from 1 to ${sizes.length}.`;
+    to.error = !is(b) ? `A page from 1 to ${sizes.length}.` : !from.error && b < a ? "After the first page." : !from.error && b - a >= AT_ONCE ? `At most ${AT_ONCE} pages.` : null;
+    if (from.error || to.error) { (from.error ? from : to).focus(); return; }
+    print(a - 1, b);
   }
 
-  async function print() {
-    const [a, b] = rest[0];
+  async function print(a, b) {
     go.disabled = true;
     wrong.replaceChildren();
     clear();
     const pages = sizes.slice(a, b);
-    const sharp = scale(pages);
+    const scale = Math.min(SHARP, Math.sqrt(PIXELS / pages.reduce((sum, s) => sum + s.w * s.h, 0)));
     const images = new Array(pages.length);
     let next = 0, there = 0;
     const tell = () => { said.textContent = `Getting page ${Math.min(there + 1, pages.length)} of ${pages.length} ready`; };
@@ -71,8 +55,8 @@ export function printPages({ sizes, picture }) {
     async function some() {
       while (!left && next < pages.length) {
         const k = next++;
-        images[k] = el("img", { alt: `Page ${a + k + 1}`, src: picture(a + k, sharp) });
-        try { await images[k].decode(); } catch { throw new Error(`Page ${a + k + 1} could not be drawn, so ${a ? "these pages were not" : "nothing was"} printed.`); }
+        images[k] = el("img", { alt: `Page ${a + k + 1}`, src: picture(a + k, scale) });
+        try { await images[k].decode(); } catch { throw new Error(`Page ${a + k + 1} could not be drawn, so nothing was printed.`); }
         there += 1;
         tell();
       }
@@ -80,21 +64,12 @@ export function printPages({ sizes, picture }) {
     try { await Promise.all(Array.from({ length: TOGETHER }, some)); } catch (e) {
       next = pages.length;
       said.textContent = "";
-      go.disabled = go.hidden = false;
-      // which pages can be chosen again, unless some are printed
-      if (range.isConnected) rest = null;
+      go.disabled = false;
       if (!left) wrong.replaceChildren(el("c-notice", { failure: e }));
       return;
     }
     if (left) return;
-    rest = rest.slice(1);
-    if (rest.length) {
-      range.remove();
-      const [c, d] = rest[0];
-      said.textContent = `Pages ${a + 1} to ${b} went to the printer. Go on when they are printed.`;
-      go.label = c + 1 === d ? `Print page ${d}` : `Print pages ${c + 1} to ${d}`;
-      go.disabled = go.hidden = false;
-    } else p.close();
+    p.close();
     sheets = el("div", { className: "pdfv-print" }, images);
     document.body.append(sheets);
     // it can come back before the person has chosen a printer: the pages stay for it

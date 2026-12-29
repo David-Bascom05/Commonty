@@ -124,15 +124,10 @@ impl Stream {
         let mut out = vec![];
         let Some(choice) = v.get("choices").and_then(|c| c.get(0)) else { return Ok(out) };
         if let Some(delta) = choice.get("delta").or_else(|| choice.get("message")) {
-            // what it thinks comes beside the answer; Mistral sends both as parts of the content
-            let some = |v: &Value| v.as_str().is_some_and(|t| !t.is_empty());
-            let parts = delta["content"].as_array().map(Vec::as_slice).unwrap_or_default();
-            if some(&delta["reasoning_content"]) || some(&delta["reasoning"]) || parts.iter().any(|p| p["type"] == "thinking") {
-                out.push(Event::Thinking);
-            }
-            let text: String = delta["content"].as_str().into_iter().chain(parts.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str())).collect();
-            if !text.is_empty() {
-                out.push(Event::Text { text });
+            if let Some(text) = delta.get("content").and_then(Value::as_str) {
+                if !text.is_empty() {
+                    out.push(Event::Text { text: text.to_string() });
+                }
             }
             if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 for c in calls {

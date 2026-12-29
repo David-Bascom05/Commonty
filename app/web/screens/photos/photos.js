@@ -13,13 +13,12 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { photoEdit } from "./editor.js";
-import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -112,48 +111,6 @@ export function decoded(url) {
   return p;
 }
 
-// Small pictures, a few at once: WebKit decodes each on a thread of its own, and
-// the hundreds of an album at once end the page where it may open 1024 files.
-// One no longer wanted when its turn comes is let go. The person's own and a
-// shared album's each have their places: a shared one may wait for the network
-const THUMBS_AT_ONCE = 6;
-const places = () => ({ waiting: [], now: 0 });
-const ownThumbs = places(), sharedThumbs = places();
-function thumb(from, url, wanted = () => true) {
-  if (ready_.has(url)) return decoded(url);
-  return new Promise((came) => { from.waiting.push({ url, wanted, came }); nextThumb(from); });
-}
-function nextThumb(from) {
-  while (from.now < THUMBS_AT_ONCE && from.waiting.length) {
-    const { url, wanted, came } = from.waiting.shift();
-    if (!wanted()) { came(null); continue; }
-    tileStats.thumbsMost = Math.max(tileStats.thumbsMost, ++from.now);
-    decoded(url).then((img) => { from.now--; came(img); nextThumb(from); });
-  }
-}
-// a square of a shared album, or of what may be added to it: its picture is
-// read once it is near the screen
-const squares = new WeakMap(); // square -> { from, url, put, near, asked }
-let nearby = null;
-function squarePicture(from, b, url, put) {
-  if (ready_.has(url)) { decoded(url).then((img) => { if (img) put(img); }); return; }
-  nearby ??= new IntersectionObserver((seen) => {
-    for (const { target, isIntersecting } of seen) {
-      const s = squares.get(target);
-      s.near = isIntersecting;
-      if (!s.near || s.asked) continue;
-      s.asked = true;
-      thumb(s.from, s.url, () => s.near && target.isConnected).then((img) => {
-        if (!img) { s.asked = false; return; }
-        nearby.unobserve(target);
-        s.put(img);
-      });
-    }
-  }, { rootMargin: "600px" });
-  squares.set(b, { from, url, put, near: false, asked: false });
-  nearby.observe(b);
-}
-
 // The grid's pictures (photos.md, Browsing): each read, decoded and fitted
 // to its tile's size in device pixels by the page (createImageBitmap, then
 // one draw into a canvas of its own that keeps its pixels). An <img> the
@@ -203,7 +160,7 @@ async function byBitmap(r) {
   done(r, c);
 }
 // what the grid did, for the walk's PhotosScrollLoad: tiles decoded, the most decodes at once, draws, and videos read ahead
-export const tileStats = { decodes: 0, inFlightMost: 0, thumbsMost: 0, draws: 0, videosAhead: 0 };
+export const tileStats = { decodes: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
 function byImage(r) {
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
@@ -468,16 +425,15 @@ export function side(at) {
 export const photos = {
   frame: "app",
   service: "Photos",
-  ...searched,
   render(p) {
-    let view = p.view ?? "timeline";
+    const view = p.view ?? "timeline";
     photos.leave = leftHidden;
     if (view === "hidden" && !hiddenOpen) return hiddenAsk(side("hidden"));
     inHidden = view === "hidden";
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view] : `“${typed}”`; };
+    const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
@@ -493,14 +449,12 @@ export const photos = {
       ask.el.querySelector(".quiet").focus();
     } }) : null;
     const count = el("span", { className: "ph-count" });
-    const heading = el("h1", { text: titleOf() }), meant = el("div", { className: "ph-suggest" });
-    const head = el("div", { className: "ph-head" }, heading, count, el("span", { className: "grow" }), empty, view === "timeline" || typedIn(view) !== null ? add : null);
-    add.hidden = view !== "timeline";
+    const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
     // quiet word on the page when the device is slow or could not answer:
     // the grid stays as it was
     const note = el("span", { className: "ph-note", role: "status" });
     head.insertBefore(note, head.querySelector(".grow"));
-    const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) === null ? view : "timeline"), el("main", { className: "ph-main" }, head, meant, scroller));
+    const page = el("div", { className: "ph-page ph-timeline" }, side(view), el("main", { className: "ph-main" }, head, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
     let tile = 0, cols = 1;
@@ -541,7 +495,7 @@ export const photos = {
     // a drag while some are still being made
     let glancesAt = -Infinity, reading = false;
     const readGlances = (wait = 5000) => {
-      if (view === "hidden" || typedIn(view) !== null || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
+      if (view === "hidden" || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
       glancesAt = performance.now();
       reading = true;
       fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
@@ -822,7 +776,6 @@ export const photos = {
     let shown = "";
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      meant.replaceChildren(...suggestions(o.suggest, choose));
       const key = JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;
@@ -834,7 +787,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -848,16 +801,13 @@ export const photos = {
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
     let asking = 0, again = 0;
-    let wants = view; // what is typed since is looked for on this same page
     const open = () => {
       if (left) return;
-      const of = wants;
       const n = ++asking;
       const slow = setTimeout(() => { if (n === asking) note.textContent = "Waiting for this device"; }, SLOW_OPEN);
-      invoke("photos", { action: { do: "open", view: of, dpr: devicePixelRatio } }).then((o) => {
+      invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
         clearTimeout(slow);
-        if (n !== asking || left) return;
-        if (of !== view) turn(of);
+        if (n !== asking) return;
         if (!/^Importing/.test(note.textContent)) note.textContent = "";
         opens.set(view, o);
         show(o);
@@ -870,34 +820,6 @@ export const photos = {
         again = setTimeout(open, 3000);
       });
     };
-    const turn = (to) => {
-      if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
-      view = p.view = to;
-      p.query = typedIn(to) ?? "";
-      heading.textContent = titleOf();
-      add.hidden = view !== "timeline";
-      shown = "";
-      scroller.scrollTop = 0;
-    };
-    const typing = new AbortController();
-    const header = document.querySelector("c-header"), field = () => header.querySelector("input[type=search]");
-    // back from a photo that was found: the words are in the field again
-    if (typedIn(view) !== null && field() !== document.activeElement) field().value = typedIn(view);
-    let soon = 0;
-    const look = (typed) => {
-      const to = viewOf(typed);
-      clearTimeout(soon);
-      if (to === wants) return;
-      soon = setTimeout(() => {
-        if (left) return;
-        // Trash, Favourites and Hidden are pages of their own
-        if (view !== "timeline" && typedIn(view) === null) { go("photos", { view: to, query: typed }); return; }
-        wants = to;
-        open();
-      }, 80);
-    };
-    function choose(search) { field().value = search; field().focus(); look(search); }
-    header.addEventListener("input", (e) => { if (e.target.matches("input[type=search]")) look(e.target.value); }, { signal: typing.signal });
     open();
     // another device's photos: read again and drawn in place, where the grid
     // was scrolled to
@@ -928,7 +850,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -951,7 +873,6 @@ const sharedViews = new Map();
 export const photoAlbums = {
   frame: "app",
   service: "Photos",
-  ...searched,
   render() {
     const t0 = performance.now();
     window.__albums = { first: -1 };
@@ -991,7 +912,7 @@ export const photoAlbums = {
     }, () => { share.hidden = true; });
     const card = (a) => {
       const cover = el("span", { className: "ph-cover" });
-      if (a.cover) thumb(sharedThumbs, sharedTile(a.album, a.cover, a.coverTile)).then((img) => {
+      if (a.cover) decoded(sharedTile(a.album, a.cover, a.coverTile)).then((img) => {
         if (img) cover.append(img.isConnected ? img.cloneNode() : img);
         if (window.__albums.first < 0) window.__albums.first = performance.now() - t0;
       });
@@ -1014,7 +935,7 @@ export const photoAlbums = {
       for (const a of list) {
         const cover = el("span", { className: "ph-cover" });
         if (a.cover) noted([{ id: a.cover, edit: a.edit }]);
-        if (a.cover) thumb(ownThumbs, tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
+        if (a.cover) decoded(tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
         grid.append(el("button", { type: "button", className: "ph-album" }, cover, el("span", { className: "name", text: a.name }), el("span", { className: "meta", text: `${a.count} photos` })));
       }
     }, fail);
@@ -1031,7 +952,6 @@ export const photoAlbums = {
 export const photoShared = {
   frame: "app",
   service: "Photos",
-  ...searched,
   render(p) {
     const album = p.album;
     const t0 = performance.now();
@@ -1049,7 +969,8 @@ export const photoShared = {
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
-      squarePicture(sharedThumbs, b, sharedTile(album, e.id, e.tile), (img) => {
+      decoded(sharedTile(album, e.id, e.tile)).then((img) => {
+        if (!img) return;
         b.prepend(img.isConnected ? img.cloneNode() : img);
         if (window.__shared.first < 0) window.__shared.first = performance.now() - t0;
       });
@@ -1194,7 +1115,7 @@ export const photoShared = {
           b.classList.toggle("picked", chosen.has(e.id));
           go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
-        squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
+        decoded(tileUrl(e.id)).then((img) => { if (img) b.prepend(img.isConnected ? img.cloneNode() : img); });
         pickGrid.append(b);
       }
     }

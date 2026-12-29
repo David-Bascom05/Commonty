@@ -6,7 +6,7 @@
 //! one can be started (Linux CI, `keystore/test-session.sh`), else in PIN files.
 //!
 //! - A forgotten PIN: the lock screen's "sign in another way" with the
-//!   password; a new PIN, the files as before, the old entry still in Devices.
+//!   password; a new PIN, the files as before, the old key cut off.
 //! - A cleared TPM: the key is gone, said so, and the recovery key sets the
 //!   device up again.
 //! - Every device lost: the recovery key on a new device, the lost ones
@@ -54,7 +54,7 @@ fn free_port() -> u16 {
 
 // A software TPM of this test's own, on ports of its own: started fresh, it
 // has a new seed, as a TPM cleared in the firmware does
-pub(crate) struct Swtpm {
+struct Swtpm {
     child: Child,
     tcti: String,
     _state: tempfile::TempDir,
@@ -68,22 +68,22 @@ impl Drop for Swtpm {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn swtpm() -> Option<Swtpm> {
+fn swtpm() -> Option<Swtpm> {
     None
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn tpm_store(_: &std::path::Path, _: &Swtpm) -> Box<dyn KeyStore> {
+fn tpm_store(_: &std::path::Path, _: &Swtpm) -> Box<dyn KeyStore> {
     unreachable!("no TPM store here")
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn tpm_store(dir: &std::path::Path, t: &Swtpm) -> Box<dyn KeyStore> {
+fn tpm_store(dir: &std::path::Path, t: &Swtpm) -> Box<dyn KeyStore> {
     Box::new(commonty_app_keystore::TpmStore::with_tcti(dir.join("keys"), &t.tcti).unwrap())
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn swtpm() -> Option<Swtpm> {
+fn swtpm() -> Option<Swtpm> {
     // only where the test session runs one (keystore/test-session.sh): swtpm is there
     std::env::var_os("COMMONTY_TEST_TCTI")?;
     let state = tempfile::tempdir().ok()?;
@@ -275,10 +275,10 @@ fn a_forgotten_pin_a_cleared_tpm_and_every_device_lost_all_come_back() {
     let second_key = key_of(&laptop);
     assert_ne!(second_key, first_key, "a new device key");
     assert_eq!(laptop.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
-    // the old entry stays where the person removes it
+    // the old key opens nothing at the boxes now, and its removal is asked
+    assert!(!w.boxes_take(&storage, &first_key));
     assert!(w.boxes_take(&storage, &second_key));
-    let stays = |k: &Key| w.boxes_take(&storage, k) && rules::listed(&w.ways(&account).ways, k) && rules::pending_of(&w.ways(&account).pending, k).is_none();
-    assert!(stays(&first_key));
+    assert!(rules::pending_of(&w.ways(&account).pending, &first_key).is_some() || !rules::listed(&w.ways(&account).ways, &first_key));
     laptop.save_locked("after-pin.txt", b"written after").unwrap();
     laptop.lock(Why::Asked);
     assert!(laptop.unlock(Some(PIN)).is_err(), "the old PIN is gone with the old key");
@@ -303,7 +303,7 @@ fn a_forgotten_pin_a_cleared_tpm_and_every_device_lost_all_come_back() {
             assert!(s.done);
             assert!(!d.status().key_gone);
             assert_eq!(d.view("after-pin.txt").unwrap().text.as_deref(), Some("written after"));
-            assert!(stays(&second_key));
+            assert!(!w.boxes_take(&storage, &second_key));
             d.lock(Why::Asked);
             d.unlock(Some(THIRD_PIN)).unwrap();
             d.lock(Why::Asked);
@@ -339,7 +339,8 @@ fn a_forgotten_pin_a_cleared_tpm_and_every_device_lost_all_come_back() {
                 .manage(&Manage::DecideRemoval { key: hex::encode(k), recovery: Zeroizing::new(recovery.clone()), remove: false, pin: z(PIN) })
                 .unwrap();
         }
-        // an unvouched way asks at most once an hour
+        // an unvouched way asks at most once an hour (the new key the forgotten
+        // PIN made asked the first key's removal not long ago)
         w.later(ASK_EVERY + 1);
         found.manage(&Manage::Revoke { key: hex::encode(k), pin: z(PIN) }).unwrap();
     }
@@ -447,120 +448,6 @@ fn a_lost_recovery_key_is_replaced_from_a_device_after_the_week() {
     let fresh = w.file_device("fresh");
     fresh.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(next), pin: z(PIN) }).unwrap();
     assert_eq!(fresh.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
-}
-
-// The next start finds the saves made while locked still with the storage that
-// was replaced (again.rs): they are there after the unlock, and after the
-// device is set up once more
-#[test]
-fn saves_made_while_locked_outlive_a_stop_while_the_device_is_set_up_again() {
-    let w = World::new();
-    let d = w.file_device("laptop");
-    let invite = crate::testing::commonty(
-        w.tmp.path(),
-        &w.url,
-        &w.tmp.path().join("admin"),
-        &["account", "first-invite", "--owner", &hex::encode(w.owner)],
-    );
-    let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
-    d.test_sign_up(z(PIN)).unwrap();
-    d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
-    d.lock(Why::Asked);
-    let again = |d: &Device| d.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: z(NEW_PIN) }).unwrap();
-
-    // the control: with no stop it comes along
-    d.save_locked("first.txt", b"first").unwrap();
-    assert!(again(&d).done);
-    assert_eq!(d.view("first.txt").unwrap().text.as_deref(), Some("first"));
-    d.lock(Why::Asked);
-
-    d.save_locked("second.txt", b"second").unwrap();
-    let (inbox, old) = (d.storage_dir().join("inbox"), d.dir.join(crate::device::AGAIN).join("old"));
-    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 1);
-    drop(d);
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::rename(&inbox, old.join("inbox")).unwrap();
-
-    let d = w.file_device("laptop");
-    d.unlock(Some(NEW_PIN)).unwrap();
-    let mut seen = vec![("after the next unlock", d.view("second.txt").is_ok(), old.exists())];
-    d.lock(Why::Asked);
-    assert!(again(&d).done);
-    seen.push(("after signing in again", d.view("second.txt").is_ok(), old.exists()));
-    d.lock(Why::Asked);
-    assert!(seen.iter().all(|s| s.1), "(when, file there, old folder there): {seen:?}");
-}
-
-// Stopped after the sign-in, a new try with a wrong password under another PIN
-// changes nothing: the PIN of the one that went through opens the device
-#[test]
-fn a_wrong_password_after_a_stop_leaves_the_pin_that_went_through() {
-    for stop in [0, 1, 2, 4] {
-        let w = World::new();
-        let d = w.file_device("laptop");
-        let invite = crate::testing::commonty(w.tmp.path(), &w.url, &w.tmp.path().join("admin"), &["account", "first-invite", "--owner", &hex::encode(w.owner)]);
-        let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-        d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
-        d.test_sign_up(z(PIN)).unwrap();
-        d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
-        d.lock(Why::Asked);
-        d.save_locked("first.txt", b"first").unwrap();
-        let way = |password: &str, pin| SignIn::Password { name: "ann".into(), password: Zeroizing::new(password.into()), pin: z(pin) };
-        crate::again::STOP.set(Some(stop));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.sign_in(&way(PASSWORD, NEW_PIN)))).is_err(), "stopped");
-        crate::again::STOP.set(None);
-        drop(d);
-        let d = w.file_device("laptop");
-        assert!(d.sign_in(&way("another password altogether", "112358")).is_err());
-        drop(d);
-        let d = w.file_device("laptop");
-        d.unlock(Some(NEW_PIN)).unwrap_or_else(|e| panic!("stopped at {stop}: {e}"));
-        assert_eq!(d.view("first.txt").unwrap().text.as_deref(), Some("first"), "stopped at {stop}");
-        d.lock(Why::Asked);
-    }
-}
-
-// Set up again, with a stop, with a second one and with none: at no unlock
-// after is the removal of an entry this device had asked for, or any cut off
-#[test]
-fn no_entry_is_removed_by_itself_after_a_forgotten_pin() {
-    let w = World::new();
-    let mut d = w.file_device("laptop");
-    let invite = crate::testing::commonty(w.tmp.path(), &w.url, &w.tmp.path().join("admin"), &["account", "first-invite", "--owner", &hex::encode(w.owner)]);
-    let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
-    let recovery = d.test_sign_up(z(PIN)).unwrap().recovery.unwrap();
-    let (account, storage) = (account_of(&d), Keys::from_recovery(&recovery).unwrap().owner());
-    d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
-    d.lock(Why::Asked);
-    let mut had = vec![key_of_locked(&d)];
-    for (pin, stops) in [("112358", vec![1]), ("246802", vec![3, 1]), (NEW_PIN, vec![])] {
-        let way = || SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: z(pin) };
-        for stop in &stops {
-            crate::again::STOP.set(Some(*stop));
-            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.sign_in(&way()))).is_err(), "stopped");
-            crate::again::STOP.set(None);
-            drop(d);
-            d = w.file_device("laptop");
-        }
-        if stops.is_empty() {
-            assert_eq!(d.sign_in(&way()).unwrap().pending, None);
-        }
-        for unlock in 1..=3 {
-            d.lock(Why::Asked);
-            d.unlock(Some(pin)).unwrap();
-            // what goes on behind Home is done
-            d.sync_now().unwrap().unwrap();
-            let there = w.ways(&account);
-            assert!(there.pending.is_empty(), "unlock {unlock}: {:?}", there.pending);
-            for k in &had {
-                assert!(rules::listed(&there.ways, k) && w.boxes_take(&storage, k), "unlock {unlock}");
-            }
-        }
-        had.push(key_of(&d));
-        d.lock(Why::Asked);
-    }
 }
 
 // the key a locked device holds, from what it last opened

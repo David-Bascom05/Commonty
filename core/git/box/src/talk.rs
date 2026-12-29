@@ -106,10 +106,13 @@ pub fn people(f: &collab::Fold) -> BTreeSet<Key> {
     out
 }
 
-// every other member's batches for repositories, by (owner, repository):
-// (writer, the batch's id)
-pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>> {
-    let mut out: BTreeMap<(Key, String), Vec<(Key, String)>> = BTreeMap::new();
+// another member's batch: its writer, its id, and the repository's name it
+// was written under (one it had before, perhaps)
+pub type Found = (Key, String, String);
+
+// every other member's batches for repositories, by (owner, repository)
+pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<Found>> {
+    let mut out: BTreeMap<(Key, String), Vec<Found>> = BTreeMap::new();
     for (writer, space) in spaces {
         let mut names = space.list("git/talk/").unwrap_or_default();
         names.sort();
@@ -121,7 +124,7 @@ pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), V
             if owner == *writer || !commonty_git_core::name::repo_ok(r.as_bytes()) || r != commonty_git_core::name::repo_key(r) {
                 continue;
             }
-            out.entry((owner, r.to_string())).or_default().push((*writer, id.to_string()));
+            out.entry((owner, r.to_string())).or_default().push((*writer, id.to_string(), r.to_string()));
         }
     }
     out
@@ -174,7 +177,7 @@ pub fn intake(
     repo: &str,
     rid: &[u8; 16],
     own: &Arc<dyn PieceStore>,
-    others: &[(Key, String)],
+    others: &[Found],
     spaces: &BTreeMap<Key, Arc<dyn PieceStore>>,
     kept: &Arc<dyn PieceStore>,
     names_key: Option<&Key>,
@@ -197,7 +200,7 @@ pub fn intake(
     }
     // batches passed over, by writer and id: noted below
     let bad = format!("git/pub/{repo}/talk-bad/");
-    let mut listed: BTreeSet<(Key, String)> = others.iter().cloned().collect();
+    let mut listed: BTreeSet<(Key, String)> = others.iter().map(|(w, id, _)| (*w, id.clone())).collect();
     let owner_hash = hex(blake3::hash(&own.get(ACCOUNT).unwrap_or_default()).as_bytes());
     let owned: BTreeSet<String> = held.iter().map(|h| h.0.clone()).collect();
     // the owner's own: their space says who wrote them
@@ -291,7 +294,7 @@ pub fn intake(
         per.entry(*a).or_default().1 += 1;
     }
     let mut have: BTreeSet<String> = held.iter().map(|h| h.0.clone()).collect();
-    for (writer, id) in sorted {
+    for (writer, id, under) in sorted {
         if have.contains(&id) {
             continue;
         }
@@ -306,7 +309,7 @@ pub fn intake(
         // every look counts toward the pass's share, taken or not
         e.0 += 1;
         let Some(space) = spaces.get(&writer) else { continue };
-        let name = format!("git/talk/{}/{repo}/talk/{id}", hex(owner));
+        let name = format!("git/talk/{}/{under}/talk/{id}", hex(owner));
         let Some(b) = get_checked(space.as_ref(), &name, &id) else {
             mark(&writer, &id, &hash, &mut marks_of);
             continue;

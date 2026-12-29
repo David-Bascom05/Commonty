@@ -19,24 +19,11 @@ pub struct Read {
 /// The versions a reader does not see, and the older ones it sees instead
 #[derive(Clone, Default)]
 pub(super) struct Coming {
-    // not readable yet, and the deletions that belong to them
-    pub(super) away: BTreeSet<VersionId>,
     // not readable yet, or replaced by a version that is: all of those, since
     // one whose child is left out of the listing would be the newest there
     pub(super) unread: BTreeSet<VersionId>,
     // replaced only by versions on their way: still the reader's newest
     pub(super) still_newest: BTreeSet<VersionId>,
-}
-
-// where the file went that this deletion took from its old name: a rename
-// writes both at once, one after the other, with the same content (drive.rs)
-pub(super) fn moved_to<'a>(gone: &Version, by_id: &impl Fn(VersionId) -> Option<&'a Version>) -> Option<&'a Version> {
-    if !gone.deleted {
-        return None;
-    }
-    let was = by_id(gone.parent?)?;
-    by_id(VersionId { device: gone.id.device, seq: gone.id.seq.checked_add(1)? })
-        .filter(|to| !to.deleted && to.path != gone.path && to.content == was.content && to.size == was.size)
 }
 
 impl Client {
@@ -57,16 +44,11 @@ impl Client {
     // After the catalog took in another's: which versions are on their way
     pub(super) fn find_coming(&mut self) {
         let versions = &self.cat.index.versions;
-        let mut coming: BTreeSet<VersionId> = versions.iter().filter(|v| !self.arrived(v)).map(|v| v.id).collect();
+        let coming: BTreeSet<VersionId> = versions.iter().filter(|v| !self.arrived(v)).map(|v| v.id).collect();
         if coming.is_empty() {
             self.coming = Default::default();
             return;
         }
-        let by_id: BTreeMap<VersionId, &Version> = versions.iter().map(|v| (v.id, v)).collect();
-        // the old name of a file on its way under its new one goes only once
-        // that is there: until then the file is where it was
-        let left: Vec<VersionId> = versions.iter().filter(|v| moved_to(v, &|id| by_id.get(&id).copied()).is_some_and(|to| coming.contains(&to.id))).map(|v| v.id).collect();
-        coming.extend(left);
         let parent: BTreeMap<VersionId, VersionId> = versions.iter().filter_map(|v| v.parent.map(|p| (v.id, p))).collect();
         // every ancestor of a readable version is replaced by it
         let mut replaced = BTreeSet::new();
@@ -90,9 +72,9 @@ impl Client {
                 still_newest.insert(p);
             }
         }
-        let mut unread = coming.clone();
+        let mut unread = coming;
         unread.extend(replaced);
-        self.coming = Arc::new(Coming { away: coming, unread, still_newest });
+        self.coming = Arc::new(Coming { unread, still_newest });
     }
 
     /// Whether a newer version of the file at `path` is on its way from

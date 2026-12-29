@@ -65,38 +65,16 @@
       return v ? born(v, k.extensions?.credProps === true) : browser();
     };
 
-    // one to be offered under a field, for as long as the page is open: in our
-    // menu and in the browser's, whichever is pressed first. The page hears of
-    // ours only then
-    async function under(options, ask) {
-      const c = new AbortController(), signal = options.signal, end = () => c.abort(signal.reason);
-      signal?.addEventListener("abort", end, { once: true });
-      const ours = new Promise((done) => waiting.set(ask.n, (v) => { if (v) done(made(v)); }));
-      const browsers1 = browsers.call(this, { ...options, signal: c.signal });
-      tell({ ...ask, under: true });
-      try {
-        const v = await Promise.race([ours, browsers1]);
-        browsers1.catch(() => {});
-        c.abort();
-        return v;
-      } finally {
-        waiting.delete(ask.n);
-        signal?.removeEventListener("abort", end);
-        tell({ n: ask.n, stop: true });
-      }
-    }
-
     own.get = async function get(options) {
       const k = options?.publicKey, browser = () => browsers.call(this, options);
-      // without a question: the browser's
-      if (!k?.challenge || options.mediation === "silent" || k.extensions?.prf || k.extensions?.largeBlob) return browser();
+      // by itself under a field, or without a question: the browser's
+      if (!k?.challenge || options.mediation === "conditional" || options.mediation === "silent" || k.extensions?.prf || k.extensions?.largeBlob) return browser();
       if (options.signal?.aborted) return browser();
       let ask;
       try {
         ask = { n: ++n, rp: String(k.rpId ?? location.hostname), challenge: code(k.challenge), verify: k.userVerification === "required",
           allow: [...k.allowCredentials ?? []].filter((c) => c.type === "public-key").map((c) => code(c.id)) };
       } catch { return browser(); }
-      if (options.mediation === "conditional") return under.call(this, options, ask);
       const v = await answer(ask, options.signal);
       // also the browser's own way to say that the page has ended it
       return v ? made(v) : browser();

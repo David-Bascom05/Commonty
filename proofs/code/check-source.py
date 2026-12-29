@@ -15,7 +15,6 @@ CORES = (
     ("control-lean", "core/control/core/src"),
     ("updates-lean", "core/updates/core/src"),
     ("ci-lean", "core/ci/core/src"),
-    ("records-lean", "core/records/rules/src"),
 )
 
 

@@ -207,24 +207,6 @@ fn file_name(item: &str, att: &str) -> String {
     format!("files/{item}/{att}")
 }
 
-/// The entry and the attachment a file of `files/` belongs to; None for a
-/// Send's, and for what is no attachment
-pub fn attachment_of(name: &str) -> Option<(&str, &str)> {
-    let (item, att) = name.strip_prefix("files/")?.split_once('/')?;
-    (valid_id(item) && valid_attachment_id(att)).then_some((item, att))
-}
-
-/// Whether an entry's file, read from storage, names the attachment; None
-/// when it cannot be read as an entry, which then has to count as naming it
-pub fn names(entry: &[u8], att: &str) -> Option<bool> {
-    let r: Value = serde_json::from_slice(entry).ok()?;
-    match r.as_object()?.get(crate::cipher::ATTACHMENTS) {
-        None | Some(Value::Null) => Some(false),
-        Some(Value::Array(all)) => Some(all.iter().any(|a| a["id"] == att)),
-        Some(_) => None,
-    }
-}
-
 /// 32 lowercase hex characters, as this server makes them
 pub fn valid_attachment_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -391,6 +373,12 @@ impl Vault {
         true
     }
 
+    // whether another version of `item` still names its file `att`
+    fn named_by_a_copy(&self, item: &str, att: &str) -> bool {
+        let of = format!("items/{item}.json");
+        self.copies.values().any(|c| c.of == of && attachments(&c.record).iter().any(|a| a["id"] == att))
+    }
+
     fn touch(&mut self) -> i64 {
         // strictly later than before, so an app that missed a change sees it
         self.revision = now_ms().max(self.revision + 1);
@@ -484,8 +472,7 @@ impl Vault {
 
     /// Gone: the file is deleted (storage keeps its history under its
     /// retention). Only the version that was read: one changed since on another
-    /// device stays, and is read again. Its attachments' files stay for now:
-    /// another device may still name them (`unnamed`)
+    /// device stays, and is read again
     pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
         if let Some(c) = self.copies.get(id) {
             // a conflict copy deleted from an app: the copy goes, the item stays
@@ -498,9 +485,7 @@ impl Vault {
             self.touch();
             return Ok(());
         }
-        if !self.items.contains_key(id) {
-            return Err(VaultError::NotFound);
-        }
+        let Some(gone) = self.items.get(id).cloned() else { return Err(VaultError::NotFound) };
         let name = format!("items/{id}.json");
         let gone_now = match self.versions.get(id) {
             Some(v) => store.delete_version(&name, v),
@@ -512,6 +497,13 @@ impl Vault {
         }
         self.items.remove(id);
         self.versions.remove(id);
+        // its files with it (storage keeps its history under its retention)
+        for a in attachments(&gone) {
+            // but those a copy that stays still names
+            if let Some(att) = a["id"].as_str().filter(|att| !self.named_by_a_copy(id, att)) {
+                let _ = store.delete(&file_name(id, att));
+            }
+        }
         self.touch();
         Ok(())
     }
@@ -579,7 +571,7 @@ impl Vault {
         Some((a["fileName"].as_str().unwrap_or_default().to_string(), a["size"].as_u64().unwrap_or(0)))
     }
 
-    /// An attachment taken off its record. The file stays for now, as in `purge`
+    /// An attachment taken off: the record first, then the file
     pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError> {
         if self.copies.contains_key(item) {
             return Err(VaultError::Conflict);
@@ -591,7 +583,11 @@ impl Vault {
         }
         let rest: Vec<Value> = list.into_iter().filter(|a| a["id"] != att).collect();
         r[crate::cipher::ATTACHMENTS] = if rest.is_empty() { Value::Null } else { Value::Array(rest) };
-        self.save_item(store, r)
+        let saved = self.save_item(store, r)?;
+        if !self.named_by_a_copy(item, att) {
+            let _ = store.delete(&file_name(item, att));
+        }
+        Ok(saved)
     }
 
     /// An attachment's name and its plain bytes
