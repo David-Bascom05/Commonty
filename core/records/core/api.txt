@@ -320,6 +320,7 @@ crate::view: impl<S: Seal + Sync> View<S> :: pub fn open(image: impl Image + 'st
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn search(&self, table: &str, text: &str) -> Vec<RecordId>
 crate::view: pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8>
+crate::view: pub fn origin(was: &[u8], from: u64) -> [u8; 16]
 crate::view: pub fn record(cells: &Cells, table: &str, id: &RecordId) -> Option<Record>
 crate::view: pub struct View<S: Seal>
 crate::view: pub trait Image: Send + Sync

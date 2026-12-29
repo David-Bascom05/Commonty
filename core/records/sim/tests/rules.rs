@@ -644,6 +644,36 @@ fn nobody_writes_what_another_counted_before_it_joined_again() {
     assert_eq!(held.last().unwrap().bytes, 7u64.to_le_bytes());
 }
 
+/// What a device made again of a count, in a later log, adds nothing where the
+/// log it was counted in counts after all: its last change is the same. But a
+/// part of anything else, or of what is not here, does
+#[test]
+fn a_count_made_again_counts_once_beside_the_first() {
+    let shows = |ops: Vec<(LogId, Vec<u8>, u64, u64)>| {
+        let acc = access(&[A, B, C]);
+        let mut to = device(C, &acc);
+        for log in [A, B] {
+            let mut d = device(log, &acc);
+            for (_, member, n, time) in ops.iter().filter(|o| o.0 == log) {
+                let mut op = set("t", R, "plays", Kind::Counter, member, Some(&n.to_le_bytes()));
+                op.time = *time;
+                d.write_again(vec![op]).unwrap();
+            }
+            give(&d, &mut to);
+        }
+        let record = commonty_records::view::record(to.cells(), "t", &R).unwrap();
+        u64::from_le_bytes(record["plays"][..].try_into().unwrap())
+    };
+    let part = |was: &[u8], from: u64| [&B[..], &commonty_records::view::origin(was, from)].concat();
+    let first = (A, A.to_vec(), 5, 1000);
+    assert_eq!(shows(vec![first.clone(), (B, part(&A, 0), 5, 1000)]), 5, "all of it");
+    assert_eq!(shows(vec![(A, A.to_vec(), 3, 900), first.clone(), (B, part(&A, 1), 2, 1000)]), 5, "from its second batch on");
+    assert_eq!(shows(vec![(B, part(&A, 0), 5, 1000)]), 5, "the first is not here");
+    assert_eq!(shows(vec![first.clone(), (B, part(&A, 1), 2, 1100)]), 7, "counted later than what is here");
+    assert_eq!(shows(vec![first.clone(), (B, part(&H, 0), 5, 1000)]), 10, "of another, in the same moment");
+    assert_eq!(shows(vec![first, (B, B.to_vec(), 5, 1000)]), 10, "counted by another, in the same moment");
+}
+
 /// A device agreed to a checkpoint, and then a log under it forked: until the
 /// fork is dealt with it cannot say so again, and does not write for that at
 /// every sync

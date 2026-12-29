@@ -45,12 +45,35 @@ fn shape<'a>(cells: impl Iterator<Item = (&'a Key, &'a [Value])> + Clone) -> Opt
             out.entry(key.field.to_string()).or_default().extend(w.0);
         } else if key.kind != Kind::Counter {
             out.insert(key.field.to_string(), value.bytes.clone());
-        } else {
+        } else if !counted_elsewhere(cells.clone(), key, value) {
             let sum = out.get(&*key.field).map_or(0, |b| number(b)).wrapping_add(number(&value.bytes));
             out.insert(key.field.to_string(), sum.to_le_bytes().to_vec());
         }
     }
     (!out.is_empty() && !crate::state::marks_deleted(cells)).then_some(out)
+}
+
+/// What tells where a part of a counter that was made again came from: the one
+/// it was counted as, from which batch of that log on
+pub fn origin(was: &[u8], from: u64) -> [u8; 16] {
+    let mut out = [0; 16];
+    out.copy_from_slice(&crate::hash(&[&b"made again"[..], &from.to_le_bytes(), was].concat())[..16]);
+    out
+}
+
+/// Whether what `key` holds was made again from a count that holds it itself:
+/// the log it was written in counts after all, or a checkpoint counted it there.
+/// Its last change is the same then. Nothing need be written for that, which
+/// a log closed since could not
+fn counted_elsewhere<'a>(cells: impl Iterator<Item = (&'a Key, &'a [Value])>, key: &Key, value: &Value) -> bool {
+    let Some(from) = key.member.get(16..32) else { return false };
+    let mut others = cells.filter(|(k, _)| k.kind == key.kind && k.field == key.field && k.member != key.member);
+    others.any(|(k, v)| {
+        let Some(there) = v.last().filter(|v| v.time == value.time && number(&v.bytes) >= number(&value.bytes)) else { return false };
+        // made again twice from the same: one of them counts
+        k.member.get(16..32) == Some(from) && (number(&there.bytes), &k.member) > (number(&value.bytes), &key.member)
+            || k.member.len() == 16 && (0..=there.at.n).any(|n| origin(&k.member, n) == from)
+    })
 }
 
 fn number(b: &[u8]) -> u64 {

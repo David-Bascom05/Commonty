@@ -135,7 +135,7 @@ does not know a field still merges it and passes it on byte for byte.
 | both | a write replaces the values its writer saw; the rest are all kept | passwords |
 | newest | as *both*, shown by the writer's time, then stamp | watch position, "last used" |
 | member | a set member is its own cell; adding beats a removal that had not seen it | labels, collections |
-| counter | each writer keeps its own running total, under a name that begins with its log's (any other is not counted), and what it must add again after coming back with a new log stands beside that as a part of its own; the value is the sum of all | plays |
+| counter | each writer keeps its own running total, under a name that begins with its log's (any other is not counted), and what it must add again after coming back with a new log stands beside that as a part of its own; the value is the sum of all, but for a part made again from a count that holds the same last change itself | plays |
 
 *newest* reads the writer's clock only to choose what to show among values
 written apart. A write that saw a value replaces it, so a clock years ahead

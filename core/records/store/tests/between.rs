@@ -1093,6 +1093,7 @@ fn plays_count_once_over_long_histories_with_one_box() {
     for _ in 0..12 {
         found(19200499, &ONE_BOX);
     }
+    found(29200593, &ONE_BOX);
 }
 
 /// What a device wrote last on a page it shares stays with one box too

@@ -145,8 +145,8 @@ fn whole_or_aside(dir: &Path, keys: &Keys) -> Result<(), Error> {
 /// One made again before keeps the rest of its name, so that it can be told
 /// wherever it went, through logs too that no box ever heard of
 fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
-    let told = commonty_records::hash(&[&b"made again"[..], &from.to_le_bytes(), was].concat());
-    let origin = was.get(new.len()..).filter(|rest| rest.len() == 16).unwrap_or(&told[..16]);
+    let told = commonty_records::view::origin(was, from);
+    let origin = was.get(new.len()..).filter(|rest| rest.len() == 16).unwrap_or(&told);
     [&new[..], origin].concat()
 }
 
