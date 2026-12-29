@@ -742,6 +742,15 @@ fn what_was_written_between_two_times_put_back_is_made_again() {
     found(84002434, &[("BETWEEN_KINDS", 0), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_BOXES", 1)]);
 }
 
+/// A batch of another self of this folder is missing: what counts of its plays is
+/// then not known, and adding them again could count them twice
+#[test]
+fn plays_of_another_self_with_a_batch_missing_are_not_added_blindly() {
+    for seed in [2000089, 2000142, 2000246, 2000385, 2000387] {
+        found(seed, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KINDS", 0)]);
+    }
+}
+
 fn env(name: &str, or: u64) -> u64 {
     if let Some(set) = SET.with(|s| s.borrow().iter().find(|x| x.0 == name).map(|x| x.1)) {
         return set;
