@@ -46,6 +46,32 @@ public abstract class Told extends BroadcastReceiver {
             }
             case "state":
                 return org.commonty.vpntrial.Net.state();
+            // a question passed on for a name that nobody but this asks for:
+            // where it is asked again at our own name server, it came back
+            case "passes": {
+                java.io.ByteArrayOutputStream q = new java.io.ByteArrayOutputStream();
+                q.write(new byte[] {7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0});
+                for (String l : with.split("[.]")) {
+                    q.write(l.length());
+                    q.write(l.getBytes(StandardCharsets.UTF_8));
+                }
+                q.write(new byte[] {0, 0, 1, 0, 1});
+                byte[] a = org.commonty.app.Names.ask(context, q.toByteArray());
+                Thread.sleep(500);
+                boolean found = a != null && (a[3] & 15) == 0 && a[7] > 0;
+                return (found ? "found" : "not found") + ", came back " + org.commonty.vpntrial.Net.asked.getOrDefault(with + ".", 0);
+            }
+            // each network's interface and its name servers
+            case "servers": {
+                android.net.ConnectivityManager m = context.getSystemService(android.net.ConnectivityManager.class);
+                StringBuilder all = new StringBuilder();
+                for (android.net.Network n : m.getAllNetworks()) {
+                    android.net.LinkProperties p = m.getLinkProperties(n);
+                    if (p == null) continue;
+                    for (InetAddress s : p.getDnsServers()) all.append(p.getInterfaceName()).append('=').append(s.getHostAddress()).append(' ');
+                }
+                return all.toString();
+            }
             case "name":
                 return InetAddress.getByName(with).getHostAddress();
             // <address or name>:<port>:<what is sent>

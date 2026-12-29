@@ -5,6 +5,20 @@
 }:
 let
   android = pkgs.callPackage ../app/android.nix { };
+  vpnTrial =
+    system: sdk: part:
+    pkgs.runCommand "commonty-android-vpn-${system}"
+      {
+        requiredSystemFeatures = [ "kvm" ];
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.openssl
+        ];
+      }
+      ''
+        bash ${./android/vpn.sh} ${android.vpnTrial}/vpn.apk ${sdk} ${./android/vpn.py} ${./android/emulator.sh} ${system} ${part}
+        touch $out
+      '';
   # a test is <area>/<name>.nix (the machines) and <area>/<name>.py (what
   # happens to them)
   # values the Nix side computed reach the script as one name, `nix`; tests
@@ -1113,16 +1127,9 @@ in
     touch $out
   '';
   # what Android does with a VPN like ours, by hand (tests/android/vpn.sh)
-  android-vpn-vm =
-    pkgs.runCommand "commonty-android-vpn"
-      {
-        requiredSystemFeatures = [ "kvm" ];
-        nativeBuildInputs = [ pkgs.python3 ];
-      }
-      ''
-        bash ${./android/vpn.sh} ${android.vpnTrial}/vpn.apk ${android.emulatorSdk} ${./android/vpn.py} ${./android/emulator.sh}
-        touch $out
-      '';
+  android-vpn-vm = vpnTrial "33" android.emulatorSdk "";
+  # its part on names, on the oldest Android the app runs on
+  android-9-names-vm = vpnTrial "28" android.oldSdk "names";
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator

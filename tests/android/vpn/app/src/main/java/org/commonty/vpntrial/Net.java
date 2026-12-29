@@ -10,6 +10,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
@@ -51,6 +52,8 @@ public class Net extends VpnService {
     private static final AtomicInteger looped = new AtomicInteger();
     // a question sent on, by its number: the packet it came in
     private static final Map<Integer, byte[]> waits = new ConcurrentHashMap<>();
+    // the names our name server was asked for, and how often each
+    static final Map<String, Integer> asked = new ConcurrentHashMap<>();
     private volatile ParcelFileDescriptor tun;
 
     static void keep(Context c, String with) throws IOException {
@@ -67,7 +70,7 @@ public class Net extends VpnService {
 
     static String state() {
         Net n = here;
-        return n == null ? "no service" : "always on " + n.isAlwaysOn() + ", blocks " + n.isLockdownEnabled() + ", under " + under + ", came back in " + looped.get();
+        return n == null ? "no service" : (Build.VERSION.SDK_INT < 29 ? "" : "always on " + n.isAlwaysOn() + ", blocks " + n.isLockdownEnabled() + ", ") + "under " + under + ", came back in " + looped.get();
     }
 
     @Override
@@ -81,7 +84,8 @@ public class Net extends VpnService {
         t.start();
         // the best there is that is no VPN, and each that takes its place
         NetworkRequest beside = new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
-        getSystemService(ConnectivityManager.class).registerBestMatchingNetworkCallback(beside, new ConnectivityManager.NetworkCallback() {
+        ConnectivityManager m2 = getSystemService(ConnectivityManager.class);
+        ConnectivityManager.NetworkCallback told = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network n) {
                 under = n;
@@ -94,7 +98,9 @@ public class Net extends VpnService {
                 if (n.equals(under)) under = null;
                 Log.i(TAG, "lost " + n);
             }
-        }, new Handler(t.getLooper()));
+        };
+        if (Build.VERSION.SDK_INT >= 31) m2.registerBestMatchingNetworkCallback(beside, told, new Handler(t.getLooper()));
+        else m2.requestNetwork(beside, told, new Handler(t.getLooper()));
     }
 
     // Android starts it with nothing after a restart: then as last told
@@ -189,6 +195,7 @@ public class Net extends VpnService {
         int i = 12;
         for (; q[i] != 0; i += 1 + q[i]) name.append(new String(q, i + 1, q[i], StandardCharsets.UTF_8)).append('.');
         int end = i + 5, type = at(q, i + 1);
+        asked.merge(name.toString(), 1, Integer::sum);
         boolean ours = name.toString().endsWith("internal."), known = name.toString().equals("desk.internal.");
         if (ours || is("names=ours")) {
             boolean here = known && type == 1;

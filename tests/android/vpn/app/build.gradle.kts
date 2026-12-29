@@ -8,7 +8,7 @@ android {
     namespace = "org.commonty.vpntrial"
     defaultConfig {
         applicationId = "org.commonty.vpntrial"
-        minSdk = 31
+        minSdk = 28
         targetSdk = 36
         versionCode = 1
         versionName = "1"

@@ -1,26 +1,37 @@
 # shellcheck shell=bash
 # What Android does with a VPN like ours, asked of an emulator before the code
 # that counts on it is written (docs/design/network-way-out.md, On a phone).
-# It answers questions and judges none: it fails only if it could not ask.
+# It answers questions and judges none but those on names, which the app's own
+# code answers (Names.java); else it fails only if it could not ask.
 # Everything it asks is on this machine (vpn.py).
-#   vpn.sh <apk> <sdk> <vpn.py> <emulator.sh>   (tests/default.nix, android-vpn-vm)
+#   vpn.sh <apk> <sdk> <vpn.py> <emulator.sh> <Android's number> [names]
+# with `names` that part alone (tests/default.nix, android-vpn-vm, android-9-names-vm)
 set -euo pipefail
 apk=$1
 # shellcheck disable=SC2034 # emulator.sh's
 sdk=$2/libexec/android-sdk
 at=$TMPDIR/world
 mkdir -p "$at"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=trial -keyout "$at/key" -out "$at/cert" 2> /dev/null
+cat "$at/key" "$at/cert" > "$at/key.pem"
 # shellcheck disable=SC1090
 . "$4"
 own=org.commonty.vpntrial
 python3 "$3" "$at" > "$at/log" 2>&1 &
 world=$!
 
-emulator android-33/google_apis/x86_64 720 1280 320
+emulator "android-$5/google_apis/x86_64" 720 1280 320
 # shellcheck disable=SC2154 # emu: emulator.sh's
 trap 'kill $world $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
 
 answer() { say "answer: $1: ${2:-nothing}"; }
+wrong=0
+# what must be so: `$2` is `$3`
+must() { answer "$1" "$2"; [ "$2" = "$3" ] || { wrong=$((wrong + 1)); say "WRONG: $1: not \"$3\""; }; }
+over() {
+  if [ "$wrong" != 0 ]; then say "$wrong answers on names are wrong"; return 1; fi
+  say "all was asked"
+}
 # no answer of the phone's may hold the others up
 phone() { timeout 60 "$adb" shell "$@" 2>&1 < /dev/null | tr -d '\r' || true; }
 root() { phone "su 0 sh -c '$1'"; }
@@ -49,6 +60,24 @@ names() {
   answer "$1, a program" "$n of 3 found$by; asked at:$all"
   answer "$1, the app itself" "$app"
 }
+# three names each, asked by any program and by the service that passes them on:
+# all found, asked at `$2` alone, and none asked again at our own name server
+passes() {
+  local n=0 all='' to
+  for _ in 1 2 3; do
+    fresh
+    [[ $(phone "ping -c1 -W3 $name" | head -1) == PING*\(93.* ]] && n=$((n + 1))
+    all+=$(sed -n "s/ name $name\$//p" "$at/heard")$'\n'
+  done
+  must "$1: found by a program" "$n of 3" "3 of 3"
+  for _ in 1 2 3; do
+    fresh
+    must "$1: passed on" "$(tell Net passes "$name")" "found, came back 0"
+    all+=$(sed -n "s/ name $name\$//p" "$at/heard")$'\n'
+  done
+  to=$(sort -u <<< "$all" | tr -s '\n' ' ')
+  must "$1: asked at" "${to# }" "$2 "
+}
 pings() { local r; r=$(phone "ping -c1 -W3 $1"); if [[ $r == *" 0% packet loss"* ]]; then echo yes; else echo no; fi; }
 ways() {
   answer "$1: the service to its box" "$(tell Net udp 81.2.69.142:7482:!hello)"
@@ -73,9 +102,10 @@ up() { [[ $(phone 'ip -o link') == *tun[0-9]* ]]; }
 
 # the phone's own network leads to vpn.py: names, the site, the box, the relay.
 # Only what leaves by a real interface, so what goes into the VPN is untouched
+own_servers=()
 leads() {
   local to
-  for to in "udp -d 10.0.2.3 --dport 53 :5353" "udp --dport 53 :5354" "udp -d 93.184.215.14 --dport 9009 :9009" "tcp -d 93.184.215.14 --dport 80 :8081" "udp -d 81.2.69.142 --dport 7482 :7482" "tcp -d 81.2.69.143 --dport 443 :8443"; do
+  for to in "${own_servers[@]}" "udp -o wlan0 --dport 53 :5354" "udp --dport 53 :5355" "udp -d 93.184.215.14 --dport 9009 :9009" "tcp -d 93.184.215.14 --dport 80 :8081" "udp -d 81.2.69.142 --dport 7482 :7482" "tcp -d 81.2.69.143 --dport 443 :8443"; do
     root "iptables -w -t nat -A trial -p ${to% :*} -j DNAT --to-destination 10.0.2.2:${to##*:}"
   done
 }
@@ -83,7 +113,7 @@ rules() {
   root "iptables -w -t nat -N trial; iptables -w -t nat -F trial; iptables -w -t nat -A trial -o lo -j RETURN; iptables -w -t nat -A trial -o tun+ -j RETURN; iptables -w -t nat -I OUTPUT -j trial"
   leads
   # the emulator's name server by IPv6 is nobody here
-  root "ip6tables -w -I OUTPUT ! -o tun+ -p udp --dport 53 -j REJECT"
+  root "ip6tables -w -I OUTPUT ! -o tun+ -p udp --dport 53 -j REJECT; ip6tables -w -I OUTPUT ! -o tun+ -p tcp --dport 853 -j REJECT"
 }
 settle() {
   most=600 until_ok "the emulator booting" booted
@@ -99,7 +129,14 @@ settle
 install "$apk"
 allowed() { phone "appops set $own ACTIVATE_VPN allow" >&2; }
 allowed
-say "the phone's networks: $(phone 'ip -o -4 addr' | awk '{ print $2, $4 }' | tr '\n' ' ')"
+own_dns=$(tell Net servers)
+for to in $own_dns; do
+  [[ $to != wlan0=*:* && $to == wlan0=* ]] || continue
+  own_servers+=("udp -o wlan0 -d ${to#*=} --dport 53 :5353" "tcp -o wlan0 -d ${to#*=} --dport 853 :8853")
+done
+[ "${#own_servers[@]}" -gt 0 ] || { say "it could not be asked: the Wi-Fi has no name server: $own_dns"; exit 1; }
+rules
+say "name servers: $own_dns; the phone's networks: $(phone 'ip -o -4 addr' | awk '{ print $2, $4 }' | tr '\n' ' ')"
 
 # the phone's Wi-Fi away, and back: a command may be lost, so it is looked at
 # and told again. Nothing after this says anything without it
@@ -175,7 +212,7 @@ names "names without a VPN"
 long() { nth=$((nth + 1)); answer "$1" "$(tell App name "long$nth.site.test")"; }
 long "a long answer without a VPN"
 # what a sign-in page is like with no VPN at all
-hotel "no VPN"
+[ "${6:-}" = names ] || hotel "no VPN"
 
 say "1. names while the own network is on"
 make "names=ours"
@@ -184,8 +221,57 @@ answer "our name server is asked and answers its own" "$(phone "ping -c1 -W1 des
 names "names, our server refusing the others (as built)"
 make "names=pass bound=1"
 names "names, our server passing the others on"
+passes "the own network alone" direct
+make "names=pass"
+passes "the own network alone, the service not bound" direct
+make "names=pass bound=1"
 long "a long answer passed on"
 answer "and our own still" "$(phone "ping -c1 -W1 desk.internal" | head -1); asked elsewhere: $(count 'name .*internal')"
+
+# a hotspot: Android counts what goes over it, as over the carrier's network,
+# which is there beside it
+beside() { tell Net servers | tr ' ' '\n' | grep -qvE '^($|wlan|tun)'; }
+root "settings put global mobile_data_always_on 1"
+phone "svc data enable" > /dev/null
+phone "cmd netpolicy set metered-network AndroidWifi true; cmd netpolicy set metered-network \\\"AndroidWifi\\\" true" >&2
+if most=60 until_ok "the carrier's network beside the Wi-Fi" beside; then
+  say "both: $(tell Net servers)"
+  phone "dumpsys connectivity" | grep -E 'NetworkAgentInfo' | grep -oE 'ni\{[A-Z]+|Transports: [A-Z]+|Capabilities: [A-Z_&]+' | tr '\n' ' ' >&2
+  # the first told of a network is the carrier's, where the Wi-Fi came later
+  wifi_off; sleep 5
+  passes "the Wi-Fi away" carrier
+  wifi_on
+  passes "a metered Wi-Fi beside the carrier's network" direct
+else
+  wrong=$((wrong + 1)); say "it could not be asked: this emulator has no carrier's network"
+  phone "ip -o addr; dumpsys telephony.registry | grep -m3 -i mDataConnectionState" >&2
+fi
+phone "cmd netpolicy set metered-network AndroidWifi undefined" > /dev/null
+root "settings put global mobile_data_always_on 0"
+
+# "Private DNS": the Wi-Fi's own server can do it, as Android finds out itself
+root "settings put global private_dns_mode opportunistic"
+is_sealed() { fresh; tell Net passes "$name" > /dev/null; grep -q "^sealed name $name$" "$at/heard"; }
+if most=60 until_ok "names asked encrypted" is_sealed; then
+  passes "Private DNS, automatic" sealed
+else
+  wrong=$((wrong + 1)); say "WRONG: names go unencrypted where the phone asks encrypted: $(grep -c gstatic "$at/heard") times tried"
+fi
+# a provider the person named, which is not there: then no name, and not in the open
+root "settings put global private_dns_specifier dot.provider.test; settings put global private_dns_mode hostname"
+sleep 8
+fresh; provided=$(tell Net passes "$name")
+must "Private DNS, a provider that is not there" "${provided:-not found, came back 0}" "not found, came back 0"
+must "that name asked in the open" "$(count " name $name")" 0
+root "settings put global private_dns_mode off; settings delete global private_dns_specifier"
+sleep 5
+if [ "${6:-}" = names ]; then
+  wifi_off; sleep 3; wifi_on
+  passes "another network" direct
+  over
+  exit
+fi
+
 make "names=none"
 names "names, no server of ours given"
 
@@ -201,6 +287,7 @@ say "3. everything through home"
 answer "a ping by IPv4" "$(pings 93.184.215.14)"
 answer "a ping by IPv6" "$(phone "ping6 -c2 -W3 2606:2800::14" | tr '\n' ' '); at home $(count "^home ping 2606")"
 names "names through home"
+fresh; must "everything through home, a question for the phone's network" "$(tell Net passes "$name")" "found, came back 0"
 root "timeout 40 tcpdump -i any -nn -q -l not port 5555 > /data/local/tmp/seen 2>&1 &"
 $adb shell am start -a android.intent.action.VIEW -d http://n0.site.test/ > /dev/null 2>&1 || true
 ways "recorded"
@@ -223,6 +310,7 @@ sleep 3
 names "no network at all, the own network alone: names"
 wifi_on
 names "Wi-Fi back once more, the own network alone: names"
+passes "another network" direct
 make "names=pass all=1 bound=1"
 
 say "5. one interface in the place of another"
@@ -273,6 +361,7 @@ gapless "blocking" blockgap
 make "names=pass bound=1"
 ways "blocking, the own networks alone"
 names "blocking, the own networks alone: names"
+fresh; must "blocking: passed on" "$(tell Net passes "$name")" "found, came back 0"
 
 answer "set back" "$(tell App always off)"
 allowed
@@ -302,4 +391,4 @@ make "names=pass all=1 bound=1"
 hotel "not blocking"
 
 grep '^wrong' "$at/heard" | sort | uniq -c >&2 || true
-say "all was asked"
+over

@@ -2,9 +2,10 @@
 # site, a relay and a made-up box at a home. Each writes down who asked it for
 # what. While <folder>/off is there the box says nothing, and while
 # <folder>/portal is there the Wi-Fi wants to be signed in to.
-# A name asked at the Wi-Fi's own server is `direct`, at any other `strange`.
-#   vpn.py <folder>
-import os, socket, struct, sys, threading
+# A name asked at the Wi-Fi's own server is `direct`, at any other `strange`, by
+# another way than the Wi-Fi `carrier`, and encrypted at the Wi-Fi's own `sealed`.
+#   vpn.py <folder>   (which has key.pem, for the encrypted ones)
+import os, socket, ssl, struct, sys, threading
 
 AT = sys.argv[1]
 SITE, RELAY = "93.184.215.14", "81.2.69.143"
@@ -27,6 +28,9 @@ def named(q, who):
         i += 1 + q[i]
     name, kind = ".".join(name).lower(), struct.unpack("!H", q[i + 1:i + 3])[0]
     heard(who, f"name {name}")
+    if name.endswith(".metric.gstatic.com") and kind == 28:
+        # what Android asks to see whether a server can do it encrypted
+        return q[:2] + b"\x81\x80\0\1\0\1\0\0\0\0" + q[12:i + 5] + b"\xc0\x0c\0\x1c\0\1\0\0\0\1\0\x10" + socket.inet_pton(socket.AF_INET6, "2606:2800::14")
     known = name.endswith(".site.test")
     a = q[:2] + b"\x81" + (b"\x80" if known else b"\x83") + b"\0\1" + (b"\0\1" if known and kind == 1 else b"\0\0") + b"\0\0\0\0" + q[12:i + 5]
     if known and kind == 1:
@@ -114,6 +118,27 @@ def one(c, does):
         pass
 
 
+def sealed(port):
+    how = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    how.load_cert_chain(f"{AT}/key.pem")
+    s = socket.create_server(("127.0.0.1", port))
+    while True:
+        c, _ = s.accept()
+        threading.Thread(target=asked, args=(how, c), daemon=True).start()
+
+
+def asked(how, c):
+    try:
+        with c:
+            c.settimeout(30)
+            with how.wrap_socket(c, server_side=True) as c, c.makefile("rb") as f:
+                while n := f.read(2):
+                    a = named(f.read(int.from_bytes(n, "big")), "sealed")
+                    c.sendall(len(a).to_bytes(2, "big") + a)
+    except (OSError, IndexError, struct.error) as e:
+        heard("wrong", f"sealed {e!r}")
+
+
 def page(b):
     path, *_ = (b.decode(errors="replace").split() + ["", ""])[1:]
     host = next((line[5:].strip() for line in b.decode(errors="replace").splitlines() if line.lower().startswith("host:")), "")
@@ -131,6 +156,6 @@ def relay(_):
     return b"the relay"
 
 
-for f, a in ((udp, (5353, lambda q: named(q, "direct"))), (udp, (5354, lambda q: named(q, "strange"))), (udp, (7482, box)), (udp, (9009, site)), (tcp, (8081, page)), (tcp, (8443, relay))):
+for f, a in ((udp, (5353, lambda q: named(q, "direct"))), (udp, (5354, lambda q: named(q, "strange"))), (udp, (5355, lambda q: named(q, "carrier"))), (sealed, (8853,)), (udp, (7482, box)), (udp, (9009, site)), (tcp, (8081, page)), (tcp, (8443, relay))):
     threading.Thread(target=f, args=a).start()
 print("there", flush=True)
