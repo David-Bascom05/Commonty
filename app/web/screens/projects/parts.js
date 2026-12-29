@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
+import { shortDate } from "./symbols.js";
 import { writingIn } from "./written.js";
 
 // a small action in a row or a bar
@@ -76,6 +77,22 @@ export function drawIdle(root, draw) {
   if (waiting.get(root) === at) return;
   waiting.set(root, at);
   at.addEventListener("blur", later, { once: true });
+}
+
+// how long a team's cycles are
+export const CYCLE_LENGTHS = [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]];
+
+// A day as a symbol that asks for another. `ask`: projects.js's askDay; `word`:
+// what stands before the day, where nothing beside it says what it is
+export function dayChoice(label, value, ask, on, { disabled = false, word = "" } = {}) {
+  const b = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", disabled, dataset: { choice: label }, onclick: () => ask(value, (d) => { if (d) { show(d); on(d); } }, label) }); // as every symbol of Projects (symbols.js)
+  const show = (d) => {
+    value = d;
+    b.ariaLabel = b.title = `${label}: ${d ? shortDate(d) : "none"}`;
+    b.replaceChildren(icon("calendar", 16), el("span", { className: "w", text: d ? word + shortDate(d) : "Pick a day" }));
+  };
+  show(value);
+  return b;
 }
 
 // One of a few, as a symbol that opens its list. `options`: [value, words,

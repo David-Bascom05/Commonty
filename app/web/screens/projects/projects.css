@@ -63,6 +63,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-broken { margin: var(--s4); }
 .pj-none { padding: var(--s10); text-align: center; color: var(--ink-5); }
 .pj-first { max-width: 520px; margin: 12vh auto; text-align: center; display: flex; flex-direction: column; gap: var(--s3); align-items: center; }
+.pj-first .pj-create-syms { justify-content: center; }
 .pj-first h2 { color: var(--navy); }
 .pj-first p { color: var(--ink-4); margin: 0; }
 
@@ -390,6 +391,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   /* the window scrolls it here: a bar of its own, left from a wider window,
      would take room for a moment and set everything in it twice */
   .pj-main { overflow-y: hidden; }
+  /* no team yet: the first is offered above the menu */
+  .pj-page:has(.pj-start) { display: flex; flex-direction: column; } .pj-page:has(.pj-start) > .pj-main { order: -1; } .pj-start { margin: var(--s8) auto; }
   /* one at a time: a page, or the menu of them */
   .pj-page.alone:not(.menu) > .pj-nav, .pj-page.menu > .pj-main, .pj-page.menu > .pj-picked { display: none; }
   .pj-nav { border-right: 0; padding: var(--s2) var(--s3) 84px; background: var(--paper); }
