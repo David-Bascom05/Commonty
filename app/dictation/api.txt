@@ -4,6 +4,7 @@ crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn layou
 crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn press_main() -> i32
 crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub mod gnome
 crate: impl DictationExt for Device
+crate: impl Drop for Watched
 crate: impl Fetch for Source
 crate: impl Files for Own<'_>
 crate: impl OfSitting for Live
