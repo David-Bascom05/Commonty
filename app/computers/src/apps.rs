@@ -76,6 +76,11 @@ fn plain(s: &str, more: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c))
 }
 
+/// Whether a setting ends in a word made on the computer
+fn made(v: &str) -> bool {
+    ["@password", "@key"].iter().any(|w| v.strip_suffix(w).is_some_and(|before| before.is_empty() || before.ends_with(' ') && plain(before, "- ")))
+}
+
 impl Recipe {
     /// Nothing in it can mean more to a shell or a unit than its own words
     pub fn check(&self) -> Result<(), String> {
@@ -98,7 +103,7 @@ impl Recipe {
             if !c.keeps.iter().all(|(k, at)| folders.insert(k) && plain(k, "-") && at.starts_with('/') && !at.contains("..") && plain(at, "-._/")) {
                 return no("a folder");
             }
-            if !c.env.iter().all(|(k, v)| plain(k, "_") && (["@password", "@key"].contains(&v.as_str()) || plain(v, "-._/:, '$[]();") && !v.contains("$("))) {
+            if !c.env.iter().all(|(k, v)| plain(k, "_") && (made(v) || plain(v, "-._/:, '$[]();") && !v.contains("$("))) {
                 return no("a setting");
             }
             if c.up.is_empty() || !c.up.iter().chain(&c.command).all(|w| plain(w, "-._/:=,")) {
@@ -109,7 +114,7 @@ impl Recipe {
     }
 
     fn password(&self) -> bool {
-        self.containers.iter().any(|c| c.env.values().any(|v| v == "@password"))
+        self.containers.iter().any(|c| c.env.values().any(|v| v.ends_with("@password")))
     }
 
     fn local(&self, c: &Container) -> String {
@@ -143,10 +148,10 @@ impl Recipe {
         for (k, at) in &c.keeps {
             u += &format!("Volume=%h/apps/{id}/{k}:{at}:Z\n");
         }
-        for (k, v) in c.env.iter().filter(|(_, v)| !v.starts_with('@')) {
+        for (k, v) in c.env.iter().filter(|(_, v)| !made(v)) {
             u += &format!("Environment=\"{k}={v}\"\n");
         }
-        if c.env.values().any(|v| v.starts_with('@')) {
+        if c.env.values().any(|v| made(v)) {
             u += &format!("EnvironmentFile=%h/.config/commonty-apps/{id}/env-{}\n", c.name);
         }
         if !c.command.is_empty() {
@@ -165,7 +170,7 @@ impl Recipe {
         let units: Vec<String> = (0..self.containers.len()).map(|n| format!("### commonty-{}-{}.container\n{}", self.id, self.containers[n].name, self.unit(n))).collect();
         format!("rev={} series={} opens={}\nimages={}\nenvs={}\nkeeps={}\nups={}\nunits={}\n", self.rev, self.series, self.opens,
             lines(&|c| vec![format!("{} {} {}", self.local(c), c.image, c.from.join(" "))]),
-            lines(&|c| c.env.iter().filter(|(_, v)| v.starts_with('@')).map(|(k, v)| format!("{} {k} {v}", c.name)).collect()),
+            lines(&|c| c.env.iter().filter(|(_, v)| made(v)).map(|(k, v)| format!("{} {k} {v}", c.name)).collect()),
             lines(&|c| c.keeps.keys().cloned().collect()),
             lines(&|c| vec![format!("{}\t{}", c.name, c.up.join(" "))]),
             quoted(units.join("").trim_end()))

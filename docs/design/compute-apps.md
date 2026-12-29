@@ -1,8 +1,8 @@
 # One-click apps on a computer
 
-A computer's page has **Apps** (designed 2026-12-29; built: PostgreSQL, Uptime
-Kuma and Paperless-ngx, the rest of the table to come): ten programs, each installed with one click, opened with one, updated and
-backed up without being asked. For computers of today, over their owner's own
+A computer's page has **Apps** (2026-12-29): programs installed with one click,
+opened with one, updated and backed up without being asked. Eight of the table
+are built; JupyterLab and Node-RED are to come. For computers of today, over their owner's own
 login, as the desktop is ([compute.md](compute.md)): no box release.
 
 ## The ten
@@ -47,7 +47,8 @@ computer fetches each from its maker, unchanged.
   for an address, which every computer of a box shares.
 - Data is in `/home`, in `apps/<name>`: in the daily backup, and kept by
   Reset. The images are on the system's disk, in a store beside whatever the
-  owner does with Podman; after a Reset the app fetches them again at its next
+  owner does with Podman (`rootless_storage_path`: without root Podman passes
+  over `graphroot`, and the images would be in `/home` and in every backup); after a Reset the app fetches them again at its next
   daily look.
 - It listens at `127.0.0.1` alone. **Open** is the present Open website or
   program; making one public is Sites' part, not this one's.
@@ -63,11 +64,18 @@ page has **Copy password**. The makers see a download from the box's address.
 What an app sends its maker by itself (a look for updates, usage counts) is
 switched off by the recipe where the app allows it, and named where not.
 
+## What they send by themselves
+
+Uptime Kuma asks its maker for the newest version, and WordPress asks
+wordpress.org and updates itself; neither can be told not to before it
+starts. Both have a switch in their own settings.
+
 ## How it is kept up to date
 
-1. A weekly job here looks for each app's newest release in its series and
-   proposes the new hashes as a PR, once the app came up with the data of the
-   one before in a test. A person merges it; a release of the app carries it.
+1. A weekly job (`.github/workflows/apps-newer.yml`, `apps_newer.py`) asks
+   Docker Hub for each image's hash and proposes the newer ones of the same
+   series as a draft PR. A person tries them with the data of the version
+   before, and merges it; a release of the app carries it.
 2. The owner's app sees at its daily look that a computer has an older hash.
    It stops that app, copies its folder, starts the new image, and waits until
    it is up. If it is not, the copy and the old image are put back, and the
@@ -85,7 +93,7 @@ is out, and a computer whose owner's app stays closed is not updated.
 
 1. The recipes, the installer and Valkey, on Ubuntu, Debian and Fedora; then
    the other nine.
-2. Updates with the way back (built); the weekly job.
+2. Updates with the way back and the weekly job (built).
 3. NixOS, once it is shown that Podman runs there without the owner's
    configuration being changed. Until then the page says it is not there yet.
 
@@ -93,9 +101,9 @@ Tests: each recipe installed on a real guest of each system, opened, written
 to, updated, broken on purpose and put back, restored from a backup, removed;
 no port open beyond the computer; two apps side by side; no room.
 
-## To decide
+## Decided (2026-12-29)
 
-- Podman from the system's packages: 4.9 on Ubuntu 24.04, 5.4 on Debian 13.
-  Recommended: yes, rather than Docker, whose service is root's.
-- The hashes in the app's release, or in a signed file of their own that is
-  read daily. Recommended: the release first; the file if fixes come too late.
+- Podman from the system's packages (4.9 on Ubuntu 24.04, 5.4 on Debian 13),
+  rather than Docker, whose service is root's.
+- The hashes are in the app's release. A signed file read daily is the way out
+  if fixes come too late.

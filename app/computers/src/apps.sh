@@ -160,10 +160,11 @@ done || exit 1
 touch "$me/words"
 printf "%s\n" "$envs" | while read -r c name of; do
   if [ -z "$name" ] || grep -qs "^$name=" "$me/env-$c"; then continue; fi
+  before=${of%@*} of=@${of##*@}
   # the same word is the same everywhere in one app
   v=$(sed -n "s/^$of=//p" "$me/words")
   if [ -z "$v" ]; then v=$(od -An -tx1 -N16 /dev/urandom | tr -d " \n"); echo "$of=$v" >>"$me/words"; fi
-  echo "$name=$v" >>"$me/env-$c"
+  echo "$name=$before$v" >>"$me/env-$c"
 done
 
 port=${had_port:-0}
