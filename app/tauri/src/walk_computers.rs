@@ -61,8 +61,48 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
-/// dev's apps, and how each is
-static APPS: Mutex<std::collections::BTreeMap<String, &'static str>> = Mutex::new(std::collections::BTreeMap::new());
+/// dev's apps: how each is, the version of its recipe, and what went wrong
+static APPS: Mutex<std::collections::BTreeMap<String, (&'static str, u32, &'static str)>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// What the computer says of them (app/computers/src/apps.sh, `state`)
+fn apps_said(w: &std::collections::BTreeMap<String, (&'static str, u32, &'static str)>) -> String {
+    let all = commonty_app_computers::apps::recipes().unwrap_or_default();
+    let of = |app: &str| all.iter().find(|r| r.id == app).map_or(("1", 1), |r| (r.series.as_str(), r.opens));
+    w.iter().fold("room 4096 3000 6000 20000 debian\n".to_string(), |s, (app, (state, rev, why))| s + &format!("{app} {state} {rev} {} {} {why}\n", of(app).0, of(app).1))
+}
+
+/// The app's own daily look at a computer with an old PostgreSQL, a FreshRSS
+/// whose next version does not start, and an Uptime Kuma a Reset took. Only
+/// ssh is made up: it says the above, and notes what it is asked to do.
+/// Whether the look asked for this many things
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn apps_day(first: bool, asks: usize) -> Result<(), String> {
+    const SSH: &str = r#"for s; do :; done
+case "$s" in *"set -- state"*) printf %s "$SAYS" ;; *) printf "%s\n" "$s" | sed -n "s/.*set -- \(install\|update\) \([a-z-]*\)$/\1 \2/p" >>"$ASKED" ;; esac"#;
+    let mut w = APPS.lock().unwrap_or_else(|e| e.into_inner());
+    if first {
+        w.extend([("postgres", ("running", 0, "")), ("freshrss", ("running", 0, "")), ("uptime-kuma", ("gone", 1, ""))].map(|(a, s)| (a.to_string(), s)));
+    }
+    let (says, asked) = (apps_said(&w), std::env::temp_dir().join(format!("commonty-walk-apps-{}", std::process::id())));
+    std::fs::write(&asked, "").map_err(|e| e.to_string())?;
+    let login = || {
+        let mut ssh = std::process::Command::new("sh");
+        ssh.args(["-c", SSH, "ssh"]).env("SAYS", &says).env("ASKED", &asked);
+        commonty_app_computers::keys::Login { ssh, user: "david", keys: &[], carry: &|_| {} }
+    };
+    let n = commonty_app_computers::apps::looked(&login)?;
+    let did = std::fs::read_to_string(&asked).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&asked);
+    if (n, did.lines().count()) != (asks, asks) {
+        return Err(format!("the daily look asked for {n}: {did}"));
+    }
+    for (what, app) in did.lines().filter_map(|l| l.split_once(' ')) {
+        if let Some(a) = w.get_mut(app) {
+            a.0 = if what == "update" { "updating" } else { "installing" };
+        }
+    }
+    Ok(())
+}
 
 /// the way to the one computer it reaches: since when, and what is open here
 static REACHED: Mutex<Option<std::collections::BTreeMap<u64, u64>>> = Mutex::new(None);
@@ -189,12 +229,15 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         // dev's apps: one there, one whose install fails once, the rest to install
         "apps" => {
             let mut w = APPS.lock().unwrap_or_else(|e| e.into_inner());
-            let said: String = w.iter_mut().map(|(app, state)| {
-                let line = format!("{app} {state} 1 1 5432 {}\n", if *state == "failed" { "E: no room" } else { "" });
-                if *state == "installing" { *state = "running"; }
-                line
-            }).collect();
-            commonty_app_computers::apps::shown(&format!("room 4096 3000 6000 20000 debian\n{said}"))
+            let v = commonty_app_computers::apps::shown(&apps_said(&w));
+            for (app, a) in w.iter_mut() {
+                match (a.0, app.as_str()) {
+                    ("updating", "freshrss") => *a = ("running", a.1, "the update did not start, and the version before is back"),
+                    ("installing" | "updating", _) => *a = ("running", 1, ""),
+                    _ => {}
+                }
+            }
+            v
         }
         what @ ("appInstall" | "appStop" | "appStart" | "appRemove") => {
             let mut w = APPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -204,7 +247,7 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                 return Ok(Value::Null);
             }
             let again = w.contains_key(app);
-            w.insert(app.into(), match what { "appStop" => "stopped", "appStart" => "running", _ if again => "installing", _ => "failed" });
+            w.insert(app.into(), match what { "appStop" => ("stopped", 1, ""), "appStart" => ("running", 1, ""), _ if again => ("installing", 0, ""), _ => ("failed", 0, "E: no room") });
             Ok(Value::Null)
         }
         "appPassword" => Ok(json!({ "password": "0".repeat(32) })),

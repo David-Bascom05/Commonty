@@ -1342,6 +1342,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["noTerminal"].as_bool() {
             crate::walk_computers::NO_TERMINAL.store(on, Ordering::SeqCst);
         }
+        // the daily look at a computer's apps, and how many things it is to ask for
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(asks) = value["appsDay"].as_u64() {
+            crate::walk_computers::apps_day(asks > 0, asks as usize)?;
+        }
         // the next change to a computer refused by the controller
         if let Some(on) = value["computerRefuses"].as_bool() {
             crate::walk_computers::REFUSES.store(on, Ordering::SeqCst);
@@ -3656,6 +3661,12 @@ fn desktop() -> Vec<Step> {
         s("ComputerAppsRunning", "", "=[...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('PostgreSQL'))?.textContent.includes('Copy address') && document.querySelector('.cp-apps h2')?.textContent === 'On build'"),
         s("ComputerAppsRemove", "[...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('PostgreSQL')).querySelector('c-iconbutton button').click(); setTimeout(() => __w.click('.c-menu button', 'Remove'), 200)", "=document.querySelector('.c-veil h2')?.textContent === 'Remove PostgreSQL?' && document.querySelector('.c-veil .note')?.textContent.includes('apps/postgres')"),
         s("ComputerAppsRemoved", "__w.click('.c-veil button', 'Remove')", "=document.querySelector('.cp-apps h2')?.textContent === 'To install'"),
+        // the daily look, with the page open and nothing clicked: two updates and
+        // one brought back after a Reset are shown, then how each ended, and the
+        // next day asks for none of it again
+        s("ComputerAppsDaily", "window.__day = null; __w.world({ appsDay: 3 }).then(() => { window.__day = 'ok'; }, (e) => { window.__day = String(e); })", "=window.__day === 'ok' && [...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('PostgreSQL'))?.textContent?.includes('Updating') && [...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('FreshRSS'))?.textContent?.includes('Updating') && [...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('Uptime Kuma'))?.textContent?.includes('Installing')"),
+        s("ComputerAppsDailyDone", "", "=[...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('PostgreSQL'))?.textContent?.includes('Copy address') && [...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('Uptime Kuma'))?.textContent?.includes('Open') && [...document.querySelectorAll('.cp-apps c-row')].find((r) => r.textContent.includes('FreshRSS'))?.textContent?.includes('the version before is back')"),
+        s("ComputerAppsNextDay", "window.__day = null; __w.world({ appsDay: 0 }).then(() => { window.__day = 'ok'; }, (e) => { window.__day = String(e); })", "=window.__day === 'ok' && !document.querySelector('.cp-apps [role=status]')"),
         s("ComputerAppsLeft", "__w.click('.cp-back button', 'build')", "=document.querySelector('.cp-one h1')?.textContent === 'build'"),
         // no terminal opened: said, never nothing
         s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal opened') && !document.querySelector('.cp-connect button').disabled"),

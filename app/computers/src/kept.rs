@@ -346,17 +346,21 @@ impl OfSitting for Apps {
 // a running computer's apps, brought up to date once a day (apps.rs)
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn apps_looked(live: &Live, id: &str) {
-    let at = now();
-    if live.sitting.memory(|a: &mut Apps| a.0.get(id).is_some_and(|was| at < was.saturating_add(86400))) != Some(false) {
-        return;
-    }
-    let looked = live.mine(id).and_then(|m| {
+    apps_day(live.sitting, id, now(), &|| {
+        let m = live.mine(id)?;
         let door = live.on()?.computer_door(id, &m.name)?;
         crate::apps::looked(&|| door.login())
     });
-    match looked {
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn apps_day(sitting: &Sitting, id: &str, at: u64, looked: &dyn Fn() -> Result<usize, String>) {
+    if sitting.memory(|a: &mut Apps| a.0.get(id).is_some_and(|was| at < was.saturating_add(86400))) != Some(false) {
+        return;
+    }
+    match looked() {
         // one that was not reached is looked at again at the next pass
-        Ok(_) => drop(live.sitting.memory(|a: &mut Apps| a.0.insert(id.into(), at))),
+        Ok(_) => drop(sitting.memory(|a: &mut Apps| a.0.insert(id.into(), at))),
         Err(e) => eprintln!("computers: the apps of {id}: {e}"),
     }
 }
@@ -429,6 +433,32 @@ pub fn tick(d: &Device, daily: bool) {
 mod tests {
     use super::*;
     use commonty_app_device::testing;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn apps_are_looked_at_once_a_day_and_again_soon_when_not_reached() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = testing::with_slow_box(tmp.path());
+        let sitting = d.this_sitting().unwrap();
+        let asked = std::cell::Cell::new(0);
+        let look = |id: &str, at: u64, r: Result<usize, String>| {
+            let was = asked.get();
+            apps_day(&sitting, id, at, &|| {
+                asked.set(asked.get() + 1);
+                r.clone()
+            });
+            asked.get() > was
+        };
+        let day = 86400;
+        assert!(look("a", day, Err("the computer does not answer".into())));
+        assert!(look("a", day + PASS_EVERY, Ok(0)));
+        assert!(!look("a", day + 2 * PASS_EVERY, Ok(0)), "seen today");
+        assert!(look("b", day + 2 * PASS_EVERY, Ok(1)), "each computer by itself");
+        assert!(!look("a", 2 * day + PASS_EVERY - 1, Ok(0)));
+        assert!(look("a", 2 * day + PASS_EVERY, Ok(0)));
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(!look("a", 9 * day, Ok(0)), "nothing is asked once locked");
+    }
 
     // two real devices of one account on one box: a part the other deleted is
     // there again for both, and stays where the other's delete, made before it
