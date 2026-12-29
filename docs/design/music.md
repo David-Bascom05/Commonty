@@ -1483,7 +1483,10 @@ Beside Spotify alone, looked at as a new person with no music of their own
 12. **Nothing empty at the first visit.**
     - Does: the side offers what is popular, or what begins each kind, until
       something is saved. Without a network at the very first opening there is
-      only "Add your music": nothing to play is on the device.
+      only "Add your music": nothing to play is on the device. While Music is
+      open a catalogue that did not answer is asked again by itself, every 20
+      seconds and later once a minute, not before the time it named itself,
+      and as soon as the network is back; Home fills while it is looked at.
     - State: built.
 13. **Podcasts as Spotify has them**: speed, chapters, an episode's
     description, new episodes on Home.

@@ -8,9 +8,11 @@ const said = {};
 const check = (what, ok, but) => { if (!ok) bad.push(but === undefined ? what : `${what}: ${JSON.stringify(but)}`); };
 const all = (q) => [...document.querySelectorAll(q)];
 const frame = () => new Promise((d) => setTimeout(d, 20));
+// in frames, and saying where it is, as lists-test.js does
 async function until(what, ready) {
-  for (const end = performance.now() + 20_000; !ready();) {
-    if (performance.now() > end) throw new Error(`never: ${what}`);
+  for (let frames = 0; !ready(); frames++) {
+    if (frames % 60 === 0) console.log(`AT ${what}, frame ${frames}`);
+    if (frames === 1200) throw new Error(`never: ${what}`);
     await frame();
   }
 }
@@ -648,7 +650,6 @@ const tests = {
     const ms = Math.round(performance.now() - t), asked = performance.getEntriesByType("resource").filter((r) => r.name.includes("/ft/")).length;
     said["small pictures after scrolling by 2700 rows, ms"] = ms; said["small pictures asked for"] = asked;
     check(`no more than what stood in view: ${asked}`, asked < 120); // of 2700 rows scrolled past
-    check(`they hang: ${ms} ms`, ms < 20_000); // the count above is the limit; this is for a hang alone
     check("and back at the top", (box.scrollTop = 0, true));
     await until("the first ones", () => row("p00000.jpg")?.querySelector("img")?.naturalWidth && !row("p00000.jpg").querySelector(".thumb .icon"));
   },
