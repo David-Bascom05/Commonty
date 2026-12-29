@@ -1237,6 +1237,15 @@ Built (the Backups page, `app/tauri/src/backups.rs` and
 - Deleting, and Recently deleted.
 - The settings every device shares (`.commonty/backup-settings`): each writes
   over the version it read, and keeps what a later version of the app added.
+  What two devices wrote apart is joined.
+- A computer set up again (a Forgot PIN, a cleared TPM) is a new device to the
+  account. A note in the app's folder (`backups-here`) says which ids it had:
+  its folders, its schedule and when that last ran go along at the next look,
+  which the schedule takes too, and the backups made under them stay this
+  computer's (`app/backup/src/again.rs`). The old line stays: on a cloned disk
+  the note is another computer's too, and the first still backs up under it. Where nothing tells that it is the
+  same one, and one of its name backed up, the page says "Backups are off.
+  Choose folders again."
 - **Nothing is thinned.** Every backup stays until the member deletes it: the
   retention rule is built and nothing runs it, so the page has no setting for it.
 - Tests: the walk draws every state of the page (`walk_backups.rs`), and

@@ -98,6 +98,7 @@ members = [
     "core/sheets",
     "core/words",
     "app/shared/pdf",
+    "app/shared/take",
     "app/shared/cast",
     "core/pages/engine",
     "core/games/core",
@@ -227,6 +228,8 @@ opt-level = 0
 [profile.test.package.commonty-shared-notify]
 opt-level = 0
 [profile.test.package.commonty-shared-pdf]
+opt-level = 0
+[profile.test.package.commonty-shared-take]
 opt-level = 0
 
 # dependencies: opt-level 1, and no debug information nobody reads

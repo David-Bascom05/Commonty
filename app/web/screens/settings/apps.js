@@ -8,7 +8,7 @@
 import { el } from "../../kit/dom.js";
 import { toast, fail } from "../../app.js";
 import { spaceList } from "../../space.js";
-import { built, mineOn, hiddenIn, setHidden, SPACE_APPS, setMine, running, stop } from "../../apps.js";
+import { built, mineOn, hiddenIn, setHidden, HIDES, setMine, running, stop } from "../../apps.js";
 
 const KEPT = "Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.";
 
@@ -95,7 +95,7 @@ export function appsTab() {
     ...apps.filter((a) => !a.always).map((a) => item(a, mineOn(a.key), askMine, (on, how) => changeMine(a, on, how)))));
   // the organisations this person manages: the apps of their spaces
   const spaces = spaceList().filter((s) => s.id && s.canHide).map((s) => section(`In ${s.title}`, el("div", { className: "card rows" },
-    ...apps.filter((a) => SPACE_APPS.includes(a.key) && s.sections.includes(a.key)).map((a) =>
+    ...apps.filter((a) => HIDES.includes(a.key) && s.sections.includes(a.key)).map((a) =>
       item(a, !hiddenIn(s).includes(a.key), askSpace(s.title), async (on) => {
         try { await setHidden(s, a.key, !on); toast(`${a.name} is ${on ? "on" : "off"} in ${s.title}`); }
         catch (e) { fail(e); throw e; }

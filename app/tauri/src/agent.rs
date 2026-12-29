@@ -531,6 +531,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             // the site the app itself named for it, and nothing is put on a page
             json!({ "do": what.0, "origin": origin, "id": id, "near": true })
         }
+        Request::PasswordsPicture { origin, id, wide, high, dots, keep } => json!({ "do": "picture", "origin": origin, "id": id, "wide": wide, "high": high, "dots": dots, "keep": keep }),
         Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
         Request::PasswordsCopyField { origin, id, at } => {
             copied = Some(("", "value"));
@@ -549,6 +550,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             }
             json!({ "do": "madeUsed", "password": password })
         }
+        Request::PasswordsElsewhere { origin, password } => json!({ "do": "elsewhere", "origin": origin, "password": password }),
         Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
         Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
         _ => return Err("not a passwords request".into()),

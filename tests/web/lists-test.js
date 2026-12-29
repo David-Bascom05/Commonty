@@ -22,6 +22,27 @@ const mail = {
   open: ({ id, quietly }) => ({ entry: ((m) => ({ ...m, read: m.read || !quietly }))(mails.find((m) => m.id === id)), text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
   takeIn: () => ({ changed: false, warning: null }),
 };
+// one draft as the app keeps it: a save on another text than the newest is
+// told so. A read holds what there was when it was asked, for as long as
+// `slow`; a save is on the disk at once, and says so after `held`
+const kept = { drafts: new Map(), n: 0, slow: null, out: 0, held: null, saving: 0 };
+Object.assign(mail, {
+  draftOpen: async ({ id }) => {
+    const d = kept.drafts.get(id), answer = d ? { id, ...d, others: [], maybeSent: false } : null;
+    kept.out++;
+    await kept.slow;
+    kept.out--;
+    return answer;
+  },
+  draftSave: async ({ id, text, on }) => {
+    const d = kept.drafts.get(id), stamp = `s${++kept.n}`, changed = Boolean(d) && d.stamp !== on;
+    if (!changed) kept.drafts.set(id, { ...text, stamp });
+    kept.saving++;
+    await kept.held;
+    kept.saving--;
+    return changed ? { changed } : { stamp };
+  },
+});
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
   files: ({ action }) => (action.do === "search" ? { hits: [], more: false, left: 0 } : { things: files, folders: [], apps: [] }),
@@ -173,12 +194,89 @@ async function run() {
     await until("Mail on a phone: drawn again once shown", made);
     check(`Mail on a phone: ${made()} rows made at once when shown`, made() <= 400);
     check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
+    // Drafts asked for while the inbox waits to be shown: the drafts alone stay
+    document.querySelector(".msg").click();
+    await until("Mail on a phone: a message open again", () => document.querySelector(".mail.reading .reader-in"));
+    changed("mail");
+    for (let i = 0; i < 10; i++) await frame();
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Drafts").closest("button").click();
+    await until("Mail on a phone: the drafts", () => document.querySelector(".msg.draft"));
+    for (let i = 0; i < 30; i++) await frame();
+    check("Mail on a phone: the inbox was drawn over the drafts", all(".msg").length === 1 && document.querySelector(".msg.draft"));
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Inbox").closest("button").click();
+    await until("Mail on a phone: the inbox again", () => document.querySelector(".msg:not(.draft)"));
     return;
   }
   changed("mail");
   await until("Mail: drawn again under an open message", () => !row.isConnected);
   check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
 }
+// a draft read again, slowly, while someone types: what was typed stands, on
+// the screen and in what is saved
+async function typedWhileRead() {
+  const { go } = await import("/app.js");
+  const body = () => document.getElementById("compose-body");
+  const type = (text) => { body().value = text; body().dispatchEvent(new Event("input", { bubbles: true })); };
+  const bodies = () => [...kept.drafts.values()].map((d) => d.body);
+  const old = { to: "ann", subject: "Half a letter", files: [] };
+  const id = "d".repeat(32);
+  const slowly = async (run) => {
+    let answer;
+    kept.slow = new Promise((done) => { answer = done; });
+    await run();
+    kept.slow = null;
+    answer();
+    await until("Mail: the slow answer", () => !kept.out);
+    for (let i = 0; i < 10; i++) await frame();
+  };
+  const reading = (n) => until("Mail: a draft being read", () => kept.out === n);
+  const saved = (text) => until(`Mail: "${text}" saved`, () => bodies().includes(text));
+
+  // another device's change makes the open draft be read again
+  kept.drafts.set(id, { ...old, body: "Dear Ann", stamp: "s0" });
+  go("compose", { draft: id });
+  await until("Mail: the draft open", () => body()?.value === "Dear Ann");
+  await slowly(async () => {
+    changed("mail");
+    await reading(1);
+    type("Dear Ann, hello");
+    await saved("Dear Ann, hello");
+  });
+  check(`Mail: a slow read put "${body().value}" over what was typed`, body().value === "Dear Ann, hello");
+  type(`${body().value}!`);
+  await saved("Dear Ann, hello!");
+
+  // removed elsewhere as it is asked, and typed on meanwhile: the text stays
+  await slowly(async () => {
+    const was = kept.drafts.get(id);
+    kept.drafts.delete(id);
+    changed("mail");
+    await reading(1);
+    kept.drafts.set(id, was);
+    type("Dear Ann, one more thing");
+    await saved("Dear Ann, one more thing");
+  });
+  check("Mail: a slow read closed a draft being typed", body()?.value === "Dear Ann, one more thing");
+
+  // opened slowly, typed in before its text came: both texts are kept
+  let release;
+  go("mail");
+  await until("Mail: the list again", () => document.querySelector(".items"));
+  await slowly(async () => {
+    go("compose", { draft: id });
+    await until("Mail: the draft's screen", () => body() && kept.out === 1);
+    // the answer comes while the first save is under way
+    kept.held = new Promise((done) => { release = done; });
+    type("New words");
+    await until("Mail: a save under way", () => kept.saving === 1);
+  });
+  kept.held = null;
+  release();
+  await saved("New words");
+  check(`Mail: opening put "${body().value}" over what was typed`, body().value === "New words");
+  check("Mail: the draft's own text is gone", bodies().includes("Dear Ann, one more thing"));
+}
+
 // the app answers a page at a time: the next goes under the rows there are,
 // which stay as they are, and a change draws as many as were there
 async function pages() {
@@ -333,4 +431,4 @@ async function whileSizesAreTold() {
   await frame(); await frame();
   removeEventListener("error", note);
 }
-addEventListener("load", () => run().then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+addEventListener("load", () => run().then(typedWhileRead).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

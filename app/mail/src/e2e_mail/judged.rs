@@ -50,7 +50,7 @@ fn a_new_devices_mail_is_from_its_member_as_soon_as_the_list_can_be_read() {
     assert_eq!((said.0, said.1), (e["received"].as_u64().unwrap(), json!({ "id": e["id"], "who": "bob", "subject": e["subject"], "reply": true })));
 
     // it does not, and the list last seen does not have the next new device
-    let third = w.device("third");
+    let third = w.device("third", vec![]);
     let code = third.sign_in(&SignIn::Join { name: "bob".into(), pin: pin() }).unwrap().joining.unwrap().code;
     bob.manage(&Manage::Approve { code }).unwrap();
     assert!(third.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
@@ -105,7 +105,7 @@ fn a_removed_devices_mail_is_its_members_with_a_mark_and_a_strangers_is_not() {
     let (ann, ann_box) = &w.member("ann");
     let secret = new_secret().unwrap();
     w.u.invite(&w.david, &w.laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
-    let bob = w.device("bob");
+    let bob = w.device("bob", vec![]);
     bob.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: "bob".into() }).unwrap();
     let recovery = bob.test_sign_up(pin()).unwrap().recovery.unwrap();
     bob.test_add_box(&w.tmp.join("bob-box")).unwrap();
@@ -198,7 +198,7 @@ fn a_member_whose_keys_count_began_again_is_written_to_after_a_restart_too() {
     let again = |ann: Device| {
         ann.lock(Why::Asked);
         drop(ann);
-        let ann = w.device("ann");
+        let ann = w.device("ann", vec![]);
         ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
         ann
     };

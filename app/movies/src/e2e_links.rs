@@ -45,7 +45,7 @@ fn a_film_opens_as_it_was_added_and_tells_nothing_of_who_watched_it() {
         let store: &dyn Blobs = store.as_ref();
         let mut m = lib.write().unwrap();
         let own = m.put_art(store, "still", b"its own picture").unwrap();
-        m.change_title(store, &id, |t| t.still = Some(own)).unwrap();
+        m.change_title(store, &id, |t| t.still = Some(own.clone())).unwrap();
         let poster = m.put_art(store, "poster", b"a poster of TMDB").unwrap();
         let found = serde_json::from_value(json!({ "looked": commonty_app_device::device::now(), "found": { "tmdb": 1, "title": "Quiet Test", "year": 2024, "overview": "What TMDB says", "poster": poster } })).unwrap();
         m.set_details(store, &id, found).unwrap();

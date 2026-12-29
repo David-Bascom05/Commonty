@@ -1,7 +1,6 @@
 //! A playlist as a stranger gets it through a link, with the door's own
 //! program and two boxes (commonty_app_device::testing::links).
-use crate::music::tests::one_at_a_time;
-use crate::music::{change_playlists, library_now, Store};
+use crate::music::{change_playlists, library_now, Families, Store};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::testing::links::*;
@@ -27,12 +26,11 @@ fn list(d: &Device, op: Value) -> Value {
     let lib = library_now(d).unwrap();
     let store = Store(d);
     let mut m = lib.write().unwrap();
-    change_playlists(&mut m, &Mine(&store), &op, commonty_app_device::device::now() as i64).unwrap()
+    change_playlists(&mut m, &Mine(&store), &op, &Families::new(), commonty_app_device::device::now() as i64).unwrap()
 }
 
 #[test]
 fn a_playlist_opens_as_words_and_holds_nothing_of_the_music() {
-    let _one = one_at_a_time();
     crate::register();
     let w = world();
     let d = &w.ann;
