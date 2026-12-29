@@ -13,6 +13,7 @@ const TO_THE_MANAGER: c_long = (1 << 19) | (1 << 20);
 /// "from a pager": the person asked for it
 const ASKED: c_long = 2;
 const SHIFT_L: c_ulong = 0xffe1;
+const BACKSPACE: c_ulong = 0xff08;
 const LEFT: c_ulong = 0xff51;
 const RIGHT: c_ulong = 0xff53;
 
@@ -90,6 +91,11 @@ impl Typer {
         let done = (0..n).try_for_each(|_| if still() { self.chord(&[], LEFT, Duration::ZERO) } else { Err(Error::Stopped) });
         self.hold(SHIFT_L, false)?;
         done
+    }
+
+    /// Takes `n` characters before the cursor away. `still` is asked before each.
+    pub fn rub_out(&mut self, n: usize, still: &dyn Fn() -> bool) -> Result<(), Error> {
+        (0..n).try_for_each(|_| if still() { self.chord(&[], BACKSPACE, Duration::ZERO) } else { Err(Error::Stopped) })
     }
 
     /// The cursor to the end of what is selected.

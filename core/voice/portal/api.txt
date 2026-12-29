@@ -52,6 +52,7 @@ crate: pub fn layout_in_use(address: Option<&str>) -> Option<u32>
 crate: pub fn press(address: Option<&str>) -> Result<bool, Error>
 crate: pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error>
 crate: pub mod clipboard
+crate: pub mod front
 crate: pub struct Closer(Option<Connection>)
 crate: pub struct FirstLayout
 crate: pub struct Presses
@@ -62,3 +63,19 @@ crate::clipboard: impl Clip
 crate::clipboard: impl Wire
 crate::clipboard: pub fn paste(socket: Option<&Path>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>
 crate::clipboard: pub fn selected(socket: Option<&Path>) -> Result<String, Unread>
+crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind
+crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Other
+crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Password
+crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Terminal
+crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Text
+crate::front: impl Field<'_>
+crate::front: impl Field<'_> :: pub fn before(&self, n: usize) -> Option<String>
+crate::front: impl Front
+crate::front: impl Front :: pub fn field(&self, most: Duration) -> Option<Field<'_>>
+crate::front: impl State
+crate::front: pub fn front(address: Option<&str>, most: Duration) -> Option<Front>
+crate::front: pub fn secret(address: Option<&str>) -> impl FnOnce() -> bool + Send + 'static
+crate::front: pub struct Field<'a>
+crate::front: pub struct Field<'a> :: pub kind: Kind
+crate::front: pub struct Front
+crate::front: pub struct Front :: pub app: String

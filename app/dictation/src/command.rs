@@ -17,6 +17,11 @@ const SHOWS: Duration = Duration::from_millis(1500);
 
 /// The app with the keyboard, as a system knows it.
 pub(crate) trait There: Platform {
+    /// Whether the selected text is known to be of the app that is in front. If not, the page names no app, and nothing is sent before
+    /// the person has seen it
+    fn of_front(&self) -> bool {
+        true
+    }
     fn window(&mut self) -> Option<u64>;
     fn selected(&mut self) -> Result<String, Unread>;
     /// Gives that window the keyboard again; whether it has it
@@ -117,7 +122,7 @@ fn read_there(there: &mut dyn There, account: &Account, app: Option<&str>) -> Re
     }
     let window = there.window().ok_or("No window has the keyboard")?;
     let text = there.selected().map_err(|e| e.to_string())?;
-    Ok((window, may, text))
+    Ok((window, if there.of_front() { may } else { May::Show }, text))
 }
 
 /// What the shortcut is to be; Err: why it cannot be held
@@ -193,7 +198,7 @@ impl<T: There> Host for Asks<'_, T> {
             Err(e) => return self.note(&e),
         };
         expect(&mut spoken.with.2);
-        let (read, id) = (self.read.clone(), self.id.to_string());
+        let (read, id, app) = (self.read.clone(), self.id.to_string(), said.app.clone().filter(|_| self.there.of_front()));
         device.behind(APP, move |sitting| {
             let device = sitting.device();
             let own = Own::new(device);
@@ -217,9 +222,9 @@ impl<T: There> Host for Asks<'_, T> {
             match heard {
                 Ok(v) => {
                     let say = v["text"].as_str().unwrap_or("").to_string();
-                    show(sitting, |id| Taken { id, app: said.app, window, text, say, send: may == May::Send, ..Taken::default() });
+                    show(sitting, |id| Taken { id, app, window, text, say, send: may == May::Send, ..Taken::default() });
                 }
-                Err(e) => nothing(sitting, said.app, e),
+                Err(e) => nothing(sitting, app, e),
             }
         });
     }
@@ -330,7 +335,7 @@ fn back(there: &mut dyn There, t: &Taken) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    if there.active_app() != t.app {
+    if there.of_front() && there.active_app() != t.app {
         return Err("Another app is in front now, so nothing was changed".into());
     }
     Ok(())

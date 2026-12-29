@@ -7,7 +7,17 @@
 //! recorder, and how to type and paste.
 use crate::pipeline::Mode;
 use crate::settings::Account;
-use crate::tone::Tone;
+
+/// What stands right before the cursor
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Before {
+    /// the whole text that was typed last, and whether the tone left out the full stop at its end
+    Ours(String, bool),
+    /// something else, by its last character
+    Other(char),
+}
+
+const NOT_THERE: &str = "Nothing was taken back: what was typed last is not known to stand right before the cursor";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -48,11 +58,28 @@ pub trait Host {
     fn talking(&self) -> bool {
         false
     }
-    /// What was typed is now before the cursor; "": that is not known, a text was typed in part
-    fn typed(&mut self, _text: &str) {}
-    /// The text typed last, where it is known to stand right before the cursor still
-    fn before(&mut self) -> Option<String> {
+    /// What was typed is now before the cursor; "": that is not known, a text was typed in part. `stop`: the tone left out the full stop
+    /// at its end
+    fn typed(&mut self, _text: &str, _stop: bool) {}
+    /// What is known to stand right before the cursor
+    fn before(&mut self) -> Option<Before> {
         None
+    }
+    /// Takes the text typed last away again, `n` characters, after `before` has said that it stands there
+    fn take_back(&mut self, _n: usize) -> Result<(), TypeError> {
+        Err(TypeError::Unsuitable)
+    }
+    /// Whether nothing was said but "scratch that", once `finish` is done
+    fn scratches(&self) -> bool {
+        false
+    }
+    /// Whether the tone left out the full stop at the text's end, once `finish` is done
+    fn stop_left_out(&self) -> bool {
+        false
+    }
+    /// Whether an app that was not known at the press is another than one that is at the end. Not where many tell nothing of themselves
+    fn names_all(&self) -> bool {
+        true
     }
     /// Whether Ctrl, Alt, Shift or Super is held down now, also where the system cannot say
     fn keys_held(&mut self) -> bool;
@@ -183,7 +210,8 @@ impl Said {
                 return;
             }
         };
-        if text.is_empty() {
+        let scratches = text.is_empty() && h.scratches();
+        if text.is_empty() && !scratches {
             return;
         }
         // a letter typed while Ctrl is held is a shortcut, and in a terminal two of them are Return. Before the app in front is
@@ -202,24 +230,37 @@ impl Said {
         let Ok(account) = h.account() else { return h.note(UNREAD) };
         let Some(mode) = account.mode_for(app.as_deref()) else { return h.note("Dictation is off in this app") };
         // focus moved while it was recognised: it is in history, and typed nowhere
-        if h.active_app() != app {
+        let now = h.active_app();
+        if now != app && (app.is_some() || h.names_all()) {
             h.note("The keyboard moved to another app: what you said is in your history");
             return;
+        }
+        if scratches {
+            return match h.before() {
+                Some(Before::Ours(t, _)) if crate::typing::one_key_each(&t) => match h.take_back(t.chars().count()) {
+                    Ok(()) => h.typed("", false),
+                    Err(TypeError::Refused(why)) => h.note(&why),
+                    Err(TypeError::Unsuitable) => h.note(NOT_THERE),
+                },
+                _ => h.note(NOT_THERE),
+            };
         }
         // typed or pasted, a line break goes in only where it cannot run or send what stands there
         let text = if account.takes_lines(app.as_deref()) { text } else { crate::typing::on_one_line(&text) };
         if text.is_empty() {
             return;
         }
-        let text = match h.before().filter(|b| crate::typing::spaced(b, &text)) {
+        let text = match h.before() {
             // the stop the tone left out at the end belongs between two sentences
-            Some(b) if account.tone_for(app.as_deref()) != Tone::Full && b.ends_with(char::is_alphanumeric) => format!(". {text}"),
-            Some(_) => format!(" {text}"),
-            None => text,
+            Some(Before::Ours(b, true)) if crate::typing::spaced(&b, &text) => format!(". {text}"),
+            Some(Before::Ours(b, false)) if crate::typing::spaced(&b, &text) => format!(" {text}"),
+            // behind a word or the end of a sentence, not in a bracket or after a quote that may open
+            Some(Before::Other(c)) if (c.is_alphanumeric() || ".,;:!?…)]”%€$".contains(c)) && crate::typing::spaced(c.encode_utf8(&mut [0; 4]), &text) => format!(" {text}"),
+            _ => text,
         };
-        h.typed("");
+        h.typed("", false);
         match h.type_text(&text, mode) {
-            Ok(()) => h.typed(&text),
+            Ok(()) => h.typed(&text, h.stop_left_out()),
             Err(TypeError::Refused(why)) => h.note(&why),
             Err(TypeError::Unsuitable) => {
                 // the clipboard, for the text only a paste can carry; never into a terminal, or what may be one
@@ -260,7 +301,13 @@ mod tests {
         /// the text typed last, and whether it is known to stand before the cursor still
         last: String,
         stands: bool,
-        tone: Tone,
+        /// the tone left out a stop: of what is said now, and of the text typed last
+        stop: bool,
+        last_stop: bool,
+        /// something else stands there
+        other: Option<char>,
+        taken_back: Vec<usize>,
+        some_unnamed: bool,
     }
 
     impl Host for Fake {
@@ -268,7 +315,7 @@ mod tests {
             if self.unread {
                 return Err("busy".into());
             }
-            let mut a = Account { tone: self.tone, ..Account::default() };
+            let mut a = Account::default();
             if self.then_never && !self.finished.is_empty() && self.held == 0 {
                 a.modes = vec![crate::settings::AppMode { app: "Firefox".into(), mode: Mode::Clean, never: true }];
             }
@@ -305,11 +352,24 @@ mod tests {
             self.finished.push(app.map(String::from));
             Ok(self.said.clone())
         }
-        fn typed(&mut self, text: &str) {
-            self.last = text.into();
+        fn typed(&mut self, text: &str, stop: bool) {
+            (self.last, self.last_stop) = (text.into(), stop);
         }
-        fn before(&mut self) -> Option<String> {
-            self.stands.then(|| self.last.clone())
+        fn before(&mut self) -> Option<Before> {
+            self.stands.then(|| if let Some(c) = self.other { Before::Other(c) } else { Before::Ours(self.last.clone(), self.last_stop) })
+        }
+        fn stop_left_out(&self) -> bool {
+            self.stop
+        }
+        fn scratches(&self) -> bool {
+            self.said.is_empty()
+        }
+        fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
+            self.taken_back.push(n);
+            Ok(())
+        }
+        fn names_all(&self) -> bool {
+            !self.some_unnamed
         }
         fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
             self.typed.push((text.into(), mode));
@@ -367,17 +427,61 @@ mod tests {
     }
 
     #[test]
+    fn scratch_that_takes_back_the_text_before_only_where_it_is_known_to_stand() {
+        let mut f = Fake { app: vec![app("Firefox")], said: "It’s späť.".into(), stands: true, ..Default::default() };
+        press_release(&mut f);
+        f.said = String::new();
+        press_release(&mut f);
+        assert_eq!((&f.taken_back, f.typed.len(), f.notes.len()), (&vec![10], 1, 0));
+        // it is gone: a second time there is nothing; nor behind another text; nor where a key may take more than one character
+        for (last, other, stands) in [("", None, true), ("One.", Some('x'), true), ("One.", None, false), ("e\u{301}", None, true), ("👍🏽", None, true), ("one\ntwo", None, true)] {
+            (f.last, f.other, f.stands) = (last.into(), other, stands);
+            press_release(&mut f);
+            assert_eq!((f.taken_back.len(), f.notes.pop().as_deref()), (1, Some(NOT_THERE)), "{last:?}");
+        }
+    }
+
+    #[test]
+    fn a_space_goes_behind_a_word_of_the_persons_own() {
+        let typed = |c, said: &str| {
+            let mut f = Fake { app: vec![app("Firefox")], said: said.into(), stands: true, other: Some(c), last_stop: true, ..Default::default() };
+            press_release(&mut f);
+            f.typed.remove(0).0
+        };
+        assert_eq!(['k', '.', ')', ' ', '(', '"', '好'].map(|c| typed(c, "One.")), [" One.", " One.", " One.", "One.", "One.", "One.", "One."]);
+    }
+
+    #[test]
+    fn an_app_that_tells_nothing_at_the_press_is_typed_into_where_many_do_not() {
+        for (some_unnamed, typed) in [(true, 1), (false, 0)] {
+            let mut f = Fake { app: vec![None, app("soffice")], said: "One.".into(), some_unnamed, ..Default::default() };
+            press_release(&mut f);
+            assert_eq!(f.typed.len(), typed);
+            // but not into another than the one it was said to
+            let mut f = Fake { app: vec![app("soffice"), None], said: "One.".into(), some_unnamed, ..Default::default() };
+            press_release(&mut f);
+            assert!(f.typed.is_empty());
+        }
+    }
+
+    #[test]
     fn a_stop_the_tone_left_out_comes_back_between_two_dictations() {
-        let mut f = Fake { app: vec![app("Firefox")], said: "see you at five".into(), stands: true, tone: Tone::Small, ..Default::default() };
+        let mut f = Fake { app: vec![app("Firefox")], said: "see you at five".into(), stands: true, stop: true, ..Default::default() };
         press_release(&mut f);
         press_release(&mut f);
-        f.said = "really?".into();
+        (f.said, f.stop) = ("really?".into(), false);
         press_release(&mut f);
         press_release(&mut f);
         f.stands = false;
         press_release(&mut f);
+        // half a sentence, which had none
+        f.stands = true;
+        f.said = "see you at".into();
+        press_release(&mut f);
+        f.said = "the station".into();
+        press_release(&mut f);
         let typed: Vec<_> = f.typed.iter().map(|t| t.0.as_str()).collect();
-        assert_eq!(typed, ["see you at five", ". see you at five", ". really?", " really?", "really?"]);
+        assert_eq!(typed, ["see you at five", ". see you at five", ". really?", " really?", "really?", " see you at", " the station"]);
     }
 
     #[test]

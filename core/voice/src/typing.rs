@@ -43,6 +43,12 @@ pub fn spaced(before: &str, after: &str) -> bool {
     before.chars().next_back().is_some_and(|c| !none(c)) && after.chars().next().is_some_and(|c| !none(c))
 }
 
+/// Whether each character of the text is one that a single press of the backspace key takes away, and no more: no line break, no
+/// accent or skin colour that joins the one before, no emoji.
+pub fn one_key_each(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c == ' ' || c.is_ascii_graphic() || matches!(c, '\u{a1}'..='\u{2ff}' | '\u{370}'..='\u{482}' | '\u{48a}'..='\u{52f}' | '\u{2010}'..='\u{2027}' | '\u{20a0}'..='\u{20bf}' | '\u{3001}'..='\u{3029}' | '\u{3041}'..='\u{3096}' | '\u{30a0}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}') && c != '\u{ad}')
+}
+
 /// The text on one line: a space for every line break, of whatever kind, and for every tab, and none at its end. What goes anywhere a line break may
 /// run what was typed or send it, typed or pasted.
 pub fn on_one_line(text: &str) -> String {

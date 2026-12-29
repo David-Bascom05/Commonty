@@ -88,6 +88,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     try {
       const { hotkey, trigger, own, command, secretUnknown } = await ask({ do: "status" });
       secretRow.hidden = !secretUnknown;
+      // GNOME: many apps say it
+      if (secretUnknown === "some") secretRow.update({ meta: "Firefox, Chrome and some other apps do not tell Commonty which fields are for passwords: what you say into one there is kept like anything else" });
       drawOwn(own);
       commandRow.hidden = !command;
       commandNote.hidden = !command || command === "on";

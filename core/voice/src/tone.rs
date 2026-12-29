@@ -37,6 +37,11 @@ pub fn apply(text: &str, tone: Tone, lang: Option<&str>, vocab: &Vocabulary) -> 
     if tone == Tone::Full { text.to_string() } else { without_stop(&small).to_string() }
 }
 
+/// Whether a sentence ends with this text's last character: the dot of "Mr." ends none
+pub(crate) fn ends(text: &str) -> bool {
+    text.ends_with(['?', '!', '。', '？', '！']) || (text.ends_with('.') && without_stop(text) != text)
+}
+
 fn without_stop(text: &str) -> &str {
     let Some(rest) = text.strip_suffix(['.', '。']) else { return text };
     let last = rest.rsplit(char::is_whitespace).next().unwrap_or("");

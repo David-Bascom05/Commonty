@@ -12,11 +12,13 @@ struct App {
     held: bool,
     /// a mail or a page, where a letter is a shortcut
     only_read: bool,
+    /// GNOME: the text may be selected in a window behind
+    behind: bool,
 }
 
 impl App {
     fn new() -> App {
-        App { name: Some("Firefox"), field: ("Dear Ann, ".into(), "it are late".into(), ". Bye".into()), window: 7, front: 1, gone: false, held: false, only_read: false }
+        App { name: Some("Firefox"), field: ("Dear Ann, ".into(), "it are late".into(), ". Bye".into()), window: 7, front: 1, gone: false, held: false, only_read: false, behind: false }
     }
     fn all(&self) -> String {
         format!("{}{}{}", self.field.0, self.field.1, self.field.2)
@@ -39,6 +41,9 @@ impl Platform for App {
 }
 
 impl There for App {
+    fn of_front(&self) -> bool {
+        !self.behind
+    }
     fn window(&mut self) -> Option<u64> {
         Some(self.front)
     }
@@ -218,6 +223,10 @@ fn a_terminal_is_not_read_and_an_unknown_app_is_shown_first() {
     assert!(read_there(&mut app, &a, Some("kitty")).is_err());
     assert_eq!(read_there(&mut app, &a, None).unwrap(), (1, May::Show, "it are late".into()));
     assert_eq!(read_there(&mut app, &a, Some("Firefox")).unwrap().1, May::Send);
+    // the app in front is known, but not that the text is its own
+    app.behind = true;
+    assert_eq!(read_there(&mut app, &a, Some("Firefox")).unwrap().1, May::Show);
+    assert!(read_there(&mut app, &a, Some("kitty")).is_err());
 }
 
 #[test]

@@ -184,10 +184,13 @@ step("a word put right elsewhere is asked about", [p["written"] for p in asked.g
 print(f"   said as {taken['say']!r}, heard before as {asked['ask'][0]['heard']!r}")
 d.ask(do="learn", id=asked["id"], heard=asked["ask"][0]["heard"], written="Kwilter's")
 go(other)
+one = read("Window")
 hold(DICTATE, "05-0")
 d.until("the next dictation", lambda: len(d.now["history"]["records"]) == 2)
 time.sleep(1.5)
 step("and the next dictation has it so", read("Window").count("Kwilter's") == 1, read("Window"))
+hold(DICTATE, "scratch")
+step("scratch that, said alone, takes it away again and leaves the one before", stands("Window", one) and len(one) > 20, (one, read("Window")))
 
 select()
 x("keydown", "ctrl", "keydown", "alt", "keydown", "shift", "keydown", "space")

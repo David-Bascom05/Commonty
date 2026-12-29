@@ -1,6 +1,6 @@
 """A program with a text, which writes it to /tmp/field whenever it changes. With "mail", a mail: it can only be read, and a letter
 pressed there does something, as in many mail programs (/tmp/mail-did says which).
-With "secret", a password."""
+With "secret", a password (/tmp/secret)."""
 import gi, sys
 gi.require_version("Gtk","4.0")
 gi.require_version("Gdk","4.0")
@@ -9,6 +9,7 @@ def up(app):
     w=Gtk.ApplicationWindow(application=app,default_width=600,default_height=400)
     if kind=="secret":
         p=Gtk.PasswordEntry(); w.set_child(p); w.present(); p.grab_focus(); p.set_text("hunter2")
+        p.connect("changed",lambda *_: open("/tmp/secret","w").write(p.get_text()))
         return
     t=Gtk.TextView(); w.set_child(t); w.present(); t.grab_focus()
     b=t.get_buffer()

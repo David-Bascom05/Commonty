@@ -110,6 +110,9 @@ struct Live {
     expiring: u64,
     /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
     said: u64,
+    /// the text typed last into another app and whether the tone left out its last full stop, where the system shows what stands before the cursor there (GNOME)
+    #[cfg(target_os = "linux")]
+    typed_last: (String, bool),
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
     /// leaves it to that message
     talk: Option<(u64, std::time::Instant)>,
@@ -341,6 +344,17 @@ fn set_shortcut(device: &Device, set: bool, key: Option<&str>, of: Pressed) -> R
     });
     drop(closers);
     Ok(json!({ "ok": true }))
+}
+
+/// GNOME, where many apps say which field is for a password (`wayland::Alone`)
+fn some_say(l: &Live) -> bool {
+    #[cfg(target_os = "linux")]
+    return l.own_key.is_some();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = l;
+        false
+    }
 }
 
 /// What Settings shows of it: none where the desktop lets the app set its shortcut.
@@ -1020,14 +1034,14 @@ fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spo
     match done {
         Finished::Dictation(d) if talk => Ok((json!({ "text": d.outcome.text }), None)),
         Finished::Dictation(d) => {
-            let commonty_voice::dictate::Dictated { outcome, record, lang, tidy } = *d;
+            let commonty_voice::dictate::Dictated { outcome, record, lang, tidy, stop_left_out } = *d;
             let later = record.filter(|_| !secret).map(|r| Later(r, tidy));
             let (kept, later) = match later {
                 Some(l) if unsure => (false, Some(l)),
                 Some(l) => (keep_now(device, api, id, l), None),
                 None => (false, None),
             };
-            Ok((json!({ "text": outcome.text, "raw": outcome.raw, "lang": lang, "kept": kept, "secret": secret }), later))
+            Ok((json!({ "text": outcome.text, "raw": outcome.raw, "lang": lang, "kept": kept, "secret": secret, "stop": stop_left_out }), later))
         }
         Finished::Meeting(m) => {
             let saved = api.keep_meeting(&m);
@@ -1311,11 +1325,11 @@ impl DictationExt for Device {
             Some("dropShortcut") => set_shortcut(self, false, None, of_action(action)),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger, said, own_key, command) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone())).unwrap_or_default();
+                let (state, notice, trigger, said, own_key, command, some) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone(), some_say(l))).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
                 Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command,
                     // neither X nor a portal says which field has the keyboard, and what it is for
-                    "secretUnknown": cfg!(all(target_os = "linux", not(target_os = "android"))) }))
+                    "secretUnknown": if some { json!("some") } else { json!(cfg!(all(target_os = "linux", not(target_os = "android")))) } }))
             }
             // no shortcut takes one there
             #[cfg(not(any(windows, target_os = "linux")))]

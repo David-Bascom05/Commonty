@@ -61,6 +61,8 @@ pub struct Dictated {
     /// what history keeps, if it keeps anything
     pub record: Option<Record>,
     pub lang: Option<String>,
+    /// the tone left out the full stop at the text's end
+    pub stop_left_out: bool,
     /// Clean-up still to do, behind the text that is typed now (`dictate_now`): what the model would make of it.
     pub tidy: Option<Tidy>,
 }
@@ -190,10 +192,14 @@ fn dictation(
     // what is left for the model to do once the text has gone out
     let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: said, vocab: vocab.clone(), room, tone, lang: lang.clone() });
     // (after the model's need was judged: a stop left out is none that is missing.) What a command made is not touched
+    let mut stop_left_out = false;
     if outcome.command.is_none() || outcome.note.is_some() {
+        let ended = outcome.text.ends_with(['.', '。']);
         outcome.text = tone::apply(&outcome.text, tone, lang.as_deref(), vocab);
+        stop_left_out = ended && !outcome.text.ends_with(['.', '。']);
     }
-    let record = history::keep(account.history, false).then(|| Record {
+    // ("scratch that" alone is said to Dictation: no text)
+    let record = (history::keep(account.history, false) && !(outcome.text.is_empty() && crate::spoken::only_scratches(&outcome.raw))).then(|| Record {
         id: id.to_string(),
         text: outcome.text.clone(),
         raw: outcome.raw.clone(),
@@ -203,7 +209,7 @@ fn dictation(
         device: device_name.to_string(),
         at: now,
     });
-    Ok(Dictated { outcome, record, lang, tidy })
+    Ok(Dictated { outcome, record, lang, stop_left_out, tidy })
 }
 
 /// A recorded meeting: each window of speech is recognised and its lines
@@ -259,6 +265,7 @@ mod tests {
                 let ears = Scripted::answering(vec![heard(&[(0.0, 1.0, said)])]);
                 let d = dictate_now(&ears, brain.map(|b| b as &dyn Backend), &[0.1; 1600], app, &account, &Device::default(), &Vocabulary::default(), "laptop", "d1", 1).unwrap();
                 assert_eq!((d.outcome.text.as_str(), d.outcome.raw.as_str(), d.tidy.is_some()), (written, said, false), "{app:?}");
+                assert_eq!(d.stop_left_out, written != said);
                 assert_eq!(d.record.unwrap().text, written, "the history has what was typed");
             }
         }

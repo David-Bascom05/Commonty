@@ -20,6 +20,10 @@ const EN: &[(&[&str], Piece)] = &[
     (&["full", "stop"], Piece::Mark(".")),
     (&["scratch", "that"], Piece::Scratch),
     (&["delete", "that"], Piece::Scratch),
+    // as the recogniser writes a "scratch" it did not hear well: no words
+    (&["cratch", "that"], Piece::Scratch),
+    (&["gratch", "that"], Piece::Scratch),
+    (&["gretch", "that"], Piece::Scratch),
     (&["comma"], Piece::Mark(",")),
     (&["period"], Piece::Mark(".")),
     (&["colon"], Piece::Mark(":")),
@@ -92,6 +96,15 @@ fn lex(s: &str) -> Vec<Tok> {
     merged
 }
 
+/// Whether nothing was said but "scratch that": the dictation before is meant.
+pub fn only_scratches(s: &str) -> bool {
+    let toks = lex(s);
+    toks.iter().any(|t| matches!(t, Tok::Piece(Piece::Scratch))) && toks.iter().all(|t| match t {
+        Tok::Piece(p) => matches!(p, Piece::Scratch),
+        Tok::Word(w) => !w.chars().any(char::is_alphanumeric),
+    })
+}
+
 fn ends_sentence(s: &str) -> bool {
     s.trim_end_matches([' ', '"', '\'']).ends_with(['.', '?', '!', '。', '？', '！', '\n'])
 }
@@ -135,10 +148,8 @@ pub fn apply(s: &str) -> String {
             }
             Tok::Piece(Piece::Scratch) => {
                 let trimmed = out.trim_end().trim_end_matches(['.', '?', '!', '。', '？', '！', ',', '，']);
-                let cut = trimmed
-                    .rfind(['.', '?', '!', '。', '？', '！', '\n'])
-                    .map(|i| i + trimmed[i..].chars().next().unwrap().len_utf8())
-                    .unwrap_or(0);
+                // back to where the sentence before ends, not to the dot of "Mr."
+                let cut = trimmed.char_indices().rev().map(|(i, c)| i + c.len_utf8()).find(|&i| trimmed[..i].ends_with('\n') || crate::tone::ends(&trimmed[..i])).unwrap_or(0);
                 out.truncate(cut);
             }
         }
@@ -148,7 +159,18 @@ pub fn apply(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::apply;
+    use super::{apply, only_scratches};
+
+    #[test]
+    fn scratch_that_takes_the_whole_sentence_with_its_mister() {
+        assert_eq!(apply("It is late. Please send it to Mr. Quilter, Cratch that. Please send it to Anna."), "It is late. Please send it to Anna.");
+    }
+
+    #[test]
+    fn scratch_that_alone_means_the_dictation_before() {
+        assert!(only_scratches("Scratch that.") && only_scratches("delete that") && only_scratches("删掉这句。"));
+        assert!(!only_scratches("") && !only_scratches(".") && !only_scratches("Hello, scratch that.") && !only_scratches("Scratch that itch."));
+    }
 
     #[test]
     fn english_marks_and_breaks() {

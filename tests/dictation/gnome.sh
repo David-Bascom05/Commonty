@@ -5,7 +5,7 @@
 #   sudo tests/dictation/gnome.sh FOLDER MODELS RECORDINGS
 #
 # FOLDER: made once with debootstrap and used again. MODELS: Whisper small and the voice detector, by their hash, as in an
-# account's dictation-models. RECORDINGS: 05-0 to 05-3, each a .wav and what is said in it as a .txt.
+# account's dictation-models. RECORDINGS: 05-0 to 05-3, each a .wav and what is said in it as a .txt, and scratch.wav, "Scratch that."
 # It writes ok or FAILED for each step, and pictures of the screen into FOLDER/tmp/out.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,7 +27,7 @@ mkdir -p "$root/root/models" "$root/root/sp"
 cp "$program" "$root/root/dictation-session"
 cp "$here"/{session.sh,person.py,field.py} "$root/root/"
 cp -r "$models"/. "$root/root/models/"
-cp "$recordings"/05-[0-3].* "$root/root/sp/"
+cp "$recordings"/{05-[0-3].*,scratch.wav} "$root/root/sp/"
 chroot "$root" sh -c 'command -v espeak-ng || apt-get install -y --no-install-recommends espeak-ng' > /dev/null
 chroot "$root" espeak-ng -w /root/sp/shorter.wav "Make it shorter."
 # no desktop file: an AppImage installs none, and GNOME 46 asks for none
@@ -36,7 +36,7 @@ cp "$here/../../app/tauri/icons/128x128.png" "$root/usr/share/pixmaps/org.common
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
 scene() {
-  rm -f "$root/tmp/term" "$root/tmp/field" "$root/tmp/mail-did"
+  rm -f "$root/tmp/term" "$root/tmp/field" "$root/tmp/mail-did" "$root/tmp/secret"
   timeout 230 chroot "$root" env LIMIT=200 "$@" bash /root/session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
   ! grep -q panicked "$root/tmp/out/dictation.log"
 }

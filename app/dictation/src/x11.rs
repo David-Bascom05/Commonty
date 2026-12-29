@@ -7,7 +7,7 @@ use super::command::{self, Commands, There};
 use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
-use commonty_voice::dictator::{Dictator, Edge, TypeError};
+use commonty_voice::dictator::{Before, Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing;
@@ -34,7 +34,7 @@ struct X<'a> {
     typer: Option<Typer>,
     id: String,
     /// the text typed last, and what happened since
-    last: Option<(String, Since)>,
+    last: Option<(String, Since, bool)>,
 }
 
 impl There for X<'_> {
@@ -86,16 +86,21 @@ impl Platform for X<'_> {
         self.typer.as_ref().is_some_and(|t| t.keys_held())
     }
 
-    fn typed(&mut self, text: &str) {
+    fn typed(&mut self, text: &str, stop: bool) {
         let own = Own::new(self.sitting.device());
         // the shortcut is the one key that may be pressed meanwhile
         let chord = || Api { files: &own, now: now(), sure: None, device: &self.id, mac: false }.current().ok().map(|c| c.1.hotkey);
-        self.last = (!text.is_empty()).then(chord).flatten().and_then(|c| Since::now(None, &c)).map(|s| (text.to_string(), s));
+        self.last = (!text.is_empty()).then(chord).flatten().and_then(|c| Since::now(None, &c)).map(|s| (text.to_string(), s, stop));
     }
 
-    fn before(&mut self) -> Option<String> {
+    fn before(&mut self) -> Option<Before> {
         self.last.take_if(|l| !l.1.untouched());
-        self.last.as_ref().map(|l| l.0.clone())
+        self.last.as_ref().map(|l| Before::Ours(l.0.clone(), l.2))
+    }
+
+    fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
+        let t = self.typer.as_mut().ok_or(TypeError::Unsuitable)?;
+        t.rub_out(n, &|| working(self.sitting)).map_err(|e| TypeError::Refused(format!("Not all was taken back: {e}")))
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -168,6 +173,6 @@ pub(crate) fn run(sitting: &Sitting) {
             commands.edge(sitting, &id, &mut platform, there, edge);
             continue;
         }
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None, scratches: false, stop: false }, edge);
     }
 }

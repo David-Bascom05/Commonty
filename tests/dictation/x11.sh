@@ -18,7 +18,7 @@ mkdir -p "$root/root/models" "$root/root/sp"
 cp "$program" "$root/root/dictation-session"
 cp "$here"/x11_{session.sh,person.py,field.py} "$root/root/"
 cp -r "$models"/. "$root/root/models/"
-cp "$recordings"/05-0.* "$root/root/sp/"
+cp "$recordings"/{05-0.*,scratch.wav} "$root/root/sp/"
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
 chroot "$root" espeak-ng -s 130 -w /root/sp/command.wav "Make it shorter."

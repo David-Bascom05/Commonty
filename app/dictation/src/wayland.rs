@@ -4,17 +4,19 @@
 //! RemoteDesktop portal types, a keyboard session the person allowed once. A
 //! thread of the sitting waits on the portal; a lock closes the connection
 //! (the closers are in the device's memory) and the thread ends. A Wayland
-//! desktop does not say which app has the keyboard, so what is said is typed
-//! as heard: never cleaned up by a model, never with a line break, and the
-//! account's "never dictate into this app" cannot be applied here.
+//! desktop does not say which app has the keyboard. On GNOME many apps say it
+//! themselves (`front`). Where none does, what is said is typed as heard: never
+//! with a line break, and the account's "never dictate into this app" cannot
+//! be applied.
 use super::command::{self, Commands, There};
-use super::host::{Hosted, Platform, Typist};
+use super::host::{Asked, Hosted, Platform, Typist};
 use super::*;
-use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
+use commonty_voice::dictator::{Before, Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing::{self, Action};
+use commonty_voice_portal::front::{self, Front, Kind};
 use commonty_voice_portal::{bind, clipboard, first_layout, keyboard, keysym, kwin, layout_in_use, presses, Closer, Edge, Error as PortalError, Keyboard, Pressed, Sign, CONTROL, LEFT as LEFT_KEY, RIGHT as RIGHT_KEY, SHIFT};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use crate::known::{self, Known};
@@ -288,6 +290,11 @@ struct Alone<'a> {
     /// whether it may be opened, or why not
     may: Result<(), String>,
     open: Option<(Keyboard, Closer)>,
+    /// the app with the keyboard, where it was asked last, and what it says of itself
+    app: Option<String>,
+    front: Option<Front>,
+    /// how long that may take
+    most: Duration,
     /// after whose press it types
     of: Pressed,
 }
@@ -295,6 +302,11 @@ struct Alone<'a> {
 /// The text selected in another app is read from the X server GNOME runs for X apps, which has every app's; GNOME says of no text
 /// which window it is in, and gives no window the keyboard back: the person goes there and presses the key.
 impl There for Alone<'_> {
+    // it may be an older one, of a window behind
+    fn of_front(&self) -> bool {
+        false
+    }
+
     fn window(&mut self) -> Option<u64> {
         Some(0)
     }
@@ -347,17 +359,29 @@ impl There for Alone<'_> {
     }
 }
 
+/// How long the apps have to say which of them is in front: as a recording begins, which waits for it, and as its text is typed
+const FRONT: Duration = Duration::from_millis(250);
+const FRONT_TYPING: Duration = Duration::from_secs(1);
+/// And that one which of its fields has the keyboard
+const FIELD: Duration = Duration::from_millis(700);
+
 const NO_V: &str = "Your keyboard's layout has no V, which pasting needs, so nothing was written";
 const SHIFT_L: i32 = 0xffe1;
 const CONTROL_L: i32 = 0xffe3;
+const BACKSPACE: i32 = 0xff08;
 const LEFT: i32 = 0xff51;
 const RIGHT: i32 = 0xff53;
 
 fn selection(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
-    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, of: Pressed::Command }))
+    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, app: None, front: None, most: FRONT, of: Pressed::Command }))
 }
 
 impl Alone<'_> {
+    /// The kind of field that has the keyboard, where the app says it
+    fn kind(&self) -> Option<Kind> {
+        self.front.as_ref()?.field(FIELD).map(|f| f.kind)
+    }
+
     fn opened(&mut self) -> Result<(), TypeError> {
         self.may.clone().map_err(TypeError::Refused)?;
         if self.open.is_none() {
@@ -368,12 +392,44 @@ impl Alone<'_> {
 }
 
 impl Platform for Alone<'_> {
+    // what says nothing of itself may be a terminal. An X program's window says its name to the X server GNOME runs for them
     fn active_app(&mut self) -> Option<String> {
-        None
+        self.front = front::front(None, self.most);
+        self.app = match &self.front {
+            Some(f) => Some(f.app.clone()),
+            None => commonty_voice_typex::Typer::open(None).ok().and_then(|t| t.active_app()),
+        };
+        self.app.clone()
+    }
+
+    fn names_all(&self) -> bool {
+        false
     }
 
     fn as_heard(&self) -> bool {
-        true
+        self.app.is_none()
+    }
+
+    fn secret(&mut self) -> Option<Asked> {
+        let asked = front::secret(None);
+        Some(Box::new(move || Some(asked())))
+    }
+
+    fn typed(&mut self, text: &str, stop: bool) {
+        let _ = self.sitting.memory(|l: &mut Live| l.typed_last = (text.to_string(), stop));
+    }
+
+    fn before(&mut self) -> Option<Before> {
+        let (last, stop) = self.sitting.memory(|l: &mut Live| l.typed_last.clone()).unwrap_or_default();
+        let stands = self.front.as_ref()?.field(FIELD)?.before(last.chars().count().max(1))?;
+        if !last.is_empty() && stands == last { Some(Before::Ours(last, stop)) } else { stands.chars().next_back().map(Before::Other) }
+    }
+
+    fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
+        self.opened()?;
+        let Some((kb, _)) = &self.open else { return Err(TypeError::Unsuitable) };
+        let still = || working(self.sitting);
+        press_all(&vec![BACKSPACE; n], &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told)
     }
 
     // GNOME runs the shortcut's command only while none is held (`gnome`)
@@ -389,8 +445,15 @@ impl Platform for Alone<'_> {
         }
     }
 
-    fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
+    fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
         let refused = |why: &str| TypeError::Refused(format!("{why} What you said is in your history."));
+        let kind = self.kind();
+        // a letter there presses something
+        if kind == Some(Kind::Other) {
+            return Err(refused("No text field has the keyboard, so nothing was typed."));
+        }
+        // a terminal may also be a part of another app; and what says nothing of itself may be one
+        let mode = if self.app.is_none() || kind == Some(Kind::Terminal) { Mode::Code } else { mode };
         self.opened()?;
         let Some((kb, _)) = &self.open else { return Err(refused("The desktop's keyboard is not open, so nothing was typed.")) };
         // changed in GNOME's own settings meanwhile
@@ -399,12 +462,14 @@ impl Platform for Alone<'_> {
         }
         let group = gnome::group(&Gsettings).map_err(|why| refused(&why))?;
         let mut keys = vec![];
-        for a in typing::plan(text, Mode::Code) {
+        for a in typing::plan(text, mode) {
             match a {
-                Action::Text(t) => keys.extend(gnome::keysyms(&t, group, layout).map_err(|m| refused(&match m {
-                    gnome::Missing::Map => "Your keyboard's layout could not be read, so nothing was typed.".to_string(),
-                    gnome::Missing::Key(c) => format!("Your keyboard's layout has no key for \u{201c}{c}\u{201d}, so nothing was typed."),
-                }))?),
+                Action::Text(t) => keys.extend(gnome::keysyms(&t, group, layout).map_err(|m| match m {
+                    gnome::Missing::Map => refused("Your keyboard's layout could not be read, so nothing was typed."),
+                    // pasted: this field is known to take a text
+                    gnome::Missing::Key(_) if kind == Some(Kind::Text) && mode != Mode::Code => TypeError::Unsuitable,
+                    gnome::Missing::Key(c) => refused(&format!("Your keyboard's layout has no key for \u{201c}{c}\u{201d}, so nothing was typed.")),
+                })?),
                 Action::Return => keys.push(0xff0d),
             }
         }
@@ -412,8 +477,8 @@ impl Platform for Alone<'_> {
         press_all(&keys, &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told)
     }
 
-    fn paste_text(&mut self, _text: &str) -> Result<(), String> {
-        Err("that text cannot be typed here".into())
+    fn paste_text(&mut self, text: &str) -> Result<(), String> {
+        self.put(text).map_err(|why| format!("{why}. What you said is in your history."))
     }
 }
 
@@ -460,14 +525,14 @@ fn own_key(sitting: &Sitting, id: &str) {
         };
         // a no is not asked again
         let may = keyboard.map(drop);
-        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, of: Pressed::Dictate };
+        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, most: FRONT, of: Pressed::Dictate };
         // where the answer to a command is written
-        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, of: Pressed::Command };
+        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, most: FRONT, of: Pressed::Command };
         let mut commands = Commands::default();
         // which key began the recording, or was pressed last
         let mut by = Pressed::Dictate;
         let name = id.to_string();
-        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, of: Pressed::Dictate }));
+        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, app: None, front: None, most: FRONT_TYPING, of: Pressed::Dictate }));
         let mut dictator = Dictator::default();
         let mut listening = false;
         let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();
@@ -551,7 +616,7 @@ fn own_key(sitting: &Sitting, id: &str) {
                 }
                 continue;
             }
-            let mut host = Hosted { sitting, id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None };
+            let mut host = Hosted { sitting, id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None, scratches: false, stop: false };
             dictator.edge(&mut host, DEdge::Down);
             dictator.edge(&mut host, DEdge::Up);
             listening = dictator.run().is_some();
@@ -675,7 +740,7 @@ fn run(sitting: &Sitting) {
                 }
                 continue;
             }
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None, scratches: false, stop: false }, edge);
         }
         if let Ok(rec) = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten().ok_or(()) {
             // the desktop took the shortcut back: a meeting, or what the window records, goes on
