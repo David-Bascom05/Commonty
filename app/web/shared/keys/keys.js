@@ -98,9 +98,10 @@ function row(k) {
   const ended = k.ends * 1000 <= Date.now();
   const reaches = [k.buckets && `${things(k.buckets, "bucket", "buckets")}: ${mayInBuckets(k.buckets)}`,
     k.repos && `${things(k.repos, "repository", "repositories")}: ${mayInRepos(k.repos)}`].filter(Boolean);
-  const r = el("c-row", { icon: "key", title: k.name, action: "Stop", danger: true, action2: "Replace",
-    confirm: `Programs using ${k.name} will stop working.`,
-    ...(ended ? { badge: "Ended", badgeTone: "grey" } : {}),
+  const r = el("c-row", { icon: "key", title: k.name, danger: true, action2: "Replace",
+    // nothing works with an ended one any more: it is only taken off the list
+    ...(ended ? { action: "Remove", confirm: `Remove ${k.name}?`, badge: "Ended", badgeTone: "grey" }
+      : { action: "Stop", confirm: `Programs using ${k.name} will stop working.` }),
     // a line for what it reaches of each service, and one for its use
     meta: `${reaches.join("\n")}\n${k.lastUsed ? `Used ${app.when(k.lastUsed)}` : "Never used"} · ${ended ? "ended" : "ends"} ${day(k.ends)}` });
   r.onaction = () => change({ do: "stop", id: k.id }).catch(app.fail);

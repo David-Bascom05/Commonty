@@ -45,6 +45,7 @@ await look({
   app: APP,
   views: [
     ["list", "settings", settings, shut, { full: [["Build server", true], ["website: Read and add, only names starting with builds/", true], ["blog, garden: Read and write, replace history, releases", true], ["a repository that is gone", true], ["Ended", true]], empty: [["No keys", true]], refused: [["No keys", false], [why, true]], waiting: [["No keys", false]] }],
+    ["remove", "settings", settings, "[...document.querySelectorAll('#view c-row .act')].find((b) => b.textContent === 'Remove')?.click()", { full: [["Remove Old laptop?", true], ["will stop working", false]] }],
     ["stop", "settings", settings, "[...document.querySelectorAll('#view c-row .act')].find((b) => b.textContent === 'Stop')?.click()", { full: [["Programs using Backups will stop working.", true]] }],
     ["new", "settings", settings, open, { full: [...form, ["Only names starting with", false], ["Workflows", false]], empty: [["Nothing to reach yet", true]] }],
     ["both", "settings", settings, later(on("my-backups") + on("garden")), { full: [...form, ["Only names starting with", true], ["Workflows", true], ["Replace history", false]] }],
