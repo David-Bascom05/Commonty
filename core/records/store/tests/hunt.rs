@@ -4782,7 +4782,8 @@ fn what_a_new_log_sent_outlasts_its_folder_put_back() {
 /// What two devices write apart in one record, one of them before it moves to a
 /// new log: a password set on both is there twice for the person to choose from
 /// ([`Kept`]), and a tag taken out by one that did not know the other had put it back
-/// is there ([`Set`])
+/// is there ([`Set`]), and
+/// what was said last stands ([`Latest`])
 #[test]
 fn what_is_made_again_in_a_new_log_takes_nothing_it_had_not_seen() {
     const CODE: Kept = Kept::new("code");
@@ -4836,10 +4837,13 @@ fn what_is_made_again_in_a_new_log_takes_nothing_it_had_not_seen() {
         // neither has seen what the other writes here
         b.edit(&T, |e| {
             e.put(id, CODE, "of b");
+            e.put(id, LEFT, "earlier");
             e.remove(id, TAGS, "tag");
         }).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
         a.edit(&T, |e| {
             e.put(id, CODE, "of a");
+            e.put(id, LEFT, "later");
             e.add(id, TAGS, "tag");
         }).unwrap();
         if way == "away for long" {
@@ -4865,6 +4869,9 @@ fn what_is_made_again_in_a_new_log_takes_nothing_it_had_not_seen() {
             let (codes, tags) = (db.kept(&T, id, CODE), db.members(&T, id, TAGS));
             if codes.len() != 2 && !asked.iter().any(|a| a.starts_with("code")) || tags.is_empty() {
                 wrong.push(format!("{way}: {name} shows the codes {codes:?} and the tags {tags:?}; asked {asked:?}"));
+            }
+            if db.text(&T, id, LEFT).as_deref() != Some("later") {
+                wrong.push(format!("{way}: {name} is where it was left {:?}", db.text(&T, id, LEFT)));
             }
         }
     }
