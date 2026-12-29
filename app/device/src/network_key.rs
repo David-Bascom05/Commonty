@@ -59,6 +59,7 @@ impl Device {
             keeper: &keeper,
             joins: &self.privnet,
             others,
+            lets_known: &|| self.privnet.lets_known(),
             unlocked,
             offer: &|| self.offer_records(),
             still: &|| self.sitting() == Some(sitting),

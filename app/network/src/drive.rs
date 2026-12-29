@@ -53,6 +53,9 @@ pub struct Turn<'a> {
     pub joins: &'a Joins,
     /// the account's other devices, with their names
     pub others: Vec<(Key, String)>,
+    /// whether the keeper's networks are those the person said yes to: not
+    /// known at once after an unlock
+    pub lets_known: &'a (dyn Fn() -> bool + Sync),
     /// the first turn after an unlock
     pub unlocked: bool,
     /// this device's records changed: offered to its box

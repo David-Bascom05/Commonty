@@ -10,11 +10,14 @@ use crate::limits;
 use crate::Joins;
 use commonty_agent::ipc::Listener;
 use commonty_app_keystore::Alone;
-use commonty_network::kept::Keeper;
+use commonty_network::addr::NetId;
+use commonty_network::kept::{Joining, Keeper};
 use commonty_network::locked::service::{run, stands, token, Ended};
+use commonty_network::records::{HostedKind, Key};
 use commonty_network::{Either, NetTrust, Router, ALPN};
 use commonty_transport::iroh::{Config, IrohTransport};
 use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -90,11 +93,42 @@ async fn signed_out() {
     }
 }
 
+// The person's own game servers, and those of others the unlocked app joined by
+// their word: an invitation that comes while locked is asked about first
+fn joins_only(keeper: &Keeper, account: Key, games: Arc<Mutex<BTreeSet<NetId>>>) {
+    keeper.join_only(Box::new(move |_, of| match of {
+        Joining::Thing(h) => {
+            h.kind != HostedKind::GameServer || h.owner == account || games.lock().unwrap_or_else(|e| e.into_inner()).contains(&NetId::of("game", h.thing.as_bytes()))
+        }
+        // these go by the device's own key
+        Joining::Org(_) => false,
+    }));
+}
+
+// what the app writes there later, a yes or its end, is heard without a new start
+async fn hears_games(own: Own, keeper: Arc<Keeper>, games: Arc<Mutex<BTreeSet<NetId>>>) {
+    loop {
+        tokio::time::sleep(LOOKS).await;
+        let (own, keeper, games) = (own.clone(), keeper.clone(), games.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            // one not read now is read at the next look
+            let Ok(new) = Given::read(&own) else { return };
+            let had = std::mem::replace(&mut *games.lock().unwrap_or_else(|e| e.into_inner()), new.games.clone());
+            if had != new.games {
+                keeper.rule_changed();
+            }
+        })
+        .await;
+    }
+}
+
 fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result<Ended, String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let given = Given::read(own).map_err(|e| format!("what the app gave: {e}"))?;
     // damaged records start nothing: an older chain may name a removed device
     let keeper = Arc::new(Keeper::open_whole(given.signers.clone(), given::records(own).map_err(|e| e.to_string())?, now).map_err(|e| format!("the records: {e}"))?);
+    let games = Arc::new(Mutex::new(given.games.clone()));
+    joins_only(&keeper, given.mine.account, games.clone());
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("network").enable_all().build().map_err(|e| e.to_string())?;
     let (boxes, trust) = (Roster::new(), NetTrust::new());
     for b in &given.boxes {
@@ -118,6 +152,7 @@ fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result
     let joins = Arc::new(Joins::made_by_others());
     joins.open(own.path());
     rt.spawn(joins.keep(router.clone()));
+    rt.spawn(hears_games(own.clone(), keeper.clone(), games));
     let (tell, mut told) = tokio::sync::mpsc::channel::<Ended>(1);
     let own = own.clone();
     let gone = Mutex::new(());

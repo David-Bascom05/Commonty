@@ -97,6 +97,7 @@ crate::drive: pub struct Turn<'a>
 crate::drive: pub struct Turn<'a> :: pub by: &'a(dyn Fn(&[u8]) -> [u8; 64] + Sync)
 crate::drive: pub struct Turn<'a> :: pub joins: &'a Joins
 crate::drive: pub struct Turn<'a> :: pub keeper: &'a Arc<Keeper>
+crate::drive: pub struct Turn<'a> :: pub lets_known: &'a(dyn Fn() -> bool + Sync)
 crate::drive: pub struct Turn<'a> :: pub mine: Mine
 crate::drive: pub struct Turn<'a> :: pub offer: &'a(dyn Fn() + Sync)
 crate::drive: pub struct Turn<'a> :: pub others: Vec<(Key, String)>
@@ -145,6 +146,7 @@ crate::drive::carrying: pub trait Starts: Send + Sync :: fn one_vpn(&self) -> bo
 crate::drive::carrying: pub trait Starts: Send + Sync :: fn start(&self, folder: &Path, socket: &Path, key: Option<&[u8; 32]>) -> Result<(), String>
 crate::given: #[derive(Clone, Debug)] pub struct Given
 crate::given: #[derive(Clone, Debug)] pub struct Given :: pub boxes: Vec<ABox>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub games: BTreeSet<NetId>
 crate::given: #[derive(Clone, Debug)] pub struct Given :: pub mine: Mine
 crate::given: #[derive(Clone, Debug)] pub struct Given :: pub pinned: Vec<RelaySpec>
 crate::given: #[derive(Clone, Debug)] pub struct Given :: pub relays: Vec<String>

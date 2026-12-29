@@ -9,6 +9,7 @@ use crate::own::Own;
 use crate::limits;
 use crate::{system, Forward, Joins, Settings};
 use commonty_agent::ipc::{Closer, Halves};
+use commonty_network::addr::NetId;
 use commonty_network::dns::Names;
 use commonty_network::kept::{Keeper, Rec, Signers};
 use commonty_network::locked::mine::{self, BoxSays, Others, Phase, Which};
@@ -16,10 +17,11 @@ use commonty_network::net_records;
 use commonty_network::netkey::{self, NetKey};
 use commonty_network::records::Key;
 use commonty_network::router::Router;
-use commonty_network::rules::Network;
+use commonty_network::rules::{Kind, Network};
 use commonty_transport::{Error, NodeAddr, NodeKey, RelaySpec, Transport};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
@@ -418,10 +420,18 @@ impl Drive {
         Err("the network's service did not start".into())
     }
 
-    fn given(&self, t: &Turn, need: &[ABox]) -> Given {
+    // the game servers' networks this device joins, once it is known which
+    fn games(&self, t: &Turn) -> Option<BTreeSet<NetId>> {
+        // before and after: a lock between makes them nobody's
+        let known = (t.lets_known)();
+        let nets = t.keeper.networks(now());
+        (known && (t.lets_known)()).then(|| nets.iter().filter(|n| n.kind == Kind::Game).map(|n| n.id).collect())
+    }
+
+    fn given(&self, t: &Turn, need: &[ABox], games: BTreeSet<NetId>) -> Given {
         let mut boxes = t.way.boxes.clone();
         boxes.extend(need.iter().filter(|n| !t.way.boxes.iter().any(|b| b.at.key == n.at.key)).cloned());
-        Given { mine: t.mine, signers: t.way.signers.clone(), boxes, relays: t.way.relays.clone(), pinned: t.way.pinned.clone() }
+        Given { mine: t.mine, signers: t.way.signers.clone(), boxes, relays: t.way.relays.clone(), pinned: t.way.pinned.clone(), games }
     }
 
     pub(super) fn carried(&self, t: &Turn, s: &State) -> Result<(), String> {
@@ -430,7 +440,7 @@ impl Drive {
         if t.unlocked {
             *held(&self.carrying.asked) = false;
         }
-        let carries = mine::boxes(t.keeper.facts(now()), &t.mine.account, &t.mine.device);
+        let carries = mine::boxes(t.keeper.facts(now()), &t.keeper.networks(now()), &t.mine.account, &t.mine.device);
         let need: Vec<ABox> = carries.iter().flatten().map(|k| t.way.a_box(k)).collect();
         let says = if want { t.way.all_asked(&need, t.mine.account, t.mine.device) } else { vec![] };
         *held(&self.accepted) = says.iter().map(|(_, n)| *n).max().unwrap_or(0);
@@ -443,7 +453,7 @@ impl Drive {
         match (phase, &s.over) {
             (Phase::On, Some(key)) => self.kept_up(t, s, key, &need),
             (_, Some(_)) => self.back(t),
-            (Phase::On, None) if carries.is_some() && *held(&self.carrying.not_before) <= now() => {
+            (Phase::On, None) if carries.is_some() && (t.lets_known)() && *held(&self.carrying.not_before) <= now() => {
                 let r = self.over(t, &need);
                 held(&self.said).1 = r.as_ref().err().cloned();
                 if r.is_err() {
@@ -465,7 +475,8 @@ impl Drive {
         self.end(true);
         let secret = made()?;
         let key = SigningKey::from_bytes(&secret);
-        self.given(t, need).write(&own).map_err(|e| e.to_string())?;
+        let games = self.games(t).ok_or("locked meanwhile")?;
+        self.given(t, need, games).write(&own).map_err(|e| e.to_string())?;
         self.keep(&own, &secret)?;
         let rec = self.sign(t, Which::New, Some(&key))?;
         records_anew(&own, t, &rec)?;
@@ -537,7 +548,9 @@ impl Drive {
     fn kept_up(&self, t: &Turn, s: &State, key: &str, need: &[ABox]) -> Result<(), String> {
         let own = self.own()?;
         let had = Given::read(&own).ok();
-        let given = self.given(t, need);
+        // not known yet: those it had
+        let games = self.games(t).or_else(|| had.as_ref().map(|g| g.games.clone())).unwrap_or_default();
+        let given = self.given(t, need, games);
         given.write(&own).map_err(|e| e.to_string())?;
         // where a box is, the service finds out by itself; which there are not
         let who = |g: &Given| {

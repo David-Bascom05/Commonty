@@ -3,6 +3,7 @@
 //! Decisions alone: the app does what they say.
 use crate::netkey::{NetKey, AHEAD};
 use crate::records::{self, Facts, Key};
+use crate::rules::Network;
 use commonty_transport::NodeKey;
 use serde::{Deserialize, Serialize};
 
@@ -121,14 +122,15 @@ pub fn phase(on: bool, others: &Others, over: bool) -> Phase {
 
 /// The boxes this device speaks to on the networks a network key of its own
 /// would carry, by the very rule that makes them (`records::networks`): never
-/// one it meets on an organisation's alone, which hears nothing of such a key.
-/// None: it is on no such network
-pub fn boxes(mut facts: Facts, account: &Key, device: &Key) -> Option<Vec<NodeKey>> {
+/// one it meets on an organisation's alone, which hears nothing of such a key,
+/// nor one of a network not among `joined`: a server the person has not said
+/// yes to. None: it is on no such network
+pub fn boxes(mut facts: Facts, joined: &[Network], account: &Key, device: &Key) -> Option<Vec<NodeKey>> {
     // no key is this one: the networks as they would be
     let by = NodeKey([0; 32]);
     facts.net_keys.insert((*account, *device), by);
     let mut out: Option<Vec<NodeKey>> = None;
-    for n in records::networks(&facts) {
+    for n in records::networks(&facts).into_iter().filter(|n| joined.iter().any(|j| j.id == n.id)) {
         for a in (0..n.nodes.len()).filter(|a| n.nodes[*a].carrier == by && n.nodes[*a].device == Some(NodeKey(*device))) {
             let out = out.get_or_insert_default();
             for b in (0..n.nodes.len()).filter(|b| n.nodes[*b].hosted && (crate::rules::may(&n, a, *b) || crate::rules::may(&n, *b, a))) {

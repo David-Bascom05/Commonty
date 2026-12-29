@@ -217,7 +217,7 @@ mod there {
                         rt: tokio::runtime::Handle::current(),
                     };
                     let others = vec![(public(&key(21)), "Laptop".to_string())];
-                    let turn = Turn { mine, by: &by, keeper: &keeper, joins: &joins, others, unlocked: first, offer: &offer, still: &|| true, way };
+                    let turn = Turn { mine, by: &by, keeper: &keeper, joins: &joins, others, lets_known: &|| true, unlocked: first, offer: &offer, still: &|| true, way };
                     std::thread::scope(|s| {
                         s.spawn(|| drive.turn(&turn));
                     });

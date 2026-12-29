@@ -7,6 +7,8 @@ use commonty_app_network::given::{self, ABox, Given};
 use commonty_app_network::service::{self, KeyAt};
 use commonty_app_network::limits;
 use commonty_app_network::own::{beside, Own};
+use commonty_network::addr::NetId;
+use commonty_network::book::{self, Placement};
 use commonty_network::kept::{self, Keeper};
 use commonty_network::locked::service::{Ended, Mine};
 use commonty_network::net_records::{self, Records};
@@ -318,7 +320,7 @@ fn give(w: &World, dir: &Path, boxes: Vec<ABox>) -> Own {
     app.take(&with_key(w), now());
     Keeper::new(w.signers.clone(), Some(given::records(&own).unwrap())).take(&app.for_networks(&public(&key(NET)), now()), now());
     let mine = Mine { account: w.alice.id(), device: public(&key(TABLET)) };
-    Given { mine, signers: w.signers.clone(), boxes, relays: vec![], pinned: vec![] }.write(&own).unwrap();
+    Given { mine, signers: w.signers.clone(), boxes, relays: vec![], pinned: vec![], games: Default::default() }.write(&own).unwrap();
     own
 }
 
@@ -450,6 +452,51 @@ fn asked_to_end_it_ends_and_a_sealed_key_is_deleted_first() {
     assert!(alone.get(given::KEY).unwrap().is_none());
     s.ended();
     assert_eq!(Service::start(dir.path(), "sealed").ended(), "Ok(Over)");
+}
+
+// Bob names alice in his server's invite list: while locked nobody can ask her
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn anothers_game_server_is_joined_while_locked_only_by_the_persons_yes() {
+    let w = tokio::task::spawn_blocking(World::new).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let thing = |who: &[u8; 32]| commonty_accounts_guests::game_thing(who, "arena");
+    let arena = |who: [u8; 32]| {
+        let p = Placement { owner: hex::encode(who), name: "arena".into(), kind: "game-server".into(), carrier: hex::encode(public(&key(BOX1))), thing: thing(&who), until: now() + 3600, seq: 1, gone: false };
+        kept::Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()
+    };
+    let (alice, bob) = (w.alice.id(), w.bob.id());
+    let invites = kept::Invites { thing: thing(&bob), version: 1, managers: vec![], invited: vec![hex::encode(alice)] };
+    let mut recs = with_key(&w);
+    recs.extend([arena(alice), arena(bob), kept::sign_invites(w.bob.device(), &invites).encode()]);
+    let hers = a_box(&w, &recs).await;
+    give(&w, dir.path(), vec![ABox { name: "attic".into(), at: hers.at.clone() }]);
+    let (own_game, his) = (NetId::of("game", thing(&alice).as_bytes()), NetId::of("game", thing(&bob).as_bytes()));
+    let (me, device) = (nk(&key(NET)), public(&key(TABLET)));
+    let nets = hers.keeper.networks(now());
+    assert!(nets.iter().any(|n| n.id == his && n.carries(&me)), "his list alone gives her a place");
+    // his box is not hers to wait for, or to ask, before she says yes
+    let boxes = |joined: &[_]| commonty_network::locked::mine::boxes(hers.keeper.facts(now()), joined, &alice, &device);
+    assert_eq!((boxes(&nets), boxes(&[])), (Some(vec![nk(&key(BOX1))]), None));
+
+    let sock = dir.path().join("run/service.sock");
+    let _s = Service::start(dir.path(), "given");
+    let on = |id: &NetId| {
+        let v = door::ask(&sock, &Ask::State).ok().and_then(Result::ok);
+        v.is_some_and(|v| v["status"]["networks"].as_array().is_some_and(|n| n.iter().any(|n| n["id"] == hex::encode(id.0))))
+    };
+    until("her own server's network", || on(&own_game)).await;
+    assert!(!on(&his));
+    let own = Own::make(&dir.path().join("app")).unwrap();
+    let says = |games: &[NetId]| {
+        let mut g = Given::read(&own).unwrap();
+        g.games = games.iter().copied().collect();
+        g.write(&own).unwrap();
+    };
+    says(&[his]);
+    until("his, after her yes", || on(&his)).await;
+    says(&[]);
+    until("not his, once it is taken back", || !on(&his)).await;
+    assert!(on(&own_game));
 }
 
 #[test]

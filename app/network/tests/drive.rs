@@ -5,9 +5,12 @@
 use commonty_app_network::door::{self, Ask};
 use commonty_app_network::drive::carrying::{self, Starts, Way};
 use commonty_app_network::drive::{Drive, Turn};
-use commonty_app_network::given::ABox;
+use commonty_app_network::given::{ABox, Given};
+use commonty_app_network::own::Own;
 use commonty_app_network::Joins;
-use commonty_network::kept::{Keeper, Rec};
+use commonty_network::addr::NetId;
+use commonty_network::book::{self, Placement};
+use commonty_network::kept::{self, Keeper, Rec};
 use commonty_network::locked::service::Mine;
 use commonty_network::net_records::{self, Records};
 use commonty_network::netkey::NetKey;
@@ -179,6 +182,7 @@ struct Hers {
     keeper: Arc<Keeper>,
     joins: Joins,
     drive: Drive,
+    known: AtomicBool,
 }
 
 impl Hers {
@@ -204,7 +208,7 @@ impl Hers {
         };
         let others = vec![(public(&key(21)), "Laptop".to_string())];
         std::thread::scope(|s| {
-            s.spawn(|| self.drive.turn(&Turn { mine, by: &by, keeper: &self.keeper, joins: &self.joins, others, unlocked, offer: &offer, still: &|| true, way }));
+            s.spawn(|| self.drive.turn(&Turn { mine, by: &by, keeper: &self.keeper, joins: &self.joins, others, lets_known: &|| self.known.load(SeqCst), unlocked, offer: &offer, still: &|| true, way }));
         });
     }
 
@@ -260,7 +264,7 @@ fn hers(w: &World, dir: &Path, starts: &Here, taken: Duration) -> Hers {
     let (joins, drive) = (Joins::default(), Drive::starting(Box::new(starts.clone()), dir.join("run/service.sock"), taken));
     joins.open(&app);
     drive.open(&app);
-    Hers { signers: w.signers.clone(), account: w.alice.id(), keeper, joins, drive }
+    Hers { signers: w.signers.clone(), account: w.alice.id(), keeper, joins, drive, known: AtomicBool::new(true) }
 }
 
 fn laptop_updates(w: &World, k: &Keeper) {
@@ -301,7 +305,27 @@ async fn the_networks_change_over_when_all_have_updated_stay_through_a_lock_and_
     let k = b.keeper.clone();
     b.gone().await;
     let b = attic(k, true, echo).await;
+    // not before it is known whose game servers she said yes to
+    me.known.store(false, SeqCst);
     me.turn(&app, &b.transport.addr(), Some(&b.keeper), false);
+    let s = me.drive.shown();
+    assert!(!s.started && s.waits.is_empty() && s.why.is_none(), "{s:?}");
+    me.known.store(true, SeqCst);
+    // a friend's server, of those she joins
+    let thing = commonty_accounts_guests::game_thing(&w.bob.id(), "arena");
+    let p = Placement { owner: hex::encode(w.bob.id()), name: "arena".into(), kind: "game-server".into(), carrier: hex::encode(public(&key(BOX1))), thing: thing.clone(), until: now() + 3600, seq: 1, gone: false };
+    let invites = kept::Invites { thing: thing.clone(), version: 1, managers: vec![], invited: vec![hex::encode(me.account)] };
+    let his = [kept::Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode(), kept::sign_invites(w.bob.device(), &invites).encode()];
+    me.keeper.take(&his, now());
+    b.keeper.take(&his, now());
+    me.turn(&app, &b.transport.addr(), Some(&b.keeper), false);
+    let games = || Given::read(&Own::make(&dir.path().join("app")).unwrap()).unwrap().games.into_iter().collect::<Vec<_>>();
+    assert_eq!(games(), [NetId::of("game", thing.as_bytes())]);
+    // after the next unlock it is not known at once, and he stays
+    me.known.store(false, SeqCst);
+    me.turn(&app, &b.transport.addr(), Some(&b.keeper), false);
+    assert_eq!(games(), [NetId::of("game", thing.as_bytes())]);
+    me.known.store(true, SeqCst);
     let s = me.drive.shown();
     assert!(s.started && s.waits.is_empty() && s.why.is_none(), "{s:?}");
     let first = me.held();
@@ -311,7 +335,7 @@ async fn the_networks_change_over_when_all_have_updated_stay_through_a_lock_and_
     assert_eq!(me.joins.settings().forwards, vec![ci.clone()]);
     let v = tokio::task::block_in_place(|| me.drive.status(&me.joins, Some(&app.router)));
     let kinds = |stays: bool| -> Vec<String> { v["networks"].as_array().unwrap().iter().filter(|n| n["stays"].is_boolean() == stays).map(|n| n["kind"].as_str().unwrap().into()).collect() };
-    assert_eq!((kinds(true), kinds(false)), (vec!["member".to_string()], vec!["org".to_string()]), "{v}");
+    assert_eq!((kinds(true), kinds(false)), (vec!["member".to_string(), "game".into()], vec!["org".to_string()]), "{v}");
     let f: Vec<(u64, bool)> = v["forwards"].as_array().unwrap().iter().map(|f| (f["local"].as_u64().unwrap(), f["stays"].is_boolean())).collect();
     assert_eq!(f, [(db.local as u64, true), (ci.local as u64, false)]);
     // a new forward goes to whoever has its network

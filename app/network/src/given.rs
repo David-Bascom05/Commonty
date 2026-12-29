@@ -2,6 +2,7 @@
 //! whose networks they are, whose word its records need, and where the
 //! person's boxes are. Beside it lie the records (`Keeper`), the forwards
 //! (`Settings`) and, sealed, the network key. Never in the app's own folder
+use commonty_network::addr::NetId;
 use commonty_network::kept::Signers;
 use commonty_network::locked::service::Mine;
 use commonty_network::records::Key;
@@ -9,6 +10,7 @@ use crate::own::Own;
 use commonty_storage::kept;
 use commonty_transport::{NodeAddr, NodeKey, RelaySpec};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 
@@ -37,6 +39,8 @@ pub struct Given {
     pub boxes: Vec<ABox>,
     pub relays: Vec<String>,
     pub pinned: Vec<RelaySpec>,
+    /// the game servers' networks this device joins by the person's word
+    pub games: BTreeSet<NetId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,6 +55,7 @@ struct Written {
     boxes: Vec<(String, String, String)>,
     relays: Vec<String>,
     pinned: Vec<String>,
+    games: Vec<String>,
 }
 
 fn key(s: &str) -> Option<Key> {
@@ -70,6 +75,7 @@ impl Given {
             boxes: self.boxes.iter().map(|b| (b.name.clone(), b.at.key.hex(), b.at.spec())).collect(),
             relays: self.relays.clone(),
             pinned: self.pinned.iter().map(|r| r.to_string()).collect(),
+            games: self.games.iter().map(|g| hex::encode(g.0)).collect(),
         };
         let bytes = serde_json::to_vec(&w)?;
         let at = file(own)?;
@@ -96,6 +102,7 @@ impl Written {
             boxes: boxes.collect::<Option<_>>()?,
             relays: self.relays,
             pinned: self.pinned.iter().map(|r| RelaySpec::parse(r)).collect::<Option<_>>()?,
+            games: self.games.iter().map(|g| key(g).map(NetId)).collect::<Option<_>>()?,
         })
     }
 }
