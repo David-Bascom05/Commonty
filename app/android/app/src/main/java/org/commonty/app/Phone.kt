@@ -660,6 +660,16 @@ object Phone {
         return JSONObject().put("total", info.totalMem).put("short", info.lowMemory).toString()
     }
 
+    // what the battery has left, in percent, and whether it is on a charger
+    @JvmStatic
+    fun battery(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val now = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return "{}"
+        val level = now.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = now.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 0)
+        if (level < 0 || scale <= 0) return "{}"
+        return JSONObject().put("left", level * 100 / scale).put("plugged", now.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0).toString()
+    }
+
     // The update Rust checked against the release key, waiting to be put in
     // front of the person: the system's installer asks them to confirm, once
     // the app is in front; once a check, not again until the next

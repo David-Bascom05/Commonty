@@ -33,9 +33,14 @@ const SOUND: usize = 3840;
 
 struct Phone;
 
+static BATTERY: AtomicU8 = AtomicU8::new(80);
+
 impl Host for Phone {
     fn memory(&self) -> Option<u64> {
         Some(12_000_000_000)
+    }
+    fn battery(&self) -> Option<u8> {
+        Some(BATTERY.load(Ordering::SeqCst))
     }
     fn metered(&self) -> bool {
         false
@@ -183,6 +188,10 @@ pub fn translate(action: &Value) -> Result<Value, String> {
     }
     if action["again"] == true {
         return Ok(serde_json::json!({ "again": *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) }));
+    }
+    if let Some(left) = action["battery"].as_u64() {
+        BATTERY.store(left as u8, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if let Some(on) = action["speaking"].as_bool() {
         translator().playing(commonty_app_translate::voice::Out::Speaker, on);

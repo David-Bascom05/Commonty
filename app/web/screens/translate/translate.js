@@ -338,6 +338,7 @@ function middle() {
     seen.held ? el("c-notice", { tone: "warn", text: "A call or another app has the microphone. This goes on after it." }) : null,
     seen.voice.behind ? el("c-notice", { tone: "warn", text: "The voice is behind the text." })
       : seen.behind ? el("c-notice", { tone: "warn", text: "The phone is falling behind." }) : null,
+    seen.battery !== null ? el("c-notice", { tone: "warn", text: `${seen.battery}% battery left. If the phone turns off, this talk is lost. To keep it: Stop, then Save.` }) : null,
     seen.lost ? el("c-notice", { tone: "warn", text: "Some speech was not heard." }) : null,
   ];
 }
@@ -405,7 +406,7 @@ function draw() {
   if (!page || !seen) return;
   const talking = seen.running || lines.size > 0;
   // drawn again only when what shows has changed: a tap is not lost
-  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
+  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.battery, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
   if (now === drawn) return;
   drawn = now;
   const able = seen.models.ready && seen.models.enoughMemory;

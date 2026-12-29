@@ -2,6 +2,7 @@
 //! the engine's events, gone on Close or a lock
 use commonty_translate::{Event, Lang};
 use serde::Serialize;
+use std::time::Instant;
 use zeroize::Zeroize;
 
 /// Who spoke a line: told by its language
@@ -41,6 +42,8 @@ pub struct Talk {
     /// some sound was not heard at all
     pub lost: bool,
     pub error: Option<String>,
+    /// the battery was low, how far, and when that was seen: said once a talk
+    pub low: Option<(u8, Instant)>,
     mine: Option<Lang>,
     /// the engine counts each sitting's lines from 0: here they go on
     base: u64,
@@ -149,7 +152,7 @@ impl Talk {
             return self.clear(Some(mine));
         }
         let base = self.lines.iter().filter(|l| !l.typed).map(|l| l.line + 1).max().unwrap_or(self.base);
-        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base, told: self.told, ..Talk::default() };
+        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base, told: self.told, low: self.low, ..Talk::default() };
     }
 
     /// Everything gone, the words wiped; the next talk, of a person whose
